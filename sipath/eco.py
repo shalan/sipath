@@ -268,7 +268,10 @@ def drv_upsize(ctx, report: str) -> list[list[str]]:
     drive strength up (``replace_cell``; PDK and design exclusions honoured).
     A pin just under the limit before the patch route is often over it after
     (aes at 10 ns: 17 pins at 0.75-0.78 ns at signoff, none in the report
-    sized from). Returns [instance, from, to] per change."""
+    sized from). A driver whose cell and its next size differ in function
+    class (or whose function is unknown) is left as it is and listed in
+    ``drv_unsized``: the equivalence check would reject that resize.
+    Returns [instance, from, to] per change."""
     import fnmatch
     s, pdk, d = ctx.session, ctx.pdk, ctx.design
     eco_ops.report_slew_cap_violators(s, report)
@@ -281,12 +284,19 @@ def drv_upsize(ctx, report: str) -> list[list[str]]:
 
     def excluded(c):
         return pdk.excluded(c, pats) or any(fnmatch.fnmatchcase(c, p) for p in pats)
-    out = []
-    for inst, master, cells in drv_drivers(s, report):
-        new = upsize(master, cells, excluded)
-        if new:
-            eco_ops.replace_with_lib_cell(s, inst, new)
-            out.append([inst, master, new])
+    picks = [(inst, master, upsize(master, cells, excluded)) for inst, master, cells in drv_drivers(s, report)]
+    picks = [p for p in picks if p[2]]
+    lib = liberty.query(s, {c for _, m, n in picks for c in (m, n)}) if picks else None
+    out, unsized = [], []
+    for inst, master, new in picks:
+        # only a resize the equivalence check can accept: the same function class
+        if lib[master].opaque or lib[master].function_class() != lib[new].function_class():
+            unsized.append([inst, master, new])
+            continue
+        eco_ops.replace_with_lib_cell(s, inst, new)
+        out.append([inst, master, new])
+    listed = ctx.outputs.setdefault("drv_unsized", []) if unsized else []
+    listed += [u for u in unsized if u not in listed]
     return out
 
 

@@ -1886,6 +1886,80 @@ class Harnesses(unittest.TestCase):
         self.assertIsNone(upsize("lib__clkbuf_16", cells))
         self.assertIsNone(upsize("lib__o211ai_2", cells, lambda c: c == "lib__o211ai_4"))  # excluded: none
 
+    # an integrated clock gate as sky130 describes it: GCLK has a state_function over a statetable, no function
+    ICG = '''cell ("lib__dlclkp_%d") {
+        clock_gating_integrated_cell : "latch_posedge";
+        pg_pin ("VPWR") { pg_type : "primary_power"; }
+        pin ("CLK") { clock_gate_clock_pin : "true"; direction : "input"; }
+        pin ("GATE") { clock_gate_enable_pin : "true"; direction : "input"; }
+        pin ("GCLK") { clock_gate_out_pin : "true"; direction : "output";
+            power_down_function : "(!VPWR + VGND)"; state_function : "(CLK*M0)"; }
+        pin ("M0") { direction : "internal"; internal_node : "M0"; }
+        statetable ("CLK GATE","M0") { table : "L L : - : L,L H : - : H,H - : - : N"; }
+    }'''
+
+    def _icg_lib(self, variants):
+        """{name: (statetable table, clock gating kind)} -> a CellLibrary, as liberty.query() builds it."""
+        from sipath.liberty import CellLibrary, state_attributes
+        data = {}
+        for name, (table, kind) in variants.items():
+            text = self.ICG.replace("lib__dlclkp_%d", name).replace("L L : - : L,L H : - : H,H - : - : N", table)
+            text = text.replace("latch_posedge", kind)
+            pins = {p: {"direction": "input", "function": ""} for p in ("CLK", "GATE")}
+            pins["GCLK"] = {"direction": "output", "function": ""}
+            for pin, attrs in state_attributes(text).items():
+                pins[pin].update(attrs)
+            data[name] = {"pins": pins}
+        return CellLibrary.from_dict(data)
+
+    def test_clock_gate_sizes_compare_equal_by_their_statetable(self):
+        """#36: dlclkp_1 -> dlclkp_2 is a resize the equivalence check accepts; a different table is not."""
+        from sipath.equiv import EquivalenceError, check
+        from sipath.netlist import parse_verilog
+        table = "L L : - : L,L H : - : H,H - : - : N"
+        lib = self._icg_lib({"lib__dlclkp_1": (table, "latch_posedge"), "lib__dlclkp_2": (table, "latch_posedge"),
+                             "lib__dlclkn_1": ("L L : - : H,L H : - : L,H - : - : N", "latch_posedge"),
+                             "lib__dlclkq_1": (table, "latch_negedge")})
+
+        def net(cell):
+            return parse_verilog(f"module t (clk, en, gclk); input clk, en; output gclk;\n"
+                                 f"  {cell} u_cg (.CLK(clk), .GATE(en), .GCLK(gclk));\nendmodule")
+        self.assertEqual(lib["lib__dlclkp_1"].pins["GCLK"]["state_function"], "(CLK*M0)")
+        self.assertEqual(lib["lib__dlclkp_1"].pins["GCLK"]["clock_gate"], "latch_posedge")
+        self.assertFalse(lib["lib__dlclkp_1"].opaque)
+        check(net("lib__dlclkp_1"), net("lib__dlclkp_2"), lib)  # accepted
+        for other in ("lib__dlclkn_1", "lib__dlclkq_1"):  # another table, another gating kind: rejected
+            with self.assertRaisesRegex(EquivalenceError, "function lib__dlclkp_1 -> " + other):
+                check(net("lib__dlclkp_1"), net(other), lib)
+        # the issue's reproduction: with no state attributes the output stays opaque and the resize is refused
+        from sipath.liberty import CellLibrary
+        pins = {"CLK": {"direction": "input", "function": ""}, "GATE": {"direction": "input", "function": ""},
+                "GCLK": {"direction": "output", "function": ""}}
+        bare = CellLibrary.from_dict({f"lib__dlclkp_{k}": {"pins": pins} for k in (1, 2)})
+        self.assertTrue(bare["lib__dlclkp_1"].opaque)
+        with self.assertRaises(EquivalenceError):
+            check(net("lib__dlclkp_1"), net("lib__dlclkp_2"), bare)
+
+    def test_drv_upsize_leaves_a_resize_the_check_would_reject(self):
+        from unittest import mock
+        from sipath import eco
+        from sipath.liberty import CellLibrary
+        table = "L L : - : L,L H : - : H,H - : - : N"
+        lib = self._icg_lib({"lib__dlclkp_1": (table, "latch_posedge"), "lib__dlclkp_2": (table, "latch_posedge")})
+        opaque = {"CLK": {"direction": "input", "function": ""}, "GCLK": {"direction": "output", "function": ""}}
+        lib.cells.update(CellLibrary.from_dict({f"lib__odd_{k}": {"pins": opaque} for k in (1, 2)}).cells)
+        drivers = [("u_cg", "lib__dlclkp_1", sorted(lib.cells)), ("u_odd", "lib__odd_1", sorted(lib.cells))]
+        ctx = types.SimpleNamespace(session=None, outputs={}, pdk=types.SimpleNamespace(
+            dont_use=[], excluded=lambda c, pats: False), design=types.SimpleNamespace(dont_use=[]))
+        with mock.patch.object(eco.eco_ops, "report_slew_cap_violators"), \
+                mock.patch.object(eco, "drv_drivers", return_value=drivers), \
+                mock.patch.object(eco, "drv_margins", return_value={}), \
+                mock.patch.object(eco.liberty, "query", return_value=lib), \
+                mock.patch.object(eco.eco_ops, "replace_with_lib_cell") as rep:
+            self.assertEqual(eco.drv_upsize(ctx, "r.rpt"), [["u_cg", "lib__dlclkp_1", "lib__dlclkp_2"]])
+        rep.assert_called_once_with(None, "u_cg", "lib__dlclkp_2")
+        self.assertEqual(ctx.outputs["drv_unsized"], [["u_odd", "lib__odd_1", "lib__odd_2"]])
+
     def test_drv_passes_run_while_violations_remain(self):
         """route_repair again (fresh process, <step>_2 ...) from the selection while slew/cap violations remain,
         up to drv_passes in all, only with drv_sizing (aes at 10 ns: 2, then 8 on one net, then 0)."""

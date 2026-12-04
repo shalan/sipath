@@ -231,7 +231,9 @@ capabilities in `graph.json`.
   best-effort database export **after** an error if OpenROAD is still alive.
 
 - `route_repair`: RCX; `repair_timing` (resize only, so structural equivalence
-  is checked; hold buffers separately); re-route of the changed nets
+  is checked; cells with no output function, such as integrated clock gates,
+  compare by their Liberty statetable and clock-gate class; hold buffers
+  separately); re-route of the changed nets
   (`eco.patch_route`, a full re-route past a quarter of the nets); RCX again,
   at most two rounds; fillers, decaps swapped for fill cells past the PDK's
   layer cap (`cell_density_<layer>`, [PDKs](pdks-and-runtimes.md#pdks)).
@@ -245,7 +247,8 @@ capabilities in `graph.json`.
   after (aes at 10 ns sized only violators, 430 pins to 17, all 17 at
   0.75-0.78 ns at signoff and none in the report it sized from). A limit the
   design SDC sets is used as it is. It sizes only when some pin is over a
-  limit, and the drivers it sizes push neighbours aside: their re-routed nets
+  limit, never to a cell the equivalence check would reject (`drv_unsized`),
+  and the drivers it sizes push neighbours aside: their re-routed nets
   can cross the limit, and this OpenROAD build cannot re-route twice in one
   process. So while violations remain, the flow runs `route_repair` again
   from its result in a fresh process (`route_repair_2`, `route_repair_3`; up
