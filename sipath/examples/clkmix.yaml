@@ -1,0 +1,26 @@
+# clkmix: the clocking structures of a frequency multiplier in a small public
+# netlist (sipath/examples/rtl/clkmix.v): a ring oscillator closed through a
+# mux, an integrated clock gate on the ring clock, an AND clock gate on the
+# port clock. The regression design for issues #36-#39. The ring's loop is
+# intended (timing_loops: accept; without it signoff fails the timing as
+# unreliable).
+#   python3 -m sipath run sipath/examples/clkmix.yaml [workdir]
+name: clkmix
+top: clkmix
+mode: macro
+pdk: sky130A
+netlist: rtl/clkmix.v
+sdc: rtl/clkmix.sdc
+core_utilization: 0.3
+core_margin: 6.0
+is_core: false
+timing_loops: accept
+flow:
+- step: floorplan
+- step: physical
+- step: place
+- step: cts
+- step: route_digital
+- step: route_repair
+- step: extract
+- step: signoff

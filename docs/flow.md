@@ -143,6 +143,12 @@ capabilities in `graph.json`.
   `PHYSICAL_CLUSTER` group shelf-packed at its centroid after placement.
 - CTS gets explicit `-clk_nets`; analog nets are refused as clock nets and
   their terminals must be unchanged after CTS.
+- A clock-net pin on a combinational cell inside a timing loop (a ring
+  oscillator's mux taking the reference clock) crashes TritonCTS; such pins
+  are disconnected for `clock_tree_synthesis` and joined back to the net's
+  root after it, unbuffered (`cts_lifted_pins`, logged as a warning). Clock
+  gates outside loops (AND gates, integrated clock gates) are clocked as
+  usual. The loops are written to `cts_loops.rpt`.
 - Optional `sink_clustering_size` and `sink_clustering_levels` control the
   sink clustering passed to OpenROAD; `distance_between_buffers` sets buffer
   spacing in micrometres. sky130A sets `distance_between_buffers: 100` in its

@@ -214,5 +214,25 @@ def net_terminals(s, net: str) -> list[str]:
                              "foreach t [$net getBTerms] { lappend o [$t getName] }; lsort $o"))
 
 
-def clock_tree(s, pdk, nets, sink_clustering_size=None, sink_clustering_levels=None, distance_between_buffers=None):
-    s.run(tcl.cts(pdk, nets, sink_clustering_size, sink_clustering_levels, distance_between_buffers))
+def clock_tree(s, pdk, nets, sink_clustering_size=None, sink_clustering_levels=None, distance_between_buffers=None,
+               after_tree: str = ""):
+    s.run(tcl.cts(pdk, nets, sink_clustering_size, sink_clustering_levels, distance_between_buffers, after_tree))
+
+
+def _pin_edit(inst: str, pin: str, action: str) -> str:
+    """Tcl running ``action`` on the instance's pin; a dont_touch instance is
+    released for that edit alone (ODB-0370 otherwise) and frozen again."""
+    return (f"apply {{{{i p}} {{set dt [$i isDoNotTouch]; $i setDoNotTouch 0; "
+            f"set rc [catch {{[$i findITerm $p] {action}}} err]; $i setDoNotTouch $dt; "
+            f"if {{$rc}} {{error $err}}}}}} [::flow_find_inst {tcl.q(inst)}] {tcl.q(pin)}")
+
+
+def lift_pins(s, pins: list[tuple[str, str]]) -> None:
+    """Disconnect instance pins (instance, pin) from their nets."""
+    for inst, pin in pins:
+        s.run(_pin_edit(inst, pin, "disconnect"))
+
+
+def reconnect_tcl(pins: list[tuple[str, str, str]]) -> str:
+    """Tcl that connects instance pins (instance, pin, net) to the named nets."""
+    return "\n".join(_pin_edit(i, p, f"connect [[ord::get_db_block] findNet {tcl.q(n)}]") for i, p, n in pins)
