@@ -231,6 +231,11 @@ STEP_PARAMS: dict[str, list[Param]] = {
               "gates, clock muxes) kept out of the tree while it is built and joined to the net's root after it: "
               "loops (those in a combinational timing loop, which crash this OpenROAD's CTS), all, or none",
               choices=("loops", "all", "none")),
+        Param("max_slew", "float", None, "slew ceiling for CTS's wire-segment characterization "
+              "(configure_cts_characterization -max_slew); set with max_cap: OpenROAD ignores either one alone and "
+              "takes both from the buffer's Liberty", unit="ns", min=0.001),
+        Param("max_cap", "float", None, "capacitance ceiling for CTS's characterization "
+              "(configure_cts_characterization -max_cap); set with max_slew", unit="pF", min=0.0001),
     ],
     "route_analog": [
         Param("iters", "int", 20, _ITERS + " for the analog nets", min=1),

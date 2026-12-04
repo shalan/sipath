@@ -173,6 +173,16 @@ capabilities in `graph.json`.
   lifts every combinational sink of a clock net, `none` none; when CTS dies
   with combinational sinks still on the net, the step names them instead of
   failing on a dead session. OpenROAD 26Q4-2853 crashes the same way.
+- `max_slew` (ns) and `max_cap` (pF) are the ceilings of CTS's wire-segment
+  characterization (`configure_cts_characterization`), set as a pair:
+  OpenROAD ignores either one alone and takes both from the buffer's Liberty.
+  Given, they change the tree beyond the ceiling itself, because OpenROAD
+  then also skips sizing its sink-buffer input capacitance: on aes, the
+  Liberty's own values (1.5 ns, 0.909 pF) build 806 clock buffers instead of
+  190, worst sink slew 0.029 ns instead of 0.080 and skew 0.09 ns instead of
+  0.07. The slew only binds below what the segments reach anyway: 0.2, 0.8
+  and 1.5 ns built the same tree, 0.03 ns a different one (both OpenROAD
+  26Q3-1867 and 26Q4-2853).
 - Optional `sink_clustering_size` and `sink_clustering_levels` control the
   sink clustering passed to OpenROAD; `distance_between_buffers` sets buffer
   spacing in micrometres. sky130A sets `distance_between_buffers: 100` in its

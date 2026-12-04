@@ -215,8 +215,9 @@ def net_terminals(s, net: str) -> list[str]:
 
 
 def clock_tree(s, pdk, nets, sink_clustering_size=None, sink_clustering_levels=None, distance_between_buffers=None,
-               after_tree: str = ""):
-    s.run(tcl.cts(pdk, nets, sink_clustering_size, sink_clustering_levels, distance_between_buffers, after_tree))
+               after_tree: str = "", max_slew=None, max_cap=None):
+    s.run(tcl.cts(pdk, nets, sink_clustering_size, sink_clustering_levels, distance_between_buffers, after_tree,
+                  max_slew, max_cap))
 
 
 def _pin_edit(inst: str, pin: str, action: str) -> str:

@@ -18,6 +18,9 @@ Found by running it:
   in a timing loop (clkmix: the ring mux's A1); an AND clock gate alone does
   not. Such pins are kept out of the tree and reconnected after it
   (`lift_clock_gates`). 26Q4-2853 crashes the same way.
+- `configure_cts_characterization` takes SI units (s, F) and ignores
+  `-max_slew` or `-max_cap` given alone: both come from the Liberty unless
+  both are set (`max_slew` and `max_cap` go as a pair).
 - With several corner libraries loaded, CTS cannot resolve its dummy-load
   cells (CTS-0118): multi-corner runs pass `-dont_use_dummy_load`. Liberty
   cells without a LEF master are set dont_use.

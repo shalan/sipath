@@ -494,7 +494,7 @@ def detailed_place() -> str:
 
 
 def cts(pdk: Pdk, clk_nets: list[str], sink_clustering_size=None, sink_clustering_levels=None, distance_between_buffers=None,
-        after_tree: str = "") -> str:
+        after_tree: str = "", max_slew=None, max_cap=None) -> str:
     # with several corner libraries loaded, this CTS build cannot resolve its
     # dummy-load cells (CTS-0118, even with -library), so dummy loads are off
     lib = ("[expr {[info exists ::flow_cts_library] ? "
@@ -505,8 +505,12 @@ def cts(pdk: Pdk, clk_nets: list[str], sink_clustering_size=None, sink_clusterin
                           ("sink_clustering_levels", sink_clustering_levels)) if v is not None)
     if distance_between_buffers is not None:
         clustering += f" -distance_between_buffers {float(distance_between_buffers)}"
+    # the characterization ceilings in SI units (s, F); OpenROAD reads both from the
+    # Liberty unless both are given, so they go as a pair (cts step checks)
+    char = (f"configure_cts_characterization -max_slew {float(max_slew) * 1e-9:.6g} "
+            f"-max_cap {float(max_cap) * 1e-12:.6g}\n" if max_slew is not None and max_cap is not None else "")
     # -clk_nets is split on spaces: names go space-joined, not list-quoted ({gpio_in[0]})
-    return (f"clock_tree_synthesis -root_buf {pdk.cts_root_buffer} -buf_list {qlist(pdk.cts_buffers)} "
+    return (char + f"clock_tree_synthesis -root_buf {pdk.cts_root_buffer} -buf_list {qlist(pdk.cts_buffers)} "
             f"-clk_nets [join {qlist(clk_nets)} {{ }}] -sink_clustering_enable{clustering}{ndr} {{*}}{lib}\n"
             + (after_tree.rstrip() + "\n" if after_tree else "") +
             "set_propagated_clock [all_clocks]\n"
