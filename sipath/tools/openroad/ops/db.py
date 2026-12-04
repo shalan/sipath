@@ -77,6 +77,15 @@ def inst_master_types(s, insts) -> dict[str, str]:
     return dict(zip(flat[0::2], flat[1::2]))
 
 
+def net_input_pins(s, net: str) -> list[tuple[str, str, str, str]]:
+    """(instance, master, pin, master type) of every instance input pin on ``net``."""
+    w = tcl_parse(s.value(
+        f"set o {{}}; foreach it [[::flow_net {q(net)}] getITerms] {{ "
+        "if {[$it getIoType] ne \"INPUT\"} continue; set i [$it getInst]; set m [$i getMaster]; "
+        "lappend o [list [$i getName] [$m getName] [[$it getMTerm] getName] [$m getType]] }; set o"))
+    return [tuple(x) for x in w]
+
+
 def unwired_nets(s) -> list[tuple[str, int]]:
     """(name, global-route guides) of the signal nets with two or more terminals and no wire."""
     w = tcl_words(s.value("""

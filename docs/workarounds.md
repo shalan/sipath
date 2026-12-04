@@ -14,6 +14,9 @@ Found by running it:
   step (a fresh process). Patch routes time out after 30 min.
 - `clock_tree_synthesis -clk_nets` splits its value on spaces: names are
   passed space-joined, not list-quoted.
+- TritonCTS segfaults when a clock net drives a combinational cell that sits
+  in a timing loop (clkmix: the ring mux's A1); an AND clock gate alone does
+  not. Such pins are kept out of the tree and reconnected after it.
 - With several corner libraries loaded, CTS cannot resolve its dummy-load
   cells (CTS-0118): multi-corner runs pass `-dont_use_dummy_load`. Liberty
   cells without a LEF master are set dont_use.

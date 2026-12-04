@@ -4674,6 +4674,56 @@ class TimingLoops(unittest.TestCase):
                          "netlist": "n.v", "timing_loops": "accept"})
 
 
+class LoopClockGates(unittest.TestCase):
+    """#38: a combinational cell in a timing loop on a clock net is lifted off it for CTS, then joined to the root."""
+
+    def test_a_frozen_instance_is_released_for_the_pin_edit_alone(self):
+        from sipath.tools.openroad.ops import place as place_ops
+        tcl_text = place_ops.reconnect_tcl([("u_ring_mux", "A1", "clk")])
+        self.assertIn("set dt [$i isDoNotTouch]; $i setDoNotTouch 0;", tcl_text)
+        self.assertIn("[$i findITerm $p] connect [[ord::get_db_block] findNet clk]", tcl_text)
+        # restored before an error is re-raised
+        self.assertLess(tcl_text.index("$i setDoNotTouch $dt"), tcl_text.index("error $err"))
+        self.assertTrue(tcl_text.endswith("[::flow_find_inst u_ring_mux] A1"))
+
+    def test_only_combinational_cells_in_a_loop_are_lifted(self):
+        from unittest import mock
+        import importlib
+        from sipath.liberty import CellLibrary
+        place = importlib.import_module("sipath.steps.place")  # the module (sipath.steps exports a step named place)
+        lib = CellLibrary.from_dict({
+            "mux2_1": {"pins": {"A0": {"direction": "input", "function": ""}, "A1": {"direction": "input", "function": ""},
+                                "S": {"direction": "input", "function": ""},
+                                "X": {"direction": "output", "function": "(A0&!S)|(A1&S)"}}},
+            "and2_2": {"pins": {"A": {"direction": "input", "function": ""}, "B": {"direction": "input", "function": ""},
+                                "X": {"direction": "output", "function": "A&B"}}},
+            "dfxtp_1": {"pins": {"CLK": {"direction": "input", "function": ""}, "D": {"direction": "input", "function": ""},
+                                 "Q": {"direction": "output", "function": "IQ"}}}})
+        self.assertTrue(lib["and2_2"].combinational)
+        self.assertFalse(lib["dfxtp_1"].combinational)  # IQ is state
+        pins = [("u_ring_mux", "mux2_1", "A1", "CORE"), ("u_cgand", "and2_2", "A", "CORE"),
+                ("u_r1_0", "dfxtp_1", "CLK", "CORE"), ("u_ram", "sram", "clk0", "BLOCK")]
+        ctx = types.SimpleNamespace(session=None)
+        loops = [{"pins": ["u_ring_mux/X", "u_dl_0/A", "u_dl_0/Y", "u_ring_mux/A0"], "cut": "u_ring_mux/X"}]
+        with mock.patch.object(place.db, "net_input_pins", return_value=pins), \
+                mock.patch("sipath.liberty.query", return_value=lib), \
+                mock.patch.object(place, "timing_loops", return_value=loops) as tl:
+            self.assertEqual(place.combinational_clock_sinks(ctx, ["clk"]),
+                             [("clk", "u_ring_mux", "A1", "mux2_1"), ("clk", "u_cgand", "A", "and2_2")])
+            self.assertEqual(place.loop_clock_gates(ctx, ["clk"]), [("clk", "u_ring_mux", "A1", "mux2_1")])
+            tl.return_value = []  # no loop: CTS builds the AND gate's tree as before
+            self.assertEqual(place.loop_clock_gates(ctx, ["clk"]), [])
+
+    def test_the_pins_rejoin_the_root_before_propagation(self):
+        from sipath.tools.openroad import tcl
+        from sipath.tools.openroad.ops import place as place_ops
+        back = place_ops.reconnect_tcl([("u_ring_mux", "A1", "clk")])
+        cmd = tcl.cts(sky130hd("/p"), ["clk"], after_tree=back)
+        self.assertLess(cmd.index("clock_tree_synthesis"), cmd.index(back))
+        self.assertLess(cmd.index(back), cmd.index("set_propagated_clock"))
+        self.assertNotIn("findITerm", tcl.cts(sky130hd("/p"), ["clk"]))
+
+
 class SignoffJudgment(unittest.TestCase):
     """Project review, batch 1: a check with nothing to judge is not a pass."""
 
@@ -6143,7 +6193,7 @@ class McpProtocol(unittest.TestCase):
         self.assertEqual(set(out["designs"]), {"dp8", "dp8_hs", "mcu8", "ihp_add8", "gcd8", "gcd8_sv",
                                              "openframe_gcd8", "gcd8_pair", "sram8", "gcd8_explore",
                                              "openframe_gcd8_route_search", "gcd8_macro_route_search",
-                                             "uart_fifo", "openframe_uart"})
+                                             "uart_fifo", "openframe_uart", "clkmix"})
         self.assertTrue(c.call("run_step", run_id="nope", step="floorplan")[0])
         self.assertTrue(c.call("no_such_tool")[0])
         self.assertEqual(c.rpc("no/such/method")["error"]["code"], -32601)

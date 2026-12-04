@@ -142,6 +142,7 @@ writes generated inputs under `examples/inputs/` (`examples/designs.py`,
 | `dp8.yaml` | soft macro from a floorplan DEF: bit-slice adder, array multiplier, a cluster, two analog feed-throughs (`ana_in[0]` shielded) |
 | `dp8_hs.yaml` | dp8 on the sky130 high-speed library |
 | `mcu8.yaml` | a 1.5 × 1.5 mm die: 39 `sky130_ef_io` pads, ChipFoundry SRAM/ADC/DAC macros, analog nets shielded, 3.3 V supplies |
+| `clkmix.yaml` | a hand-instantiated netlist with a frequency multiplier's clocking: a ring oscillator closed through a mux (`timing_loops: accept`), an integrated clock gate, a latched AND clock gate |
 | `sram8.yaml` | eight sky130 1 KB SRAMs (`sram:`), random search against the CD-LNS placer |
 | `openframe_gcd8.yaml` | a 4-bit gcd in the OpenFrame harness, integrated into the frame (with the seal ring in its live test) |
 | `ihp_add8.yaml` | soft macro on IHP SG13G2 (no tap or endcap cells; one RCX rule file) |
