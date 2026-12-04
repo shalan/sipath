@@ -227,6 +227,10 @@ STEP_PARAMS: dict[str, list[Param]] = {
         Param("distance_between_buffers", "float", None, "clock-tree buffer spacing", unit="um", min=1),
         Param("sink_clustering_size", "int", None, "maximum sinks per clock-tree cluster", min=1),
         Param("sink_clustering_levels", "int", None, "clock-tree sink pre-clustering levels", min=1),
+        Param("lift_clock_gates", "str", "loops", "combinational cells among a clock net's sinks (AND/OR clock "
+              "gates, clock muxes) kept out of the tree while it is built and joined to the net's root after it: "
+              "loops (those in a combinational timing loop, which crash this OpenROAD's CTS), all, or none",
+              choices=("loops", "all", "none")),
     ],
     "route_analog": [
         Param("iters", "int", 20, _ITERS + " for the analog nets", min=1),
