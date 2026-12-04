@@ -4690,7 +4690,7 @@ class LoopClockGates(unittest.TestCase):
         from unittest import mock
         import importlib
         from sipath.liberty import CellLibrary
-        place = importlib.import_module("sipath.steps.place")  # the module (sipath.steps exports a step named place)
+        place = __import__("importlib").import_module("sipath.steps.place")  # the module (sipath.steps exports a step named place)
         lib = CellLibrary.from_dict({
             "mux2_1": {"pins": {"A0": {"direction": "input", "function": ""}, "A1": {"direction": "input", "function": ""},
                                 "S": {"direction": "input", "function": ""},
@@ -4722,6 +4722,42 @@ class LoopClockGates(unittest.TestCase):
         self.assertLess(cmd.index("clock_tree_synthesis"), cmd.index(back))
         self.assertLess(cmd.index(back), cmd.index("set_propagated_clock"))
         self.assertNotIn("findITerm", tcl.cts(sky130hd("/p"), ["clk"]))
+
+    GATES = [("clk", "u_ring_mux", "A1", "mux2_1"), ("clk", "u_cgand", "A", "and2_2")]
+
+    def test_lift_clock_gates_picks_loops_all_or_none(self):
+        from unittest import mock
+        place = __import__("importlib").import_module("sipath.steps.place")
+        ctx = types.SimpleNamespace(session=None)
+        with mock.patch.object(place, "combinational_clock_sinks", return_value=list(self.GATES)), \
+                mock.patch.object(place, "timing_loops",
+                                  return_value=[{"pins": ["u_ring_mux/X", "u_ring_mux/A0"], "cut": "u_ring_mux/X"}]):
+            self.assertEqual(place.gates_to_lift(ctx, ["clk"], "loops"), (self.GATES[:1], self.GATES[1:]))
+            self.assertEqual(place.gates_to_lift(ctx, ["clk"], "all"), (self.GATES, []))
+            self.assertEqual(place.gates_to_lift(ctx, ["clk"], "none"), ([], self.GATES))
+        from sipath import params
+        params.check("cts", {"lift_clock_gates": "all"})
+        with self.assertRaises(ValueError):
+            params.check("cts", {"lift_clock_gates": "some"})
+
+    def _cts_ctx(self, **p):
+        return types.SimpleNamespace(session=None, params=p, outputs={}, pdk=None, path=lambda f: f,
+                                     design=types.SimpleNamespace(groups=[]))
+
+    def test_a_dead_cts_session_names_the_gates_left_on_the_clock_net(self):
+        from unittest import mock
+        from sipath.tools.openroad.session import SessionDied
+        place = __import__("importlib").import_module("sipath.steps.place")
+        with mock.patch.object(place.heatmaps, "schedule"), \
+                mock.patch.object(place, "clock_nets", return_value=["clk"]), \
+                mock.patch.object(place, "_analog_terms", return_value={}), \
+                mock.patch.object(place, "gates_to_lift", return_value=([], self.GATES[1:])), \
+                mock.patch.object(place.place_ops, "clock_tree", side_effect=SessionDied("openroad exited")):
+            with self.assertRaisesRegex(RuntimeError, r"u_cgand/A \(and2_2\) on clk.*lift_clock_gates: all"):
+                place.cts(self._cts_ctx(lift_clock_gates="none"))
+            place.gates_to_lift.return_value = ([], [])  # nothing to name: the session's own error
+            with self.assertRaises(SessionDied):
+                place.cts(self._cts_ctx())
 
 
 class DontTouch(unittest.TestCase):

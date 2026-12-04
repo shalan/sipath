@@ -169,7 +169,10 @@ capabilities in `graph.json`.
   root after it, unbuffered (`cts_lifted_pins`, logged as a warning; a
   `dont_touch` cell is released for the two pin edits alone). Clock
   gates outside loops (AND gates, integrated clock gates) are clocked as
-  usual. The loops are written to `cts_loops.rpt`.
+  usual. The loops are written to `cts_loops.rpt`. `lift_clock_gates: all`
+  lifts every combinational sink of a clock net, `none` none; when CTS dies
+  with combinational sinks still on the net, the step names them instead of
+  failing on a dead session. OpenROAD 26Q4-2853 crashes the same way.
 - Optional `sink_clustering_size` and `sink_clustering_levels` control the
   sink clustering passed to OpenROAD; `distance_between_buffers` sets buffer
   spacing in micrometres. sky130A sets `distance_between_buffers: 100` in its

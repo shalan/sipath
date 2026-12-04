@@ -7,7 +7,7 @@ import re
 from ..harness import CHANNEL_ROW
 from ..tools.openroad import heatmap as heatmaps
 from ..tools.openroad.ops import db, place as place_ops
-from ..tools.openroad.session import TclError
+from ..tools.openroad.session import SessionDied, TclError
 from ..tools.openroad.tcl import tcl_words
 from .common import check_placement, clock_nets, reconnect_supplies, reports, routability_check, tie_max_fanout
 from .structure import cluster_spread, compact_cluster, datapath_check, enforce_fences, fence_violations, reabut_all
@@ -240,33 +240,54 @@ def timing_loops(ctx) -> list[dict]:
         return check_setup_loops(fh.read())
 
 
-def loop_clock_gates(ctx, nets) -> list[tuple[str, str, str, str]]:
+def loop_clock_gates(ctx, nets, gates=None) -> list[tuple[str, str, str, str]]:
     """The combinational cells on clock nets that sit in a combinational timing
     loop (a ring oscillator's mux). With one of these on a clock net, this
     OpenROAD's clock tree synthesis dies balancing latency (#38, clkmix: the
-    ring mux's A1 on clk; an AND clock gate on clk alone builds fine)."""
-    gates = combinational_clock_sinks(ctx, nets)
+    ring mux's A1 on clk; an AND clock gate on clk alone builds fine; the same
+    in 26Q4-2853)."""
+    gates = combinational_clock_sinks(ctx, nets) if gates is None else gates
     if not gates:
         return []
     in_loops = {p.rsplit("/", 1)[0] for lp in timing_loops(ctx) for p in lp["pins"]}
     return [g for g in gates if g[1] in in_loops]
 
 
+def gates_to_lift(ctx, nets, mode: str) -> tuple[list, list]:
+    """(lifted, kept): the combinational clock sinks kept out of the tree by
+    ``lift_clock_gates`` (loops: those in a timing loop; all; none) and the rest."""
+    gates = combinational_clock_sinks(ctx, nets) if nets else []
+    lifted = {"loops": lambda: loop_clock_gates(ctx, nets, gates), "all": lambda: list(gates),
+              "none": lambda: []}[mode]()
+    return lifted, [g for g in gates if g not in lifted]
+
+
 def cts(ctx):
     s = ctx.session
     heatmaps.schedule(ctx, ctx.params.get("heatmaps"))
+    p = ctx.params
     nets = clock_nets(ctx)
     # lifted off the clock net while the tree is built, then connected to the tree's root net (its source)
-    lifted = loop_clock_gates(ctx, nets)
+    mode = p.get("lift_clock_gates", "loops")
+    lifted, kept = gates_to_lift(ctx, nets, mode)
     if lifted:
-        ctx.outputs["cts_lifted_pins"] = [f"{i}/{p} ({m}) on {n}" for n, i, p, m in lifted]
-        log.warning("cts: %d clock-net pin(s) in a timing loop kept out of the tree and joined to its root: %s",
-                    len(lifted), ctx.outputs["cts_lifted_pins"])
-        place_ops.lift_pins(s, [(i, p) for _, i, p, _ in lifted])
+        ctx.outputs["cts_lifted_pins"] = [f"{i}/{q} ({m}) on {n}" for n, i, q, m in lifted]
+        log.warning("cts: %d combinational clock-net pin(s)%s kept out of the tree and joined to its root: %s",
+                    len(lifted), " in a timing loop" if mode == "loops" else "", ctx.outputs["cts_lifted_pins"])
+        place_ops.lift_pins(s, [(i, q) for _, i, q, _ in lifted])
     analog_before = _analog_terms(ctx)
-    place_ops.clock_tree(s, ctx.pdk, nets, ctx.params.get("sink_clustering_size"),
-                         ctx.params.get("sink_clustering_levels"), ctx.params.get("distance_between_buffers"),
-                         place_ops.reconnect_tcl([(i, p, n) for n, i, p, _ in lifted]))
+    try:
+        place_ops.clock_tree(s, ctx.pdk, nets, p.get("sink_clustering_size"), p.get("sink_clustering_levels"),
+                             p.get("distance_between_buffers"),
+                             place_ops.reconnect_tcl([(i, q, n) for n, i, q, _ in lifted]))
+    except SessionDied as e:
+        if not kept:
+            raise
+        # this OpenROAD dies building a tree with a combinational cell among its sinks (#38, #45)
+        raise RuntimeError(f"clock tree synthesis died with {len(kept)} combinational cell pin(s) on the clock "
+                           f"net(s): {[f'{i}/{q} ({m}) on {n}' for n, i, q, m in kept][:8]}; "
+                           "lift_clock_gates: all keeps them out of the tree "
+                           "(joined to the root after it)") from e
     ctx.outputs["reabut"] = reabut_all(ctx)
     place_ops.detailed_placement(s)
     ctx.outputs["fence_evicted"] = enforce_fences(s, [g.name for g in ctx.design.groups if g.kind == "fence"])

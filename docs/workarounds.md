@@ -16,7 +16,8 @@ Found by running it:
   passed space-joined, not list-quoted.
 - TritonCTS segfaults when a clock net drives a combinational cell that sits
   in a timing loop (clkmix: the ring mux's A1); an AND clock gate alone does
-  not. Such pins are kept out of the tree and reconnected after it.
+  not. Such pins are kept out of the tree and reconnected after it
+  (`lift_clock_gates`). 26Q4-2853 crashes the same way.
 - With several corner libraries loaded, CTS cannot resolve its dummy-load
   cells (CTS-0118): multi-corner runs pass `-dont_use_dummy_load`. Liberty
   cells without a LEF master are set dont_use.
