@@ -119,6 +119,26 @@ capabilities in `graph.json`.
 - `extract` runs `check_power_grid` (against the pad terminals when they
   exist) and `analyze_power_grid` for every supply.
 
+## Frozen cells (`dont_touch`)
+- `dont_touch` lists `instances`, `nets_driven_by` (the nets those
+  instances drive) and `nets`, as name patterns. `physical` sets OpenROAD's
+  dont_touch on them after the supply hookup; the flags live in the database,
+  so every later step keeps them: placement, CTS and repair neither resize,
+  buffer nor remove them. A pattern matching nothing fails the step; the
+  counts are the `dont_touch` output and the `dont_touch_instances` and
+  `dont_touch_nets` metrics.
+- Antenna repair releases the frozen nets for the repair alone and freezes
+  them again after; the diodes it adds are listed (`dont_touch_diodes`).
+  Analog and feedthrough nets are never released.
+- The post-route DRV upsize skips frozen drivers (`drv_frozen`). Global
+  placement's own sizing fails on a frozen net it must buffer (RSZ-3006):
+  the step names the net and says to drop it from `nets_driven_by`.
+- clkmix (`sipath/examples/clkmix.yaml`, the ring oscillator frozen: 8
+  instances, 7 nets): after placement, CTS and post-route repair the seven
+  inverters and the mux keep their masters and every delay-line net still has
+  only its driver and load; DRC 0, LVS match, setup +1.28 ns and hold
+  +0.10 ns over nine corners.
+
 ## Placement and CTS
 - `global_placement -timing_driven -routability_driven`,
   `estimate_parasitics -placement`, `repair_design`, `repair_timing`,
@@ -143,6 +163,13 @@ capabilities in `graph.json`.
   `PHYSICAL_CLUSTER` group shelf-packed at its centroid after placement.
 - CTS gets explicit `-clk_nets`; analog nets are refused as clock nets and
   their terminals must be unchanged after CTS.
+- A clock-net pin on a combinational cell inside a timing loop (a ring
+  oscillator's mux taking the reference clock) crashes TritonCTS; such pins
+  are disconnected for `clock_tree_synthesis` and joined back to the net's
+  root after it, unbuffered (`cts_lifted_pins`, logged as a warning; a
+  `dont_touch` cell is released for the two pin edits alone). Clock
+  gates outside loops (AND gates, integrated clock gates) are clocked as
+  usual. The loops are written to `cts_loops.rpt`.
 - Optional `sink_clustering_size` and `sink_clustering_levels` control the
   sink clustering passed to OpenROAD; `distance_between_buffers` sets buffer
   spacing in micrometres. sky130A sets `distance_between_buffers: 100` in its
@@ -231,7 +258,9 @@ capabilities in `graph.json`.
   best-effort database export **after** an error if OpenROAD is still alive.
 
 - `route_repair`: RCX; `repair_timing` (resize only, so structural equivalence
-  is checked; hold buffers separately); re-route of the changed nets
+  is checked; cells with no output function, such as integrated clock gates,
+  compare by their Liberty statetable and clock-gate class; hold buffers
+  separately); re-route of the changed nets
   (`eco.patch_route`, a full re-route past a quarter of the nets); RCX again,
   at most two rounds; fillers, decaps swapped for fill cells past the PDK's
   layer cap (`cell_density_<layer>`, [PDKs](pdks-and-runtimes.md#pdks)).
@@ -245,7 +274,8 @@ capabilities in `graph.json`.
   after (aes at 10 ns sized only violators, 430 pins to 17, all 17 at
   0.75-0.78 ns at signoff and none in the report it sized from). A limit the
   design SDC sets is used as it is. It sizes only when some pin is over a
-  limit, and the drivers it sizes push neighbours aside: their re-routed nets
+  limit, never to a cell the equivalence check would reject (`drv_unsized`),
+  and the drivers it sizes push neighbours aside: their re-routed nets
   can cross the limit, and this OpenROAD build cannot re-route twice in one
   process. So while violations remain, the flow runs `route_repair` again
   from its result in a fresh process (`route_repair_2`, `route_repair_3`; up

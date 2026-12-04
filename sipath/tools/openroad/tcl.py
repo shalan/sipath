@@ -493,7 +493,8 @@ def detailed_place() -> str:
     return "detailed_placement\ncheck_placement -verbose"
 
 
-def cts(pdk: Pdk, clk_nets: list[str], sink_clustering_size=None, sink_clustering_levels=None, distance_between_buffers=None) -> str:
+def cts(pdk: Pdk, clk_nets: list[str], sink_clustering_size=None, sink_clustering_levels=None, distance_between_buffers=None,
+        after_tree: str = "") -> str:
     # with several corner libraries loaded, this CTS build cannot resolve its
     # dummy-load cells (CTS-0118, even with -library), so dummy loads are off
     lib = ("[expr {[info exists ::flow_cts_library] ? "
@@ -507,6 +508,7 @@ def cts(pdk: Pdk, clk_nets: list[str], sink_clustering_size=None, sink_clusterin
     # -clk_nets is split on spaces: names go space-joined, not list-quoted ({gpio_in[0]})
     return (f"clock_tree_synthesis -root_buf {pdk.cts_root_buffer} -buf_list {qlist(pdk.cts_buffers)} "
             f"-clk_nets [join {qlist(clk_nets)} {{ }}] -sink_clustering_enable{clustering}{ndr} {{*}}{lib}\n"
+            + (after_tree.rstrip() + "\n" if after_tree else "") +
             "set_propagated_clock [all_clocks]\n"
             "::flow_set_flag flow_post_cts\n"
             "estimate_parasitics -placement\n"

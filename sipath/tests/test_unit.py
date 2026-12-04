@@ -1886,6 +1886,80 @@ class Harnesses(unittest.TestCase):
         self.assertIsNone(upsize("lib__clkbuf_16", cells))
         self.assertIsNone(upsize("lib__o211ai_2", cells, lambda c: c == "lib__o211ai_4"))  # excluded: none
 
+    # an integrated clock gate as sky130 describes it: GCLK has a state_function over a statetable, no function
+    ICG = '''cell ("lib__dlclkp_%d") {
+        clock_gating_integrated_cell : "latch_posedge";
+        pg_pin ("VPWR") { pg_type : "primary_power"; }
+        pin ("CLK") { clock_gate_clock_pin : "true"; direction : "input"; }
+        pin ("GATE") { clock_gate_enable_pin : "true"; direction : "input"; }
+        pin ("GCLK") { clock_gate_out_pin : "true"; direction : "output";
+            power_down_function : "(!VPWR + VGND)"; state_function : "(CLK*M0)"; }
+        pin ("M0") { direction : "internal"; internal_node : "M0"; }
+        statetable ("CLK GATE","M0") { table : "L L : - : L,L H : - : H,H - : - : N"; }
+    }'''
+
+    def _icg_lib(self, variants):
+        """{name: (statetable table, clock gating kind)} -> a CellLibrary, as liberty.query() builds it."""
+        from sipath.liberty import CellLibrary, state_attributes
+        data = {}
+        for name, (table, kind) in variants.items():
+            text = self.ICG.replace("lib__dlclkp_%d", name).replace("L L : - : L,L H : - : H,H - : - : N", table)
+            text = text.replace("latch_posedge", kind)
+            pins = {p: {"direction": "input", "function": ""} for p in ("CLK", "GATE")}
+            pins["GCLK"] = {"direction": "output", "function": ""}
+            for pin, attrs in state_attributes(text).items():
+                pins[pin].update(attrs)
+            data[name] = {"pins": pins}
+        return CellLibrary.from_dict(data)
+
+    def test_clock_gate_sizes_compare_equal_by_their_statetable(self):
+        """#36: dlclkp_1 -> dlclkp_2 is a resize the equivalence check accepts; a different table is not."""
+        from sipath.equiv import EquivalenceError, check
+        from sipath.netlist import parse_verilog
+        table = "L L : - : L,L H : - : H,H - : - : N"
+        lib = self._icg_lib({"lib__dlclkp_1": (table, "latch_posedge"), "lib__dlclkp_2": (table, "latch_posedge"),
+                             "lib__dlclkn_1": ("L L : - : H,L H : - : L,H - : - : N", "latch_posedge"),
+                             "lib__dlclkq_1": (table, "latch_negedge")})
+
+        def net(cell):
+            return parse_verilog(f"module t (clk, en, gclk); input clk, en; output gclk;\n"
+                                 f"  {cell} u_cg (.CLK(clk), .GATE(en), .GCLK(gclk));\nendmodule")
+        self.assertEqual(lib["lib__dlclkp_1"].pins["GCLK"]["state_function"], "(CLK*M0)")
+        self.assertEqual(lib["lib__dlclkp_1"].pins["GCLK"]["clock_gate"], "latch_posedge")
+        self.assertFalse(lib["lib__dlclkp_1"].opaque)
+        check(net("lib__dlclkp_1"), net("lib__dlclkp_2"), lib)  # accepted
+        for other in ("lib__dlclkn_1", "lib__dlclkq_1"):  # another table, another gating kind: rejected
+            with self.assertRaisesRegex(EquivalenceError, "function lib__dlclkp_1 -> " + other):
+                check(net("lib__dlclkp_1"), net(other), lib)
+        # the issue's reproduction: with no state attributes the output stays opaque and the resize is refused
+        from sipath.liberty import CellLibrary
+        pins = {"CLK": {"direction": "input", "function": ""}, "GATE": {"direction": "input", "function": ""},
+                "GCLK": {"direction": "output", "function": ""}}
+        bare = CellLibrary.from_dict({f"lib__dlclkp_{k}": {"pins": pins} for k in (1, 2)})
+        self.assertTrue(bare["lib__dlclkp_1"].opaque)
+        with self.assertRaises(EquivalenceError):
+            check(net("lib__dlclkp_1"), net("lib__dlclkp_2"), bare)
+
+    def test_drv_upsize_leaves_a_resize_the_check_would_reject(self):
+        from unittest import mock
+        from sipath import eco
+        from sipath.liberty import CellLibrary
+        table = "L L : - : L,L H : - : H,H - : - : N"
+        lib = self._icg_lib({"lib__dlclkp_1": (table, "latch_posedge"), "lib__dlclkp_2": (table, "latch_posedge")})
+        opaque = {"CLK": {"direction": "input", "function": ""}, "GCLK": {"direction": "output", "function": ""}}
+        lib.cells.update(CellLibrary.from_dict({f"lib__odd_{k}": {"pins": opaque} for k in (1, 2)}).cells)
+        drivers = [("u_cg", "lib__dlclkp_1", sorted(lib.cells)), ("u_odd", "lib__odd_1", sorted(lib.cells))]
+        ctx = types.SimpleNamespace(session=None, outputs={}, pdk=types.SimpleNamespace(
+            dont_use=[], excluded=lambda c, pats: False), design=types.SimpleNamespace(dont_use=[]))
+        with mock.patch.object(eco.eco_ops, "report_slew_cap_violators"), \
+                mock.patch.object(eco, "drv_drivers", return_value=drivers), \
+                mock.patch.object(eco, "drv_margins", return_value={}), \
+                mock.patch.object(eco.liberty, "query", return_value=lib), \
+                mock.patch.object(eco.eco_ops, "replace_with_lib_cell") as rep:
+            self.assertEqual(eco.drv_upsize(ctx, "r.rpt"), [["u_cg", "lib__dlclkp_1", "lib__dlclkp_2"]])
+        rep.assert_called_once_with(None, "u_cg", "lib__dlclkp_2")
+        self.assertEqual(ctx.outputs["drv_unsized"], [["u_odd", "lib__odd_1", "lib__odd_2"]])
+
     def test_drv_passes_run_while_violations_remain(self):
         """route_repair again (fresh process, <step>_2 ...) from the selection while slew/cap violations remain,
         up to drv_passes in all, only with drv_sizing (aes at 10 ns: 2, then 8 on one net, then 0)."""
@@ -4566,6 +4640,169 @@ class SignoffConstraints(unittest.TestCase):
             params.check(step, {"library_slew": True})
 
 
+class TimingLoops(unittest.TestCase):
+    """#37 (part A): a combinational timing loop makes setup, hold and drv unreliable unless it is accepted."""
+    REPORT = ("Warning: There is 1 combinational loop in the design.\n"
+              "  u_ring_mux/X\n  u_dl_0/A\n  u_dl_0/Y\n  u_ring_mux/A0\n  | loop cut point\n  u_ring_mux/X\n"
+              "  --------------------------------\n"
+              "Warning: There are 2 unconstrained endpoints.\n  a\n  b\n")
+
+    def test_loops_are_read_with_their_cut_point(self):
+        from sipath.signoff import check_setup_loops, check_setup_sections
+        self.assertEqual(check_setup_loops(self.REPORT),
+                         [{"pins": ["u_ring_mux/X", "u_dl_0/A", "u_dl_0/Y", "u_ring_mux/A0"], "cut": "u_ring_mux/X"}])
+        self.assertEqual(check_setup_sections(self.REPORT)[0], ["a", "b"])  # the other sections unchanged
+        self.assertEqual(check_setup_loops("Warning: There are 2 unconstrained endpoints.\n  a\n"), [])
+
+    def test_an_unaccepted_loop_fails_the_timing_checks(self):
+        from sipath.signoff import check_setup_loops, sta_failures
+        st = {"corners": {"tt": {"wns": 1.0, "whs": 0.1}}, "expected_corners": ["tt"], "drv_clean": True,
+              "unannotated_loaded": [], "unconstrained": [], "timing_loops": check_setup_loops(self.REPORT)}
+        f = sta_failures(st, ["setup", "hold", "drv"])
+        self.assertEqual([x.split(":")[0] for x in f], ["setup", "hold", "drv"])
+        self.assertIn("1 combinational timing loop(s), cut by OpenSTA at ['u_ring_mux/X']", f[0])
+        self.assertEqual(sta_failures(st, ["setup"])[0].split(":")[0], "setup")
+        st["timing_loops_policy"] = "accept"
+        self.assertEqual(sta_failures(st, ["setup", "hold", "drv"]), [])
+
+    def test_the_policy_is_a_validated_design_key(self):
+        from sipath import schema
+        with self.assertRaisesRegex(ValueError, "timing_loops"):
+            schema.validate({"name": "t", "top": "t", "mode": "macro", "pdk": "sky130A", "sdc": "s.sdc",
+                             "netlist": "n.v", "timing_loops": "ignore"})
+        schema.validate({"name": "t", "top": "t", "mode": "macro", "pdk": "sky130A", "sdc": "s.sdc",
+                         "netlist": "n.v", "timing_loops": "accept"})
+
+
+class LoopClockGates(unittest.TestCase):
+    """#38: a combinational cell in a timing loop on a clock net is lifted off it for CTS, then joined to the root."""
+
+    def test_a_frozen_instance_is_released_for_the_pin_edit_alone(self):
+        from sipath.tools.openroad.ops import place as place_ops
+        tcl_text = place_ops.reconnect_tcl([("u_ring_mux", "A1", "clk")])
+        self.assertIn("set dt [$i isDoNotTouch]; $i setDoNotTouch 0;", tcl_text)
+        self.assertIn("[$i findITerm $p] connect [[ord::get_db_block] findNet clk]", tcl_text)
+        # restored before an error is re-raised
+        self.assertLess(tcl_text.index("$i setDoNotTouch $dt"), tcl_text.index("error $err"))
+        self.assertTrue(tcl_text.endswith("[::flow_find_inst u_ring_mux] A1"))
+
+    def test_only_combinational_cells_in_a_loop_are_lifted(self):
+        from unittest import mock
+        import importlib
+        from sipath.liberty import CellLibrary
+        place = importlib.import_module("sipath.steps.place")  # the module (sipath.steps exports a step named place)
+        lib = CellLibrary.from_dict({
+            "mux2_1": {"pins": {"A0": {"direction": "input", "function": ""}, "A1": {"direction": "input", "function": ""},
+                                "S": {"direction": "input", "function": ""},
+                                "X": {"direction": "output", "function": "(A0&!S)|(A1&S)"}}},
+            "and2_2": {"pins": {"A": {"direction": "input", "function": ""}, "B": {"direction": "input", "function": ""},
+                                "X": {"direction": "output", "function": "A&B"}}},
+            "dfxtp_1": {"pins": {"CLK": {"direction": "input", "function": ""}, "D": {"direction": "input", "function": ""},
+                                 "Q": {"direction": "output", "function": "IQ"}}}})
+        self.assertTrue(lib["and2_2"].combinational)
+        self.assertFalse(lib["dfxtp_1"].combinational)  # IQ is state
+        pins = [("u_ring_mux", "mux2_1", "A1", "CORE"), ("u_cgand", "and2_2", "A", "CORE"),
+                ("u_r1_0", "dfxtp_1", "CLK", "CORE"), ("u_ram", "sram", "clk0", "BLOCK")]
+        ctx = types.SimpleNamespace(session=None)
+        loops = [{"pins": ["u_ring_mux/X", "u_dl_0/A", "u_dl_0/Y", "u_ring_mux/A0"], "cut": "u_ring_mux/X"}]
+        with mock.patch.object(place.db, "net_input_pins", return_value=pins), \
+                mock.patch("sipath.liberty.query", return_value=lib), \
+                mock.patch.object(place, "timing_loops", return_value=loops) as tl:
+            self.assertEqual(place.combinational_clock_sinks(ctx, ["clk"]),
+                             [("clk", "u_ring_mux", "A1", "mux2_1"), ("clk", "u_cgand", "A", "and2_2")])
+            self.assertEqual(place.loop_clock_gates(ctx, ["clk"]), [("clk", "u_ring_mux", "A1", "mux2_1")])
+            tl.return_value = []  # no loop: CTS builds the AND gate's tree as before
+            self.assertEqual(place.loop_clock_gates(ctx, ["clk"]), [])
+
+    def test_the_pins_rejoin_the_root_before_propagation(self):
+        from sipath.tools.openroad import tcl
+        from sipath.tools.openroad.ops import place as place_ops
+        back = place_ops.reconnect_tcl([("u_ring_mux", "A1", "clk")])
+        cmd = tcl.cts(sky130hd("/p"), ["clk"], after_tree=back)
+        self.assertLess(cmd.index("clock_tree_synthesis"), cmd.index(back))
+        self.assertLess(cmd.index(back), cmd.index("set_propagated_clock"))
+        self.assertNotIn("findITerm", tcl.cts(sky130hd("/p"), ["clk"]))
+
+
+class DontTouch(unittest.TestCase):
+    """#39: a design-file dont_touch list, applied after the supply hookup, released only for antenna diodes."""
+
+    def _ctx(self, spec, diode="sky130_fd_sc_hd__diode_2"):
+        return types.SimpleNamespace(session=None, outputs={}, metrics={},
+                                     design=types.SimpleNamespace(dont_touch=spec),
+                                     pdk=types.SimpleNamespace(diode_cell=diode))
+
+    def test_the_spec_is_validated(self):
+        with tempfile.TemporaryDirectory() as td:
+            v = os.path.join(td, "a.v")
+            with open(v, "w") as fh:
+                fh.write("module x; endmodule\n")
+            ok = Design("x", "x", v, v, "macro", floorplan_def=v, dont_touch={"instances": ["u_dl_*"]})
+            ok.validate(check_pdk_files=False)
+            for bad in ({"cells": ["u_*"]}, {"instances": "u_*"}, {"nets": [""]}):
+                with self.assertRaisesRegex(MissingInput, "dont_touch takes instances, nets_driven_by and nets"):
+                    Design("x", "x", v, v, "macro", floorplan_def=v, dont_touch=bad).validate(check_pdk_files=False)
+
+    def test_applied_with_counts_and_a_pattern_matching_nothing_fails(self):
+        from unittest import mock
+        from sipath.steps import common
+        spec = {"instances": ["u_dl_*", "u_gone_*"], "nets_driven_by": ["u_dl_*"]}
+        counts = ({"instances": [("u_dl_*", 7), ("u_gone_*", 0)], "nets_driven_by": [("u_dl_*", 7)], "nets": []},
+                  [f"u_dl_{k}" for k in range(7)], ["dl1", "dl2"])
+        ctx = self._ctx(spec)
+        with mock.patch.object(common.db, "dont_touch", return_value=counts) as dt:
+            with self.assertRaisesRegex(ValueError, r"match nothing.*instances 'u_gone_\*'"):
+                common.apply_dont_touch(ctx)
+        dt.assert_called_once_with(None, spec, apply=True)
+        self.assertEqual((ctx.metrics["dont_touch_instances"], ctx.metrics["dont_touch_nets"]), (7, 2))
+        ctx = self._ctx({})
+        with mock.patch.object(common.db, "dont_touch") as dt:
+            common.apply_dont_touch(ctx)  # nothing asked: nothing queried
+        dt.assert_not_called()
+
+    def test_antenna_repair_releases_only_the_frozen_nets_and_lists_the_diodes(self):
+        from unittest import mock
+        from sipath.steps import common
+        ctx, calls = self._ctx({"nets_driven_by": ["u_dl_*"]}), []
+        with mock.patch.object(common.db, "dont_touch", return_value=({}, ["u_dl_0"], ["dl1", "dl2"])), \
+                mock.patch.object(common.db, "nets_with_master", side_effect=[{}, {"dl2": 1}]), \
+                mock.patch.object(common.db, "set_net_dont_touch",
+                                  side_effect=lambda s, nets, v: calls.append((nets, v))):
+            with common.antenna_release(ctx):
+                calls.append("repair")
+        self.assertEqual(calls, [(["dl1", "dl2"], False), "repair", (["dl1", "dl2"], True)])
+        self.assertEqual((ctx.outputs["dont_touch_diodes"], ctx.metrics["dont_touch_diode_nets"]), ({"dl2": 1}, 1))
+        # frozen again even when the repair fails
+        calls.clear()
+        with mock.patch.object(common.db, "dont_touch", return_value=({}, [], ["dl1"])), \
+                mock.patch.object(common.db, "nets_with_master", return_value={}), \
+                mock.patch.object(common.db, "set_net_dont_touch",
+                                  side_effect=lambda s, nets, v: calls.append((nets, v))):
+            with self.assertRaises(RuntimeError):
+                with common.antenna_release(ctx):
+                    raise RuntimeError("repair failed")
+        self.assertEqual(calls, [(["dl1"], False), (["dl1"], True)])
+
+    def test_drv_upsize_keeps_frozen_drivers(self):
+        from unittest import mock
+        from sipath import eco
+        from sipath.liberty import CellLibrary
+        buf = {"A": {"direction": "input", "function": ""}, "X": {"direction": "output", "function": "A"}}
+        lib = CellLibrary.from_dict({f"buf_{k}": {"pins": buf} for k in (1, 2)})
+        drivers = [("u_dl_0", "buf_1", ["buf_1", "buf_2"]), ("u_x", "buf_1", ["buf_1", "buf_2"])]
+        ctx = types.SimpleNamespace(session=None, outputs={}, pdk=types.SimpleNamespace(
+            dont_use=[], excluded=lambda c, pats: False), design=types.SimpleNamespace(dont_use=[],
+                                                                                       dont_touch={"instances": ["u_dl_*"]}))
+        with mock.patch.object(eco.eco_ops, "report_slew_cap_violators"), \
+                mock.patch.object(eco, "drv_drivers", return_value=drivers), \
+                mock.patch.object(eco, "drv_margins", return_value={}), \
+                mock.patch.object(eco.db_ops, "dont_touch_insts", return_value={"u_dl_0"}), \
+                mock.patch.object(eco.liberty, "query", return_value=lib), \
+                mock.patch.object(eco.eco_ops, "replace_with_lib_cell"):
+            self.assertEqual(eco.drv_upsize(ctx, "r.rpt"), [["u_x", "buf_1", "buf_2"]])
+        self.assertEqual(ctx.outputs["drv_frozen"], [["u_dl_0", "buf_1"]])
+
+
 class SignoffJudgment(unittest.TestCase):
     """Project review, batch 1: a check with nothing to judge is not a pass."""
 
@@ -6035,7 +6272,7 @@ class McpProtocol(unittest.TestCase):
         self.assertEqual(set(out["designs"]), {"dp8", "dp8_hs", "mcu8", "ihp_add8", "gcd8", "gcd8_sv",
                                              "openframe_gcd8", "gcd8_pair", "sram8", "gcd8_explore",
                                              "openframe_gcd8_route_search", "gcd8_macro_route_search",
-                                             "uart_fifo", "openframe_uart"})
+                                             "uart_fifo", "openframe_uart", "clkmix"})
         self.assertTrue(c.call("run_step", run_id="nope", step="floorplan")[0])
         self.assertTrue(c.call("no_such_tool")[0])
         self.assertEqual(c.rpc("no/such/method")["error"]["code"], -32601)

@@ -37,7 +37,7 @@ SIMPLE = ("name", "top", "mode", "die", "core_margin", "analog_nets", "analog_nd
           "macro_pin_clearance", "analog_guard", "layer_adjustments", "pad_masters", "pdk", "dont_use",
           "allow_excluded", "step_defaults", "rtl_defines", "rtl_parameters", "rtl_keep_hierarchy",
           "core_utilization", "aspect_ratio", "auto_blackbox",
-          "plugins", "extensions", "supply_names", "harness", "harness_options")
+          "plugins", "extensions", "supply_names", "harness", "harness_options", "timing_loops", "dont_touch")
 
 
 def default_flow(d: Design, pdk=None) -> list[dict]:

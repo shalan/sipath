@@ -7,7 +7,7 @@ import re
 from .. import analog
 from ..tools.openroad import heatmap as heatmaps
 from ..tools.openroad.ops import place as place_ops, route as route_ops
-from .common import _check_unrouted, _drt_numbers, _global_route, _timing_gate, antenna_loop, check_antennas, check_placement, insert_fillers, min_area_repair, ppa_summary, reconnect_supplies, reports, run_rcx
+from .common import _check_unrouted, _drt_numbers, _global_route, _timing_gate, antenna_loop, antenna_release, check_antennas, check_placement, insert_fillers, min_area_repair, ppa_summary, reconnect_supplies, reports, run_rcx
 from .structure import datapath_check, enforce_fences, fence_violations, reabut_all
 
 
@@ -52,7 +52,8 @@ def route_digital(ctx):
         reports(ctx, "route")
         return
     if ctx.pdk.diode_cell:  # 1.4: antenna repair on the global routes
-        r = route_ops.repair_antennas(s, ctx.pdk.diode_cell, 3)
+        with antenna_release(ctx):
+            r = route_ops.repair_antennas(s, ctx.pdk.diode_cell, 3)
         m = re.findall(r"Inserted (\d+) diodes", r.output)
         ctx.metrics["antenna_diodes"] = int(m[-1]) if m else 0
         place_ops.detailed_placement(s)

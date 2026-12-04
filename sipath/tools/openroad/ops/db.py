@@ -77,6 +77,103 @@ def inst_master_types(s, insts) -> dict[str, str]:
     return dict(zip(flat[0::2], flat[1::2]))
 
 
+def net_input_pins(s, net: str) -> list[tuple[str, str, str, str]]:
+    """(instance, master, pin, master type) of every instance input pin on ``net``."""
+    w = tcl_parse(s.value(
+        f"set o {{}}; foreach it [[::flow_net {q(net)}] getITerms] {{ "
+        "if {[$it getIoType] ne \"INPUT\"} continue; set i [$it getInst]; set m [$i getMaster]; "
+        "lappend o [list [$i getName] [$m getName] [[$it getMTerm] getName] [$m getType]] }; set o"))
+    return [tuple(x) for x in w]
+
+
+DONT_TOUCH = r"""
+proc ::flow_dont_touch {ipats dpats npats apply} {
+  # per pattern the instances / nets it matches; with apply, set dont_touch on them.
+  # Returns {instance counts} {driven-net counts} {net counts} {frozen instances} {frozen nets}
+  set b [ord::get_db_block]
+  set insts [dict create]; set nets [dict create]; set ic {}; set dc {}; set nc {}
+  foreach p $ipats {
+    set c 0
+    foreach i [$b getInsts] { if {[string match $p [$i getName]]} { dict set insts [$i getName] $i; incr c } }
+    lappend ic $c
+  }
+  foreach p $dpats {
+    set c 0
+    foreach i [$b getInsts] {
+      if {![string match $p [$i getName]]} continue
+      foreach it [$i getITerms] {
+        if {[$it getIoType] ne "OUTPUT"} continue
+        set n [$it getNet]
+        if {$n eq "NULL" || [$n isSpecial] || [$n getSigType] in {POWER GROUND}} continue
+        dict set nets [$n getName] $n; incr c
+      }
+    }
+    lappend dc $c
+  }
+  foreach p $npats {
+    set c 0
+    foreach n [$b getNets] {
+      if {[$n isSpecial] || [$n getSigType] in {POWER GROUND}} continue
+      if {[string match $p [$n getName]]} { dict set nets [$n getName] $n; incr c }
+    }
+    lappend nc $c
+  }
+  if {$apply} {
+    dict for {k i} $insts { $i setDoNotTouch 1 }
+    dict for {k n} $nets { $n setDoNotTouch 1 }
+  }
+  return [list $ic $dc $nc [dict keys $insts] [dict keys $nets]]
+}
+proc ::flow_set_net_dont_touch {names value} {
+  foreach k $names { set n [[ord::get_db_block] findNet $k]; if {$n ne "NULL"} { $n setDoNotTouch $value } }
+}
+proc ::flow_nets_with_master {names master} {
+  # of the nets <names>, those with a pin of <master>: {net count}
+  set o {}
+  foreach k $names {
+    set n [[ord::get_db_block] findNet $k]; if {$n eq "NULL"} continue
+    set c 0
+    foreach it [$n getITerms] { if {[[[$it getInst] getMaster] getName] eq $master} { incr c } }
+    if {$c} { lappend o [list $k $c] }
+  }
+  return $o
+}
+"""
+
+
+def dont_touch(s, spec: dict, apply: bool) -> tuple[dict, list[str], list[str]]:
+    """The design's dont_touch patterns on the database: ({kind: [(pattern, matches)]},
+    frozen instances, frozen nets); with ``apply``, the flags are set."""
+    s.run(DONT_TOUCH)
+    kinds = ("instances", "nets_driven_by", "nets")
+    pats = [list(spec.get(k) or []) for k in kinds]
+    ic, dc, nc, insts, nets = tcl_parse(s.value(
+        f"::flow_dont_touch {qlist(pats[0])} {qlist(pats[1])} {qlist(pats[2])} {int(apply)}"))
+    def items(x):  # a one-element Tcl list parses as its element
+        return x if isinstance(x, list) else [x]
+    counts = {k: list(zip(p, map(int, items(c)))) for k, p, c in zip(kinds, pats, (ic, dc, nc))}
+    return counts, items(insts), items(nets)
+
+
+def set_net_dont_touch(s, nets: list[str], value: bool) -> None:
+    s.run(DONT_TOUCH)
+    s.run(f"::flow_set_net_dont_touch {qlist(nets)} {int(value)}")
+
+
+def nets_with_master(s, nets: list[str], master: str) -> dict[str, int]:
+    s.run(DONT_TOUCH)
+    w = tcl_parse(s.value(f"::flow_nets_with_master {qlist(nets)} {q(master)}"))
+    if len(w) == 2 and not isinstance(w[0], list):  # one net: its pair parses flat
+        w = [w]
+    return {n: int(c) for n, c in w}
+
+
+def dont_touch_insts(s, insts: list[str]) -> set[str]:
+    """Of ``insts``, those with dont_touch set."""
+    return set(tcl_words(s.value(f"set o {{}}; foreach n {qlist(insts)} {{ set i [::flow_find_inst $n]; "
+                                 "if {$i ne \"NULL\" && [$i isDoNotTouch]} { lappend o $n } }; set o")))
+
+
 def unwired_nets(s) -> list[tuple[str, int]]:
     """(name, global-route guides) of the signal nets with two or more terminals and no wire."""
     w = tcl_words(s.value("""
