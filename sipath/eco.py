@@ -270,7 +270,8 @@ def drv_upsize(ctx, report: str) -> list[list[str]]:
     (aes at 10 ns: 17 pins at 0.75-0.78 ns at signoff, none in the report
     sized from). A driver whose cell and its next size differ in function
     class (or whose function is unknown) is left as it is and listed in
-    ``drv_unsized``: the equivalence check would reject that resize.
+    ``drv_unsized``: the equivalence check would reject that resize. A
+    driver the design keeps (``dont_touch``) is listed in ``drv_frozen``.
     Returns [instance, from, to] per change."""
     import fnmatch
     s, pdk, d = ctx.session, ctx.pdk, ctx.design
@@ -286,6 +287,11 @@ def drv_upsize(ctx, report: str) -> list[list[str]]:
         return pdk.excluded(c, pats) or any(fnmatch.fnmatchcase(c, p) for p in pats)
     picks = [(inst, master, upsize(master, cells, excluded)) for inst, master, cells in drv_drivers(s, report)]
     picks = [p for p in picks if p[2]]
+    frozen = db_ops.dont_touch_insts(s, [i for i, _, _ in picks]) if picks and getattr(d, "dont_touch", None) else set()
+    if frozen:  # the design's dont_touch cells keep their size
+        listed = ctx.outputs.setdefault("drv_frozen", [])
+        listed += [[i, m] for i, m, _ in picks if i in frozen and [i, m] not in listed]
+        picks = [p for p in picks if p[0] not in frozen]
     lib = liberty.query(s, {c for _, m, n in picks for c in (m, n)}) if picks else None
     out, unsized = [], []
     for inst, master, new in picks:

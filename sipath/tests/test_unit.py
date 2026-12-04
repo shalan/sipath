@@ -4724,6 +4724,85 @@ class LoopClockGates(unittest.TestCase):
         self.assertNotIn("findITerm", tcl.cts(sky130hd("/p"), ["clk"]))
 
 
+class DontTouch(unittest.TestCase):
+    """#39: a design-file dont_touch list, applied after the supply hookup, released only for antenna diodes."""
+
+    def _ctx(self, spec, diode="sky130_fd_sc_hd__diode_2"):
+        return types.SimpleNamespace(session=None, outputs={}, metrics={},
+                                     design=types.SimpleNamespace(dont_touch=spec),
+                                     pdk=types.SimpleNamespace(diode_cell=diode))
+
+    def test_the_spec_is_validated(self):
+        with tempfile.TemporaryDirectory() as td:
+            v = os.path.join(td, "a.v")
+            with open(v, "w") as fh:
+                fh.write("module x; endmodule\n")
+            ok = Design("x", "x", v, v, "macro", floorplan_def=v, dont_touch={"instances": ["u_dl_*"]})
+            ok.validate(check_pdk_files=False)
+            for bad in ({"cells": ["u_*"]}, {"instances": "u_*"}, {"nets": [""]}):
+                with self.assertRaisesRegex(MissingInput, "dont_touch takes instances, nets_driven_by and nets"):
+                    Design("x", "x", v, v, "macro", floorplan_def=v, dont_touch=bad).validate(check_pdk_files=False)
+
+    def test_applied_with_counts_and_a_pattern_matching_nothing_fails(self):
+        from unittest import mock
+        from sipath.steps import common
+        spec = {"instances": ["u_dl_*", "u_gone_*"], "nets_driven_by": ["u_dl_*"]}
+        counts = ({"instances": [("u_dl_*", 7), ("u_gone_*", 0)], "nets_driven_by": [("u_dl_*", 7)], "nets": []},
+                  [f"u_dl_{k}" for k in range(7)], ["dl1", "dl2"])
+        ctx = self._ctx(spec)
+        with mock.patch.object(common.db, "dont_touch", return_value=counts) as dt:
+            with self.assertRaisesRegex(ValueError, r"match nothing.*instances 'u_gone_\*'"):
+                common.apply_dont_touch(ctx)
+        dt.assert_called_once_with(None, spec, apply=True)
+        self.assertEqual((ctx.metrics["dont_touch_instances"], ctx.metrics["dont_touch_nets"]), (7, 2))
+        ctx = self._ctx({})
+        with mock.patch.object(common.db, "dont_touch") as dt:
+            common.apply_dont_touch(ctx)  # nothing asked: nothing queried
+        dt.assert_not_called()
+
+    def test_antenna_repair_releases_only_the_frozen_nets_and_lists_the_diodes(self):
+        from unittest import mock
+        from sipath.steps import common
+        ctx, calls = self._ctx({"nets_driven_by": ["u_dl_*"]}), []
+        with mock.patch.object(common.db, "dont_touch", return_value=({}, ["u_dl_0"], ["dl1", "dl2"])), \
+                mock.patch.object(common.db, "nets_with_master", side_effect=[{}, {"dl2": 1}]), \
+                mock.patch.object(common.db, "set_net_dont_touch",
+                                  side_effect=lambda s, nets, v: calls.append((nets, v))):
+            with common.antenna_release(ctx):
+                calls.append("repair")
+        self.assertEqual(calls, [(["dl1", "dl2"], False), "repair", (["dl1", "dl2"], True)])
+        self.assertEqual((ctx.outputs["dont_touch_diodes"], ctx.metrics["dont_touch_diode_nets"]), ({"dl2": 1}, 1))
+        # frozen again even when the repair fails
+        calls.clear()
+        with mock.patch.object(common.db, "dont_touch", return_value=({}, [], ["dl1"])), \
+                mock.patch.object(common.db, "nets_with_master", return_value={}), \
+                mock.patch.object(common.db, "set_net_dont_touch",
+                                  side_effect=lambda s, nets, v: calls.append((nets, v))):
+            with self.assertRaises(RuntimeError):
+                with common.antenna_release(ctx):
+                    raise RuntimeError("repair failed")
+        self.assertEqual(calls, [(["dl1"], False), (["dl1"], True)])
+
+    def test_drv_upsize_keeps_frozen_drivers(self):
+        from unittest import mock
+        from sipath import eco
+        from sipath.liberty import CellLibrary
+        buf = {"A": {"direction": "input", "function": ""}, "X": {"direction": "output", "function": "A"}}
+        lib = CellLibrary.from_dict({f"buf_{k}": {"pins": buf} for k in (1, 2)})
+        drivers = [("u_dl_0", "buf_1", ["buf_1", "buf_2"]), ("u_x", "buf_1", ["buf_1", "buf_2"])]
+        ctx = types.SimpleNamespace(session=None, outputs={}, pdk=types.SimpleNamespace(
+            dont_use=[], excluded=lambda c, pats: False), design=types.SimpleNamespace(dont_use=[],
+                                                                                       dont_touch={"instances": ["u_dl_*"]}))
+        with mock.patch.object(eco.eco_ops, "report_slew_cap_violators"), \
+                mock.patch.object(eco, "drv_drivers", return_value=drivers), \
+                mock.patch.object(eco, "drv_margins", return_value={}), \
+                mock.patch.object(eco.db_ops, "dont_touch_insts", return_value={"u_dl_0"}), \
+                mock.patch.object(eco.liberty, "query", return_value=lib), \
+                mock.patch.object(eco.eco_ops, "replace_with_lib_cell"):
+            self.assertEqual(eco.drv_upsize(ctx, "r.rpt"), [["u_x", "buf_1", "buf_2"]])
+        self.assertEqual(ctx.outputs["drv_frozen"], [["u_dl_0", "buf_1"]])
+
+
 class SignoffJudgment(unittest.TestCase):
     """Project review, batch 1: a check with nothing to judge is not a pass."""
 

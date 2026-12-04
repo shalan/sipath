@@ -175,6 +175,11 @@ DESIGN = {
     "rtl_keep_hierarchy": F("bool", "slang keeps the hierarchy (hierarchical inout ports); synthesis still flattens"),
     "sdc": F("path", "timing constraints (implementation: synthesis, repair, CTS; also signoff without "
                      "signoff_sdc)", required=True),
+    "dont_touch": F("dict", "cells and nets no step may resize, buffer, clone or remove (hand-built circuits): "
+                            "{instances: [...], nets_driven_by: [...], nets: [...]}, each a list of name patterns "
+                            "(Tcl string match); applied in physical after the supply hookup, held by every later "
+                            "step; a pattern that matches nothing fails; antenna repair may still add a diode to a "
+                            "frozen net (listed in its log)"),
     "timing_loops": F("str", "combinational timing loops found by signoff's STA (check_setup -loops): fail (the "
                              "default: the levelizer breaks a loop where it first meets it, so arrivals and slews in its "
                              "domain are unreliable) or accept (intended loops, listed in the verdict)",

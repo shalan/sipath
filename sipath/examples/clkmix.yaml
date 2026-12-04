@@ -3,7 +3,8 @@
 # mux, an integrated clock gate on the ring clock, an AND clock gate on the
 # port clock. The regression design for issues #36-#39. The ring's loop is
 # intended (timing_loops: accept; without it signoff fails the timing as
-# unreliable).
+# unreliable) and the ring is frozen (dont_touch): no step resizes, buffers or
+# removes its cells or the delay line's nets.
 #   python3 -m sipath run sipath/examples/clkmix.yaml [workdir]
 name: clkmix
 top: clkmix
@@ -15,6 +16,9 @@ core_utilization: 0.3
 core_margin: 6.0
 is_core: false
 timing_loops: accept
+dont_touch:
+  instances: [u_ring_mux, u_dl_*]
+  nets_driven_by: [u_dl_*]
 flow:
 - step: floorplan
 - step: physical
