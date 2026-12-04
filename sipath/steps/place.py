@@ -266,6 +266,9 @@ def cts(ctx):
     s = ctx.session
     heatmaps.schedule(ctx, ctx.params.get("heatmaps"))
     p = ctx.params
+    if (p.get("max_slew") is None) != (p.get("max_cap") is None):
+        raise ValueError("cts: max_slew and max_cap go together: OpenROAD ignores either one alone and takes both "
+                         "from the buffer's Liberty")
     nets = clock_nets(ctx)
     # lifted off the clock net while the tree is built, then connected to the tree's root net (its source)
     mode = p.get("lift_clock_gates", "loops")
@@ -276,10 +279,13 @@ def cts(ctx):
                     len(lifted), " in a timing loop" if mode == "loops" else "", ctx.outputs["cts_lifted_pins"])
         place_ops.lift_pins(s, [(i, q) for _, i, q, _ in lifted])
     analog_before = _analog_terms(ctx)
+    if p.get("max_slew") is not None:
+        ctx.outputs["cts_characterization"] = {"max_slew_ns": p["max_slew"], "max_cap_pf": p["max_cap"]}
     try:
         place_ops.clock_tree(s, ctx.pdk, nets, p.get("sink_clustering_size"), p.get("sink_clustering_levels"),
                              p.get("distance_between_buffers"),
-                             place_ops.reconnect_tcl([(i, q, n) for n, i, q, _ in lifted]))
+                             place_ops.reconnect_tcl([(i, q, n) for n, i, q, _ in lifted]),
+                             p.get("max_slew"), p.get("max_cap"))
     except SessionDied as e:
         if not kept:
             raise

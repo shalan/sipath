@@ -4759,6 +4759,20 @@ class LoopClockGates(unittest.TestCase):
             with self.assertRaises(SessionDied):
                 place.cts(self._cts_ctx())
 
+    def test_cts_characterization_ceilings_go_as_a_pair_in_si_units(self):
+        from unittest import mock
+        from sipath.tools.openroad import tcl
+        place = __import__("importlib").import_module("sipath.steps.place")
+        cmd = tcl.cts(sky130hd("/p"), ["clk"], max_slew=0.8, max_cap=0.25)
+        self.assertIn("configure_cts_characterization -max_slew 8e-10 -max_cap 2.5e-13\n", cmd)
+        self.assertLess(cmd.index("configure_cts_characterization"), cmd.index("clock_tree_synthesis"))
+        self.assertNotIn("configure_cts_characterization", tcl.cts(sky130hd("/p"), ["clk"]))
+        with mock.patch.object(place.heatmaps, "schedule"), mock.patch.object(place, "clock_nets") as cn:
+            for one in ({"max_slew": 0.8}, {"max_cap": 0.25}):
+                with self.assertRaisesRegex(ValueError, "max_slew and max_cap go together"):
+                    place.cts(self._cts_ctx(**one))
+        cn.assert_not_called()  # refused before the session is touched
+
 
 class DontTouch(unittest.TestCase):
     """#39: a design-file dont_touch list, applied after the supply hookup, released only for antenna diodes."""
