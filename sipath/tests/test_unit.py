@@ -4597,7 +4597,7 @@ class SignoffConstraints(unittest.TestCase):
                 fh.write(text)
         return paths
 
-    def test_signoff_sdc_is_an_input_and_its_clocks_must_match(self):
+    def test_signoff_sdc_is_an_input_and_clock_validation_is_deferred(self):
         with tempfile.TemporaryDirectory() as td:
             v, impl, sign = self._files(td)
             d = Design("x", "x", v, impl, "macro", floorplan_def=v, signoff_sdc=sign)
@@ -4605,8 +4605,11 @@ class SignoffConstraints(unittest.TestCase):
             d.validate(check_pdk_files=False)
             with open(sign, "w") as fh:
                 fh.write("create_clock -period 12 [get_ports clk2]\n")
-            with self.assertRaisesRegex(MissingInput, r"signoff_sdc clocks the ports \['clk2'\], sdc \['clk'\]"):
-                d.validate(check_pdk_files=False)
+            # Clock consistency needs evaluated Tcl and is checked by independent STA.
+            d.validate(check_pdk_files=False)
+            with open(sign, "w") as fh:
+                fh.write(f"source {{{impl}}}\n")
+            d.validate(check_pdk_files=False)
             os.remove(sign)
             with self.assertRaisesRegex(MissingInput, "missing input files"):
                 d.validate(check_pdk_files=False)

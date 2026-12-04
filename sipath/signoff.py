@@ -709,25 +709,42 @@ def timing(ctx, verilog: str, spef_corners: dict) -> dict:
     every = pdk.signoff_corners()  # signoff checks every corner, not only those the flow repaired against
     corners = [c.name for c in every]
     res = {"corners": {}, "expected_corners": corners}
-    with OpenRoadSession(wd, r, timeout=getattr(ctx.session, "timeout", 3600)) as s:
-        if getattr(ctx, "job_threads", None):  # its share among signoff's concurrent checks
-            s.run(f"set_thread_count {int(ctx.job_threads)}")
-        s.run(tcl.HELPERS)
-        out = [*tcl._define_corners(pdk, every)]
-        out += [f"read_lef {q(f)}" for f in [pdk.tech_lef, *pdk.cell_lefs, *d.extra_lefs, *[m.lef for m in d.macros]]]
-        out += tcl._read_libs(pdk, d, every)
-        from .fingerprint import file_hash
+    from .tools.openroad.ops.report import clock_source_ports
+    from .fingerprint import file_hash
+    timeout = getattr(ctx.session, "timeout", 3600)
+    out = [tcl.HELPERS]
+    if getattr(ctx, "job_threads", None):
+        out.append(f"set_thread_count {int(ctx.job_threads)}")
+    out += tcl._define_corners(pdk, every)
+    out += [f"read_lef {q(f)}" for f in [pdk.tech_lef, *pdk.cell_lefs, *d.extra_lefs, *[m.lef for m in d.macros]]]
+    out += tcl._read_libs(pdk, d, every)
+    out += [f"read_verilog {q(verilog)}", f"link_design {d.top}"]
+    impl_ports = None
+    if d.signoff_sdc:
+        # Evaluate each SDC independently: sources, Tcl variables and conditionals
+        # must work, and implementation clocks/variables must not leak into signoff.
+        impl_wd = os.path.join(wd, "implementation")
+        os.makedirs(impl_wd, exist_ok=True)
+        with OpenRoadSession(impl_wd, r, timeout=timeout) as impl:
+            impl.run("\n".join([*out, tcl._timing_setup(pdk, d, every)]))
+            impl_ports = clock_source_ports(impl)
+            impl.run(f"write_sdc -no_timestamp {q(os.path.join(impl_wd, 'applied.sdc'))}")
+    with OpenRoadSession(wd, r, timeout=timeout) as s:
         sdc = d.signoff_sdc or d.sdc
         library_slew = bool((ctx.params or {}).get("library_slew"))
-        out += [f"read_verilog {q(verilog)}", f"link_design {d.top}",
-                tcl._timing_setup(pdk, d, every, sdc=sdc, library_slew=library_slew),
-                "set_propagated_clock [all_clocks]"]
-        s.run("\n".join(out))
+        s.run("\n".join([*out, tcl._timing_setup(pdk, d, every, sdc=sdc, library_slew=library_slew),
+                         "set_propagated_clock [all_clocks]"]))
         # the constraints as applied (PDK rules, then the SDC), kept for audit
         applied = os.path.join(wd, "applied.sdc")
         s.run(f"write_sdc -no_timestamp {q(applied)}")
         res["sdc"] = {"file": sdc, "role": "signoff" if d.signoff_sdc else "implementation",
                       "digest": file_hash(sdc), "applied": applied, "library_slew": library_slew}
+        if impl_ports is not None:
+            sign_ports = clock_source_ports(s)
+            res["sdc"]["clock_ports"] = {"implementation": impl_ports, "signoff": sign_ports}
+            if impl_ports != sign_ports:
+                raise ValueError(f"signoff_sdc clocks the ports {sign_ports}, sdc {impl_ports}: the signoff "
+                                 "constraints must define the implementation's port clocks")
         if library_slew:  # the Liberty limits judge slew: no transition limit may remain from the SDC
             with open(applied) as fh:
                 left = [ln.strip() for ln in fh if re.match(r"\s*set_max_transition\b", ln)]

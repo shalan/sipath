@@ -251,6 +251,54 @@ class OpenRoad(unittest.TestCase):
             s.run("[::flow_inst c] setLocation 90000 90000")
             self.assertEqual(float(s.value("::flow_macro_hpwl {a b}")), 80.0)
 
+    def test_signoff_compares_evaluated_clock_ports_in_isolated_sessions(self):
+        from sipath import signoff
+        wd = _workdir("signoff_clock_ports")
+        if not KEEP:
+            self.addCleanup(_rmtree, wd)
+        pdk = load_pdk("sky130A") if SKY130A else sky130hd(RUNNER.platform_root())
+        v, impl, sign, shared = [os.path.join(wd, n) for n in ("top.v", "impl.sdc", "sign.sdc", "shared.sdc")]
+        with open(v, "w") as fh:
+            fh.write("module top(input clk, input clk2, input d, output q); "
+                     "sky130_fd_sc_hd__dfxtp_1 f (.CLK(clk), .D(d), .Q(q)); endmodule\n")
+        with open(impl, "w") as fh:
+            fh.write("set implementation_only 1; create_clock -period 10 [get_ports clk]\n")
+        with open(shared, "w") as fh:
+            fh.write("set pin clk; if {1} { create_clock -name sign_clock -period 12 [get_ports $pin] }\n"
+                     "create_clock -name virtual_clock -period 20\n"
+                     "create_generated_clock -name internal_clock -source [get_ports clk] "
+                     "-divide_by 2 [get_pins f/Q]\n")
+        d = Design("top", "top", v, impl, "macro", signoff_sdc=sign, core_utilization=0.4)
+        RUNNER.mount(wd, *pdk.files())
+        ctx = types.SimpleNamespace(design=d, pdk=pdk, runner=RUNNER, params={}, dir=wd,
+                                    session=types.SimpleNamespace(timeout=120), job_threads=1,
+                                    path=lambda name: os.path.join(wd, name))
+        # All three forms describe the same port clock despite differing names/periods.
+        cases = [(f"source {tcl.q(shared)}", True),
+                 ("set pin clk; create_clock -period 12 [get_ports $pin]", True),
+                 ("if {1} {create_clock -period 12 [get_ports clk]}", True),
+                 ("create_clock -period 12 [get_ports clk2]", False),
+                 ("# no clocks: must not inherit the implementation clock", False)]
+        for commands, matches in cases:
+            with self.subTest(sdc=commands):
+                with open(sign, "w") as fh:
+                    fh.write("if {[info exists implementation_only]} {error {SDC state leaked}}\n" + commands + "\n")
+                # Static validation must not try to evaluate Tcl.
+                d.validate(check_pdk_files=False)
+                if matches:
+                    result = signoff.timing(ctx, v, {})
+                    self.assertEqual(result["sdc"]["clock_ports"],
+                                     {"implementation": ["clk"], "signoff": ["clk"]})
+                    self.assertTrue(os.path.isfile(os.path.join(wd, "sta", "implementation", "applied.sdc")))
+                else:
+                    with self.assertRaisesRegex(ValueError, "signoff_sdc clocks the ports"):
+                        signoff.timing(ctx, v, {})
+        # The optional signoff SDC must not change the existing single-SDC path.
+        d.signoff_sdc = None
+        result = signoff.timing(ctx, v, {})
+        self.assertEqual(result["sdc"]["role"], "implementation")
+        self.assertNotIn("clock_ports", result["sdc"])
+
     def test_result_write_failure_fails_fast(self):
         import time as _t
         from sipath.session import SessionDied

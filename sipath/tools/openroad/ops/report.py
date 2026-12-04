@@ -41,3 +41,20 @@ def power(s) -> str:
 def ppa_values(s):
     """Areas, cells, core, slacks and clocks (PPA_TCL), parsed."""
     return tcl_parse(s.value(PPA_TCL))
+
+
+def clock_source_ports(s) -> list[str]:
+    """Top-level source ports of the evaluated clocks, excluding virtual clocks
+    and clocks sourced on internal pins. Names and periods may differ between
+    implementation and signoff; the port set must remain the same.
+    """
+    from ..tcl import tcl_words
+    return tcl_words(s.value("""
+set __ports {}
+foreach __clock [all_clocks] {
+  foreach __pin [get_property $__clock sources] {
+    if {[get_property $__pin is_port]} { lappend __ports [get_full_name $__pin] }
+  }
+}
+lsort -unique $__ports
+"""))
