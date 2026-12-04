@@ -7,6 +7,7 @@ import re
 from ..harness import CHANNEL_ROW
 from ..tools.openroad import heatmap as heatmaps
 from ..tools.openroad.ops import db, place as place_ops
+from ..tools.openroad.session import TclError
 from ..tools.openroad.tcl import tcl_words
 from .common import check_placement, clock_nets, reconnect_supplies, reports, routability_check, tie_max_fanout
 from .structure import cluster_spread, compact_cluster, datapath_check, enforce_fences, fence_violations, reabut_all
@@ -162,8 +163,16 @@ def place(ctx):
         place_ops.place_pins(s, ctx.pdk)
     if d.harness:  # its pin channels are for repair's buffers, not for the logic gpl pulls to the far pins
         ctx.metrics["pin_channel_rows_blocked"] = place_ops.block_pin_channels(s, CHANNEL_ROW)
-    out = place_ops.global_place(s, p.get("density", 0.55), p.get("seed"), p.get("timing_driven", True),
-                                 not fence_groups, p.get("routability_driven", False))
+    try:
+        out = place_ops.global_place(s, p.get("density", 0.55), p.get("seed"), p.get("timing_driven", True),
+                                     not fence_groups, p.get("routability_driven", False))
+    except TclError as e:
+        m = re.search(r"RSZ-3006\]? Failed to insert buffer before loads for net (\S+)", str(e))
+        if not (m and d.dont_touch):
+            raise
+        raise RuntimeError(f"timing-driven placement could not buffer net {m.group(1)} in front of its loads, "
+                           "which dont_touch freezes (RSZ-3006): leave those loads out of dont_touch.instances, or "
+                           "place with timing_driven: false") from e
     record_density(ctx, out, p.get("density", 0.55))
     if d.harness:
         place_ops.restore_pin_channels(s)

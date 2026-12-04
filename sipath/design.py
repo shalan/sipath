@@ -178,6 +178,7 @@ class Design:
     core_utilization: float | None = None  # target core utilization (0..1) after synthesis
     aspect_ratio: float = 1.0  # core height / width with core_utilization
     signoff_sdc: str | None = None  # independent signoff constraints (signoff / timing STA); unset: sdc
+    dont_touch: dict = field(default_factory=dict)  # {instances, nets_driven_by, nets}: glob patterns frozen after physical
     timing_loops: str = "fail"  # combinational timing loops at signoff: fail, or accept (intended, e.g. a ring oscillator)
 
     def resolve(self, pdk) -> "Design":
@@ -314,6 +315,11 @@ class Design:
         missing = [f for f in self.input_files() if f is None or (local(f) and not os.path.isfile(f))]
         if pdk is not None and check_pdk_files:
             missing += [f for f in pdk.files() if local(f) and not os.path.isfile(f)]
+        bad_dt = set(self.dont_touch or {}) - {"instances", "nets_driven_by", "nets"}
+        if bad_dt or not all(isinstance(v, list) and all(isinstance(x, str) and x for x in v)
+                             for v in (self.dont_touch or {}).values()):
+            problems.append("dont_touch takes instances, nets_driven_by and nets, each a list of name patterns"
+                            + (f" (unknown: {sorted(bad_dt)})" if bad_dt else ""))
         if missing:
             problems.append("missing input files:\n  " + "\n  ".join(str(m) for m in missing))
         elif self.signoff_sdc and local(self.signoff_sdc) and local(self.sdc):

@@ -27,6 +27,7 @@ YAML or JSON; relative paths are relative to the file. Keys not listed are error
 | `rtl_blackboxes` | list[path] |  | interface-only Verilog (e.g. macros with their power pins), read before the RTL |
 | `rtl_keep_hierarchy` | bool |  | slang keeps the hierarchy (hierarchical inout ports); synthesis still flattens |
 | `sdc` | path | yes | timing constraints (implementation: synthesis, repair, CTS; also signoff without signoff_sdc) |
+| `dont_touch` | dict |  | cells and nets no step may resize, buffer, clone or remove (hand-built circuits): {instances: [...], nets_driven_by: [...], nets: [...]}, each a list of name patterns (Tcl string match); applied in physical after the supply hookup, held by every later step; a pattern that matches nothing fails; antenna repair may still add a diode to a frozen net (listed in its log) |
 | `timing_loops` | str |  | combinational timing loops found by signoff's STA (check_setup -loops): fail (the default: the levelizer breaks a loop where it first meets it, so arrivals and slews in its domain are unreliable) or accept (intended loops, listed in the verdict) (one of: fail, accept) |
 | `signoff_sdc` | path |  | independent signoff constraints for the signoff / timing STA (its port clocks must match sdc's); unset: sdc |
 | `floorplan_def` | path |  | macro mode: die, rows and pins (else die or core_utilization, pins placed by the flow) |
