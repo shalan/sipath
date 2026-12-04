@@ -40,6 +40,12 @@ check can also run as a step of its own.
     the first 50 pins). `drv_scope: all` counts every violator, macro and port
     pins against their Liberty and SDC limits. On dp8, the two analog ports
     at exactly the 0.75 ns PDK limit pass in core scope and fail in all.
+  - **Timing loops.** `check_setup -loops` lists every combinational loop
+    and the pin where OpenSTA cuts it (`timing_loops`; every step's timing
+    report also warns). Paths through a cut are not timed, so with the
+    default `timing_loops: fail` setup, hold and DRV fail as `unreliable`,
+    naming the cut points; `timing_loops: accept` declares the loops intended
+    (a ring oscillator) and the verdict notes them.
   The timing reader already converts nonfinite STA values to missing results,
   which fail the required setup/hold checks. The judgment function also rejects
   nonfinite values defensively in reports supplied outside that reader.

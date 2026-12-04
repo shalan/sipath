@@ -65,6 +65,7 @@ groups: [{name: io, prefix: u_out., kind: fence, box: [10, 10, 60, 40]}]
 keepouts: [[0, 0, 100, 100]]        # boxes the macro placer avoids
 macro_channel: 20                   # also macro_pin_clearance, analog_guard
 dont_use: ["*_16"]                  # extra cell patterns; allow_excluded waives PDK exclusions
+timing_loops: accept                # intended combinational loops (default fail: signoff timing is unreliable)
 extra_lefs: [ip/blackboxes.lef]
 extra_libs: [ip/blackboxes.lib]
 plugins: [mypkg.sipath_ext]         # modules that register steps, scores, checks, harnesses

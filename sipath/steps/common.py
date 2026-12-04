@@ -3,6 +3,7 @@ wire restore, antenna loops, the timing gate, global routing and the PPA summary
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 
@@ -10,6 +11,8 @@ from ..tools.openroad.ops import db, place as place_ops, power as power_ops, rep
 from ..tools.openroad.ops.report import PPA_TCL  # noqa: F401 (re-exported)
 from ..tools.openroad.session import TclError
 from ..tools.openroad.tcl import tcl_parse
+
+log = logging.getLogger("sipath")
 
 
 def _drt_numbers(transcript: str) -> dict:
@@ -177,7 +180,8 @@ def reports(ctx, tag: str) -> dict:
                       ("timing_hold", "report_checks -path_delay min -group_path_count 5 -format full_clock"),
                       ("clock_skew", "report_clock_skew"),
                       ("power", power),
-                      ("design_rules", "report_check_types -max_slew -max_capacitance -max_fanout -violators")):
+                      ("design_rules", "report_check_types -max_slew -max_capacitance -max_fanout -violators"),
+                      ("loops", "check_setup -verbose -loops")):
         f = ctx.path(f"{tag}_{name}.rpt")
         r = report_ops.to_file(s, f, cmd)
         if not (r.rc == 0 and os.path.isfile(f)):
@@ -196,6 +200,15 @@ def reports(ctx, tag: str) -> dict:
         ctx.metrics.update({k: v for k, v in drv.items() if k not in ("drv_scope", "drv_excluded_by_type",
                                                                     "drv_excluded_pins")})
     ctx.metrics.update(power_metrics(files["power"]))
+    if "loops" not in failed:
+        from ..signoff import check_setup_loops
+        with open(files["loops"]) as fh:
+            loops = check_setup_loops(fh.read())
+        ctx.metrics["timing_loops"] = len(loops)
+        if loops:  # every arrival and slew in the loops' domains depends on where OpenSTA cut them
+            ctx.outputs[f"{tag}_timing_loops"] = loops
+            log.warning("%s: %d combinational timing loop(s), cut at %s: timing in their domains is unreliable",
+                        tag, len(loops), [lp.get("cut") for lp in loops][:4])
     return files
 
 

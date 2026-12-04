@@ -178,6 +178,7 @@ class Design:
     core_utilization: float | None = None  # target core utilization (0..1) after synthesis
     aspect_ratio: float = 1.0  # core height / width with core_utilization
     signoff_sdc: str | None = None  # independent signoff constraints (signoff / timing STA); unset: sdc
+    timing_loops: str = "fail"  # combinational timing loops at signoff: fail, or accept (intended, e.g. a ring oscillator)
 
     def resolve(self, pdk) -> "Design":
         """Fill every field left unset from the PDK's defaults (idempotent)."""
