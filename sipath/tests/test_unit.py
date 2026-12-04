@@ -1991,24 +1991,29 @@ class Harnesses(unittest.TestCase):
 
     def test_drv_sizing_reports_within_the_repair_margins(self):
         """A pin just under the limit before the patch route is often over it after: size from the PDK's limits
-        less its repair margins, restored after the report, and never in place of a limit the SDC sets."""
+        less its repair margins, restored after the report, and never in place of a custom effective limit."""
         from sipath.eco import drv_margins
         from sipath.session import TclError
         from sipath.tools.openroad.ops import eco as eco_ops
         pdk = types.SimpleNamespace(repair_margins={"slew": 15, "cap": 10},
                                     constraints={"max_transition": 0.75, "max_capacitance": 0.2})
-        with tempfile.TemporaryDirectory() as td:
-            sdc = os.path.join(td, "t.sdc")
-            with open(sdc, "w") as f:
-                f.write("create_clock -period 10 clk\n# set_max_capacitance 0.1 [current_design]\n")
-            d = types.SimpleNamespace(sdc=sdc)
-            self.assertEqual(drv_margins(pdk, d), {"set_max_transition": (0.6375, 0.75),
-                                                   "set_max_capacitance": (0.18, 0.2)})
-            with open(sdc, "a") as f:
-                f.write("set_max_transition 0.5 [current_design]\n")
-            self.assertEqual(drv_margins(pdk, d), {"set_max_capacitance": (0.18, 0.2)})  # the SDC's stays
+        from unittest.mock import patch
+        with patch.object(eco_ops, "design_limits") as loaded:
+            loaded.return_value = {"set_max_transition": 0.75, "set_max_capacitance": 0.2}
+            self.assertEqual(drv_margins(pdk, None, "effective.sdc"),
+                             {"set_max_transition": (0.6375, 0.75), "set_max_capacitance": (0.18, 0.2)})
+            loaded.return_value["set_max_transition"] = 0.4
+            self.assertEqual(drv_margins(pdk, None, "effective.sdc"),
+                             {"set_max_capacitance": (0.18, 0.2)})
+            loaded.return_value["set_max_capacitance"] = 0.1
+            self.assertEqual(drv_margins(pdk, None, "effective.sdc"), {})
+            loaded.return_value = {}  # an absent/unrecognized limit is never installed
+            self.assertEqual(drv_margins(pdk, None, "effective.sdc"), {})
+            loaded.return_value = {"set_max_transition": 0.75000001}
+            self.assertEqual(drv_margins(pdk, None, "effective.sdc"),
+                             {"set_max_transition": (0.6375, 0.75000001)})
             pdk.repair_margins = {}
-            self.assertEqual(drv_margins(pdk, d), {})
+            self.assertEqual(drv_margins(pdk, None, "effective.sdc"), {})
         s = FakeSession(".", fail_on=("report_check_types",))
         with self.assertRaises(TclError):  # the limits are restored even when the report fails
             eco_ops.report_slew_cap_violators(s, "r.rpt", {"set_max_transition": (0.6375, 0.75)})

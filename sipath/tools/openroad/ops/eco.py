@@ -150,13 +150,26 @@ foreach __p {qlist(sorted(set(pins)))} {{
 list $__o [lmap __c [get_lib_cells */*] {{ get_name $__c }}]"""))
 
 
+def design_limits(s, snapshot: str) -> dict[str, float]:
+    """Capture effective global limits, not the unevaluated user Tcl. Unknown or
+    scoped forms are deliberately ignored: they must never be overwritten.
+    Keep enough precision to restore the captured values without rounding.
+    """
+    import re
+    s.run(f"write_sdc -no_timestamp -digits 17 {q(snapshot)}")
+    with open(snapshot) as fh:
+        return {m[1]: float(m[2]) for line in fh
+                if (m := re.fullmatch(r"\s*(set_max_transition|set_max_capacitance)\s+"
+                                      r"([0-9.eE+\-]+)\s+\[current_design\]\s*", line))}
+
+
 def report_slew_cap_violators(s, report: str, tighten: dict | None = None):
     """Slew and capacitance violators into ``report``. ``tighten``: {set_max_transition|set_max_capacitance:
     (limit for this report, limit restored after it)} on the current design."""
     tighten = tighten or {}
-    if tighten:
-        s.run("\n".join(f"{cmd} {lim} [current_design]" for cmd, (lim, _) in tighten.items()))
     try:
+        if tighten:
+            s.run("\n".join(f"{cmd} {lim} [current_design]" for cmd, (lim, _) in tighten.items()))
         s.run(f"report_check_types -max_slew -max_capacitance -violators > {q(report)}")
     finally:
         if tighten:
