@@ -4640,6 +4640,40 @@ class SignoffConstraints(unittest.TestCase):
             params.check(step, {"library_slew": True})
 
 
+class TimingLoops(unittest.TestCase):
+    """#37 (part A): a combinational timing loop makes setup, hold and drv unreliable unless it is accepted."""
+    REPORT = ("Warning: There is 1 combinational loop in the design.\n"
+              "  u_ring_mux/X\n  u_dl_0/A\n  u_dl_0/Y\n  u_ring_mux/A0\n  | loop cut point\n  u_ring_mux/X\n"
+              "  --------------------------------\n"
+              "Warning: There are 2 unconstrained endpoints.\n  a\n  b\n")
+
+    def test_loops_are_read_with_their_cut_point(self):
+        from sipath.signoff import check_setup_loops, check_setup_sections
+        self.assertEqual(check_setup_loops(self.REPORT),
+                         [{"pins": ["u_ring_mux/X", "u_dl_0/A", "u_dl_0/Y", "u_ring_mux/A0"], "cut": "u_ring_mux/X"}])
+        self.assertEqual(check_setup_sections(self.REPORT)[0], ["a", "b"])  # the other sections unchanged
+        self.assertEqual(check_setup_loops("Warning: There are 2 unconstrained endpoints.\n  a\n"), [])
+
+    def test_an_unaccepted_loop_fails_the_timing_checks(self):
+        from sipath.signoff import check_setup_loops, sta_failures
+        st = {"corners": {"tt": {"wns": 1.0, "whs": 0.1}}, "expected_corners": ["tt"], "drv_clean": True,
+              "unannotated_loaded": [], "unconstrained": [], "timing_loops": check_setup_loops(self.REPORT)}
+        f = sta_failures(st, ["setup", "hold", "drv"])
+        self.assertEqual([x.split(":")[0] for x in f], ["setup", "hold", "drv"])
+        self.assertIn("1 combinational timing loop(s), cut by OpenSTA at ['u_ring_mux/X']", f[0])
+        self.assertEqual(sta_failures(st, ["setup"])[0].split(":")[0], "setup")
+        st["timing_loops_policy"] = "accept"
+        self.assertEqual(sta_failures(st, ["setup", "hold", "drv"]), [])
+
+    def test_the_policy_is_a_validated_design_key(self):
+        from sipath import schema
+        with self.assertRaisesRegex(ValueError, "timing_loops"):
+            schema.validate({"name": "t", "top": "t", "mode": "macro", "pdk": "sky130A", "sdc": "s.sdc",
+                             "netlist": "n.v", "timing_loops": "ignore"})
+        schema.validate({"name": "t", "top": "t", "mode": "macro", "pdk": "sky130A", "sdc": "s.sdc",
+                         "netlist": "n.v", "timing_loops": "accept"})
+
+
 class SignoffJudgment(unittest.TestCase):
     """Project review, batch 1: a check with nothing to judge is not a pass."""
 

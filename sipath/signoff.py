@@ -763,6 +763,8 @@ def timing(ctx, verilog: str, spef_corners: dict) -> dict:
             checks = fh.read()
         analog = set(d.analog_nets) | {n.split("[")[0] for n in d.analog_nets}
         uncon, other = check_setup_sections(checks)
+        res["timing_loops"] = check_setup_loops(checks)
+        res["timing_loops_policy"] = getattr(d, "timing_loops", "fail")
         analog_ports = _analog_ports(s, d)
         s.run(NET_KIND)
         io_ports = {e for e in uncon if "/" not in e and e not in analog_ports
@@ -797,6 +799,14 @@ def sta_failures(st: dict, checks, expected=None) -> list[str]:
     """
     import math
     out = []
+    loops = st.get("timing_loops") or []
+    if loops and st.get("timing_loops_policy", "fail") != "accept":
+        # the levelizer cuts each loop where it first meets it: the numbers in its domain depend on that
+        cuts = [lp.get("cut") or lp["pins"][0] for lp in loops]
+        for kind in ("setup", "hold", "drv"):
+            if kind in checks:
+                out.append(f"{kind}: unreliable: {len(loops)} combinational timing loop(s), cut by OpenSTA at "
+                           f"{cuts[:4]} (timing_loops: accept for intended loops)")
     corners = st["corners"]
     expected = list(expected) if expected is not None else (st.get("expected_corners") or list(corners))
     for key, kind in (("wns", "setup"), ("whs", "hold")):
@@ -818,6 +828,37 @@ def sta_failures(st: dict, checks, expected=None) -> list[str]:
     if "unconstrained" in checks and st["unconstrained"]:
         out.append(f"unconstrained: {len(st['unconstrained'])} endpoints, e.g. {st['unconstrained'][:5]}")
     return out
+
+
+def check_setup_loops(text: str) -> list[dict]:
+    """The combinational loops of ``check_setup -verbose -loops`` output: per
+    loop its pins in order ({"pins"}) and the pin where the levelizer cut it
+    ({"cut"}, the pin after OpenSTA's "| loop cut point" line)."""
+    loops, cur, inside, cut_next = [], None, False, False
+    for line in text.splitlines():
+        if line.startswith("Warning:"):
+            inside = "combinational loop" in line
+            continue
+        if not inside or not line.startswith("  "):
+            continue
+        item = line.strip()
+        if item.startswith("---"):
+            if cur and cur["pins"]:
+                loops.append(cur)
+            cur = None
+            continue
+        if cur is None:
+            cur = {"pins": [], "cut": None}
+        if item.startswith("|"):
+            cut_next = "cut point" in item
+            continue
+        if cut_next:
+            cur["cut"], cut_next = item, False
+        if item not in cur["pins"]:
+            cur["pins"].append(item)
+    if cur and cur["pins"]:
+        loops.append(cur)
+    return loops
 
 
 def check_setup_sections(text: str) -> tuple[list[str], list[str]]:

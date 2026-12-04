@@ -175,6 +175,10 @@ DESIGN = {
     "rtl_keep_hierarchy": F("bool", "slang keeps the hierarchy (hierarchical inout ports); synthesis still flattens"),
     "sdc": F("path", "timing constraints (implementation: synthesis, repair, CTS; also signoff without "
                      "signoff_sdc)", required=True),
+    "timing_loops": F("str", "combinational timing loops found by signoff's STA (check_setup -loops): fail (the "
+                             "default: the levelizer breaks a loop where it first meets it, so arrivals and slews in its "
+                             "domain are unreliable) or accept (intended loops, listed in the verdict)",
+                      choices=("fail", "accept")),
     "signoff_sdc": F("path", "independent signoff constraints for the signoff / timing STA (its port clocks must "
                              "match sdc's); unset: sdc"),
     "floorplan_def": F("path", "macro mode: die, rows and pins (else die or core_utilization, pins placed "

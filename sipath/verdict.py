@@ -142,6 +142,10 @@ def _signoff(a: dict, checks: dict, notes: list):
                     ("unconstrained_pad_ports", "unconstrained pad ports")):
         if tim.get(k):
             notes.append(f"timing: {len(tim[k])} {what}, e.g. {tim[k][:3]}")
+    if tim.get("timing_loops") and tim.get("timing_loops_policy") == "accept":
+        notes.append(f"timing: {len(tim['timing_loops'])} combinational loop(s) accepted (timing_loops: accept), cut "
+                     f"at {[lp.get('cut') for lp in tim['timing_loops']][:4]}: arrivals and slews in their domains "
+                     "depend on where OpenSTA cut them")
     dens = s.get("density") or {}
     if str(dens.get("scope", "")).startswith("embedded"):
         notes.append("density: informational for an embedded macro (judged in its parent)")
