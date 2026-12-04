@@ -7,7 +7,6 @@ import re
 from ..harness import CHANNEL_ROW
 from ..tools.openroad import heatmap as heatmaps
 from ..tools.openroad.ops import db, place as place_ops
-from ..tools.openroad.session import TclError
 from ..tools.openroad.tcl import tcl_words
 from .common import check_placement, clock_nets, reconnect_supplies, reports, routability_check, tie_max_fanout
 from .structure import cluster_spread, compact_cluster, datapath_check, enforce_fences, fence_violations, reabut_all
@@ -163,16 +162,8 @@ def place(ctx):
         place_ops.place_pins(s, ctx.pdk)
     if d.harness:  # its pin channels are for repair's buffers, not for the logic gpl pulls to the far pins
         ctx.metrics["pin_channel_rows_blocked"] = place_ops.block_pin_channels(s, CHANNEL_ROW)
-    try:
-        out = place_ops.global_place(s, p.get("density", 0.55), p.get("seed"), p.get("timing_driven", True),
-                                     not fence_groups, p.get("routability_driven", False))
-    except TclError as e:
-        m = re.search(r"RSZ-3006\]? Failed to insert buffer before loads for net (\S+)", str(e))
-        if not (m and d.dont_touch):
-            raise
-        raise RuntimeError(f"timing-driven placement could not buffer net {m.group(1)} in front of its loads, "
-                           "which dont_touch freezes (RSZ-3006): leave those loads out of dont_touch.instances, or "
-                           "place with timing_driven: false") from e
+    out = place_ops.global_place(s, p.get("density", 0.55), p.get("seed"), p.get("timing_driven", True),
+                                 not fence_groups, p.get("routability_driven", False))
     record_density(ctx, out, p.get("density", 0.55))
     if d.harness:
         place_ops.restore_pin_channels(s)
@@ -215,58 +206,13 @@ def _analog_terms(ctx) -> dict[str, list[str]]:
         out[n] = place_ops.net_terminals(ctx.session, n)
     return out
 
-def combinational_clock_sinks(ctx, nets) -> list[tuple[str, str, str, str]]:
-    """(net, instance, pin, master) of the combinational standard cells a
-    clock net drives (an AND/OR clock gate, a clock mux): not flops, latches
-    or integrated clock gates, which are tree sinks."""
-    from .. import liberty
-    s = ctx.session
-    pins = {n: db.net_input_pins(s, n) for n in nets}
-    masters = {m for v in pins.values() for _, m, _, t in v if t.startswith("CORE")}
-    lib = liberty.query(s, masters) if masters else None
-    return [(n, i, p, m) for n, v in pins.items() for i, m, p, t in v
-            if t.startswith("CORE") and m in lib and lib[m].combinational]
-
-
-def timing_loops(ctx) -> list[dict]:
-    """The combinational loops OpenSTA finds in this session (check_setup -loops)."""
-    from ..signoff import check_setup_loops
-    from ..tools.openroad.ops import report as report_ops
-    f = ctx.path("cts_loops.rpt")
-    r = report_ops.to_file(ctx.session, f, "check_setup -verbose -loops")
-    if r.rc:
-        raise RuntimeError(f"check_setup -loops failed: {r.value}")
-    with open(f) as fh:
-        return check_setup_loops(fh.read())
-
-
-def loop_clock_gates(ctx, nets) -> list[tuple[str, str, str, str]]:
-    """The combinational cells on clock nets that sit in a combinational timing
-    loop (a ring oscillator's mux). With one of these on a clock net, this
-    OpenROAD's clock tree synthesis dies balancing latency (#38, clkmix: the
-    ring mux's A1 on clk; an AND clock gate on clk alone builds fine)."""
-    gates = combinational_clock_sinks(ctx, nets)
-    if not gates:
-        return []
-    in_loops = {p.rsplit("/", 1)[0] for lp in timing_loops(ctx) for p in lp["pins"]}
-    return [g for g in gates if g[1] in in_loops]
-
-
 def cts(ctx):
     s = ctx.session
     heatmaps.schedule(ctx, ctx.params.get("heatmaps"))
     nets = clock_nets(ctx)
-    # lifted off the clock net while the tree is built, then connected to the tree's root net (its source)
-    lifted = loop_clock_gates(ctx, nets)
-    if lifted:
-        ctx.outputs["cts_lifted_pins"] = [f"{i}/{p} ({m}) on {n}" for n, i, p, m in lifted]
-        log.warning("cts: %d clock-net pin(s) in a timing loop kept out of the tree and joined to its root: %s",
-                    len(lifted), ctx.outputs["cts_lifted_pins"])
-        place_ops.lift_pins(s, [(i, p) for _, i, p, _ in lifted])
     analog_before = _analog_terms(ctx)
     place_ops.clock_tree(s, ctx.pdk, nets, ctx.params.get("sink_clustering_size"),
-                         ctx.params.get("sink_clustering_levels"), ctx.params.get("distance_between_buffers"),
-                         place_ops.reconnect_tcl([(i, p, n) for n, i, p, _ in lifted]))
+                         ctx.params.get("sink_clustering_levels"), ctx.params.get("distance_between_buffers"))
     ctx.outputs["reabut"] = reabut_all(ctx)
     place_ops.detailed_placement(s)
     ctx.outputs["fence_evicted"] = enforce_fences(s, [g.name for g in ctx.design.groups if g.kind == "fence"])

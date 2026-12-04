@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from .. import datapath
 from ..tools.openroad.ops import db, floorplan as fp_ops
-from .common import _via_array, apply_dont_touch, connect_supplies, grid_nets, macro_supply_pins
+from .common import _via_array, connect_supplies, grid_nets, macro_supply_pins
 from .structure import _dp_tap, _snap_box, datapath_check, reabut_all
 
 
@@ -131,7 +131,6 @@ def physical(ctx):
                            f"{untapped[:5]}; cut rows that short (macroplace.row_min_width)")
     fp_ops.pdn(s, d, ctx.pdk, fit_straps(ctx))
     connect_supplies(ctx)
-    apply_dont_touch(ctx)  # after the supply hookup, which skips frozen instances
     if d.harness:  # the frame's user-supply pins to the grid
         from .. import powerconnect
         die = db.die_box(s)

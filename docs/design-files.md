@@ -65,8 +65,6 @@ groups: [{name: io, prefix: u_out., kind: fence, box: [10, 10, 60, 40]}]
 keepouts: [[0, 0, 100, 100]]        # boxes the macro placer avoids
 macro_channel: 20                   # also macro_pin_clearance, analog_guard
 dont_use: ["*_16"]                  # extra cell patterns; allow_excluded waives PDK exclusions
-dont_touch: {instances: [u_dl_*], nets_driven_by: [u_dl_*]}   # frozen from physical on (also nets: [...])
-timing_loops: accept                # intended combinational loops (default fail: signoff timing is unreliable)
 extra_lefs: [ip/blackboxes.lef]
 extra_libs: [ip/blackboxes.lib]
 plugins: [mypkg.sipath_ext]         # modules that register steps, scores, checks, harnesses
@@ -143,7 +141,6 @@ writes generated inputs under `examples/inputs/` (`examples/designs.py`,
 | `dp8.yaml` | soft macro from a floorplan DEF: bit-slice adder, array multiplier, a cluster, two analog feed-throughs (`ana_in[0]` shielded) |
 | `dp8_hs.yaml` | dp8 on the sky130 high-speed library |
 | `mcu8.yaml` | a 1.5 × 1.5 mm die: 39 `sky130_ef_io` pads, ChipFoundry SRAM/ADC/DAC macros, analog nets shielded, 3.3 V supplies |
-| `clkmix.yaml` | a hand-instantiated netlist with a frequency multiplier's clocking: a ring oscillator closed through a mux (`timing_loops: accept`, frozen with `dont_touch`), an integrated clock gate, a latched AND clock gate |
 | `sram8.yaml` | eight sky130 1 KB SRAMs (`sram:`), random search against the CD-LNS placer |
 | `openframe_gcd8.yaml` | a 4-bit gcd in the OpenFrame harness, integrated into the frame (with the seal ring in its live test) |
 | `ihp_add8.yaml` | soft macro on IHP SG13G2 (no tap or endcap cells; one RCX rule file) |

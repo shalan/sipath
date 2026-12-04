@@ -2,9 +2,7 @@
 wire restore, antenna loops, the timing gate, global routing and the PPA summary."""
 from __future__ import annotations
 
-import contextlib
 import json
-import logging
 import os
 import re
 
@@ -12,8 +10,6 @@ from ..tools.openroad.ops import db, place as place_ops, power as power_ops, rep
 from ..tools.openroad.ops.report import PPA_TCL  # noqa: F401 (re-exported)
 from ..tools.openroad.session import TclError
 from ..tools.openroad.tcl import tcl_parse
-
-log = logging.getLogger("sipath")
 
 
 def _drt_numbers(transcript: str) -> dict:
@@ -96,47 +92,6 @@ def connect_supplies(ctx):
         raise RuntimeError(f"{len(failed)} supply pin(s) reach no grid shape of their net: "
                            + "; ".join(f"{r['inst']}/{r['pin']} ({r['net']}): {r.get('why', [])[:3]}"
                                        for r in done if not r["ok"])[:2000])
-
-def apply_dont_touch(ctx):
-    """Freeze the design's ``dont_touch`` cells and nets (after the supply
-    hookup, which skips frozen instances). Flags live in the database, so
-    every later step and attempt keeps them. A pattern matching nothing fails."""
-    spec = ctx.design.dont_touch
-    if not spec:
-        return
-    counts, insts, nets = db.dont_touch(ctx.session, spec, apply=True)
-    ctx.outputs["dont_touch"] = {k: [[p, c] for p, c in v] for k, v in counts.items()}
-    ctx.metrics["dont_touch_instances"], ctx.metrics["dont_touch_nets"] = len(insts), len(nets)
-    empty = [f"{k} {p!r}" for k, v in counts.items() for p, c in v if not c]
-    if empty:
-        raise ValueError(f"dont_touch patterns match nothing (a rename would unfreeze the design): {empty}")
-
-
-@contextlib.contextmanager
-def antenna_release(ctx):
-    """Around repair_antennas: the design's frozen nets released (a diode adds
-    a few fF and changes nothing else; ODB-0373 otherwise), frozen again
-    after; the frozen nets that got a diode go into ``dont_touch_diodes``."""
-    spec = getattr(getattr(ctx, "design", None), "dont_touch", None)
-    diode = getattr(getattr(ctx, "pdk", None), "diode_cell", None)
-    nets = db.dont_touch(ctx.session, spec, apply=False)[2] if spec and diode else []
-    if not nets:
-        yield
-        return
-    before = db.nets_with_master(ctx.session, nets, diode)
-    db.set_net_dont_touch(ctx.session, nets, False)
-    try:
-        yield
-    finally:
-        db.set_net_dont_touch(ctx.session, nets, True)
-        after = db.nets_with_master(ctx.session, nets, diode)
-        got = {n: c - before.get(n, 0) for n, c in after.items() if c > before.get(n, 0)}
-        if got:
-            listed = ctx.outputs.setdefault("dont_touch_diodes", {})
-            for n, c in got.items():
-                listed[n] = listed.get(n, 0) + c
-            ctx.metrics["dont_touch_diode_nets"] = len(listed)
-
 
 def _no_supply_shorts(ctx, layers):
     """Fail on special wiring of two nets that overlaps or touches (a short
@@ -222,8 +177,7 @@ def reports(ctx, tag: str) -> dict:
                       ("timing_hold", "report_checks -path_delay min -group_path_count 5 -format full_clock"),
                       ("clock_skew", "report_clock_skew"),
                       ("power", power),
-                      ("design_rules", "report_check_types -max_slew -max_capacitance -max_fanout -violators"),
-                      ("loops", "check_setup -verbose -loops")):
+                      ("design_rules", "report_check_types -max_slew -max_capacitance -max_fanout -violators")):
         f = ctx.path(f"{tag}_{name}.rpt")
         r = report_ops.to_file(s, f, cmd)
         if not (r.rc == 0 and os.path.isfile(f)):
@@ -242,15 +196,6 @@ def reports(ctx, tag: str) -> dict:
         ctx.metrics.update({k: v for k, v in drv.items() if k not in ("drv_scope", "drv_excluded_by_type",
                                                                     "drv_excluded_pins")})
     ctx.metrics.update(power_metrics(files["power"]))
-    if "loops" not in failed:
-        from ..signoff import check_setup_loops
-        with open(files["loops"]) as fh:
-            loops = check_setup_loops(fh.read())
-        ctx.metrics["timing_loops"] = len(loops)
-        if loops:  # every arrival and slew in the loops' domains depends on where OpenSTA cut them
-            ctx.outputs[f"{tag}_timing_loops"] = loops
-            log.warning("%s: %d combinational timing loop(s), cut at %s: timing in their domains is unreliable",
-                        tag, len(loops), [lp.get("cut") for lp in loops][:4])
     return files
 
 
@@ -438,8 +383,7 @@ def antenna_loop(ctx, max_rounds: int = 3, tag: str = "antenna") -> int:
         rounds += 1
         entry = {"round": rounds, "violations": ctx.metrics["antenna_violations"]}
         log_rounds.append(entry)
-        with antenna_release(ctx):
-            r = route_ops.repair_antennas(s, ctx.pdk.diode_cell, 1)
+        r = route_ops.repair_antennas(s, ctx.pdk.diode_cell, 1)
         m = re.findall(r"Inserted (\d+) diodes", r.output)
         entry["diodes"] = int(m[-1]) if m else 0
         ctx.metrics["antenna_diodes"] = ctx.metrics.get("antenna_diodes", 0) + entry["diodes"]

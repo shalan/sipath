@@ -9,12 +9,7 @@ for files that live inside the runner) or from a dict (tests).
 * output pins: direction ``output`` (``internal`` state pins are ignored);
 * function class: per output pin, the truth table of its function over the
   cell's input pins (state variables such as ``IQ`` are inputs of the table),
-  plus the input pin names; drive strengths of the same function share it.
-  An output with no ``function`` (an integrated clock gate's gated clock has
-  only a ``state_function`` over a ``statetable``) is classed by its state
-  function, the cell's statetable and its ``clock_gating_integrated_cell``
-  kind, read from the cell's Liberty text; with none of these it is opaque
-  (the cell's own name), equal to no other cell;
+  plus the input pin names; drive strengths of the same function share it;
 * buffer: one input, one output, output function == that input;
 * inverter: likewise with the negated input;
 * physical-only: no output pins (fill, decap, tap, antenna diode) or no
@@ -188,33 +183,9 @@ class Cell:
             outs = []
             for o in self.outputs:
                 f = self.pins[o].get("function") or ""
-                if f:
-                    outs.append((o, truth_table(f, ins)))
-                elif self.pins[o].get("state_function"):  # statetable cells: the same table, the same function
-                    outs.append((o, ("state", self.pins[o]["state_function"], self.pins[o].get("statetable", ""),
-                                     self.pins[o].get("clock_gate", ""))))
-                else:
-                    outs.append((o, ("opaque", self.name)))
+                outs.append((o, truth_table(f, ins) if f else ("opaque", self.name)))
             self._cls = (tuple(ins), tuple(outs))
         return self._cls
-
-    @property
-    def combinational(self) -> bool:
-        """Outputs that are all functions of the input pins alone: no state
-        variable (a flop's IQ), no statetable (a latch or clock gate)."""
-        if not self.outputs:
-            return False
-        ins = set(self.inputs)
-        for o in self.outputs:
-            f = self.pins[o].get("function") or ""
-            if not f or variables(parse_function(f)) - ins:
-                return False
-        return True
-
-    @property
-    def opaque(self) -> bool:
-        """An output whose function is unknown: the cell equals no other."""
-        return any(c[0] == "opaque" for _, c in self.function_class()[1])
 
     def _single(self):
         ins, outs = self.inputs, self.outputs
@@ -285,37 +256,9 @@ proc ::flow_cell_info {names} {
         lappend pins [list [$mt getName] [string tolower [$mt getIoType]] {}]
       }
     }
-    set text {}
-    if {$lc ne ""} {
-      foreach p [get_lib_pins -of_objects $lc] {
-        if {[sta::liberty_port_direction $p] eq "output" && [$p function] eq ""} {
-          set text [::flow_cell_lib_text $n [get_property [$lc liberty_library] filename]]
-          break
-        }
-      }
-    }
-    lappend out [list $n $type [expr {$lc ne ""}] $pins $text]
+    lappend out [list $n $type [expr {$lc ne ""}] $pins]
   }
   return $out
-}
-# the Liberty text of cell <name> in <file> (each file read once): for the
-# attributes OpenSTA keeps to itself (state_function, statetable, clock gating)
-proc ::flow_cell_lib_text {name file} {
-  if {![info exists ::flow_lib_text($file)]} {
-    if {[catch {set fh [open $file]} err]} { return {} }
-    set ::flow_lib_text($file) [read $fh]
-    close $fh
-  }
-  set t $::flow_lib_text($file)
-  set a -1
-  foreach head [list "cell (\"$name\")" "cell(\"$name\")" "cell ($name)" "cell($name)"] {
-    set a [string first $head $t]
-    if {$a >= 0} break
-  }
-  if {$a < 0} { return {} }
-  # up to the next cell group
-  if {[regexp -indices -start [expr {$a + 4}] {\n\s*cell\s*\(} $t e]} { return [string range $t $a [lindex $e 0]] }
-  return [string range $t $a end]
 }
 """
 
@@ -325,39 +268,12 @@ def query(session, masters) -> CellLibrary:
     OpenSTA, LEF type via OpenDB)."""
     session.run(QUERY_TCL)
     data = {}
-    for n, typ, has_lib, pins, *text in tcl_parse(session.value(f"::flow_cell_info {qlist(sorted(set(masters)))}")):
+    for n, typ, has_lib, pins in tcl_parse(session.value(f"::flow_cell_info {qlist(sorted(set(masters)))}")):
         pd = {}
         for p in pins:
             name, direction, function = (p + ["", ""])[:3] if isinstance(p, list) else (p, "", "")
             name = name.split("/")[-1]
             direction = {"bidirect": "inout", "tristate": "output"}.get(direction, direction)
             pd[name] = {"direction": direction, "function": function}
-        if text and text[0]:
-            for pin, attrs in state_attributes(text[0]).items():
-                if pin in pd and not pd[pin]["function"]:
-                    pd[pin].update(attrs)
         data[n] = {"type": typ, "liberty": has_lib == "1", "pins": pd}
     return CellLibrary.from_dict(data)
-
-
-def _norm(text: str) -> str:
-    return re.sub(r"\s+", " ", text).strip()
-
-
-def state_attributes(cell_text: str) -> dict[str, dict]:
-    """{output pin: {"state_function", "statetable", "clock_gate"}} from one
-    cell's Liberty text, for the outputs that have a ``state_function``: the
-    function, the cell's statetable (header and table) with whitespace runs
-    made single spaces, and its ``clock_gating_integrated_cell`` kind."""
-    cg = re.search(r'clock_gating_integrated_cell\s*:\s*"?([^";\s]+)', cell_text)
-    st = re.search(r'statetable\s*\(([^)]*)\)\s*\{[^}]*?table\s*:\s*"((?:[^"\\]|\\.)*)"', cell_text, re.S)
-    table = _norm(st.group(1) + ":" + st.group(2).replace("\\\n", "")) if st else ""
-    out = {}
-    pins = list(re.finditer(r'\bpin\s*\(\s*"?([^")\s]+)"?\s*\)', cell_text))
-    for k, m in enumerate(pins):
-        body = cell_text[m.end():pins[k + 1].start() if k + 1 < len(pins) else len(cell_text)]
-        sf = re.search(r'state_function\s*:\s*"([^"]*)"', body)
-        if sf:
-            out[m.group(1)] = {"state_function": _norm(sf.group(1)), "statetable": table,
-                               "clock_gate": cg.group(1) if cg else ""}
-    return out
