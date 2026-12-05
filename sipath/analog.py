@@ -175,7 +175,7 @@ def swire_tcl(net: str, ops: list[tuple], widths: dict[str, int], vias: dict[str
         "odb::dbWire_destroy [$net getWire]",
         "$net clearGuides",
         "$net setSpecial",
-        "$net setWireOrdered 0",
+        "::flow_wire_unordered $net",
         "$net setDoNotTouch 1",
         f"set_dont_touch [get_nets {q(net)}]",
         "llength [$sw getWires]",

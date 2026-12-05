@@ -192,7 +192,10 @@ def mpl_keepouts(s, keepouts):
 
 
 def macro_halo(s, inst: str, h: float):
-    s.run(f"set_macro_halo -macro_name [[::flow_inst {q(inst)}] getName] -halo {{{h:.3f} {h:.3f}}}")
+    """``h`` um on every side of ``inst`` for rtl_macro_placer: set_macro_halo up to 26Q3, odb's set_halo in 26Q4."""
+    s.run(f"set __n [[::flow_inst {q(inst)}] getName]\n"
+          f"if {{[llength [info commands set_macro_halo]]}} {{ set_macro_halo -macro_name $__n -halo {{{h:.3f} {h:.3f}}} }} "
+          f"else {{ set_halo -instance $__n -halo {{{h:.3f} {h:.3f}}} }}")
 
 
 def mpl_mark_free(s):

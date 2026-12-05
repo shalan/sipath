@@ -55,5 +55,5 @@ def encoder_tcl(net: str, info: dict, via_layers: dict[str, tuple[str, str]]) ->
                     new_path(layer, p["taper"])
                     lines.append(f"$enc addPoint {last[0]} {last[1]}")
                     npts = 1
-    lines += ["$enc end", "$net setWireOrdered 0", "expr 1"]
+    lines += ["$enc end", "::flow_wire_unordered $net", "expr 1"]
     return "\n".join(lines)

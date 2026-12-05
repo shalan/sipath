@@ -715,7 +715,6 @@ def timing(ctx, verilog: str, spef_corners: dict) -> dict:
     out = [tcl.HELPERS]
     if getattr(ctx, "job_threads", None):
         out.append(f"set_thread_count {int(ctx.job_threads)}")
-    out += tcl._define_corners(pdk, every)
     out += [f"read_lef {q(f)}" for f in [pdk.tech_lef, *pdk.cell_lefs, *d.extra_lefs, *[m.lef for m in d.macros]]]
     out += tcl._read_libs(pdk, d, every)
     out += [f"read_verilog {q(verilog)}", f"link_design {d.top}"]
@@ -753,9 +752,9 @@ def timing(ctx, verilog: str, spef_corners: dict) -> dict:
                                  "give signoff its own signoff_sdc")
         multi = len(corners) > 1
         for c, f in spef_corners.items():
-            s.run(f"read_spef {'-corner ' + c + ' ' if multi else ''}{q(f)}")
+            s.run(f"::flow_read_spef {q(c)} {q(f)}")
         for c in corners:
-            sel = f"-corner {c}" if multi else ""
+            sel = f"-scene {c}" if multi else ""
             v = tcl_words(s.value(f"list [sta::worst_slack -max {sel}] [sta::total_negative_slack -max {sel}] "
                                   f"[sta::worst_slack -min {sel}] [sta::total_negative_slack -min {sel}]"))
             vals = [float(x) if abs(float(x)) < 1e30 else None for x in v]

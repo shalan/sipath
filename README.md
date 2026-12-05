@@ -94,6 +94,7 @@ Other commands:
 | `sipath lvs <gds> <top> <spice> --pdk <name>` | full-device LVS of a layout with the PDK's own deck |
 | `sipath limits <run> <design>` | a run against its regression limits |
 | `sipath validate`, `sipath docs`, `sipath schema` | check the shipped examples (your own file: `sipath run <file> --plan`); regenerate the reference; JSON Schema |
+| `sipath qualify --image <ref> [--platform linux/arm64] [--suite quick\|full]` | judge a tools image: the locked tool versions, then live designs through the flow ([testing](docs/testing.md#qualifying-a-tools-image)) |
 | `docker build ... docker/magic`, then `docker build ... docker/precheck` | the Magic image, then the precheck image built on it (ChipFoundry's cf-precheck, Netgen, CVC): the commands are in [PDKs and runtimes](docs/pdks-and-runtimes.md#setup) |
 | `sipath mcp` | the MCP server, on stdio |
 | `python3 -m unittest sipath.tests.test_unit` | unit tests (no tools, seconds) |
@@ -156,6 +157,11 @@ digest); `python3 -m sipath toolchain --check` compares what is installed.
 | [cf-precheck](https://pypi.org/project/cf-precheck/), with [Netgen](https://github.com/RTimothyEdwards/netgen) and [CVC](https://github.com/d-m-bailey/cvc) | 1.3.7 (Netgen 1.5.325, CVC 1.1.7) | ChipFoundry's tapeout precheck on harness designs: LVS (Netgen), OEB and ERC (CVC), XOR, DRC | precheck image (`docker/precheck`) |
 | [open_pdks](https://github.com/RTimothyEdwards/open_pdks) via [ciel](https://github.com/fossi-foundation/ciel) | 8afc8346 | the Sky130 PDK: sky130A/B, hd and hs cells, IO, SRAM macros | `python3 -m sipath install-pdk` |
 | CD-LNS macro placer (PyTorch) | vendored | the `cdlns` macro placement method | `python3 -m sipath setup-placer` |
+
+The SiPath tools image (`docker/sipath`) carries every tool above in one image, built from pinned sources for
+linux/amd64 and linux/arm64 alike: OpenROAD 26Q4-2853-g93e80ffb10, Yosys 0.68+, KLayout 0.30.13, Magic 8.3.685,
+Netgen 1.5.325, CVC 1.1.7 and cf-precheck 1.3.7 (`images.sipath`). It replaces the images above as the default once
+it is published and qualified ([PDKs and runtimes](docs/pdks-and-runtimes.md#the-sipath-tools-image)).
 
 ## Results
 
@@ -249,7 +255,7 @@ the last column). The table is written from the records in `bench/results/`
 | `sipath/toolchain.json` | the locked images, tool versions and open_pdks release |
 | `bench/` | benchmarks against ORFS, synthesis and architectures, and repeated runs |
 | `scripts/` | the CI checks run locally (`ci_local.sh`) and the wheel check the unit workflow shares |
-| `docker/` | recipes for the images SiPath builds itself (Magic; the precheck image) |
+| `docker/` | recipes for the images SiPath builds itself: the SiPath tools image (`docker/sipath`, amd64 and arm64), Magic, the precheck image |
 | `docs/` | the documentation above |
 | `PLAN.md` | the plan and backlog |
 

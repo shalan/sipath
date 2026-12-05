@@ -15,6 +15,50 @@ def require_files(files) -> str:
 
 
 HELPERS = r"""
+# Corners. OpenSTA 26Q4 has scenes only: Liberty files are read once and each
+# scene names its files (define_scene, read_spef -scene). 26Q3 still has
+# define_corners, read_liberty -corner and read_spef -corner. These procs use
+# whichever the build has.
+proc ::flow_sta_scenes {} { expr {[llength [info commands ::define_corners]] == 0} }
+# spec: corner name, then its Liberty files, for each corner; typical: the
+# corner whose first library CTS resolves dummy loads from (CTS-0118)
+proc ::flow_load_corners {spec typical} {
+  set ::flow_corners {}
+  foreach {c libs} $spec { lappend ::flow_corners $c }
+  if {[llength $::flow_corners] == 1} {
+    foreach f [lindex $spec 1] { read_liberty $f }
+    return
+  }
+  set first [lindex [dict get $spec $typical] 0]
+  if {[::flow_sta_scenes]} {
+    set seen {}
+    foreach f [concat [dict get $spec $typical] {*}[dict values $spec]] {
+      if {$f in $seen} continue
+      read_liberty $f
+      lappend seen $f
+      if {$f eq $first} { set ::flow_cts_library [get_name [lindex [get_libs *] end]] }
+    }
+    foreach {c libs} $spec { define_scene $c -liberty $libs }
+  } else {
+    define_corners {*}$::flow_corners
+    foreach {c libs} $spec {
+      foreach f $libs {
+        read_liberty -corner $c $f
+        if {$c eq $typical && $f eq $first} { set ::flow_cts_library [get_name [lindex [get_libs *] end]] }
+      }
+    }
+  }
+}
+# a SPEF into one corner (into the only one when there is one)
+proc ::flow_read_spef {corner file} {
+  if {![info exists ::flow_corners] || [llength $::flow_corners] < 2} {
+    read_spef $file
+  } elseif {[::flow_sta_scenes]} {
+    read_spef -scene $corner $file
+  } else {
+    read_spef -corner $corner $file
+  }
+}
 proc ::flow_metrics {} {
   set block [ord::get_db_block]
   set m [dict create]
@@ -32,7 +76,7 @@ proc ::flow_metrics {} {
   if {[info exists ::flow_corners] && [llength $::flow_corners] > 1} {
     foreach c $::flow_corners {
       foreach {k mm} {wns -max whs -min} {
-        if {[catch {set v [sta::worst_slack $mm -corner $c]}]} { set v nan }
+        if {[catch {set v [sta::worst_slack $mm -scene $c]}]} { set v nan }
         dict set m ${k}_$c $v
       }
     }
@@ -133,6 +177,11 @@ proc ::flow_inst_pattern {name} {
   set escaped [regsub -all {[][\\.^$*+?(){}|]} [[::flow_inst $name] getName] {\\&}]
   return "^${escaped}\$"
 }
+# a net's wire as unordered: builds that still track wire order (26Q3) need it after a wire is rewritten; 26Q4's
+# dbNet has no setWireOrdered, and nothing to reset
+proc ::flow_wire_unordered {net} {
+  if {[catch {$net setWireOrdered 0} e] && ![string match {Invalid method*} $e]} { error $e }
+}
 proc ::flow_net {name} {
   set net [[ord::get_db_block] findNet $name]
   if {$net eq "NULL"} { set net [[ord::get_db_block] findNet [string map {[ \\[ ] \\]} $name]] }
@@ -183,27 +232,13 @@ def corner_libs(pdk: Pdk, d: Design, corner: str) -> list[str]:
 
 
 def _read_libs(pdk: Pdk, d: Design, corners=None) -> list[str]:
+    """The corners and their Liberty files (``::flow_load_corners``: scenes on
+    26Q4, define_corners on 26Q3); sets ``::flow_corners``. Needs HELPERS."""
     corners = corners or pdk.analysis_corners()
-    if len(corners) == 1:
-        return [f"read_liberty {q(f)}" for f in corner_libs(pdk, d, corners[0].name)]
-    out = []
-    main = pdk.typical().name
-    for c in corners:
-        for k, f in enumerate(corner_libs(pdk, d, c.name)):
-            out.append(f"read_liberty -corner {c.name} {q(f)}")
-            if c.name == main and k == 0:
-                # CTS resolves dummy-load cells from one library; with several
-                # corners loaded it must be told which (else CTS-0118)
-                out.append("set ::flow_cts_library [get_name [lindex [get_libs *] end]]")
-    return out
-
-
-def _define_corners(pdk: Pdk, corners=None) -> list[str]:
-    names = [c.name for c in (corners or pdk.analysis_corners())]
-    out = [f"set ::flow_corners {qlist(names)}"]
-    if len(names) > 1:
-        out.insert(0, f"define_corners {' '.join(names)}")
-    return out
+    spec = " ".join(f"{q(c.name)} {qlist(corner_libs(pdk, d, c.name))}" for c in corners)
+    names = [c.name for c in corners]
+    typ = pdk.typical().name if pdk.typical().name in names else names[0]
+    return [f"::flow_load_corners {{{spec}}} {q(typ)}"]
 
 
 def _all_libs(pdk: Pdk, d: Design, corners=None) -> list[str]:
@@ -215,7 +250,7 @@ def load_root(pdk: Pdk, d: Design, netlist: str | None = None) -> str:
     netlist = netlist or d.netlist
     lefs = [pdk.tech_lef, *pdk.cell_lefs, *d.extra_lefs, *[m.lef for m in d.macros]]
     files = lefs + _all_libs(pdk, d) + [netlist, d.sdc] + ([d.floorplan_def] if d.floorplan_def else [])
-    out = [require_files(files), *_define_corners(pdk)]
+    out = [require_files(files)]
     out += [f"read_lef {q(f)}" for f in lefs]
     out += _read_libs(pdk, d)
     out += [f"read_verilog {q(netlist)}", f"link_design {d.top}"]
@@ -225,7 +260,7 @@ def load_root(pdk: Pdk, d: Design, netlist: str | None = None) -> str:
 
 def load_checkpoint(pdk: Pdk, d: Design, odb: str, corners=None) -> str:
     """A checkpoint with the analysis corners (``corners``: these alone, e.g. one)."""
-    out = [require_files([odb, *_all_libs(pdk, d, corners), d.sdc]), *_define_corners(pdk, corners), f"read_db {q(odb)}"]
+    out = [require_files([odb, *_all_libs(pdk, d, corners), d.sdc]), f"read_db {q(odb)}"]
     out += _read_libs(pdk, d, corners)
     out.append(_timing_setup(pdk, d, corners))
     out.append("if {[::flow_flag flow_post_cts]} { set_propagated_clock [all_clocks] }")
@@ -641,7 +676,7 @@ def rcx(pdk: Pdk, spef: str) -> str:
                 f"extract_parasitics -ext_model_file {q(rules)}",
                 f"write_spef {q(path)}"]
         for c in users:
-            out.append(f"read_spef {'-corner ' + c.name + ' ' if len(corners) > 1 else ''}{q(path)}")
+            out.append(f"::flow_read_spef {q(c.name)} {q(path)}")
     out.append("set ::flow_spef_loaded 1")
     return "\n".join(out)
 

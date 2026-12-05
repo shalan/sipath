@@ -40,7 +40,7 @@ def check(config) -> list[str]:
     not a locked one, or a tool whose version differs. Empty: matches."""
     from .openroad.session import ORFS_OPENROAD
     problems = []
-    locked = {v["ref"]: (k, v) for k, v in lock()["images"].items()}
+    locked = {v["ref"]: (k, v) for k, v in lock()["images"].items() if v.get("ref")}
     pre = getattr(config, "precheck_image", "") or lock()["images"].get("precheck", {}).get("ref", "")
     for field, ref in (("image", config.image), ("magic_image", config.magic_image), ("precheck_image", pre)):
         if not ref:
@@ -60,7 +60,7 @@ def check(config) -> list[str]:
 def main(argv) -> int:
     data = lock()
     for name, e in data["images"].items():
-        print(f"{name}: {e['ref']}\n  {e['tag']}, {e['platform']}; "
+        print(f"{name}: {e['ref'] or '(not published yet)'}\n  {e['tag']}, {e['platform']}; "
               + ", ".join(f"{t} {v}" for t, v in e["tools"].items()))
     for fam, e in data.get("pdks", {}).items():
         print(f"pdk {fam}: open_pdks {e['version']} ({', '.join(e['variants'])}); {e['source']}")

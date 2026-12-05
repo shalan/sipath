@@ -24,7 +24,7 @@ def write_netlists(s, netlist: str, power_netlist: str):
 
 
 def read_spef(s, spef: str, corner: str | None = None):
-    s.run(f"read_spef{f' -corner {corner}' if corner else ''} {q(spef)}")
+    s.run(f"::flow_read_spef {q(corner or '')} {q(spef)}")
 
 
 def write_db(s, odb: str):
@@ -56,7 +56,7 @@ def signal_ports(s) -> set[str]:
 
 def load_extracted_parasitics(s, spef: str, corner: str | None = None):
     """An extracted SPEF as the parasitics timing uses (``::flow_spef_loaded``)."""
-    s.run(f"read_spef {'-corner ' + corner + ' ' if corner else ''}{q(spef)}\nset ::flow_spef_loaded 1")
+    s.run(f"::flow_read_spef {q(corner or '')} {q(spef)}\nset ::flow_spef_loaded 1")
 
 
 def timing_prep(s):

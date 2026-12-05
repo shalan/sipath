@@ -1,0 +1,152 @@
+# The SiPath tools image (docker/sipath), on demand: built natively for linux/amd64
+# and linux/arm64, each architecture qualified (`sipath qualify`: the locked tool
+# versions, then live designs through the flow), and only then joined under one
+# multi-architecture tag on ghcr.io. The summary gives the refs and the
+# qualification records that go into sipath/toolchain.json (images.sipath).
+name: images
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "image tag (e.g. 26q4.1)"
+        required: true
+      suite:
+        description: "qualification suite"
+        type: choice
+        options: [quick, full]
+        default: quick
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  IMAGE: ghcr.io/${{ github.repository_owner }}/sipath-tools
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+                      /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          docker system prune -af
+          df -h /
+
+      - name: Log in to ghcr.io
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Build and push linux/${{ matrix.arch }}
+        env:
+          TAG: ${{ inputs.tag }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          docker buildx build --platform "linux/$ARCH" --provenance=false --push \
+            --label org.opencontainers.image.revision="${{ github.sha }}" \
+            --label org.opencontainers.image.version="$TAG" \
+            -t "$IMAGE:$TAG-$ARCH" docker/sipath
+          digest="$(docker buildx imagetools inspect "$IMAGE:$TAG-$ARCH" --format '{{json .Manifest.Digest}}' | tr -d '"')"
+          echo "$IMAGE@$digest" > "ref-$ARCH.txt"
+          cat "ref-$ARCH.txt"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ref-${{ matrix.arch }}
+          path: ref-${{ matrix.arch }}.txt
+
+  qualify:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 300
+    env:
+      PDK_ROOT: /home/runner/pdk
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Free disk space (the PDK is about 15 GB)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+                      /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          docker system prune -af
+          df -h /
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: ref-${{ matrix.arch }}
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install SiPath and ciel
+        run: python -m pip install -e . "ciel==2.6.1"
+
+      - name: Locked open_pdks release (ciel)
+        run: python -m sipath install-pdk
+
+      - name: Qualify linux/${{ matrix.arch }}
+        env:
+          ARCH: ${{ matrix.arch }}
+          SUITE: ${{ inputs.suite }}
+        run: |
+          ref="$(cat "ref-$ARCH.txt")"
+          docker pull "$ref"
+          python -m sipath qualify --image "$ref" --platform "linux/$ARCH" --suite "$SUITE" -j 2 \
+            --out "qualification-$ARCH.json"
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() }}
+        with:
+          name: qualification-${{ matrix.arch }}
+          path: qualification-${{ matrix.arch }}.json
+          if-no-files-found: ignore
+
+  publish:
+    needs: qualify
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          merge-multiple: true
+
+      - name: Log in to ghcr.io
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: One tag for both architectures
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          docker buildx imagetools create -t "$IMAGE:$TAG" "$(cat ref-amd64.txt)" "$(cat ref-arm64.txt)"
+          index="$(docker buildx imagetools inspect "$IMAGE:$TAG" --format '{{json .Manifest.Digest}}' | tr -d '"')"
+          {
+            echo "### Published and qualified"
+            echo "- images.sipath.ref: \`$IMAGE@$index\`"
+            echo "- linux/amd64: \`$(cat ref-amd64.txt)\`"
+            echo "- linux/arm64: \`$(cat ref-arm64.txt)\`"
+            echo
+            echo "Qualification records (images.sipath.qualified):"
+            echo '```json'
+            cat qualification-amd64.json qualification-arm64.json
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"

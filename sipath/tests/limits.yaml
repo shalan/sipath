@@ -56,6 +56,15 @@ ihp_add8:
 # with linux/amd64 emulation; suggest() margins, runtime ignored in CI.
 # Macro: LiveUart (111 s overall); OpenFrame: configured wrapper signoff,
 # mandatory precheck/Netgen LVS and chip checks passed. Limits stop at signoff.
+clkmix:
+  min_wns_ns: 0.96
+  min_whs_ns: 0.0
+  max_drc: 0
+  max_wirelength_um: 923
+  max_logic_insts: 77
+  max_runtime_s: 1104
+  signoff_pass: true
+  lvs_match: true
 uart_fifo:
   min_wns_ns: 9.7
   min_whs_ns: 0.0
