@@ -91,3 +91,43 @@ router entry; the pinned LibreLane OpenROAD build can then segfault in
 Supply, special and analog nets remain excluded. `LiveDanglingNets` adds a
 public dangling buffer output to dp8 and exercises global routing followed
 by electrical/timing repair and incremental rerouting.
+
+## OpenROAD 26Q4
+
+The SiPath tools image ([PDKs and runtimes](pdks-and-runtimes.md#the-sipath-tools-image))
+carries 26Q4-2853; the ORFS image locked for amd64 carries 26Q3-1867. The flow
+runs on both: each difference below is handled by asking the build, not by its
+version.
+- **Scenes replace corners in OpenSTA.** 26Q4 has no `define_corners` or
+  `read_liberty -corner`; a corner is `define_scene <name> -liberty <files>`
+  after the files are read, and `read_spef`, `report_checks`, `sta::worst_slack`
+  take `-scene`. `::flow_load_corners`, `::flow_read_spef` and
+  `::flow_sta_scenes` (`tcl.HELPERS`) choose the form the build has.
+- **`dbNet setWireOrdered` is gone**: wire order is no longer tracked.
+  `::flow_wire_unordered` calls it only where it exists.
+- **One IR-drop solution at a time.** Analyzing a second supply net clears the
+  first one's solution, and the IR-drop heatmap then has no data (WEB-0099
+  "not populated"). The power checks analyze the core power net, the one the
+  heatmap shows, last.
+- **Obstructions count as shorts in the power-grid check** (PSM-0043, then
+  PSM-0069 "check connectivity failed"): the VSS shields under the analog guard
+  obstructions failed it. The guard and keep-away obstructions are marked
+  `EXCEPTPGNET`, which the check skips and the routers do not read, so they
+  still block every routed net.
+- **`set_macro_halo` became odb's `set_halo -instance <name> -halo {x y}`**
+  (the same halo on each side); the `mpl` method uses whichever exists.
+
+Building the image for aarch64 needed (all in `docker/sipath/Dockerfile`):
+- `-fsigned-char`: the LEF/DEF readers compare a `char` with EOF, and `char`
+  is unsigned on aarch64 (x86's signed default on both).
+- `<stdlib.h>` for Qt 6.9.1's `qsimd.cpp`, which calls `getenv` on aarch64
+  without it.
+- `--allow-shlib-undefined` at the link: Qt links the system X11, xcb and
+  xkbcommon libraries there (its link stubs are x86_64 only), which need newer
+  glibc symbols than the hermetic toolchain's sysroot; they resolve at run time
+  from the image's glibc.
+- Magic and Netgen compiled as gnu17: their K&R declarations are errors under
+  GCC 15's default C23.
+- cf-precheck in its own virtual environment: it pins the KLayout Python
+  module 0.29.12 (built from source, there being no wheel for Python 3.14 on
+  aarch64), which would replace ORFS's 0.30.13.

@@ -37,6 +37,10 @@
     python3 -m sipath toolchain [--check]   locked images, tool versions and PDK releases (--check: the
                                       configured images and installed PDK trees against the lock,
                                       sipath/toolchain.json)
+    python3 -m sipath qualify [--image REF] [--platform p] [--suite quick|full] [-j N] [--out f]
+                                      qualify a tools image for this architecture: its tool versions
+                                      against the lock, then live designs through the flow on it; writes
+                                      the record that goes into toolchain.json (images.sipath.qualified)
     python3 -m sipath install-pdk [family] [--pdk-root dir] [--dry-run]   the locked open_pdks release
                                       through ciel (downloads it; default: the first locked family,
                                       into $PDK_ROOT or ~/.ciel)
@@ -413,6 +417,9 @@ def _main(argv) -> int:
     if cmd == "doctor":
         from .tools.doctor import main as doctor
         return doctor(argv[1:])
+    if cmd == "qualify":
+        from .tools.qualify import main as qualify
+        return qualify(argv[1:])
     if cmd == "toolchain":
         from .tools.toolchain import main as tc
         return tc(argv[1:])

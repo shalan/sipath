@@ -163,6 +163,33 @@ image). Each run's
 provenance records the image digest, platform, binary, tool versions and the
 PDK release.
 
+### The SiPath tools image
+
+`docker/sipath` builds one image with every tool a run calls, from pinned
+sources, for linux/amd64 and linux/arm64 alike, so both architectures carry
+the same versions (`images.sipath` in `sipath/toolchain.json`): OpenROAD and
+Yosys as OpenROAD-flow-scripts builds them at a pinned commit (OpenROAD
+26Q4-2853-g93e80ffb10, Yosys 0.68+ with slang), KLayout 0.30.13, Magic
+8.3.685, Netgen 1.5.325, CVC 1.1.7, cf-precheck 1.3.7, Icarus and Verilator.
+Its layout is the ORFS image's (`/OpenROAD-flow-scripts/tools/install`,
+`flow/platforms`), so the same image serves as `image`, `magic_image` and
+`precheck_image`, and on Apple silicon it runs natively:
+
+```bash
+docker buildx build --platform linux/arm64 -t sipath/tools:dev-arm64 docker/sipath   # about an hour
+python3 -m sipath qualify --image sipath/tools:dev-arm64 --platform linux/arm64 --suite full
+```
+
+An image is used once it is qualified: `sipath qualify` checks that it reports
+the locked tool versions and runs live designs through the flow with their
+assertions and regression limits ([testing](testing.md#qualifying-a-tools-image)).
+The `images` workflow (run by hand) builds both architectures on native
+GitHub runners, qualifies each, and only then joins them under one tag on
+ghcr.io; its summary gives the digest and the qualification records that go
+into `images.sipath`. Until that lock is filled, the ORFS, Magic and precheck
+images above stay the default. What this OpenROAD build changed, and how the
+flow handles both builds, is under [workarounds](workarounds.md#openroad-26q4).
+
 **Runs are resumable.** `graph.json` records every attempt: params, parent,
 status, checkpoint, metrics, process, timing (phases and slowest Tcl
 commands), the OpenROAD transcript tail of a failed attempt, the run

@@ -75,6 +75,22 @@ A step whose tool is missing is reported `SKIPPED` with the reason, never as
 passed; the script exits 1 when any step failed. Python 3.12 is not run
 locally unless `PYTHON` names one with PyYAML.
 
+## Qualifying a tools image
+
+`python3 -m sipath qualify --image <ref> [--platform linux/<arch>] [--suite quick|full] [-j N] [--out FILE] [--keep DIR]`
+judges an image for one architecture. It probes the tool versions inside the
+image against `images.sipath.tools` in `sipath/toolchain.json`, then runs live
+test classes with the image as the OpenROAD, Magic and precheck image, their
+assertions and regression limits applied (wall time excepted). `quick` runs
+RTL to signoff, the soft macro with its ECOs, hardened views and a parent
+built from them, Magic, IHP, the UART macro and clkmix; `full` adds the
+high-speed library, the MCU die with pads and macros, OpenFrame with precheck
+and chip assembly, and the router edge cases. The record (image, digest,
+platform, SiPath commit, versions, each class's outcome and, for a failure,
+its output tail) is written as JSON; a class with no test run, or with every
+test skipped, is a failure. The exit status is 0 only when everything passed.
+A passing record goes into `images.sipath.qualified.<arch>`.
+
 ## CI (GitHub Actions)
 
 - **`unit`** runs on pushes to `main` and on pull requests, on Python 3.10,

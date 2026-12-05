@@ -234,8 +234,8 @@ class OpenRoad(unittest.TestCase):
         d = Design("top", "top", netlist, sdc, "macro")
         RUNNER.mount(wd, *pdk.files())
         with OpenRoadSession(wd, RUNNER, timeout=120) as session:
-            session.run("\n".join([f"read_lef {tcl.q(pdk.tech_lef)}", *[f"read_lef {tcl.q(f)}" for f in pdk.cell_lefs],
-                                   *tcl._define_corners(pdk), *tcl._read_libs(pdk, d),
+            session.run("\n".join([tcl.HELPERS, f"read_lef {tcl.q(pdk.tech_lef)}",
+                                   *[f"read_lef {tcl.q(f)}" for f in pdk.cell_lefs], *tcl._read_libs(pdk, d),
                                    f"read_verilog {tcl.q(netlist)}", "link_design top"]))
             cases = [("", True),
                      ("set x 1; set_max_transition 0.4 [current_design]; "
@@ -652,7 +652,8 @@ class LiveSoftMacro(unittest.TestCase):
                 self.assertTrue(a.timing["slowest"] and a.timing["slowest"][0][1] > 0)
         g = _read_json(os.path.join(f.workdir, "graph.json"))
         if RUNNER.kind == "docker":
-            self.assertTrue(g["provenance"]["digest"].startswith("openroad/orfs@sha256:"))
+            repo = RUNNER.image.split("@")[0].rsplit(":", 1)[0]  # the image this run used, pinned by its digest
+            self.assertTrue(g["provenance"]["digest"].startswith(f"{repo}@sha256:"), g["provenance"]["digest"])
         self.assertEqual(g["pdk"], "sky130A")
 
     def test_graph_and_checkpoints(self):
@@ -887,8 +888,9 @@ class LiveMcuDie(unittest.TestCase):
             s.run(tcl.HELPERS)
             s.run(tcl.load_checkpoint(f.pdk, f.design, ex.checkpoint))
             s.run("::flow_timing_prep")
-            rpt = s.run("report_checks -from [get_ports {cfg[0]}] -corner tt_nom -format full\n"
-                        "report_checks -to [get_ports {dout[0]}] -corner ss_max -format full").output
+            rpt = s.run("set sel [expr {[::flow_sta_scenes] ? {-scene} : {-corner}}]\n"
+                        "report_checks -from [get_ports {cfg[0]}] $sel tt_nom -format full\n"
+                        "report_checks -to [get_ports {dout[0]}] $sel ss_max -format full").output
         def arc(pin):
             m = re.search(r"^\s*([\d.]+)\s+[\d.]+ [v^] " + re.escape(pin) + r" \(sky130_ef_io__gpiov2_pad_wrapped\)",
                           rpt, re.M)
@@ -1787,6 +1789,24 @@ class LiveUart(unittest.TestCase):
         for key in ("lef", "gds", "verilog", "cdl", "macro_yaml"):
             self.assertTrue(os.path.isfile(views[key]), key)
         self.assertEqual(set(views["lib"]), {c.name for c in f.pdk.analysis_corners()})
+
+
+@LIVE
+class LiveClkmix(unittest.TestCase):
+    """Clock gates (an AND gate behind a latch) and a ring oscillator whose mux sits in a timing loop, through
+    CTS and signoff: the loop pin is kept out of the tree (lift_clock_gates) and the loop is declared intended."""
+
+    def test_clock_gates_and_ring_through_signoff(self):
+        from sipath import designfile
+        path = os.path.join(os.path.dirname(__file__), "..", "examples", "clkmix.yaml")
+        wd = _workdir("clkmix")
+        if not KEEP:
+            self.addCleanup(_rmtree, wd)
+        f = designfile.run(path, wd, RUNNER)
+        self.assertEqual(f.verification()["verification"], "passed", f.verification())
+        _check_limits(self, wd, "clkmix")
+        lifted = f.result("cts").outputs.get("cts_lifted_pins") or []
+        self.assertTrue(any(p.startswith("u_ring_mux/") for p in lifted), lifted)
 
 
 @LIVE

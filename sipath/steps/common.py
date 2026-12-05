@@ -152,7 +152,13 @@ def power_checks(ctx) -> dict:
     (die) the grid must reach them; otherwise connectivity is checked without
     terminals and IR uses the top straps as sources."""
     s, out = ctx.session, {}
-    for net in sorted(grid_nets(ctx.design)) + list(ctx.design.analog_supplies):
+    from ..tools.openroad.heatmap import _power_net
+    nets = sorted(grid_nets(ctx.design)) + list(ctx.design.analog_supplies)
+    # the core power net last: the IR-drop heatmap shows its solution, and OpenROAD 26Q4 keeps only the last
+    # analysis (analyzing another net clears it; WEB-0099 "not populated")
+    core = _power_net(ctx)
+    nets = [n for n in nets if n != core] + ([core] if core in nets else [])
+    for net in nets:
         has_terms = db.net_has_bterms(s, net)
         r = power_ops.check_grid(s, net, has_terms)
         unconnected_inst = re.findall(r"Unconnected instance (\S+)", r.output)

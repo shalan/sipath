@@ -617,9 +617,12 @@ def draw(session, shield_net: str, result: dict, grid: int) -> int:
 
 
 def obstruct(session, boxes: list[tuple]) -> int:
+    """Routing obstructions for signal wiring, marked EXCEPTPGNET: the routers block every net on them as before,
+    and OpenROAD's power-grid check (26Q4) does not count the shields and straps under them as shorts (PSM-0043)."""
     lines = ["set block [ord::get_db_block]; set tech [ord::get_db_tech]"]
     for ly, (x0, y0, x1, y1) in boxes:
-        lines.append(f"odb::dbObstruction_create $block [$tech findLayer {ly}] {x0} {y0} {x1} {y1}")
+        lines.append(f"[odb::dbObstruction_create $block [$tech findLayer {ly}] {x0} {y0} {x1} {y1}] "
+                     "setExceptPGNetsObstruction")
     if boxes:
         session.run("\n".join(lines))
     return len(boxes)

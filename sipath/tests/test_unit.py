@@ -1373,8 +1373,13 @@ class Sky130Fidelity(unittest.TestCase):
         self.assertEqual(len(tcl.spef_paths(self.p, "/x/d.spef")), 9)  # extraction serves every corner
         r = tcl.rcx(self.p, "/x/d.spef")
         self.assertEqual(r.count("extract_parasitics"), 3)  # one per RCX rule file (min, nom, max)
-        self.assertEqual(r.count("read_spef"), 3)  # into the session's three corners
-        self.assertIn("define_corners tt_nom ss_max ff_min", "\n".join(tcl._define_corners(self.p)))
+        self.assertEqual(r.count("::flow_read_spef"), 3)  # into the session's three corners
+        load = "\n".join(tcl._read_libs(self.p, Design("x", "x", "a.v", "a.sdc", "macro", floorplan_def="f.def")
+                                         .resolve(self.p)))
+        self.assertTrue(load.startswith("::flow_load_corners {tt_nom {"), load[:80])
+        self.assertTrue(load.endswith("} tt_nom"))
+        self.assertIn("ss_max {", load)
+        self.assertNotIn("define_corners", load)  # the helper picks scenes (26Q4) or corners (26Q3)
 
     def test_constraints_extraction_and_layers(self):
         d = Design("x", "x", "a.v", "a.sdc", "macro", floorplan_def="f.def").resolve(self.p)
@@ -1393,7 +1398,7 @@ class Sky130Fidelity(unittest.TestCase):
         self.assertEqual(len(set(paths.values())), 3)
         r = tcl.rcx(self.p, "/w/x.spef")
         self.assertEqual(r.count("extract_parasitics"), 3)
-        self.assertEqual(r.count("read_spef -corner"), 3)  # the session's corners; SPEFs written for all nine
+        self.assertEqual(r.count("::flow_read_spef "), 3)  # the session's corners; SPEFs written for all nine
         self.assertIn("set_routing_layers -signal met1-met4 -clock met3-met4", tcl.routing_layers(d, self.p))
         self.assertIn("set_wire_rc -clock -layer met4", tcl.rc_setup(self.p, d))  # met5 clamped for a macro
         self.assertEqual(tcl.margins(self.p, "hold_place"), " -setup_margin 0.025 -hold_margin 0.1")
@@ -6272,6 +6277,8 @@ class ConfigTests(unittest.TestCase):
             if old is not None:
                 os.environ["SIPATH_REQUIRE_DIGEST"] = old
         for name, e in toolchain.lock()["images"].items():  # every locked image names its tools
+            if name == "sipath" and not e["ref"]:  # recipe and tools locked, not published yet
+                continue
             self.assertTrue(toolchain.pinned(e["ref"]), name)
             self.assertTrue(e["tools"], name)
 
@@ -6493,7 +6500,7 @@ class Limits(unittest.TestCase):
     def test_limits_file_names_the_live_designs(self):
         from sipath import limits
         lim = limits.load()
-        self.assertEqual(sorted(lim), ["dp8", "dp8_hs", "gcd8", "ihp_add8", "mcu8",
+        self.assertEqual(sorted(lim), ["clkmix", "dp8", "dp8_hs", "gcd8", "ihp_add8", "mcu8",
                                        "openframe_uart", "uart_fifo"])
         for d, e in lim.items():
             self.assertIn("max_drc", e, d)
