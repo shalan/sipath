@@ -306,7 +306,10 @@ STEP_PARAMS: dict[str, list[Param]] = {
               "(a parent routes over the macro only on layers it leaves free)"),
         Param("check_corner_order", "bool", True, "fail when the timing models disagree across corners: arcs "
               "missing from some, or a faster corner (process ff < tt < ss, voltage no lower, interconnect no "
-              "slower) slower than a slower one on any delay arc"),
+              "slower) slower than a slower one on any delay arc; arcs with an entry at or below zero (a "
+              "difference of two delays, e.g. a gated clock output's opposite-edge arc) are left out and listed"),
+        Param("corner_order_skip", "list[str]", None, "pin or related-pin patterns (fnmatch) of further arcs to "
+              "leave out of the corner-order check"),
     ],
     "extract": [
         Param("require_grid_connected", "bool", False, "fail when check_power_grid finds a supply net not "

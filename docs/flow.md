@@ -506,7 +506,11 @@ for all, `box` for those in a box).
   Its header carries the corner's process, voltage and temperature. The
   models must have the same arcs, and no faster corner (ff < tt < ss, voltage
   no lower, interconnect no slower) may be slower than a slower one on any
-  delay arc (`check_corner_order`). `sipath harden <design> <dir>` runs a design through
+  delay arc (`check_corner_order`). An arc with any entry at or below zero is
+  a difference of two delays, such as a gated clock output's opposite-edge
+  arc, and carries no corner order; it is left out of the check and listed
+  (`view_model_unordered_arcs`). `corner_order_skip` leaves out further arcs
+  by pin pattern. `sipath harden <design> <dir>` runs a design through
   signoff and `views`; a parent lists `{inst: u0, views: <dir>, location: [x,
   y]}` (`examples/gcd8_pair.yaml`). Library cells the macro's GDS carries are
   kept as the library's, so LVS pairs them.

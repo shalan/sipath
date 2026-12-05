@@ -7049,6 +7049,55 @@ class TimingViews(unittest.TestCase):
         # ff_max (max interconnect) is not ordered against tt_nom (nom); it is against ss_max
         self.assertFalse(any("ff_max slower" in p for p in problems), problems)
 
+    @staticmethod
+    def _clock_model(d, name, gated, ordinary):
+        """#57's macro: two clock outputs whose opposite-edge (rising_edge) arc crosses zero, plus ordinary arcs."""
+        def table(vals):
+            return '"' + ",".join(f"{v:.5f}" for v in vals) + '"'
+        body = ""
+        for pin, vals in gated.items():
+            body += (f'    pin("{pin}") {{\n      timing() {{\n        related_pin : "clk_x";\n'
+                     f'        timing_type : rising_edge;\n        cell_fall(template_1) {{\n'
+                     f'          values({table(vals)});\n        }}\n      }}\n'
+                     f'      timing() {{\n        related_pin : "clk_x";\n        timing_type : falling_edge;\n'
+                     f'        cell_fall(template_1) {{\n          values({table([v + 1 for v in ordinary])});\n'
+                     f'        }}\n      }}\n    }}\n')
+        body += (f'    pin("q") {{\n      timing() {{\n        related_pin : "clk_x";\n        timing_type : rising_edge;\n'
+                 f'        cell_rise(template_1) {{\n          values({table(ordinary)});\n        }}\n      }}\n    }}\n')
+        f = os.path.join(d, f"c__{name}.lib")
+        with open(f, "w") as fh:
+            fh.write(f"library (c__{name}) {{\n  cell (c) {{\n{body}  }}\n}}\n")
+        return f
+
+    def test_issue_57_zero_crossing_arcs_left_out_of_the_order(self):
+        from sipath import timing_views
+        gated = {"ff_min": {"clk_12m": [-0.07249, -0.06874, -0.05956, -0.03916, 0.00272, 0.10685, 0.41208],
+                            "clk_sys": [-0.00311, 0.00167, 0.01343, 0.03920, 0.09125, 0.20562, 0.51388]},
+                 "tt_nom": {"clk_12m": [-0.10560, -0.10019, -0.08786, -0.06281, -0.01273, 0.10285, 0.41987],
+                            "clk_sys": [-0.00636, 0.00144, 0.01894, 0.05384, 0.11898, 0.25282, 0.58140]},
+                 "ss_max": {"clk_12m": [-0.19816, -0.18597, -0.15598, -0.09109, 0.05321, 0.45488, 1.76139],
+                            "clk_sys": [-0.01510, 0.00473, 0.05081, 0.14475, 0.33305, 0.77891, 2.13245]}}
+        ordinary = {"ff_min": [0.4, 0.5], "tt_nom": [0.6, 0.7], "ss_max": [1.1, 1.3]}
+        with tempfile.TemporaryDirectory() as d:
+            m = {c: self._clock_model(d, c, gated[c], ordinary[c]) for c in gated}
+            left = []
+            self.assertEqual(timing_views.check_models(m, self._corners(), left_out=left), [])
+            self.assertEqual(len(left), 2, left)
+            self.assertTrue(all("(rising_edge, cell_fall)" in x and "entry <= 0" in x for x in left), left)
+            # ordinary arcs whose ff value exceeds tt still fail (q, and the two falling_edge arcs built from it)
+            m["ff_min"] = self._clock_model(d, "ff_min", gated["ff_min"], [0.65, 0.5])
+            problems = timing_views.check_models(m, self._corners())
+            self.assertTrue(any(p.startswith("ff_min slower than tt_nom on 3 arc(s)") for p in problems), problems)
+
+    def test_corner_order_skip_patterns(self):
+        from sipath import timing_views
+        with tempfile.TemporaryDirectory() as d:
+            m = {c: self._model(d, c, t) for c, t in (("ff_min", 2.102), ("tt_nom", 1.533), ("ss_max", 2.157))}
+            left = []
+            self.assertEqual(timing_views.check_models(m, self._corners(), skip=["q", "a"], left_out=left), [])
+            self.assertEqual(len(left), 3)
+            self.assertTrue(all("matches" in x for x in left), left)
+
     def test_header_pvt_set_from_the_corner_liberty(self):
         from sipath import timing_views
         with tempfile.TemporaryDirectory() as d:
