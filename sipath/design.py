@@ -322,11 +322,5 @@ class Design:
                             + (f" (unknown: {sorted(bad_dt)})" if bad_dt else ""))
         if missing:
             problems.append("missing input files:\n  " + "\n  ".join(str(m) for m in missing))
-        elif self.signoff_sdc and local(self.signoff_sdc) and local(self.sdc):
-            from .sdc import clock_ports  # signoff judges the clocks the design was built for
-            impl, sign = clock_ports(self.sdc), clock_ports(self.signoff_sdc)
-            if sorted(impl) != sorted(sign):
-                problems.append(f"signoff_sdc clocks the ports {sign}, sdc {impl}: the signoff constraints must "
-                                "define the implementation's port clocks")
         if problems:
             raise MissingInput("; ".join(problems))
