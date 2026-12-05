@@ -359,7 +359,7 @@ def run(path_or_design, workdir: str, runner=None, overrides: dict | None = None
     return run_items(flow, items, cfg)
 
 
-def drv_passes(flow, name, fn, r):
+def drv_passes(flow, name, fn, r, attempted_steps=None):
     """More route_repair passes (``<name>_2``, ``<name>_3``, ...; each a fresh process, the scheduler runs a step
     once) from the selection while it has slew or capacitance violations, up to ``drv_passes`` in all, when
     ``drv_sizing`` is on: legalizing sized drivers moves neighbours and their re-routed nets can cross the limit
@@ -373,7 +373,10 @@ def drv_passes(flow, name, fn, r):
         passes += 1
         log.info("%s: %s slew / %s capacitance violations left: pass %d", name, m.get("drv_slew"),
                  m.get("drv_cap"), passes)
-        r = flow.step(f"{name}_{passes}", fn, parent=r.selected, variants=[dict(r.selected.params)])
+        next_name = f"{name}_{passes}"
+        if attempted_steps is not None:
+            attempted_steps.add(next_name)
+        r = flow.step(next_name, fn, parent=r.selected, variants=[dict(r.selected.params)])
     return r
 
 
@@ -408,9 +411,12 @@ def run_items(flow, items, cfg=None):
         alive = []
         for suffix, p in branches:  # the same step on every branch; a branch that fails ends there
             bname = f"{name}@{suffix}" if suffix else name
+            attempted_steps = {bname}
             try:
                 br = flow.step(bname, fn, parent=p, variants=item.get("variants"), score=score,
                                parallel=item.get("parallel", 1))
+                if ref == "route_repair":
+                    br = drv_passes(flow, bname, fn, br, attempted_steps)
             except (StepCancelled, BudgetExceeded):
                 raise  # the run stops (resumable): not a branch that lost, and no comparison is recorded
             except StepFailed as e:
@@ -419,7 +425,7 @@ def run_items(flow, items, cfg=None):
                 failed.append({"branch": suffix or "selected", "at": name, "reason": str(e).splitlines()[0][:200],
                                # the exact executions this decision handled (a later run of the step is not them)
                                "attempts": [{"id": a.id, "finished_at": a.finished_at} for a in flow.attempts
-                                            if a.step == bname and a.status == "failed"]})
+                                            if a.step in attempted_steps and a.status == "failed"]})
                 continue
             alive.append((suffix, br.selected))
         if not alive:

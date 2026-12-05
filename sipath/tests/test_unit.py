@@ -3441,6 +3441,92 @@ class BoundedSearch(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, msg):
                     designfile.run_items(self.flow(td), self.items(**opts))
 
+    @staticmethod
+    def repair(ctx):
+        a, passes = ctx.parent, 1
+        while not a.step.startswith("place"):
+            passes += 1
+            a = a.parent
+        branch = a.params.get("d", 0)
+        if passes == 2 and branch == 2 and ctx.params.get("fail_second"):
+            raise RuntimeError("second repair failed")
+        ctx.metrics.update(wns=-float(branch), drv_slew=max(0, branch - passes), drv_cap=0)
+
+    def repair_items(self, **params):
+        items = self.items(keep=2, decide_at="repair")
+        items[1] = ("repair", "route_repair", self.repair,
+                    {"step": "repair", "score": "setup_wns",
+                     "variants": [{"drv_sizing": True, "drv_passes": 3, **params}]})
+        return items
+
+    def test_each_search_branch_finishes_its_own_drv_passes(self):
+        from sipath import designfile
+        with tempfile.TemporaryDirectory() as td:
+            f = self.flow(td)
+            self.addCleanup(f.close)
+            designfile.run_items(f, self.repair_items())
+            self.assertEqual({n for n in f.steps if n.startswith("repair")},
+                             {"repair", "repair_2", "repair_3", "repair@place.2",
+                              "repair@place.2_2", "repair@place.0"})
+            for name, previous in (("repair_2", "repair"), ("repair_3", "repair_2"),
+                                   ("repair@place.2_2", "repair@place.2")):
+                a, p = f.steps[name].selected, f.steps[previous].selected
+                self.assertIs(a.parent, p)
+                self.assertEqual(a.params, p.params)
+            self.assertEqual({a["attempt"] for a in f.decisions[-1]["candidates"]},
+                             {"repair_3.0", "repair@place.2_2.0", "repair@place.0.0"})
+            self.assertEqual(f.steps["sign"].selected.parent.id, f.decisions[-1]["winner"])
+
+    def test_search_honours_drv_pass_limit_and_disabled_sizing(self):
+        from sipath import designfile
+        for sizing, count in ((True, 2), (False, 1)):
+            with self.subTest(sizing=sizing), tempfile.TemporaryDirectory() as td:
+                f = self.flow(td)
+                self.addCleanup(f.close)
+                designfile.run_items(f, self.repair_items(drv_sizing=sizing, drv_passes=2))
+                self.assertEqual(len([n for n in f.steps if n == "repair" or n.startswith("repair_")]), count)
+                self.assertNotIn("repair_3", f.steps)
+                last = f.steps["repair_2" if sizing else "repair"].selected
+                self.assertGreater(last.metrics["drv_slew"], 0)  # bounded even with violations left
+                self.assertIn(last.id, [a["attempt"] for a in f.decisions[-1]["candidates"]])
+
+    def test_a_later_repair_failure_is_attributed_to_its_branch(self):
+        from sipath import designfile
+        with tempfile.TemporaryDirectory() as td:
+            f = self.flow(td)
+            self.addCleanup(f.close)
+            designfile.run_items(f, self.repair_items(fail_second=True))
+            decision = f.decisions[-1]
+            self.assertEqual({a["attempt"] for a in decision["candidates"]},
+                             {"repair_3.0", "repair@place.0.0"})
+            # The failed extra pass is handled by the comparison, not a run-wide failure.
+            failed = decision["failed_branches"]
+            self.assertEqual(len(failed), 1)
+            self.assertEqual((failed[0]["branch"], failed[0]["at"]), ("place.2", "repair"))
+            self.assertEqual(failed[0]["attempts"], [{"id": "repair@place.2_2.0",
+                             "finished_at": f.steps["repair@place.2_2"].attempts[0].finished_at}])
+            self.assertNotIn("repair@place.2_3", f.steps)
+
+    def test_later_repair_cancellation_and_budget_stop_the_search(self):
+        from sipath import designfile
+        from sipath.scheduler import BudgetExceeded
+        from unittest.mock import patch
+        for error in (StepCancelled("stopped"), BudgetExceeded("budget")):
+            with self.subTest(error=type(error).__name__), tempfile.TemporaryDirectory() as td:
+                f = self.flow(td)
+                self.addCleanup(f.close)
+                step = f.step
+
+                def stop(name, *args, **kwargs):
+                    if name == "repair_2":
+                        raise error
+                    return step(name, *args, **kwargs)
+
+                with patch.object(f, "step", side_effect=stop), self.assertRaises(type(error)):
+                    designfile.run_items(f, self.repair_items())
+                self.assertEqual(f.decisions, [])
+                self.assertNotIn("sign", f.steps)
+
 
 class RunHead(unittest.TestCase):
     """Review of 04ee8af, 1 and 2: one authoritative result (the run's head) that every consumer reads through its

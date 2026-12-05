@@ -296,7 +296,10 @@ capabilities in `graph.json`.
   from its result in a fresh process (`route_repair_2`, `route_repair_3`; up
   to `drv_passes`, default 3, in all): aes at 10 ns went 443 → 2 → 8 (one
   net) → 0 and signed off clean. A later pass removes the first one's fillers
-  before it legalizes and fills again after. An
+  before it legalizes and fills again after. During a bounded search, every
+  branch completes its own passes before comparison; extra pass names retain
+  the branch suffix (for example, `route_repair@place.1_2`). A failed extra
+  pass drops that branch, while cancellation or budget exhaustion stops the run. An
   incremental patch can lose neighbouring nets:
   the detailed router rips up nets near the patch that have no global-route
   guides and cannot route them back, and this OpenROAD build cannot run the
