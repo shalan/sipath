@@ -54,12 +54,13 @@ def fill(ctx):
 def views(ctx):
     """Hardened-macro views of the signed-off design, in views/ (P2.1): the
     abstract LEF (write_abstract_lef), one timing Liberty per analysis corner
-    from the extracted parasitics (write_timing_model), the GDS and the LVS
-    subcircuit from signoff, the SPEF per corner, the netlist with and without
-    supply pins, and macro.yaml: the entry a parent design lists under
-    ``macros`` (inst and location left to fill in). Each view is checked
-    against the design's ports before the step passes. params: corners
-    (default: all analysis corners), bloat_occupied_layers (True)."""
+    from the extracted parasitics (write_timing_model, one session per corner:
+    ``corner_models``), the GDS and the LVS subcircuit from signoff, the SPEF
+    per corner, the netlist with and without supply pins, and macro.yaml: the
+    entry a parent design lists under ``macros`` (inst and location left to
+    fill in). Each view is checked against the design's ports before the step
+    passes. params: corners (default: all analysis corners),
+    bloat_occupied_layers (True), check_corner_order (True)."""
     import shutil
     d, s, p = ctx.design, ctx.session, ctx.params
     so = {}
@@ -86,12 +87,7 @@ def views(ctx):
     missing = [c for c in corners if not spefs.get(c)]
     if missing:
         raise RuntimeError(f"no extracted SPEF for corners {missing}: the timing views need extract's parasitics")
-    libs = {}
-    multi = len(names) > 1
-    for c in corners:
-        finish_ops.read_spef(s, spefs[c], c if multi else None)
-        libs[c] = os.path.join(out, f"{top}__{c}.lib")
-        finish_ops.write_timing_model(s, libs[c], top + "__" + c, top, c if multi else None)
+    libs = corner_models(ctx, corners, spefs, out, top, p.get("check_corner_order", True))
     gds = os.path.join(out, f"{top}.gds")
     shutil.copyfile(so["gds"], gds)
     spef_out = {}
@@ -148,6 +144,52 @@ def views(ctx):
                             "verilog_pwr": pv, "cdl": cdl, "macro_yaml": os.path.join(out, "macro.yaml"),
                             "supplies": sorted(supplies), "ports": len(ports)}
     ctx.metrics["view_corners"] = len(libs)
+
+def corner_models(ctx, corners: list[str], spefs: dict, out: str, top: str, check_order: bool = True) -> dict:
+    """One Liberty timing model per corner, each written by an OpenROAD
+    session that has that corner alone: the design's checkpoint, the corner's
+    Liberty, the SDC and the corner's SPEF. With several corners defined,
+    this build's ``write_timing_model -scene`` takes clock-to-output and
+    input-to-output delays from every corner, and the header's process,
+    voltage and temperature from the first library (#54). Each header is set
+    to its corner Liberty's. Then the models are compared: the same arcs in
+    each, and no faster corner slower than a slower one on any arc
+    (``check_order``)."""
+    from .. import timing_views
+    from ..tools.openroad.session import OpenRoadSession
+    from ..tools.run import runner
+    by = {c.name: c for c in ctx.pdk.analysis_corners()}
+    work = ctx.path("corner_models")
+    os.makedirs(work, exist_ok=True)
+    odb = os.path.join(work, f"{top}.odb")
+    finish_ops.write_db(ctx.session, odb)
+    libs = {}
+    try:
+        for c in corners:
+            with OpenRoadSession(os.path.join(work, c), runner(ctx),
+                                 timeout=getattr(ctx.session, "timeout", 3600)) as s:
+                finish_ops.load_one_corner(s, ctx.pdk, ctx.design, odb, by[c], spefs[c],
+                                           getattr(ctx, "job_threads", None))
+                libs[c] = os.path.join(out, f"{top}__{c}.lib")
+                finish_ops.write_timing_model(s, libs[c], f"{top}__{c}", top)
+    finally:  # the sessions' logs stay; the checkpoint copy goes
+        if os.path.exists(odb):
+            os.remove(odb)
+    info = {}
+    for c in corners:
+        pvt = timing_views.nominal_pvt(by[c].liberty)
+        if pvt:
+            timing_views.set_nominal_pvt(libs[c], pvt)
+        info[c] = {"process": by[c].process, "rc": by[c].rc, "pvt": pvt}
+    ctx.outputs["view_corner_pvt"] = {c: v["pvt"] for c, v in info.items()}
+    if check_order and len(libs) > 1:
+        problems = timing_views.check_models(libs, info)
+        ctx.metrics["view_model_problems"] = len(problems)
+        if problems:
+            raise RuntimeError("hardened timing models disagree across corners (views.check_corner_order: false "
+                               f"skips this check): {problems[:6]}")
+    return libs
+
 
 def integrate(ctx):
     """The hardened wrapper in its frame (H2): Magic puts the signed-off

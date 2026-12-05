@@ -223,10 +223,11 @@ def load_root(pdk: Pdk, d: Design, netlist: str | None = None) -> str:
     return "\n".join(out)
 
 
-def load_checkpoint(pdk: Pdk, d: Design, odb: str) -> str:
-    out = [require_files([odb, *_all_libs(pdk, d), d.sdc]), *_define_corners(pdk), f"read_db {q(odb)}"]
-    out += _read_libs(pdk, d)
-    out.append(_timing_setup(pdk, d))
+def load_checkpoint(pdk: Pdk, d: Design, odb: str, corners=None) -> str:
+    """A checkpoint with the analysis corners (``corners``: these alone, e.g. one)."""
+    out = [require_files([odb, *_all_libs(pdk, d, corners), d.sdc]), *_define_corners(pdk, corners), f"read_db {q(odb)}"]
+    out += _read_libs(pdk, d, corners)
+    out.append(_timing_setup(pdk, d, corners))
     out.append("if {[::flow_flag flow_post_cts]} { set_propagated_clock [all_clocks] }")
     return "\n".join(out)
 

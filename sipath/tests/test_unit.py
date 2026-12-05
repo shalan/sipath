@@ -6984,3 +6984,91 @@ class AntennaRerouteLog(unittest.TestCase):
         self.assertIn("1 of them without guides", str(err))
         self.assertEqual(ctx.outputs["antenna_log"][0]["unwired_after_route"], [["b", 0]])
         self.assertEqual(ctx.metrics["unrouted_nets"], 1)
+
+
+class TimingViews(unittest.TestCase):
+    """#54: the per-corner Liberty models of a hardened macro: header PVT, arcs, and the order of corners."""
+
+    @staticmethod
+    def _model(d, name, clk_q, setup=0.1, extra=True):
+        f = os.path.join(d, f"m__{name}.lib")
+        arcs = (f'    pin("q") {{\n      direction : output;\n      timing() {{\n        related_pin : "clk";\n'
+                f'        timing_type : rising_edge;\n        cell_rise(template_1) {{\n'
+                f'          values("{clk_q:.5f},{clk_q + 0.1:.5f}");\n        }}\n'
+                f'        cell_fall(template_1) {{\n          values("{clk_q:.5f},{clk_q + 0.2:.5f}");\n        }}\n'
+                f'      }}\n    }}\n')
+        if extra:
+            arcs += ('    pin("d") {\n      timing() {\n        related_pin : "clk";\n        timing_type : setup_rising;\n'
+                     f'        rise_constraint(scalar) {{\n          values("{setup:.5f}");\n        }}\n      }}\n'
+                     '      timing() {\n        related_pin : "a";\n        timing_type : combinational;\n'
+                     f'        cell_rise(scalar) {{\n          values("{clk_q / 2:.5f}");\n        }}\n      }}\n    }}\n')
+        with open(f, "w") as fh:
+            fh.write(f"library (m__{name}) {{\n  nom_process                    : 1.0;\n"
+                     f"  nom_temperature                : 25.0;\n  nom_voltage                    : 1.80;\n"
+                     f"  cell (m) {{\n{arcs}  }}\n}}\n")
+        return f
+
+    def _corners(self):
+        return {"ff_min": {"process": "ff", "rc": "min", "pvt": {"nom_voltage": 1.95}},
+                "tt_nom": {"process": "tt", "rc": "nom", "pvt": {"nom_voltage": 1.80}},
+                "ss_max": {"process": "ss", "rc": "max", "pvt": {"nom_voltage": 1.60}}}
+
+    def test_arcs_read_delay_tables_only(self):
+        from sipath import timing_views
+        with tempfile.TemporaryDirectory() as d:
+            with open(self._model(d, "tt_nom", 1.0)) as fh:
+                arcs = timing_views.delay_arcs(fh.read())
+        self.assertEqual(arcs[("q", "clk", "rising_edge", "", "cell_rise")], [1.0, 1.1])
+        self.assertEqual(arcs[("d", "a", "combinational", "", "cell_rise")], [0.5])
+        self.assertEqual(len(arcs), 3)  # the setup constraint is not a delay
+
+    def test_ordered_models_pass(self):
+        from sipath import timing_views
+        with tempfile.TemporaryDirectory() as d:
+            m = {c: self._model(d, c, t) for c, t in (("ff_min", 0.75), ("tt_nom", 1.13), ("ss_max", 2.16))}
+            self.assertEqual(timing_views.check_models(m, self._corners()), [])
+
+    def test_issue_54_pattern_fails(self):
+        """ff about equal to ss, tt between tt and ss: the models #54 reported."""
+        from sipath import timing_views
+        with tempfile.TemporaryDirectory() as d:
+            m = {c: self._model(d, c, t) for c, t in (("ff_min", 2.102), ("tt_nom", 1.533), ("ss_max", 2.157))}
+            problems = timing_views.check_models(m, self._corners())
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("ff_min slower than tt_nom on 3 arc(s)", problems[0])
+        self.assertIn("clk -> q (rising_edge, cell_fall): 2.102 vs 1.533 ns", problems[0])
+
+    def test_missing_arcs_and_unordered_corners(self):
+        from sipath import timing_views
+        cs = dict(self._corners(), ff_max={"process": "ff", "rc": "max", "pvt": {"nom_voltage": 1.95}})
+        with tempfile.TemporaryDirectory() as d:
+            m = {"ff_min": self._model(d, "ff_min", 0.75), "tt_nom": self._model(d, "tt_nom", 1.13, extra=False),
+                 "ss_max": self._model(d, "ss_max", 2.16), "ff_max": self._model(d, "ff_max", 1.5)}
+            problems = timing_views.check_models(m, cs)
+        self.assertTrue(any(p.startswith("tt_nom: 1 arc(s) the other corners have are missing") for p in problems))
+        # ff_max (max interconnect) is not ordered against tt_nom (nom); it is against ss_max
+        self.assertFalse(any("ff_max slower" in p for p in problems), problems)
+
+    def test_header_pvt_set_from_the_corner_liberty(self):
+        from sipath import timing_views
+        with tempfile.TemporaryDirectory() as d:
+            lib = os.path.join(d, "cells__ss_100C_1v60.lib")
+            with open(lib, "w") as fh:
+                fh.write("library (cells) {\n  nom_process : 1.0;\n  nom_temperature : 100.0;\n  nom_voltage : 1.60;\n}\n")
+            m = self._model(d, "ss_max", 2.0)
+            pvt = timing_views.nominal_pvt(lib)
+            self.assertEqual(pvt, {"nom_process": 1.0, "nom_temperature": 100.0, "nom_voltage": 1.6})
+            timing_views.set_nominal_pvt(m, pvt)
+            self.assertEqual(timing_views.nominal_pvt(m), pvt)
+            with open(m) as fh:
+                self.assertEqual(fh.read().count("nom_voltage"), 1)
+
+    def test_views_write_each_corner_in_its_own_session(self):
+        """No -scene: a session per corner, loaded with that corner alone."""
+        import inspect
+        from sipath.steps import finish
+        from sipath.tools.openroad import tcl
+        src = inspect.getsource(finish.corner_models)
+        self.assertIn("OpenRoadSession(", src)
+        self.assertNotIn("-scene", inspect.getsource(finish.views))
+        self.assertIn("corners", inspect.signature(tcl.load_checkpoint).parameters)

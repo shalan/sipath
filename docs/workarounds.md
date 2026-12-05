@@ -5,7 +5,14 @@ Part of the [SiPath documentation](../README.md#documentation).
 Found by running it:
 - `place_pins -random` is a no-op: automatic pins are placed provisionally at
   floorplan without it, and again after global placement.
-- `write_timing_model` takes `-scene`, not `-corner`.
+- `write_timing_model -scene <c>`, with several corners defined, takes
+  clock-to-output and input-to-output delays from every corner, not from
+  `<c>` alone. It also writes the first library's process, voltage and
+  temperature in every model's header. The ff model came out about equal to ss
+  (#54; OpenSTA fixed this upstream after this build). The `views` step
+  writes each corner's model in a fresh session with that corner alone, sets
+  the header from the corner's Liberty, and fails when a faster corner is
+  slower than a slower one on any arc (`check_corner_order`).
 - After `pin_access`, a `repair_antennas` following a second detailed route
   segfaults (`grt::GlobalRouter::findNets`): `pin_access` is off by default.
 - A second `global_route` in one process fails or inherits stale state

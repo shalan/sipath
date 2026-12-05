@@ -27,6 +27,22 @@ def read_spef(s, spef: str, corner: str | None = None):
     s.run(f"read_spef{f' -corner {corner}' if corner else ''} {q(spef)}")
 
 
+def write_db(s, odb: str):
+    s.run(f"write_db {q(odb)}")
+
+
+def load_one_corner(s, pdk, design, odb: str, corner, spef: str, threads: int | None = None):
+    """A fresh session's design: the checkpoint with ``corner`` the only
+    corner defined, propagated clocks, and the corner's SPEF."""
+    from .. import tcl
+    if threads:
+        s.run(f"set_thread_count {int(threads)}")
+    s.run(tcl.HELPERS)
+    s.run(tcl.load_checkpoint(pdk, design, odb, [corner]))
+    s.run("set_propagated_clock [all_clocks]")
+    read_spef(s, spef)
+
+
 def write_timing_model(s, lib: str, library_name: str, cell: str, scene: str | None = None):
     s.run(f"write_timing_model{f' -scene {scene}' if scene else ''} -library_name {q(library_name)} "
           f"-cell_name {q(cell)} {q(lib)}")

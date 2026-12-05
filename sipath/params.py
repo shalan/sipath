@@ -304,6 +304,9 @@ STEP_PARAMS: dict[str, list[Param]] = {
         Param("corners", "list[str]", None, "analysis corners to write a timing Liberty for (default: all)"),
         Param("bloat_occupied_layers", "bool", True, "abstract LEF: layers the design uses are blocked whole "
               "(a parent routes over the macro only on layers it leaves free)"),
+        Param("check_corner_order", "bool", True, "fail when the timing models disagree across corners: arcs "
+              "missing from some, or a faster corner (process ff < tt < ss, voltage no lower, interconnect no "
+              "slower) slower than a slower one on any delay arc"),
     ],
     "extract": [
         Param("require_grid_connected", "bool", False, "fail when check_power_grid finds a supply net not "
