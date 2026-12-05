@@ -98,6 +98,7 @@ Other commands:
 | `sipath mcp` | the MCP server, on stdio |
 | `python3 -m unittest sipath.tests.test_unit` | unit tests (no tools, seconds) |
 | `python3 -m sipath.tests.run_live -j 4` | live tests: real runs, in parallel |
+| `scripts/ci_local.sh [unit\|live\|all]` | the GitHub Actions checks on this machine ([testing](docs/testing.md#ci-on-this-machine)) |
 | `python3 bench/orfs_compare.py gcd aes`, `python3 bench/repeat_compare.py aes` | the benchmark against OpenROAD-flow-scripts: ORFS's run and one SiPath run; SiPath's repeated runs (the tables' SiPath rows) |
 
 ## Features
@@ -247,6 +248,7 @@ the last column). The table is written from the records in `bench/results/`
 | `sipath/` | the package: flow, steps (`sipath/steps/`), signoff, PDK descriptions (`pdks/`), harnesses, examples, tests |
 | `sipath/toolchain.json` | the locked images, tool versions and open_pdks release |
 | `bench/` | benchmarks against ORFS, synthesis and architectures, and repeated runs |
+| `scripts/` | the CI checks run locally (`ci_local.sh`) and the wheel check the unit workflow shares |
 | `docker/` | recipes for the images SiPath builds itself (Magic; the precheck image) |
 | `docs/` | the documentation above |
 | `PLAN.md` | the plan and backlog |
