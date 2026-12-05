@@ -55,6 +55,26 @@ check their runs against the file. `SIPATH_LIMITS_IGNORE=max_runtime_s`
 (comma-separated keys) skips limits that belong to another machine, such as
 wall time in CI.
 
+## CI on this machine
+
+`scripts/ci_local.sh` runs the same checks locally, so a change can be
+checked before it is pushed:
+
+- `scripts/ci_local.sh` (unit): the unit tests on the host Python (`PYTHON`,
+  default `python3`) and on Python 3.10 in the locked ORFS image (the oldest
+  supported version, with no download: the image is already pulled), the
+  example RTL simulations (Icarus on the host), the reference-docs check, and
+  the wheel check (`scripts/check_wheel.sh`, built in the ORFS image, which
+  has setuptools). The unit workflow calls the same wheel check.
+- `scripts/ci_local.sh live [classes...]`: `sipath doctor`, `sipath validate`
+  and the live classes (default: the workflow's blocks group), regression
+  limits except wall time, `LIVE_JOBS` at a time (default 2).
+- `scripts/ci_local.sh all`: both.
+
+A step whose tool is missing is reported `SKIPPED` with the reason, never as
+passed; the script exits 1 when any step failed. Python 3.12 is not run
+locally unless `PYTHON` names one with PyYAML.
+
 ## CI (GitHub Actions)
 
 - **`unit`** runs on pushes to `main` and on pull requests, on Python 3.10,
