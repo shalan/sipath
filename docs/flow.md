@@ -285,8 +285,10 @@ capabilities in `graph.json`.
   some local nets (a gcd packed at a strip's edge got wires twice their
   estimate), and a pin just under the limit before the patch is often over it
   after (aes at 10 ns sized only violators, 430 pins to 17, all 17 at
-  0.75-0.78 ns at signoff and none in the report it sized from). A limit the
-  design SDC sets is used as it is. It sizes only when some pin is over a
+  0.75-0.78 ns at signoff and none in the report it sized from). Margins apply only when the evaluated global limit equals the PDK
+  default; custom limits are used as they are, including limits in sourced
+  SDC files or Tcl conditionals. The captured effective limits are restored
+  after reporting, including on failure. It sizes only when some pin is over a
   limit, never to a cell the equivalence check would reject (`drv_unsized`),
   and the drivers it sizes push neighbours aside: their re-routed nets
   can cross the limit, and this OpenROAD build cannot re-route twice in one

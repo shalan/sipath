@@ -244,20 +244,21 @@ def upsize(master: str, cells: list[str], excluded=lambda c: False) -> str | Non
     return up[0][1] if up else None
 
 
-def drv_margins(pdk, d) -> dict:
-    """{set_max_transition|set_max_capacitance: (limit less the PDK's repair margin, limit)} for the
-    report ``drv_upsize`` sizes from: the PDK's own limits only, never one the design SDC sets."""
-    import re
-    try:
-        with open(d.sdc) as f:
-            sdc = re.sub(r"(?m)^\s*#.*$", "", f.read())
-    except (OSError, TypeError):
-        sdc = ""
+def drv_margins(pdk, s, snapshot: str) -> dict:
+    """Temporary report limits and their actual restore values. Only effective global
+    PDK-default limits receive margins; custom or absent limits stay untouched.
+    Read the evaluated constraints, including Tcl source/conditionals/semicolons.
+    """
+    import math
+    limits = eco_ops.design_limits(s, snapshot)
     m, c, out = pdk.repair_margins or {}, pdk.constraints or {}, {}
     for key, cmd, pct in (("max_transition", "set_max_transition", "slew"),
                           ("max_capacitance", "set_max_capacitance", "cap")):
-        if c.get(key) and m.get(pct) and not re.search(rf"(?m)^\s*{cmd}\b", sdc):
-            out[cmd] = (round(c[key] * (1 - m[pct] / 100), 6), c[key])
+        actual = limits.get(cmd)
+        # OpenSTA stores some limits in single precision and converts library units.
+        if (actual is not None and c.get(key) and m.get(pct)
+                and math.isclose(actual, c[key], rel_tol=1e-7, abs_tol=0)):
+            out[cmd] = (round(actual * (1 - m[pct] / 100), 6), actual)
     return out
 
 
@@ -278,7 +279,7 @@ def drv_upsize(ctx, report: str) -> list[list[str]]:
     eco_ops.report_slew_cap_violators(s, report)
     if not drv_drivers(s, report):  # nothing over the limits: no sizing, no patch to disturb the routes
         return []
-    tighten = drv_margins(pdk, d)
+    tighten = drv_margins(pdk, s, report + ".sdc")
     ctx.outputs["drv_report_limits"] = {cmd: lim for cmd, (lim, _) in tighten.items()}
     eco_ops.report_slew_cap_violators(s, report, tighten)
     pats = list(pdk.dont_use) + list(getattr(d, "dont_use", []) or [])

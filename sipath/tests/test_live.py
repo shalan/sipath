@@ -216,6 +216,61 @@ def tcl_words_nested(text):
 class OpenRoad(unittest.TestCase):
     """A live process: reads a LEF, answers Tcl, raises on Tcl errors."""
 
+    def test_drv_reporting_preserves_evaluated_sdc_limits(self):
+        from sipath.eco import drv_margins
+        from sipath.tools.openroad.ops import eco as ops
+        from unittest.mock import patch
+        wd = _workdir("drv_constraints")
+        if not KEEP:
+            self.addCleanup(_rmtree, wd)
+        pdk = load_pdk("sky130A") if SKY130A else sky130hd(RUNNER.platform_root())
+        netlist, sdc = os.path.join(wd, "top.v"), os.path.join(wd, "top.sdc")
+        with open(netlist, "w") as fh:
+            fh.write("module top(input clk, input d, output q); "
+                     "sky130_fd_sc_hd__buf_1 b (.A(d), .X(q)); endmodule\n")
+        include = os.path.join(wd, "limits.sdc")
+        with open(include, "w") as fh:
+            fh.write("set_max_transition 0.4 [current_design]\nset_max_capacitance 0.1 [current_design]\n")
+        d = Design("top", "top", netlist, sdc, "macro")
+        RUNNER.mount(wd, *pdk.files())
+        with OpenRoadSession(wd, RUNNER, timeout=120) as session:
+            session.run("\n".join([f"read_lef {tcl.q(pdk.tech_lef)}", *[f"read_lef {tcl.q(f)}" for f in pdk.cell_lefs],
+                                   *tcl._define_corners(pdk), *tcl._read_libs(pdk, d),
+                                   f"read_verilog {tcl.q(netlist)}", "link_design top"]))
+            cases = [("", True),
+                     ("set x 1; set_max_transition 0.4 [current_design]; "
+                      "set_max_capacitance 0.1 [current_design]", False),
+                     (f"source {tcl.q(include)}", False),
+                     ("if {1} { set_max_transition 0.4 [current_design]; "
+                      "set_max_capacitance 0.1 [current_design] }", False)]
+            for commands, default in cases:
+                with self.subTest(sdc=commands):
+                    with open(sdc, "w") as fh:
+                        fh.write("set_max_transition 0.75 [current_design]\n"
+                                 "set_max_capacitance 0.2 [current_design]\n" + commands + "\n")
+                    session.run(f"read_sdc {tcl.q(sdc)}")
+                    before = os.path.join(wd, "before.sdc")
+                    margins = drv_margins(pdk, session, before)
+                    self.assertEqual(bool(margins), default)
+                    with open(before) as fh:
+                        original = fh.read()
+                    report = os.path.join(wd, "drv.rpt")
+                    ops.report_slew_cap_violators(session, report, margins)
+                    # A failed report must also restore every temporary limit.
+                    run = session.run
+
+                    def fail_report(script, *args, **kwargs):
+                        if script.startswith("report_check_types"):
+                            raise TclError(script, "injected report failure", "", "")
+                        return run(script, *args, **kwargs)
+
+                    with patch.object(session, "run", side_effect=fail_report), self.assertRaises(TclError):
+                        ops.report_slew_cap_violators(session, report, margins)
+                    after = os.path.join(wd, "after.sdc")
+                    ops.design_limits(session, after)
+                    with open(after) as fh:
+                        self.assertEqual(fh.read(), original)
+
     def test_macro_hpwl_counts_shared_net_once(self):
         """Use public net names and count a multi-pin, multi-macro net once."""
         from sipath import chip
