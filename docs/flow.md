@@ -499,9 +499,14 @@ for all, `box` for those in a box).
   die, so it sits on the die's outer band. The chip check requires it once,
   centred, touching none of the frame's shapes on any layer, and reports its
   opening.
-- `views`: abstract LEF, a timing Liberty per corner (`write_timing_model`),
-  GDS, LVS subcircuit, SPEF per corner, netlists with and without supply pins,
-  and `macro.yaml`. `sipath harden <design> <dir>` runs a design through
+- `views`: abstract LEF, a timing Liberty per corner, GDS, LVS subcircuit,
+  SPEF per corner, netlists with and without supply pins, and `macro.yaml`.
+  Each corner's Liberty is written by `write_timing_model` in its own
+  OpenROAD session, with that corner's library and SPEF and no other corner.
+  Its header carries the corner's process, voltage and temperature. The
+  models must have the same arcs, and no faster corner (ff < tt < ss, voltage
+  no lower, interconnect no slower) may be slower than a slower one on any
+  delay arc (`check_corner_order`). `sipath harden <design> <dir>` runs a design through
   signoff and `views`; a parent lists `{inst: u0, views: <dir>, location: [x,
   y]}` (`examples/gcd8_pair.yaml`). Library cells the macro's GDS carries are
   kept as the library's, so LVS pairs them.
