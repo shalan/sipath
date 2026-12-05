@@ -3,6 +3,7 @@ wrapper in its frame) and ``ppa`` (explore mode)."""
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 
@@ -12,6 +13,8 @@ from ..tools.openroad import tcl
 from ..tools.openroad.ops import finish as finish_ops
 from .common import _timing_gate, grid_nets, power_checks, ppa_summary, reports, run_rcx
 from .analog_route import analog_coupling
+
+log = logging.getLogger("sipath")
 
 
 def fill(ctx):
@@ -87,7 +90,8 @@ def views(ctx):
     missing = [c for c in corners if not spefs.get(c)]
     if missing:
         raise RuntimeError(f"no extracted SPEF for corners {missing}: the timing views need extract's parasitics")
-    libs = corner_models(ctx, corners, spefs, out, top, p.get("check_corner_order", True))
+    libs = corner_models(ctx, corners, spefs, out, top, p.get("check_corner_order", True),
+                         p.get("corner_order_skip") or [])
     gds = os.path.join(out, f"{top}.gds")
     shutil.copyfile(so["gds"], gds)
     spef_out = {}
@@ -145,7 +149,8 @@ def views(ctx):
                             "supplies": sorted(supplies), "ports": len(ports)}
     ctx.metrics["view_corners"] = len(libs)
 
-def corner_models(ctx, corners: list[str], spefs: dict, out: str, top: str, check_order: bool = True) -> dict:
+def corner_models(ctx, corners: list[str], spefs: dict, out: str, top: str, check_order: bool = True,
+                  skip=()) -> dict:
     """One Liberty timing model per corner, each written by an OpenROAD
     session that has that corner alone: the design's checkpoint, the corner's
     Liberty, the SDC and the corner's SPEF. With several corners defined,
@@ -154,7 +159,9 @@ def corner_models(ctx, corners: list[str], spefs: dict, out: str, top: str, chec
     voltage and temperature from the first library (#54). Each header is set
     to its corner Liberty's. Then the models are compared: the same arcs in
     each, and no faster corner slower than a slower one on any arc
-    (``check_order``)."""
+    (``check_order``), except on arcs with an entry at or below zero and arcs
+    whose pin or related pin matches a ``skip`` pattern (#57), which are
+    listed."""
     from .. import timing_views
     from ..tools.openroad.session import OpenRoadSession
     from ..tools.run import runner
@@ -183,8 +190,13 @@ def corner_models(ctx, corners: list[str], spefs: dict, out: str, top: str, chec
         info[c] = {"process": by[c].process, "rc": by[c].rc, "pvt": pvt}
     ctx.outputs["view_corner_pvt"] = {c: v["pvt"] for c, v in info.items()}
     if check_order and len(libs) > 1:
-        problems = timing_views.check_models(libs, info)
+        left_out = []
+        problems = timing_views.check_models(libs, info, skip, left_out)
         ctx.metrics["view_model_problems"] = len(problems)
+        ctx.metrics["view_model_unordered_arcs"] = len(left_out)
+        ctx.outputs["view_model_unordered_arcs"] = left_out
+        if left_out:
+            log.info("views: %d arc(s) left out of the corner-order check: %s", len(left_out), left_out)
         if problems:
             raise RuntimeError("hardened timing models disagree across corners (views.check_corner_order: false "
                                f"skips this check): {problems[:6]}")

@@ -404,7 +404,8 @@ Set per attempt in `variants` (design file `flow:` or MCP `run_step`), or as def
 |---|---|---|---|---|
 | `corners` | list[str] | – |  | analysis corners to write a timing Liberty for (default: all) |
 | `bloat_occupied_layers` | bool | true |  | abstract LEF: layers the design uses are blocked whole (a parent routes over the macro only on layers it leaves free) |
-| `check_corner_order` | bool | true |  | fail when the timing models disagree across corners: arcs missing from some, or a faster corner (process ff < tt < ss, voltage no lower, interconnect no slower) slower than a slower one on any delay arc |
+| `check_corner_order` | bool | true |  | fail when the timing models disagree across corners: arcs missing from some, or a faster corner (process ff < tt < ss, voltage no lower, interconnect no slower) slower than a slower one on any delay arc; arcs with an entry at or below zero (a difference of two delays, e.g. a gated clock output's opposite-edge arc) are left out and listed |
+| `corner_order_skip` | list[str] | – |  | pin or related-pin patterns (fnmatch) of further arcs to leave out of the corner-order check |
 | `threads` | int | – | 1.. | OpenROAD threads for this step's attempts (set_thread_count; signoff: also KLayout DRC); unset: the run's threads, shared among the attempts running at once |
 
 ### extract

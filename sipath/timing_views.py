@@ -5,10 +5,14 @@ what it wrote: the delay arcs of each model (``delay_arcs``), the nominal
 process, voltage and temperature of a Liberty header (``nominal_pvt``, set on
 a model by ``set_nominal_pvt``), and ``check_models``. That check compares the
 models with each other: every model must have the same arcs, and a faster
-corner may not be slower than a slower one on any arc.
+corner may not be slower than a slower one on any arc. Arcs with an entry at
+or below zero in any corner are left out of the order (#57): such values are a
+difference of two delays (e.g. the opposite-edge arc of a gated clock output),
+not one path's delay, and need not grow from ff to ss.
 """
 from __future__ import annotations
 
+import fnmatch
 import re
 
 _PVT_KEYS = ("nom_process", "nom_voltage", "nom_temperature")
@@ -109,14 +113,36 @@ def _ordered(fast: dict, slow: dict) -> bool:
     return rf is not None and rs is not None and rf <= rs
 
 
-def check_models(models: dict[str, str], corners: dict[str, dict]) -> list[str]:
+def unordered_arcs(arcs: dict[str, dict], skip=()) -> dict[tuple, str]:
+    """Arcs the order check leaves out, with the reason: an entry at or below
+    zero in some corner, or a pin or related pin matching a ``skip`` pattern."""
+    out = {}
+    for c, by in arcs.items():
+        for key, vals in by.items():
+            if key in out:
+                continue
+            pin, rel = key[0], key[1]
+            pat = next((p for p in skip if fnmatch.fnmatchcase(pin, p) or (rel and fnmatch.fnmatchcase(rel, p))), None)
+            if pat:
+                out[key] = f"matches {pat}"
+            elif any(v <= 0 for v in vals):
+                out[key] = f"entry <= 0 in {c}"
+    return out
+
+
+def check_models(models: dict[str, str], corners: dict[str, dict], skip=(), left_out: list | None = None) -> list[str]:
     """Problems among the per-corner models: arcs present in some models and
     not in others, and arcs where a faster corner is slower than a slower
-    one (``corners[name]``: process, rc and the corner Liberty's pvt)."""
+    one (``corners[name]``: process, rc and the corner Liberty's pvt). The
+    order is not checked on ``unordered_arcs`` (``skip``: pin patterns);
+    ``left_out`` receives them as text."""
     arcs = {}
     for c, path in models.items():
         with open(path) as f:
             arcs[c] = delay_arcs(f.read())
+    unordered = unordered_arcs(arcs, skip)
+    if left_out is not None:
+        left_out.extend(f"{_arc_name(k)}: {why}" for k, why in sorted(unordered.items(), key=lambda kv: str(kv[0])))
     problems = []
     names = list(models)
     every = set().union(*(set(a) for a in arcs.values())) if arcs else set()
@@ -130,7 +156,7 @@ def check_models(models: dict[str, str], corners: dict[str, dict]) -> list[str]:
             if fast == slow or not _ordered(corners[fast], corners[slow]):
                 continue
             worse = []
-            for key in sorted(set(arcs[fast]) & set(arcs[slow]), key=str):
+            for key in sorted((set(arcs[fast]) & set(arcs[slow])) - set(unordered), key=str):
                 a, b = arcs[fast][key], arcs[slow][key]
                 if len(a) != len(b):
                     problems.append(f"{_arc_name(key)}: {fast} has {len(a)} values, {slow} {len(b)}")

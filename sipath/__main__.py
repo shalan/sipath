@@ -426,7 +426,7 @@ def _main(argv) -> int:
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         if len(argv) > 1:
             out = argv[1]
-        elif os.path.isdir(os.path.join(root, ".git")):  # a checkout: its reference page
+        elif os.path.exists(os.path.join(root, ".git")):  # a checkout or worktree: its reference page
             out = os.path.join(root, "docs", "reference.md")
         else:  # an installed package: never into site-packages
             with tempfile.TemporaryDirectory() as td:
