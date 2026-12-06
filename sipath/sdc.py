@@ -7,10 +7,64 @@ commands, following simple ``set name value`` variables (ORFS writes
 """
 from __future__ import annotations
 
+import os
 import re
 
 _SET = re.compile(r"^\s*set\s+(\w+)\s+(.+?)\s*$")
 _PORTS = re.compile(r"get_ports\s+(?:-\w+\s+)*(\{[^}]*\}|\"[^\"]*\"|[^\]\s]+)")  # options (-quiet) first
+
+
+# A file-independent subset of Tcl. Other Tcl runs normally, and resume
+# recomputes its results. Braced SDC arguments here are data, including buses.
+_CONSTRAINTS = set("""
+    create_clock create_generated_clock group_path set_clock_groups set_clock_latency
+    set_clock_transition set_clock_uncertainty set_disable_timing set_driving_cell
+    set_false_path set_ideal_network set_input_delay set_input_transition set_load
+    set_max_capacitance set_max_delay set_max_fanout set_max_transition set_min_delay
+    set_multicycle_path set_output_delay set_propagated_clock set_case_analysis
+    set_clock_sense set_timing_derate set_units
+""".split())
+_ATOM = r"(?:[-+.\w/:*?]+|\{[^{}\\]*\})"
+_QUERY = rf"\[(?:get_ports|get_pins|get_clocks|get_cells|get_nets|all_clocks|all_inputs|all_outputs|all_registers|current_design)(?:[ \t]+{_ATOM})*\]"
+_ARGUMENTS = re.compile(rf"(?:[ \t]+(?:{_ATOM}|{_QUERY}))*")
+_SOURCE = re.compile(r'(?:source|read_sdc)\s+(?:\{([^{}\\]+)\}|"([^"$\[\]\\]+)"|([-\w/.:+]+))')
+
+
+def dependencies(*roots, allow_missing_roots=False):
+    """Literal transitive paths and scripts whose external inputs are unknown.
+
+    Bare relative Tcl paths depend on the tool's working directory, which can
+    differ by attempt. Leave those and computed paths to the interpreter.
+    """
+    entries = {os.path.abspath(p) for p in roots if p}
+    pending, visited, files, opaque = list(entries), set(), set(), set()
+    while pending:
+        path = pending.pop()
+        if path in visited:
+            continue
+        visited.add(path)
+        try:
+            with open(path, encoding="utf-8") as stream:
+                lines = stream.read().replace("\\\n", " ").split("\n")
+        except (OSError, UnicodeError):
+            if not (allow_missing_roots and path in entries and not os.path.exists(path)):
+                opaque.add(path)
+            continue
+        for raw in lines:
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            source = _SOURCE.fullmatch(line)
+            if source:
+                child = next(word for word in source.groups() if word is not None)
+                if os.path.isabs(child) and os.path.normpath(child) == child:
+                    files.add(child)
+                    pending.append(child)
+                    continue
+            command = re.match(r"\w+", line)
+            if not (command and command[0] in _CONSTRAINTS and _ARGUMENTS.fullmatch(line[command.end():])):
+                opaque.add(path)
+    return sorted(files), sorted(opaque)
 
 
 def _subst(text: str, env: dict[str, str]) -> str:

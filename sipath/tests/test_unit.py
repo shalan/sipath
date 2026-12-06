@@ -5975,6 +5975,32 @@ class ResumeAndCancel(unittest.TestCase):
             self.chain(f4)
             self.assertEqual(made, [])
 
+    def test_resume_hashes_nested_sdc_and_reruns_opaque_tcl(self):
+        from pathlib import Path
+        for entry in ("sdc", "signoff_sdc"):
+            with self.subTest(entry=entry), tempfile.TemporaryDirectory() as td:
+                files = self.inputs(td)
+                shared, nested, wrapper = [Path(td, name) for name in ("clock.sdc", "nested.sdc", "wrapper.sdc")]
+                shared.write_text("create_clock -period 10 [get_ports {clk}]\n")
+                nested.write_text(f"source {{{shared}}}\n")
+                wrapper.write_text(f"read_sdc {{{nested}}}\n")
+                if entry == "sdc":
+                    files["x.sdc"] = str(wrapper)
+                def run(resume):
+                    d = Design("fake", "fake", files["x.v"], files["x.sdc"], "macro", floorplan_def=files["x.def"],
+                               signoff_sdc=str(wrapper) if entry == "signoff_sdc" else None)
+                    f = Flow(d, sky130hd("/p"), os.path.join(td, "run"), demo.fake_factory(),
+                             validate_inputs=False, resume=resume)
+                    return self.chain(f)[1].selected.id
+                original = run(False)
+                self.assertEqual(run(True), original)
+                shared.write_text("create_clock -period 20 [get_ports {clk}]\n")
+                updated = run(True)
+                self.assertNotEqual(updated, original)
+                self.assertEqual(run(True), updated)
+                nested.write_text("set path $::env(SHARED_SDC); source $path\n")
+                self.assertNotEqual(run(True), run(True))
+
     def test_resume_ignores_what_only_changes_speed(self):
         from sipath.config import Config
         with tempfile.TemporaryDirectory() as td:

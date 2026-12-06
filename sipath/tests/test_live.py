@@ -1144,6 +1144,36 @@ class LiveResume(unittest.TestCase):
         for k in ("floorplan", "physical"):
             self.assertTrue(os.path.isfile(f.steps[k].selected.checkpoint))
 
+    @unittest.skipUnless(SKY130A, "needs the SKY130A timing libraries")
+    def test_resume_rechecks_sourced_signoff_clock(self):
+        from pathlib import Path
+        from sipath import designfile
+        wd = Path(_workdir("resume_signoff_source"))
+        if not KEEP:
+            self.addCleanup(_rmtree, str(wd))
+        wd.mkdir(parents=True, exist_ok=True)
+        examples = Path(__file__).resolve().parents[1] / "examples"
+        shared, wrapper = wd / "clock.sdc", wd / "wrapper.sdc"
+        original = (examples / "rtl/clkmix.sdc").read_text()
+        shared.write_text(original)
+        wrapper.write_text(f"source {{{shared}}}\n")
+
+        def run(out, resume=False):
+            d, steps = designfile.load(str(examples / "clkmix.yaml"))
+            d.signoff_sdc = str(wrapper)
+            return designfile.run(d, str(wd / out), RUNNER, flow_steps=steps, resume=resume)
+
+        run("cached").close()
+        shared.write_text(original.replace("-period 10.0", "-period 0.1"))
+        results = []
+        for out, resume, index in (("cached", True, "1"), ("fresh", False, "0")):
+            with self.assertRaisesRegex(StepFailed, "setup: worst"):
+                run(out, resume)
+            report = _read_json(wd / out / "signoff" / index / "signoff.json")
+            self.assertFalse(report["pass"])
+            results.append(report["timing"]["corners"])
+        self.assertEqual(results[0], results[1])
+
     def test_an_edited_clock_is_never_reused(self):
         """B1.1: resume after the SDC's clock period changed: every step runs again (the old attempts stay,
         stale, with the reason) and the setup slack follows the new clock."""

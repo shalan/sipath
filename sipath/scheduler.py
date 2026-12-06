@@ -385,7 +385,10 @@ class Flow:
         if validate_inputs:
             design.validate(pdk, runner_prefixes=runner_prefixes)
         # what the results depend on (fingerprint.inputs); a resume compares it with the recorded run's
-        self.inputs = fp_mod.inputs(self.design, pdk, self.config, self.provenance)
+        self.inputs = fp_mod.inputs(self.design, pdk, self.config, self.provenance,
+                                    allow_missing_sdc=not validate_inputs)
+        if runner and self.inputs.get("sourced_sdc"):
+            runner.mount(*self.inputs["sourced_sdc"])
         self.input_changes: list[str] = []  # what differs from the recorded run (resume)
         self.stale: list[dict] = []  # steps a resume ran again, and why
         self._unfingerprinted = False  # a graph recorded before fingerprints: steps reused unchecked
@@ -517,6 +520,15 @@ class Flow:
             self.steps[name] = StepRun(name, atts, s.get("score"), sel, s.get("parent"), s.get("variants"),
                                        resumed=True, rounds=list(s.get("rounds") or []),
                                        fingerprint=s.get("fingerprint"), kept=list(s.get("kept") or []))
+        unknown = self.inputs.get("unverified_sdc", [])
+        legacy_sources = self.inputs.get("sourced_sdc") and not (g.get("inputs") or {}).get("sourced_sdc")
+        if unknown or legacy_sources:
+            reason = ("unverified Tcl dependencies in " + ", ".join(unknown) if unknown
+                      else "earlier graph did not fingerprint sourced constraints")
+            self.input_changes.append(reason)
+            for step in dict.fromkeys(a.step for a in self.attempts if a.status != "stale"):
+                self._make_stale(step, reason)
+            self.decisions.clear()
         log.info("resumed %s: %d attempts, %d completed steps", path, len(self.attempts), len(self.steps))
 
     def _resolve(self, fn, name, params) -> dict:

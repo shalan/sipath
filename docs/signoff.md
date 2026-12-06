@@ -30,7 +30,10 @@ check can also run as a step of its own.
     signoff its own (fingerprinted with the inputs; its port clocks must match
     `sdc`'s). Independent STA evaluates the two SDC files in separate processes
     and compares their actual clock source ports; `source`, variables and Tcl
-    control flow are supported. Virtual clocks and internal clock pins do not
+  control flow are supported. Resume hashes both SDC files and recursively follows
+  literal absolute `source` and `read_sdc` paths. When a script uses computed
+  paths, relative paths or Tcl outside the recognized constraint commands, resume
+  reruns its attempts and records the reason in the graph. Virtual clocks and internal clock pins do not
     enter this port comparison. A mismatch fails timing signoff (not the static
     input-file check). `timing.sdc.clock_ports` records both sets, and
     `sta/implementation/applied.sdc` keeps the implementation probe's constraints.
