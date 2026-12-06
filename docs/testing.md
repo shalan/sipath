@@ -98,6 +98,10 @@ A passing record goes into `images.sipath.qualified.<arch>`.
 
 ## CI (GitHub Actions)
 
+The images workflow keeps quick-suite results as staging feedback. Release promotion
+requires full qualification and the native OpenFrame cf-precheck result, including
+Netgen LVS, for the same source commit and child digest on each platform.
+
 - **`unit`** runs on pushes to `main` and on pull requests, on Python 3.10,
   3.12 and 3.14: the unit tests, a check that the generated reference is
   current, and a check of the wheel's contents (what it must carry and what it

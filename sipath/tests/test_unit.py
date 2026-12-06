@@ -7123,6 +7123,39 @@ class SynthesisWorkerBudget(unittest.TestCase):
                 self.assertEqual(ctx.metrics["synth_recipe_workers"], maximum)
 
 
+class ReleaseQualification(unittest.TestCase):
+    def test_promotion_requires_matching_full_native_evidence(self):
+        from pathlib import Path
+        from sipath.tools.image_release import release_refs
+        repo, rev = "ghcr.io/example/tools", "f" * 40
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            refs = []
+            for arch, char in (("amd64", "a"), ("arm64", "b")):
+                digest = "sha256:" + char * 64
+                ref = repo + "@" + digest
+                refs.append(ref)
+                (root / f"ref-{arch}.txt").write_text(ref + "\n")
+                record = {"arch": arch, "platform": "linux/" + arch, "source_commit": rev, "image": ref,
+                          "digest": digest, "suite": "full", "qualified": True,
+                          "classes": {"LiveOpenFrame": {"tests": 1, "skipped": 0, "ok": True}},
+                          "openframe_precheck": {"image": ref, "pass": True, "passed": ["lvs"]}}
+                report = root / f"qualification-{arch}.json"
+                report.write_text(json.dumps(record))
+            self.assertEqual(release_refs(root, repo, rev), refs)
+            for changes in ({"suite": "quick"}, {"qualified": False}, {"image": refs[0]}, {"source_commit": "old"},
+                            {"platform": "linux/amd64"}, {"digest": "sha256:" + "a" * 64}, {"openframe_precheck": None},
+                            {"openframe_precheck": {"image": refs[0], "pass": True, "passed": ["lvs"]}},
+                            {"openframe_precheck": {"image": ref, "pass": True, "passed": ["drc"]}},
+                            {"classes": {"LiveOpenFrame": {"tests": 1, "skipped": 1, "ok": True}}}):
+                with self.subTest(changes=changes), self.assertRaises(ValueError):
+                    report.write_text(json.dumps(dict(record, **changes)))
+                    release_refs(root, repo, rev)
+            report.unlink()
+            with self.assertRaises(FileNotFoundError):
+                release_refs(root, repo, rev)
+
+
 class CrashBundles(unittest.TestCase):
     def test_replay_preserves_error_policy_and_redirects_outputs(self):
         """Execute generated replay Tcl, including names that need Tcl quoting."""

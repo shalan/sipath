@@ -1,0 +1,5 @@
+# Build-system packages for source distributions selected by Python 3.14.
+setuptools==84.2.1
+wheel==0.48.0
+packaging==26.4
+maturin==1.16.0
