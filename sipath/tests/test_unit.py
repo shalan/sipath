@@ -105,6 +105,16 @@ class RouteSearchPlans(unittest.TestCase):
                     self.assertEqual(plan["budget"]["threads"], threads)
 
 
+class LiveTestLauncher(unittest.TestCase):
+    def test_subprocess_discovers_tests_on_this_python_and_counts_skips(self):
+        from sipath.tests.run_live import run_class
+        # An empty PATH keeps this real discovery/skip check independent of installed EDA tools.
+        env = {k: v for k, v in os.environ.items() if not k.startswith("SIPATH_")}
+        env.update(PATH="", SIPATH_RUNTIME="docker")
+        result = run_class("OpenRoad.test_signoff_compares_evaluated_clock_ports_in_isolated_sessions", env)
+        self.assertEqual((result["rc"], result["tests"], result["skipped"]), (0, 1, 1), result["output"])
+
+
 class Netlist(unittest.TestCase):
     def test_roundtrip_and_function(self):
         m, meta = designs.dp8_netlist()
