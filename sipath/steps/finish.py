@@ -74,6 +74,13 @@ def views(ctx):
             pass
     if not (so.get("gds") and os.path.isfile(so["gds"])):
         raise RuntimeError("views need a signed-off GDS (no signoff in the parent chain wrote one)")
+    report = so.get("signoff")
+    if not report or not os.path.isfile(report):
+        raise RuntimeError("views require the child signoff report")
+    with open(report) as fh:
+        signed = json.load(fh)
+    if signed.get("pass") is not True:
+        raise RuntimeError(f"cannot export failed child signoff: {signed.get('failures')}")
     out = ctx.path("views")
     os.makedirs(out, exist_ok=True)
     top = d.top

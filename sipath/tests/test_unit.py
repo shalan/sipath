@@ -2187,6 +2187,29 @@ endmodule""")
             parse_verilog("module t (y); output y; assign y = 1'b0; endmodule")
 
 
+class MacroPublication(unittest.TestCase):
+    def test_replacing_an_export_preserves_the_last_complete_bundle_on_error(self):
+        from pathlib import Path
+        from sipath import macro_export
+        with tempfile.TemporaryDirectory() as td:
+            source, output = Path(td, "views"), Path(td, "published")
+            source.mkdir()
+            report = Path(td, "signoff.json")
+            _write_json(report, {"pass": True})
+            (source / "macro.yaml").write_text("first")
+            macro_export.publish(source, output, report, "signoff.0")
+            (output / "user.txt").write_text("preserve")
+            (source / "macro.yaml").write_text("second")
+            with unittest.mock.patch.object(macro_export.shutil, "copy2", side_effect=OSError("copy failed")):
+                with self.assertRaisesRegex(OSError, "copy failed"):
+                    macro_export.publish(source, output, report, "signoff.1")
+            self.assertEqual((output / "macro.yaml").read_text(), "first")
+            macro_export.publish(source, output, report, "signoff.1")
+            self.assertEqual((output / "macro.yaml").read_text(), "second")
+            self.assertEqual((output / "user.txt").read_text(), "preserve")
+            self.assertEqual(_read_json(output / "sipath-export.json")["attempt"], "signoff.1")
+
+
 class HardenedViewsAndFill(unittest.TestCase):
     """P2.1 views directories, P0.2 fill/density and P1.5 opt-in checks, without OpenROAD."""
 

@@ -518,7 +518,10 @@ for all, `box` for those in a box).
   by pin pattern. `sipath harden <design> <dir>` runs a design through
   signoff and `views`; a parent lists `{inst: u0, views: <dir>, location: [x,
   y]}` (`examples/gcd8_pair.yaml`). Library cells the macro's GDS carries are
-  kept as the library's, so LVS pairs them.
+  kept as the library's, so LVS pairs them. A failed required child check stops export.
+  A successful export includes the child’s `signoff.json` and its attempt ID in
+  `sipath-export.json`. The complete directory replaces a previous export atomically
+  on Linux and macOS filesystems that support directory exchange.
 - Design templates: `sipath new <dir> --template openframe --set inputs=8
   --set outputs=6` writes a project (design file, wrapper with every frame
   port and the loopback ties, a starter core, SDC) that runs as generated.
