@@ -6,6 +6,31 @@ from .common import *  # noqa: F401,F403  (helpers, fixtures and the modules the
 from .common import _big_def, _check_limits, _check_outputs, _lib, _pins, _read_json, _rmtree, _workdir, _write_json  # noqa: F401
 
 
+class QualificationIsolation(unittest.TestCase):
+    def test_candidate_owns_lint_even_if_host_has_verilator(self):
+        from sipath import synth
+        r = types.SimpleNamespace(kind="docker", image="candidate", native_tools={})
+        with unittest.mock.patch.dict(os.environ, {"SIPATH_QUALIFY_IMAGE": "candidate"}), \
+                unittest.mock.patch.object(synth, "_runner", return_value=r), \
+                unittest.mock.patch.object(shutil, "which", side_effect=AssertionError("looked on the host")):
+            self.assertEqual(synth.verilator_binary(None), ["verilator"])
+            r.native_tools["yosys"] = "/host/yosys"
+            with self.assertRaisesRegex(RuntimeError, "native tool"):
+                synth.verilator_binary(None)
+
+    def test_qualification_drops_native_and_config_overrides(self):
+        from sipath.tools.qualify import _test_env
+        with unittest.mock.patch.dict(os.environ, {"SIPATH_NATIVE_TOOLS": "verilator,yosys",
+                "SIPATH_CONFIG": "/host/config", "SIPATH_OPENROAD": "/host/openroad",
+                "SIPATH_REQUIRE_PDK": "0", "PDK_ROOT": "/pdk"}):
+            env = _test_env("candidate", "linux/arm64", 2, None)
+        self.assertFalse({"SIPATH_NATIVE_TOOLS", "SIPATH_CONFIG", "SIPATH_OPENROAD"} & env.keys())
+        self.assertEqual(env["SIPATH_REQUIRE_PDK"], "1")
+        self.assertEqual(env["PDK_ROOT"], "/pdk")
+        for key in ("SIPATH_QUALIFY_IMAGE", "SIPATH_OPENROAD_IMAGE", "SIPATH_MAGIC_IMAGE", "SIPATH_PRECHECK_IMAGE"):
+            self.assertEqual(env[key], "candidate")
+
+
 class RtlIncludeDependencies(unittest.TestCase):
     def test_literal_transitive_headers_ignore_unrelated_outputs(self):
         from pathlib import Path
@@ -103,6 +128,16 @@ class RouteSearchPlans(unittest.TestCase):
                         os.environ, {"SIPATH_THREADS": str(threads)}):
                     plan = designfile.plan(str(examples / (name + ".yaml")))
                     self.assertEqual(plan["budget"]["threads"], threads)
+
+
+class LiveTestLauncher(unittest.TestCase):
+    def test_subprocess_discovers_tests_on_this_python_and_counts_skips(self):
+        from sipath.tests.run_live import run_class
+        # An empty PATH keeps this real discovery/skip check independent of installed EDA tools.
+        env = {k: v for k, v in os.environ.items() if not k.startswith("SIPATH_")}
+        env.update(PATH="", SIPATH_RUNTIME="docker")
+        result = run_class("OpenRoad.test_signoff_compares_evaluated_clock_ports_in_isolated_sessions", env)
+        self.assertEqual((result["rc"], result["tests"], result["skipped"]), (0, 1, 1), result["output"])
 
 
 class Netlist(unittest.TestCase):
@@ -1148,6 +1183,24 @@ class Validation(unittest.TestCase):
         ihp = load_pdk("ihp-sg13g2", platforms="/p")
         d2 = Design("x", "x", __file__, __file__, "macro", floorplan_def=__file__).resolve(ihp)
         self.assertEqual((d2.min_route_layer, d2.max_route_layer, d2.pdn.rail_layer), ("Metal2", "Metal4", "Metal1"))
+
+
+class StaCornerSelector(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("tclsh"), "needs tclsh")
+    def test_legacy_scene_and_single_corner_arguments(self):
+        import subprocess
+        from sipath.tools.openroad.tcl import HELPERS
+        script = HELPERS + """
+set ::flow_corners {tt ss}
+proc define_corners args {}
+puts [::flow_corner_args {slow corner}]
+rename define_corners {}
+puts [::flow_corner_args {slow corner}]
+set ::flow_corners {tt}
+puts [llength [::flow_corner_args tt]]
+"""
+        out = subprocess.run(["tclsh"], input=script, capture_output=True, text=True, check=True)
+        self.assertEqual(out.stdout.splitlines(), ["-corner {slow corner}", "-scene {slow corner}", "0"])
 
 
 class Layers(unittest.TestCase):
@@ -2978,6 +3031,39 @@ class Doctor(unittest.TestCase):
                 mock.patch.object(toolchain, "pdk_status", lambda pdk: status), redirect_stdout(buf):
             rc = doctor.main([])
         return rc, buf.getvalue()
+
+    def test_unified_defaults_and_checker_use_one_qualified_child(self):
+        from unittest import mock
+        from sipath import toolchain
+        from sipath.config import Config
+        from sipath.tools import toolchain as checker
+        data = toolchain.lock()
+        entry = data["images"]["sipath"]
+        entry["ref"] = "example/tools@sha256:" + "a" * 64
+        for arch, digit in (("amd64", "b"), ("arm64", "c")):
+            target = "linux/" + arch
+            digest = "sha256:" + digit * 64
+            child = "example/tools@" + digest
+            entry["qualified"][arch] = dict(qualified=True, suite="full", platform=target, digest=digest,
+                                            image=child, openframe_precheck=dict(image=child, passed=["lvs"], **{"pass": True}))
+        with mock.patch.object(toolchain, "lock", return_value=data), mock.patch.object(checker, "lock", return_value=data):
+            for arch in entry["qualified"]:
+                target = "linux/" + arch
+                child = entry["qualified"][arch]["image"]
+                with self.subTest(arch=arch), mock.patch.object(toolchain, "host_platform", return_value=target), \
+                        mock.patch.object(checker, "probe", return_value=entry["tools"]) as probe:
+                    cfg = Config()
+                    self.assertEqual((cfg.platform, cfg.image, cfg.magic_image, cfg.precheck_image), (target, child, child, child))
+                    self.assertEqual(checker.check(cfg), [])
+                    self.assertEqual(probe.call_count, 1)
+                    self.assertEqual(probe.call_args.args[:2], (child, target))
+            alternate = "other/tools@sha256:" + "d" * 64
+            cfg = Config(platform="linux/amd64", magic_image=alternate).replace(platform="linux/arm64")
+            self.assertEqual((cfg.image, cfg.magic_image), (entry["qualified"]["arm64"]["image"], alternate))
+            entry["qualified"]["arm64"]["openframe_precheck"]["pass"] = False
+            with mock.patch.object(toolchain, "host_platform", return_value="linux/arm64"):
+                cfg = Config()
+            self.assertEqual((cfg.platform, cfg.image), ("linux/amd64", data["images"]["orfs"]["ref"]))
 
     def test_no_openroad_fails_with_the_fix(self):
         rc, out = self.run_doctor(runner=None)
@@ -6288,7 +6374,8 @@ class ConfigTests(unittest.TestCase):
         self.addCleanup(env.stop)
         c = Config()
         self.assertTrue(c.require_digest)
-        self.assertEqual((c.image, c.magic_image), (toolchain.image("orfs"), toolchain.image("magic")))
+        defaults = toolchain.runtime_defaults()
+        self.assertEqual((c.image, c.magic_image), (defaults["image"], defaults["magic_image"]))
         self.assertTrue(toolchain.pinned(c.image) and toolchain.pinned(c.magic_image))
         with self.assertRaises(ConfigError):  # an unpinned image is refused by default
             Config(image="openroad/orfs:latest")

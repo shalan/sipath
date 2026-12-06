@@ -8,13 +8,15 @@ from __future__ import annotations
 import re
 import subprocess
 
-from ..toolchain import LOCK, lock, pdk_status
+from ..toolchain import LOCK, lock, pdk_status, qualified_record
 from . import klayout, magic, netgen, yosys
 
 # how each tool reports its version, per image layout: (command, regex); the adapters hold their own
 PROBES = {
     "openroad": ("{openroad} -version", r"(\S+)"),
     "yosys": yosys.VERSION,
+    "iverilog": ("iverilog -V", r"Icarus Verilog version (\S+)"),
+    "verilator": ("verilator --version", r"Verilator (\S+)"),
     "klayout": klayout.VERSION,
     "magic": magic.VERSION,
     "cf-precheck": ("cf-precheck --version", r"cf-precheck (\S+)"),
@@ -40,17 +42,30 @@ def check(config) -> list[str]:
     not a locked one, or a tool whose version differs. Empty: matches."""
     from .openroad.session import ORFS_OPENROAD
     problems = []
-    locked = {v["ref"]: (k, v) for k, v in lock()["images"].items() if v.get("ref")}
-    pre = getattr(config, "precheck_image", "") or lock()["images"].get("precheck", {}).get("ref", "")
+    images = lock()["images"]
+    locked = {v["ref"]: (k, v) for k, v in images.items() if v.get("ref")}
+    unified = images.get("sipath", {})
+    record = qualified_record(unified, config.platform)
+    if record:
+        locked[record["image"]] = ("sipath", unified)
+    seen = set()
+    pre = getattr(config, "precheck_image", "") or images.get("precheck", {}).get("ref", "")
     for field, ref in (("image", config.image), ("magic_image", config.magic_image), ("precheck_image", pre)):
-        if not ref:
+        if not ref or ref in seen:
             continue
+        seen.add(ref)
         if ref not in locked:
             problems.append(f"{field} {ref} is not a locked image ({LOCK})")
             continue
         name, entry = locked[ref]
         binary = config.openroad_binary or (ORFS_OPENROAD if name != "librelane_arm64" else "openroad")
-        got = probe(ref, entry["platform"], entry["tools"], binary)
+        if name == "sipath" and not record:
+            problems.append(f"{ref} has no release qualification for {config.platform}")
+            continue
+        if name != "sipath" and entry["platform"] != config.platform:
+            problems.append(f"{ref} is locked for {entry['platform']}, configured {config.platform}")
+            continue
+        got = probe(ref, config.platform, entry["tools"], binary)
         for tool, want in entry["tools"].items():
             if got.get(tool) != want:
                 problems.append(f"{name}: {tool} {got.get(tool)} (locked {want})")
@@ -60,7 +75,8 @@ def check(config) -> list[str]:
 def main(argv) -> int:
     data = lock()
     for name, e in data["images"].items():
-        print(f"{name}: {e['ref'] or '(not published yet)'}\n  {e['tag']}, {e['platform']}; "
+        platforms = ", ".join(e["platforms"]) if "platforms" in e else e["platform"]
+        print(f"{name}: {e['ref'] or '(not published yet)'}\n  {e['tag']}, {platforms}; "
               + ", ".join(f"{t} {v}" for t, v in e["tools"].items()))
     for fam, e in data.get("pdks", {}).items():
         print(f"pdk {fam}: open_pdks {e['version']} ({', '.join(e['variants'])}); {e['source']}")

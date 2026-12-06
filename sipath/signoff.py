@@ -750,11 +750,11 @@ def timing(ctx, verilog: str, spef_corners: dict) -> dict:
             if left:
                 raise ValueError(f"library_slew: the SDC ({sdc}) sets transition limits {left[:3]}; remove them or "
                                  "give signoff its own signoff_sdc")
-        multi = len(corners) > 1
+
         for c, f in spef_corners.items():
             s.run(f"::flow_read_spef {q(c)} {q(f)}")
         for c in corners:
-            sel = f"-scene {c}" if multi else ""
+            sel = f"{{*}}[::flow_corner_args {q(c)}]"
             v = tcl_words(s.value(f"list [sta::worst_slack -max {sel}] [sta::total_negative_slack -max {sel}] "
                                   f"[sta::worst_slack -min {sel}] [sta::total_negative_slack -min {sel}]"))
             vals = [float(x) if abs(float(x)) < 1e30 else None for x in v]

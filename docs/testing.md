@@ -89,6 +89,11 @@ and chip assembly, and the router edge cases. The record (image, digest,
 platform, SiPath commit, versions, each class's outcome and, for a failure,
 its output tail) is written as JSON; a class with no test run, or with every
 test skipped, is a failure. The exit status is 0 only when everything passed.
+The qualification subprocesses take their OpenROAD, Magic, precheck, and lint
+executables from the candidate. They ignore host tool overrides and freeze local
+tags to their image ID before testing. The JSON records the executable paths and
+installed PDK revisions alongside the version checks.
+
 A passing record goes into `images.sipath.qualified.<arch>`.
 
 ## CI (GitHub Actions)
