@@ -111,7 +111,8 @@ jobs:
           SUITE: ${{ inputs.suite }}
         run: |
           ref="$(cat "ref-$ARCH.txt")"
-          docker pull "$ref"
+          docker pull --platform "linux/$ARCH" "$ref"
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$ref")" = "linux/$ARCH"
           python -m sipath qualify --image "$ref" --platform "linux/$ARCH" --suite "$SUITE" -j 2 \
             --out "qualification-$ARCH.json"
 

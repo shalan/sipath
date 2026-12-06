@@ -16,11 +16,14 @@ ARG BASE=ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae4
 
 FROM ${BASE} AS ubuntu
 # Bootstrap HTTPS before the base has ca-certificates. APT still verifies the Ubuntu archive signatures.
-ADD --chmod=0644 --checksum=sha256:e356a5219f234da64b8589947e3a6f1ed9fc0906358c8d354d804bf3c0ff2f12 https://curl.se/ca/cacert-2026-12-03.pem /etc/ssl/certs/ca-certificates.crt
+ADD --checksum=sha256:e356a5219f234da64b8589947e3a6f1ed9fc0906358c8d354d804bf3c0ff2f12 https://curl.se/ca/cacert-2026-12-03.pem /tmp/sipath-ca.pem
 ARG UBUNTU_SNAPSHOT=20261205T000000Z
-RUN sed -i "s|^URIs: .*|URIs: https://snapshot.ubuntu.com/ubuntu/${UBUNTU_SNAPSHOT}/|" /etc/apt/sources.list.d/ubuntu.sources \
- && printf '%s\n' 'Acquire::Check-Valid-Until "false";' 'Acquire::https::CaInfo "/etc/ssl/certs/ca-certificates.crt";' \
-      'APT::Update::Error-Mode "any";' > /etc/apt/apt.conf.d/99snapshot
+RUN chmod 0644 /tmp/sipath-ca.pem \
+ && sed -i "s|^URIs: .*|URIs: https://snapshot.ubuntu.com/ubuntu/${UBUNTU_SNAPSHOT}/|" /etc/apt/sources.list.d/ubuntu.sources \
+ && printf '%s\n' 'Acquire::Check-Valid-Until "false";' 'APT::Update::Error-Mode "any";' > /etc/apt/apt.conf.d/99snapshot \
+ && apt-get -o Acquire::https::CaInfo=/tmp/sipath-ca.pem update \
+ && DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::https::CaInfo=/tmp/sipath-ca.pem install -y --no-install-recommends ca-certificates \
+ && rm -rf /tmp/sipath-ca.pem /var/lib/apt/lists/*
 
 # --- OpenROAD's dependencies, by ORFS's own installer at the pinned commit -----------------------
 FROM ubuntu AS deps
