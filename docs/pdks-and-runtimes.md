@@ -180,7 +180,13 @@ docker buildx build --platform linux/arm64 -t sipath/tools:dev-arm64 docker/sipa
 python3 -m sipath qualify --image sipath/tools:dev-arm64 --platform linux/arm64 --suite full
 ```
 
-An image is used once it is qualified: `sipath qualify` checks that it reports
+Configuration selects the published child digest for the requested architecture when
+its full qualification record includes a passing OpenFrame precheck. Otherwise it
+keeps the locked split images. Explicit image overrides take precedence.
+`sipath doctor` reports the selected runtime's qualification, and `toolchain --check`
+probes each distinct image once on the selected platform.
+
+`sipath qualify` checks that the candidate reports
 the locked tool versions and runs live designs through the flow with their
 assertions and regression limits ([testing](testing.md#qualifying-a-tools-image)).
 The `images` workflow (run by hand) builds both architectures on native

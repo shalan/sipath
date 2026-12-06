@@ -102,9 +102,9 @@ def run(ref: str, plat: str, suite: str = "quick", jobs: int = 2, keep: str | No
 def status(ref: str, arch: str | None = None) -> dict | None:
     """The lock's qualification record of image ``ref`` for ``arch`` (default: this machine), or None."""
     e = lock()["images"].get("sipath") or {}
-    if e.get("ref") != ref:
-        return None
-    return (e.get("qualified") or {}).get(arch or host_arch())
+    from ..toolchain import qualified_record
+    record = qualified_record(e, "linux/" + (arch or host_arch()))
+    return record if record and ref in (record["image"], e.get("ref")) else None
 
 
 def main(argv) -> int:

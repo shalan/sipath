@@ -4,7 +4,7 @@
   "sipath": {
    "ref": null,
    "tag": "ghcr.io/shalan/sipath-tools (docker/sipath/Dockerfile; ref and qualification records set once published by the images workflow)",
-   "platform": "linux/amd64,linux/arm64",
+   "platforms": ["linux/amd64", "linux/arm64"],
    "tools": {
     "openroad": "26Q4-2853-g93e80ffb10",
     "yosys": "0.68+",

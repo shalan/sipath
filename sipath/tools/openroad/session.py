@@ -105,9 +105,13 @@ class DockerRunner:
 
     kind = "docker"
 
-    def __init__(self, image: str = ORFS_IMAGE, binary: str = ORFS_OPENROAD, mounts: list[str] | None = None,
-                 platform: str = "linux/amd64", threads: int = 2, cpus: float | None = None,
+    def __init__(self, image: str | None = None, binary: str = ORFS_OPENROAD, mounts: list[str] | None = None,
+                 platform: str | None = None, threads: int = 2, cpus: float | None = None,
                  memory: str | None = None, native_tools: dict | None = None):
+        if image is None or platform is None:
+            from ...toolchain import runtime_defaults
+            defaults = runtime_defaults(platform)
+            image, platform = image or defaults["image"], platform or defaults["platform"]
         self.image, self.binary, self.platform = image, binary, platform
         self.threads, self.cpus, self.memory = threads, cpus, memory
         self.mounts = list(mounts or [])

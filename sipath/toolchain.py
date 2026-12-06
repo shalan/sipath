@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import platform
 import re
 
 LOCK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "toolchain.json")
@@ -30,6 +31,36 @@ def image(name: str) -> str:
 
 def pinned(ref: str) -> bool:
     return "@sha256:" in ref
+
+
+def host_platform() -> str:
+    arch = platform.machine().lower()
+    return "linux/" + {"aarch64": "arm64", "x86_64": "amd64"}.get(arch, arch)
+
+
+def qualified_record(entry: dict, target: str) -> dict | None:
+    """Published child manifest and full qualification evidence for this platform."""
+    index = entry.get("ref") or ""
+    record = (entry.get("qualified") or {}).get(target.removeprefix("linux/")) or {}
+    child = record.get("image") or ""
+    digest = record.get("digest") or ""
+    precheck = record.get("openframe_precheck") or {}
+    if (target in entry.get("platforms", []) and re.fullmatch(r".+@sha256:[0-9a-f]{64}", index)
+            and re.fullmatch(r"sha256:[0-9a-f]{64}", digest) and child == index.split("@")[0] + "@" + digest
+            and record.get("platform") == target and record.get("qualified") is True and record.get("suite") == "full"
+            and precheck.get("pass") is True and precheck.get("image") == child and "lvs" in precheck.get("passed", [])):
+        return record
+    return None
+
+
+def runtime_defaults(target=None):
+    images = lock()["images"]
+    target = target or host_platform()
+    record = qualified_record(images.get("sipath", {}), target)
+    if record:
+        return dict(platform=target, image=record["image"], magic_image=record["image"], precheck_image=record["image"])
+    return dict(platform=images["orfs"]["platform"], image=images["orfs"]["ref"],
+                magic_image=images["magic"]["ref"], precheck_image=images["precheck"]["ref"])
 
 
 def pdk_release(tree: str) -> str | None:

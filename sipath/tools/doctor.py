@@ -114,7 +114,15 @@ def check(deep: bool = False) -> Report:  # noqa: C901 (one list of independent 
                 "" if runner.bindir else "a binary on PATH is used as is; its version is not the lock's unless "
                                          "you made it so (SIPATH_RUNTIME=docker uses the locked image)")
     else:
-        locked = cfg.image == toolchain.image("orfs")
+        images = toolchain.lock()["images"]
+        unified = images.get("sipath", {})
+        record = toolchain.qualified_record(unified, cfg.platform)
+        qualified = bool(record and cfg.image in (record["image"], unified.get("ref")))
+        locked = qualified or any(e.get("ref") == cfg.image and e.get("platform") == cfg.platform
+                                  for e in images.values())
+        rep.add("ok" if qualified else "warn", "qualification",
+                f"{cfg.platform}: " + (f"full suite and OpenFrame precheck passed for {record['image']}" if qualified
+                                       else "no unified image release record for the selected runtime"))
         rep.add("ok" if locked else "warn", "runtime", f"docker: {cfg.image}"
                 + (" (the locked image)" if locked else " (not the locked image)"))
 
@@ -122,7 +130,7 @@ def check(deep: bool = False) -> Report:  # noqa: C901 (one list of independent 
     if has_docker:
         pre = cfg.precheck_image or toolchain.lock()["images"].get("precheck", {}).get("ref", "")
         for name, ref, need, fix in (
-                ("orfs image", cfg.image, runner is None or runner.kind == "docker", f"docker pull {cfg.image}"),
+                ("OpenROAD image", cfg.image, runner is None or runner.kind == "docker", f"docker pull {cfg.image}"),
                 ("magic image", cfg.magic_image, False,
                  "docker build --platform linux/amd64 -t sipath/orfs-magic:8.3.685 docker/magic, then name it "
                  "(docs/examples.md, recipe 8)"),
