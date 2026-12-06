@@ -57,6 +57,30 @@ def _commit() -> str | None:
     return r.stdout.strip() if r.returncode == 0 else None
 
 
+def _test_env(image, plat, jobs, keep):
+    from ..config import Config
+    from .openroad.session import ORFS_OPENROAD
+    env = {key: value for key, value in os.environ.items() if not key.startswith("SIPATH_")}
+    env.update(SIPATH_QUALIFY_IMAGE=image, SIPATH_RUNTIME="docker", SIPATH_PLATFORM=plat,
+               SIPATH_OPENROAD_IMAGE=image, SIPATH_MAGIC_IMAGE=image, SIPATH_PRECHECK_IMAGE=image,
+               SIPATH_OPENROAD_BINARY=ORFS_OPENROAD, SIPATH_REQUIRE_DIGEST="1" if pinned(image) else "0",
+               SIPATH_REQUIRE_PDK="1", SIPATH_LIMITS_IGNORE="max_runtime_s",
+               SIPATH_THREADS=os.environ.get("SIPATH_THREADS") or str(max(1, Config().threads // max(1, jobs))))
+    if keep:
+        env["SIPATH_TEST_KEEP"] = os.path.abspath(keep)
+    return env
+
+
+def _executables(image, plat, tools, openroad):
+    binaries = {"openroad": openroad, "cvc": "cvc_rv"}
+    names = list(dict.fromkeys([*tools, "verilator", "iverilog"]))
+    result = subprocess.run(["docker", "run", "--rm", "--pull", "never", "--platform", plat, image,
+                             "sh", "-c", 'for tool do command -v "$tool" || exit 1; done', "sh",
+                             *(binaries.get(name, name) for name in names)], capture_output=True, text=True, timeout=300)
+    paths = result.stdout.splitlines()
+    return dict(zip(names, paths)) if result.returncode == 0 and len(paths) == len(names) else {}
+
+
 def run(ref: str, plat: str, suite: str = "quick", jobs: int = 2, keep: str | None = None) -> dict:
     """Probe ``ref`` and run the suite against it; the qualification record."""
     from .openroad.session import ORFS_OPENROAD
@@ -66,20 +90,27 @@ def run(ref: str, plat: str, suite: str = "quick", jobs: int = 2, keep: str | No
     rec = {"image": ref, "digest": _digest(ref), "platform": plat, "arch": plat.split("/")[-1],
            "sipath": _commit(), "suite": suite, "date": datetime.date.today().isoformat(),
            "host": f"{_platform.system()} {_platform.machine()}"}
-    got = probe(ref, plat, list(want), ORFS_OPENROAD) if want else {}
+    # Freeze a local mutable tag to its image ID before probing and testing.
+    image = ref if pinned(ref) else rec["digest"]
+    if not image:
+        raise ValueError(f"candidate image is not present locally: {ref}")
+    rec["runtime_image"] = image
+    rec["executables"] = _executables(image, plat, want, ORFS_OPENROAD)
+    from ..pdk import load as load_pdk
+    from ..toolchain import pdk_status
+    rec["pdks"] = {}
+    for family in lock()["pdks"].values():
+        for variant in family["variants"]:
+            try:
+                rec["pdks"][variant] = pdk_status(load_pdk(variant))
+            except (OSError, ValueError, RuntimeError) as exc:
+                rec["pdks"][variant] = {"match": False, "error": str(exc)}
+    got = probe(image, plat, list(want), ORFS_OPENROAD) if want else {}
     rec["tools"] = got
     rec["tool_mismatches"] = {t: {"locked": v, "image": got.get(t)} for t, v in want.items() if got.get(t) != v}
     if not want:
         rec["tool_mismatches"] = {"lock": f"no images.sipath.tools in {LOCK}"}
-    env = dict(os.environ, SIPATH_OPENROAD_IMAGE=ref, SIPATH_MAGIC_IMAGE=ref, SIPATH_PRECHECK_IMAGE=ref,
-               SIPATH_PLATFORM=plat, SIPATH_RUNTIME="docker", SIPATH_LIMITS_IGNORE="max_runtime_s")
-    if not pinned(ref):
-        env["SIPATH_REQUIRE_DIGEST"] = "0"
-    if keep:
-        env["SIPATH_TEST_KEEP"] = os.path.abspath(keep)
-    if not env.get("SIPATH_THREADS"):
-        from ..config import Config
-        env["SIPATH_THREADS"] = str(max(1, Config().threads // max(1, jobs)))
+    env = _test_env(image, plat, jobs, keep)
     names = sorted(SUITES[suite], key=lambda n: -EXPECTED.get(n, 60))
     rec["classes"] = {}
     with ThreadPoolExecutor(max_workers=jobs) as ex:
@@ -95,7 +126,9 @@ def run(ref: str, plat: str, suite: str = "quick", jobs: int = 2, keep: str | No
                 tail = r["output"][-4000:]
                 rec["classes"][r["class"]]["tail"] = tail
                 print(tail, flush=True)
-    rec["qualified"] = not rec["tool_mismatches"] and all(c["ok"] for c in rec["classes"].values())
+    rec["qualified"] = bool(rec["executables"]) and not rec["tool_mismatches"] and all(
+        status and status["match"] and not status["missing_libraries"] for status in rec["pdks"].values()
+    ) and all(c["ok"] for c in rec["classes"].values())
     return rec
 
 
@@ -140,6 +173,11 @@ def main(argv) -> int:
         f.write("\n")
     for t, m in rec["tool_mismatches"].items():
         print(f"  tool {t}: {m}")
+    if not rec["executables"]:
+        print("  candidate executable paths could not be verified")
+    for variant, info in rec["pdks"].items():
+        if not info or not info.get("match") or info.get("missing_libraries"):
+            print(f"  PDK {variant}: {info}")
     print(f"{'QUALIFIED' if rec['qualified'] else 'NOT QUALIFIED'}: {ref} on {plat} (record {out})")
     return 0 if rec["qualified"] else 1
 

@@ -486,6 +486,11 @@ def verilator_binary(ctx) -> list[str] | None:
     """How to run Verilator here: a native tool, the host's, or the image's
     (checked with --version); None when there is none."""
     r = _runner(ctx)
+    candidate = os.environ.get("SIPATH_QUALIFY_IMAGE")
+    if candidate:
+        if r.kind != "docker" or r.image != candidate or r.native_tools:
+            raise RuntimeError("qualification requires the candidate Docker runner without native tool overrides")
+        return ["verilator"]  # missing or broken lint must fail, including in auto mode
     if "verilator" in (getattr(r, "native_tools", None) or {}):
         return ["verilator"]
     host = shutil.which("verilator")
