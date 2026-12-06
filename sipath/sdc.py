@@ -14,27 +14,36 @@ _SET = re.compile(r"^\s*set\s+(\w+)\s+(.+?)\s*$")
 _PORTS = re.compile(r"get_ports\s+(?:-\w+\s+)*(\{[^}]*\}|\"[^\"]*\"|[^\]\s]+)")  # options (-quiet) first
 
 
-# A file-independent subset of Tcl. Other Tcl runs normally, and resume
-# recomputes its results. Braced SDC arguments here are data, including buses.
-_CONSTRAINTS = set("""
-    create_clock create_generated_clock group_path set_clock_groups set_clock_latency
-    set_clock_transition set_clock_uncertainty set_disable_timing set_driving_cell
-    set_false_path set_ideal_network set_input_delay set_input_transition set_load
-    set_max_capacitance set_max_delay set_max_fanout set_max_transition set_min_delay
-    set_multicycle_path set_output_delay set_propagated_clock set_case_analysis
-    set_clock_sense set_timing_derate set_units
-""".split())
-_ATOM = r"(?:[-+.\w/:*?]+|\{[^{}\\]*\})"
-_QUERY = rf"\[(?:get_ports|get_pins|get_clocks|get_cells|get_nets|all_clocks|all_inputs|all_outputs|all_registers|current_design)(?:[ \t]+{_ATOM})*\]"
-_ARGUMENTS = re.compile(rf"(?:[ \t]+(?:{_ATOM}|{_QUERY}))*")
-_SOURCE = re.compile(r'(?:source|read_sdc)\s+(?:\{([^{}\\]+)\}|"([^"$\[\]\\]+)"|([-\w/.:+]+))')
+# What makes a constraints script depend on more than its own text. The script's
+# Tcl (variables, expr, foreach, if, procs, design queries) is deterministic given
+# its text and the design; these commands, in command position, reach outside it.
+_EXTERNAL = re.compile(r"(?:^|[\[;{]|\bthen\b|\belse\b)\s*(?:open|glob|exec|file|load|package|pwd|cd|eval|uplevel|"
+                       r"subst|interp|socket|chan|gets|read|info\s+script|source|read_sdc)\b")
+_ENV = re.compile(r"(?:::|\$)env\b|\$\{?::env")  # the process environment, read or written
+_SOURCE = re.compile(r'(?:source|read_sdc)\s+(?:\{([^{}\\]+)\}|"([^"\[\]\\]+)"|([^\s{}"\[\];]+))')
+
+
+def _source_path(word: str, env: dict[str, str]) -> str | None:
+    """A sourced file's absolute path, from a literal or from variables this
+    script set to literals; None when it is computed or relative."""
+    path = _subst(word, env)
+    if "$" in path or "[" in path or not os.path.isabs(path) or os.path.normpath(path) != path:
+        return None
+    return path
 
 
 def dependencies(*roots, allow_missing_roots=False):
-    """Literal transitive paths and scripts whose external inputs are unknown.
+    """The files constraints scripts source (transitively), and the scripts whose
+    inputs cannot be established from their text.
 
-    Bare relative Tcl paths depend on the tool's working directory, which can
-    differ by attempt. Leave those and computed paths to the interpreter.
+    ``source`` / ``read_sdc`` of a literal absolute path, or of one built from
+    variables the script set to literals (``set dir /x``, ``source $dir/c.sdc``),
+    is followed. Variables, ``expr``, ``foreach``, ``if`` and design queries are
+    deterministic and do not count. A script is opaque when it reads the
+    environment (``$::env``), files or processes (``open``, ``glob``, ``exec``,
+    ``file``, ...), evaluates built strings (``eval``, ``subst``, ``uplevel``), or
+    sources a path that is relative (the tool's working directory varies by
+    attempt), computed, or inside a loop or condition.
     """
     entries = {os.path.abspath(p) for p in roots if p}
     pending, visited, files, opaque = list(entries), set(), set(), set()
@@ -50,19 +59,36 @@ def dependencies(*roots, allow_missing_roots=False):
             if not (allow_missing_roots and path in entries and not os.path.exists(path)):
                 opaque.add(path)
             continue
+        env: dict[str, str] = {}
+        varied: set[str] = set()
         for raw in lines:
             line = raw.strip()
             if not line or line.startswith("#"):
                 continue
+            if _ENV.search(line):
+                opaque.add(path)
+                continue
+            m = _SET.match(line)
+            if m:
+                value = m.group(2).strip()
+                if len(value) > 1 and value[0] + value[-1] in ("{}", '""'):
+                    value = value[1:-1]
+                value, name = _subst(value, env), m.group(1)
+                if "[" in value or "$" in value or name in varied or env.get(name, value) != value:
+                    env.pop(name, None)  # computed, or set twice (branches, loops): a path built from it
+                    varied.add(name)     # is not followed
+                else:
+                    env[name] = value
             source = _SOURCE.fullmatch(line)
             if source:
-                child = next(word for word in source.groups() if word is not None)
-                if os.path.isabs(child) and os.path.normpath(child) == child:
+                child = _source_path(next(w for w in source.groups() if w is not None), env)
+                if child:
                     files.add(child)
                     pending.append(child)
-                    continue
-            command = re.match(r"\w+", line)
-            if not (command and command[0] in _CONSTRAINTS and _ARGUMENTS.fullmatch(line[command.end():])):
+                else:
+                    opaque.add(path)
+                continue
+            if _EXTERNAL.search(line):
                 opaque.add(path)
     return sorted(files), sorted(opaque)
 

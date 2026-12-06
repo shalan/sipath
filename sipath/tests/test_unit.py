@@ -2673,6 +2673,52 @@ class Metrics2(unittest.TestCase):
         self.assertEqual(m["finish__runtime__total"], 9.0)
 
 
+class SdcDependencies(unittest.TestCase):
+    """What a resume must hash for a constraints script, and when it cannot tell (sipath.sdc.dependencies)."""
+
+    def test_deterministic_tcl_is_followed_and_external_inputs_are_opaque(self):
+        from sipath.sdc import dependencies
+        with tempfile.TemporaryDirectory() as td:
+            clock = os.path.join(td, "clock.sdc")
+            with open(clock, "w") as fh:
+                fh.write("create_clock -period 10 [get_ports clk]\n")
+            cases = {  # script -> (files it sources, opaque)
+                # ORFS style: variables, a port query in a variable, expr, current_design, a list filter
+                "current_design top\nset clk_period 10\nset clk_port [get_ports clk]\n"
+                "create_clock -name core -period $clk_period $clk_port\n"
+                "set ins [lsearch -inline -all -not -exact [all_inputs] $clk_port]\n"
+                "set_input_delay [expr $clk_period * 0.2] -clock core $ins\n": ([], False),
+                "set data {}\nforeach p [get_ports {in[*]}] {\n  if {[get_name $p] ne {in[0]}} { lappend data $p }\n}\n"
+                "set_input_delay 2 -clock core $data\n": ([], False),
+                "create_clock -name file -period 1 [get_ports clk]\n": ([], False),  # an argument, not a command
+                f"source {{{clock}}}\n": ([clock], False),
+                f"read_sdc \\\n  {clock}\n": ([clock], False),
+                f"set dir {{{td}}}\nsource $dir/clock.sdc\n": ([clock], False),
+                f"set dir {td}\nset dir /elsewhere\nsource $dir/clock.sdc\n": ([], True),  # set twice
+                "set p $::env(CLOCK_PERIOD)\ncreate_clock -period $p [get_ports clk]\n": ([], True),
+                "source clock.sdc\n": ([], True),  # relative: the tool's working directory
+                "set d [pwd]\nsource $d/clock.sdc\n": ([], True),
+                "foreach f {a.sdc b.sdc} { source $f }\n": ([], True),
+                "foreach f [glob /x/*.sdc] {\n  puts $f\n}\n": ([], True),
+                "set when [exec date]\n": ([], True),
+                "eval [list create_clock -period 1 [get_ports clk]]\n": ([], True),
+            }
+            for i, (text, (want, want_opaque)) in enumerate(cases.items()):
+                with self.subTest(text=text):
+                    p = os.path.join(td, f"top{i}.sdc")
+                    with open(p, "w") as fh:
+                        fh.write(text)
+                    got, opaque = dependencies(p)
+                    self.assertEqual((got, bool(opaque)), (want, want_opaque))
+
+    def test_every_example_sdc_can_be_fingerprinted(self):
+        import glob
+        from sipath.sdc import dependencies
+        examples = glob.glob(os.path.join(os.path.dirname(__file__), "..", "examples", "**", "*.sdc"), recursive=True)
+        self.assertTrue(examples)
+        self.assertEqual([p for p in examples if dependencies(p)[1]], [])
+
+
 class SdcClocks(unittest.TestCase):
     """Clock ports from the SDC when a design file does not name them (sipath.sdc)."""
 
@@ -6084,6 +6130,13 @@ class ResumeAndCancel(unittest.TestCase):
                 updated = run(True)
                 self.assertNotEqual(updated, original)
                 self.assertEqual(run(True), updated)
+                # variables, expr and current_design are deterministic: a resume still reuses
+                nested.write_text(f"current_design fake\nset dir {{{td}}}\nset half [expr 10 / 2]\n"
+                                  f"source $dir/clock.sdc\n")
+                kept = run(True)
+                self.assertEqual(run(True), kept)
+                shared.write_text("create_clock -period 30 [get_ports {clk}]\n")  # through the variable path
+                self.assertNotEqual(run(True), kept)
                 nested.write_text("set path $::env(SHARED_SDC); source $path\n")
                 self.assertNotEqual(run(True), run(True))
 

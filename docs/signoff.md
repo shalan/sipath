@@ -30,16 +30,21 @@ check can also run as a step of its own.
     signoff its own (fingerprinted with the inputs; its port clocks must match
     `sdc`'s). Independent STA evaluates the two SDC files in separate processes
     and compares their actual clock source ports; `source`, variables and Tcl
-  control flow are supported. Resume hashes both SDC files and recursively follows
-  literal absolute `source` and `read_sdc` paths. When a script uses computed
-  paths, relative paths or Tcl outside the recognized constraint commands, resume
-  reruns its attempts and records the reason in the graph. Virtual clocks and internal clock pins do not
+    control flow are supported. Virtual clocks and internal clock pins do not
     enter this port comparison. A mismatch fails timing signoff (not the static
     input-file check). `timing.sdc.clock_ports` records both sets, and
     `sta/implementation/applied.sdc` keeps the implementation probe's constraints.
     The constraints as applied, PDK rules then the SDC, are written
     to `sta/applied.sdc`, and `timing.sdc` records the file, its role, its
-    digest and the applied copy. `library_slew: true` judges slew by the
+    digest and the applied copy. A resume hashes both SDC files and the
+    files they `source` or `read_sdc`, transitively: literal absolute paths,
+    or paths built from variables set to literals (`set dir /x`, `source $dir/clock.sdc`).
+    Variables, `expr`, loops, conditions and design queries need nothing
+    more. A script that reads the environment (`$::env`), files or
+    processes (`open`, `glob`, `exec`, `file`), evaluates built strings
+    (`eval`, `subst`) or sources a relative or computed path cannot be
+    fingerprinted from its text: a resume reruns every attempt and records
+    why in the graph. `library_slew: true` judges slew by the
     Liberty limits: the PDK's `max_transition` is not applied and any
     `set_max_transition` left in the SDC fails the check. Capacitance and
     fanout limits stay.
