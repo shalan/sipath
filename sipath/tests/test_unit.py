@@ -2692,6 +2692,11 @@ class SdcDependencies(unittest.TestCase):
                 "set_input_delay 2 -clock core $data\n": ([], False),
                 "create_clock -name file -period 1 [get_ports clk]\n": ([], False),  # an argument, not a command
                 f"source {{{clock}}}\n": ([clock], False),
+                f"::source {{{clock}}}\n": ([clock], False),
+                f"::read_sdc {{{clock}}}\n": ([clock], False),
+                f"set dir {td}\nappend dir /sub\n::source $dir/clock.sdc\n": ([], True),
+                "set cmd ::source\n$cmd /elsewhere.sdc\n": ([], True),
+                "set t [::clock seconds]\n": ([], True),
                 f"read_sdc \\\n  {clock}\n": ([clock], False),
                 f"set dir {{{td}}}\nsource $dir/clock.sdc\n": ([clock], False),
                 f"set dir {td}\nset dir /elsewhere\nsource $dir/clock.sdc\n": ([], True),  # set twice
@@ -6114,7 +6119,7 @@ class ResumeAndCancel(unittest.TestCase):
                 files = self.inputs(td)
                 shared, nested, wrapper = [Path(td, name) for name in ("clock.sdc", "nested.sdc", "wrapper.sdc")]
                 shared.write_text("create_clock -period 10 [get_ports {clk}]\n")
-                nested.write_text(f"source {{{shared}}}\n")
+                nested.write_text(f"::source {{{shared}}}\n")
                 wrapper.write_text(f"read_sdc {{{nested}}}\n")
                 if entry == "sdc":
                     files["x.sdc"] = str(wrapper)
