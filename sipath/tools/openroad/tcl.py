@@ -57,6 +57,17 @@ proc ::flow_corner_args {corner} {
 proc ::flow_read_spef {corner file} {
   read_spef {*}[::flow_corner_args $corner] $file
 }
+proc ::flow_report_annotation {corner path} {
+  if {[::flow_sta_scenes]} {
+    if {[llength $::flow_corners] > 1} { set_scene $corner }
+    report_parasitic_annotation -report_unannotated > $path
+  } else {
+    set selected [sta::cmd_corner]
+    if {[llength $::flow_corners] > 1} { set selected [sta::find_corner $corner] }
+    sta::redirect_file_begin $path
+    try { sta::report_parasitic_annotation_cmd 1 $selected } finally { sta::redirect_file_end }
+  }
+}
 proc ::flow_metrics {} {
   set block [ord::get_db_block]
   set m [dict create]

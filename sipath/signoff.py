@@ -697,7 +697,19 @@ class _View:
         return os.path.join(self.dir, name)
 
 
-def timing(ctx, verilog: str, spef_corners: dict) -> dict:
+def _signoff_spefs(corners, spefs):
+    """Require a readable extracted view for each corner, allowing shared files."""
+    missing = []
+    for corner in corners:
+        path = spefs.get(corner)
+        if not path or not os.path.isfile(path) or not os.access(path, os.R_OK):
+            missing.append(f"{corner} ({path or 'no mapping'})")
+    if missing:
+        raise SignoffError("missing extracted SPEF for signoff corner(s): " + ", ".join(missing))
+    return {corner: spefs[corner] for corner in corners}
+
+
+def timing(ctx, verilog: str, spef_corners: dict | None) -> dict:
     """Independent STA: a fresh OpenROAD process with only the final netlist,
     Liberty, SDC and SPEF files."""
     from .tools.openroad.session import OpenRoadSession
@@ -708,7 +720,9 @@ def timing(ctx, verilog: str, spef_corners: dict) -> dict:
     os.makedirs(wd, exist_ok=True)
     every = pdk.signoff_corners()  # signoff checks every corner, not only those the flow repaired against
     corners = [c.name for c in every]
-    res = {"corners": {}, "expected_corners": corners}
+    # None is an explicitly parasitic-free clock probe. The signoff step always supplies a map.
+    spefs = {} if spef_corners is None else _signoff_spefs(corners, spef_corners)
+    res = {"corners": {}, "expected_corners": corners, "spef_corners": spefs}
     from .tools.openroad.ops.report import clock_source_ports
     from .fingerprint import file_hash
     timeout = getattr(ctx.session, "timeout", 3600)
@@ -751,7 +765,7 @@ def timing(ctx, verilog: str, spef_corners: dict) -> dict:
                 raise ValueError(f"library_slew: the SDC ({sdc}) sets transition limits {left[:3]}; remove them or "
                                  "give signoff its own signoff_sdc")
 
-        for c, f in spef_corners.items():
+        for c, f in spefs.items():
             s.run(f"::flow_read_spef {q(c)} {q(f)}")
         for c in corners:
             sel = f"{{*}}[::flow_corner_args {q(c)}]"
@@ -760,13 +774,16 @@ def timing(ctx, verilog: str, spef_corners: dict) -> dict:
             vals = [float(x) if abs(float(x)) < 1e30 else None for x in v]
             res["corners"][c] = dict(zip(("wns", "tns", "whs", "ths"), vals))
         files = {}
-        for name, cmd in (("setup", "report_checks -path_delay max -group_path_count 10 -format full_clock_expanded"),
-                          ("hold", "report_checks -path_delay min -group_path_count 10 -format full_clock_expanded"),
-                          ("design_rules", "report_check_types -max_slew -max_capacitance -max_fanout -violators"),
-                          ("clock_skew", "report_clock_skew"),
-                          ("checks", "check_setup -verbose -unconstrained_endpoints -multiple_clock -no_clock -loops "
-                                     "-generated_clocks"),
-                          ("annotation", "report_parasitic_annotation -report_unannotated")):
+        reports = (
+            ("setup", "report_checks -path_delay max -group_path_count 10 -format full_clock_expanded"),
+            ("hold", "report_checks -path_delay min -group_path_count 10 -format full_clock_expanded"),
+            ("design_rules", "report_check_types -max_slew -max_capacitance -max_fanout -violators"),
+            ("clock_skew", "report_clock_skew"),
+            ("checks", "check_setup -verbose -unconstrained_endpoints -multiple_clock -no_clock -loops -generated_clocks"),
+        )
+        if not spefs:
+            reports += (("annotation", "report_parasitic_annotation -report_unannotated"),)
+        for name, cmd in reports:
             f = os.path.join(wd, f"sta_{name}.rpt")
             s.run(f"sta::redirect_file_begin {q(f)}\nset ::__rc [catch {{{cmd}}} ::__m]\nsta::redirect_file_end\n"
                   "if {$::__rc} { error $::__m }")
@@ -789,10 +806,23 @@ def timing(ctx, verilog: str, spef_corners: dict) -> dict:
         res["unconstrained_analog"] = [e for e in uncon if e.split("/")[0] in analog_ports]
         res["unconstrained_pad_ports"] = sorted(io_ports)
         res["check_setup_other"] = other
-        # parasitic annotation
-        with open(files["annotation"]) as fh:
-            ann = fh.read()
-        res.update(_annotation(s, ann))
+        if spefs:
+            per_corner = {}
+            files["annotation"] = os.path.join(wd, "sta_annotation.rpt")
+            with open(files["annotation"], "w") as combined:
+                for i, c in enumerate(corners):
+                    path = os.path.join(wd, f"sta_annotation_{i}.rpt")
+                    s.run(f"::flow_report_annotation {q(c)} {q(path)}")
+                    with open(path) as fh:
+                        text = fh.read()
+                    combined.write(f"Corner {c}\n{text}\n")
+                    per_corner[c] = {**_annotation(s, text), "report": path}
+            res["annotation_by_corner"] = per_corner
+            for key in ("unannotated_loaded", "unannotated_dangling", "unannotated_io_ring", "partially_annotated"):
+                res[key] = sorted({pin for result in per_corner.values() for pin in result[key]})
+        else:
+            with open(files["annotation"]) as fh:
+                res.update(_annotation(s, fh.read()))
     return res
 
 
@@ -1043,7 +1073,7 @@ def run(ctx) -> dict:
             jobs["lvs_full"] = lambda: lvs_full(ctx, summary["gds"]["file"])
     tchecks = [c for c in ("setup", "hold", "drv", "annotation", "unconstrained") if c in checks]
     if tchecks:
-        spefs = ctx.ancestor_output("spef_corners")
+        spefs = ctx.ancestor_output("spef_corners") or {}
         jobs["sta"] = lambda: timing(ctx, final_v, spefs)
     results, errors = {}, {}
 
