@@ -652,8 +652,11 @@ class LiveSoftMacro(unittest.TestCase):
                 self.assertTrue(a.timing["slowest"] and a.timing["slowest"][0][1] > 0)
         g = _read_json(os.path.join(f.workdir, "graph.json"))
         if RUNNER.kind == "docker":
-            repo = RUNNER.image.split("@")[0].rsplit(":", 1)[0]  # the image this run used, pinned by its digest
-            self.assertTrue(g["provenance"]["digest"].startswith(f"{repo}@sha256:"), g["provenance"]["digest"])
+            if RUNNER.image.startswith("sha256:"):  # qualification freezes a local tag to its immutable image ID
+                self.assertEqual(g["provenance"]["id"], RUNNER.image)
+            else:
+                repo = RUNNER.image.split("@")[0].rsplit(":", 1)[0]
+                self.assertTrue(g["provenance"]["digest"].startswith(f"{repo}@sha256:"), g["provenance"]["digest"])
         self.assertEqual(g["pdk"], "sky130A")
 
     def test_graph_and_checkpoints(self):
