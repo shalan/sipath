@@ -18,6 +18,16 @@ class QualificationIsolation(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "native tool"):
                 synth.verilator_binary(None)
 
+    def test_live_workdirs_use_the_writable_test_root(self):
+        from pathlib import Path
+        from sipath.tests import common
+        with tempfile.TemporaryDirectory() as td, unittest.mock.patch.object(common, "KEEP", None), \
+                unittest.mock.patch.dict(os.environ, {"SIPATH_TEST_TMPDIR": td}):
+            first, second = [Path(common._workdir("simulate")) for _ in range(2)]
+            self.assertNotEqual(first, second)
+            self.assertEqual(first.parent, Path(td).resolve())
+            self.assertTrue(second.is_dir())
+
     def test_qualification_drops_native_and_config_overrides(self):
         from sipath.tools.qualify import _test_env
         with unittest.mock.patch.dict(os.environ, {"SIPATH_NATIVE_TOOLS": "verilator,yosys",

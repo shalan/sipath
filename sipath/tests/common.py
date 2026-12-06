@@ -73,10 +73,9 @@ def _workdir(name):
         shutil.rmtree(d, ignore_errors=True)
         os.makedirs(d)
         return d
-    # under the repo so the docker runner can mount it on any host
-    base = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "runs")
-    os.makedirs(base, exist_ok=True)
-    return tempfile.mkdtemp(prefix=f"test_{name}_", dir=base)
+    # Individual test directories are mounted by the runner. Installed
+    # packages may be read-only, including system and container installations.
+    return os.path.realpath(tempfile.mkdtemp(prefix=f"test_{name}_", dir=os.environ.get("SIPATH_TEST_TMPDIR")))
 
 
 def _lib(cells):
