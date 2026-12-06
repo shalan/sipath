@@ -95,7 +95,7 @@ FROM deps AS payload
 ARG MAGIC_TAG=8.3.685
 ARG NETGEN_TAG=1.5.325
 ARG CVC_TAG=v1.1.7
-COPY precheck-requirements.txt /tmp/precheck-requirements.txt
+COPY precheck-requirements.txt precheck-build-constraints.txt /tmp/
 COPY --from=klayout /usr/lib/klayout /usr/lib/klayout
 # KLayout's runtime packages (as its build listed them), Ruby; Magic, Netgen and CVC build deps; simulators, lint
 RUN apt-get update \
@@ -125,7 +125,8 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends libcurl4-openssl-dev libexpat1-dev libpng-dev zlib1g-dev \
  && rm -rf /var/lib/apt/lists/* \
  && python3 -m venv /opt/precheck \
- && /opt/precheck/bin/pip install --no-cache-dir --require-hashes -r /tmp/precheck-requirements.txt
+ && PIP_CONSTRAINT=/tmp/precheck-build-constraints.txt /opt/precheck/bin/pip install --no-cache-dir \
+      --require-hashes -r /tmp/precheck-requirements.txt
 # the ORFS sources stay only for their platform files
 RUN cd /OpenROAD-flow-scripts && find . -mindepth 1 -maxdepth 1 ! -name flow ! -name tools ! -name env.sh -exec rm -rf {} + \
  && find tools -mindepth 1 -maxdepth 1 ! -name install -exec rm -rf {} + \
@@ -162,7 +163,9 @@ COPY --from=payload /opt/precheck /opt/precheck
 COPY --from=runtime_components /opt/orfs-python /opt/orfs-python
 ENV VIRTUAL_ENV=/opt/orfs-python \
     PATH=/OpenROAD-flow-scripts/tools/install/OpenROAD/bin:/OpenROAD-flow-scripts/tools/install/yosys/bin:/opt/orfs-python/bin:$PATH
-RUN ln -s /opt/precheck/bin/cf-precheck /usr/local/bin/cf-precheck \
+RUN /opt/precheck/bin/pip check && /opt/orfs-python/bin/pip check \
+ && /opt/orfs-python/bin/python -c "import klayout.db, yaml" \
+ && ln -s /opt/precheck/bin/cf-precheck /usr/local/bin/cf-precheck \
  && for t in klayout strm2gds strm2oas strm2txt strmclip strmcmp strmxor; do ln -s /usr/lib/klayout/$t /usr/bin/$t; done
 # every tool answers (versions are compared with sipath/toolchain.json by `sipath qualify`)
 RUN openroad -version && yosys -V && yosys -Q -p "help read_slang" >/dev/null && klayout -b -v \
