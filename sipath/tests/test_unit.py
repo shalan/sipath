@@ -1304,6 +1304,21 @@ class Layers(unittest.TestCase):
 class PdkFiles(unittest.TestCase):
     """PDK descriptions are data (sipath/pdks); the library code names no PDK layer or cell."""
 
+    def test_inherited_resources_remember_the_defining_directory(self):
+        from pathlib import Path
+        from sipath.pdk import _with_base, read_file
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "base").mkdir()
+            (root / "child").mkdir()
+            base = root / "base/base.yml"
+            base.write_text('signoff: {lvs_deck: "${here}/${scl}.lvs", fill_rules: "${here}/base.json"}')
+            child = root / "child/child.yaml"
+            child.write_text('extends: ../base/base.yml\nsignoff: {fill_rules: "${here}/child.json"}')
+            data = _with_base(read_file(str(child)), str(child))
+            self.assertEqual(data["signoff"], {"lvs_deck": str(base.parent / "${scl}.lvs"),
+                                               "fill_rules": str(child.parent / "child.json")})
+
     def test_both_pdks_load(self):
         for name, site, tap, ties in (("sky130hd", "unithd", "sky130_fd_sc_hd__tapvpwrvgnd_1",
                                        [("sky130_fd_sc_hd__conb_1", "HI"), ("sky130_fd_sc_hd__conb_1", "LO")]),
