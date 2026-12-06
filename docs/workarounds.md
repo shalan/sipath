@@ -102,7 +102,8 @@ version.
   `read_liberty -corner`; a corner is `define_scene <name> -liberty <files>`
   after the files are read, and `read_spef`, `report_checks`, `sta::worst_slack`
   take `-scene`. `::flow_load_corners`, `::flow_read_spef` and
-  `::flow_sta_scenes` (`tcl.HELPERS`) choose the form the build has.
+  `::flow_corner_args` (`tcl.HELPERS`) select the appropriate form. Implementation
+  and signoff slack queries use the same selector. Single-corner sessions omit it.
 - **`dbNet setWireOrdered` is gone**: wire order is no longer tracked.
   `::flow_wire_unordered` calls it only where it exists.
 - **One IR-drop solution at a time.** Analyzing a second supply net clears the

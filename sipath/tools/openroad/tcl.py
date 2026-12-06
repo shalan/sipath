@@ -50,14 +50,12 @@ proc ::flow_load_corners {spec typical} {
   }
 }
 # a SPEF into one corner (into the only one when there is one)
+proc ::flow_corner_args {corner} {
+  if {![info exists ::flow_corners] || [llength $::flow_corners] < 2} { return {} }
+  return [list [expr {[::flow_sta_scenes] ? "-scene" : "-corner"}] $corner]
+}
 proc ::flow_read_spef {corner file} {
-  if {![info exists ::flow_corners] || [llength $::flow_corners] < 2} {
-    read_spef $file
-  } elseif {[::flow_sta_scenes]} {
-    read_spef -scene $corner $file
-  } else {
-    read_spef -corner $corner $file
-  }
+  read_spef {*}[::flow_corner_args $corner] $file
 }
 proc ::flow_metrics {} {
   set block [ord::get_db_block]
@@ -76,8 +74,7 @@ proc ::flow_metrics {} {
   if {[info exists ::flow_corners] && [llength $::flow_corners] > 1} {
     foreach c $::flow_corners {
       foreach {k mm} {wns -max whs -min} {
-        if {[catch {set v [sta::worst_slack $mm -scene $c]}]} { set v nan }
-        dict set m ${k}_$c $v
+        dict set m ${k}_$c [sta::worst_slack $mm {*}[::flow_corner_args $c]]
       }
     }
   }
