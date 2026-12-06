@@ -1160,6 +1160,24 @@ class Validation(unittest.TestCase):
         self.assertEqual((d2.min_route_layer, d2.max_route_layer, d2.pdn.rail_layer), ("Metal2", "Metal4", "Metal1"))
 
 
+class StaCornerSelector(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("tclsh"), "needs tclsh")
+    def test_legacy_scene_and_single_corner_arguments(self):
+        import subprocess
+        from sipath.tools.openroad.tcl import HELPERS
+        script = HELPERS + """
+set ::flow_corners {tt ss}
+proc define_corners args {}
+puts [::flow_corner_args {slow corner}]
+rename define_corners {}
+puts [::flow_corner_args {slow corner}]
+set ::flow_corners {tt}
+puts [llength [::flow_corner_args tt]]
+"""
+        out = subprocess.run(["tclsh"], input=script, capture_output=True, text=True, check=True)
+        self.assertEqual(out.stdout.splitlines(), ["-corner {slow corner}", "-scene {slow corner}", "0"])
+
+
 class Layers(unittest.TestCase):
     """The layers (docs/modules.md): core knows no tool, tools know no step, nothing below flows imports a
     flow, and library code imports the moved modules from sipath.tools (not their compatibility aliases)."""
