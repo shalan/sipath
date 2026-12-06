@@ -48,12 +48,13 @@ def check(config) -> list[str]:
     record = qualified_record(unified, config.platform)
     if record:
         locked[record["image"]] = ("sipath", unified)
-    seen = set()
     pre = getattr(config, "precheck_image", "") or images.get("precheck", {}).get("ref", "")
-    for field, ref in (("image", config.image), ("magic_image", config.magic_image), ("precheck_image", pre)):
-        if not ref or ref in seen:
-            continue
-        seen.add(ref)
+    by_ref = {}
+    for role, ref in (("orfs", config.image), ("magic", config.magic_image), ("precheck", pre)):
+        if ref:
+            by_ref.setdefault(ref, []).append(role)
+    for ref, roles in by_ref.items():
+        field = "/".join(roles)
         if ref not in locked:
             problems.append(f"{field} {ref} is not a locked image ({LOCK})")
             continue
@@ -65,8 +66,12 @@ def check(config) -> list[str]:
         if name != "sipath" and entry["platform"] != config.platform:
             problems.append(f"{ref} is locked for {entry['platform']}, configured {config.platform}")
             continue
-        got = probe(ref, config.platform, entry["tools"], binary)
-        for tool, want in entry["tools"].items():
+        # A shared image must supply every assigned role. A tool's version in
+        # the chosen image takes precedence over the legacy split-role version.
+        required = {tool: version for role in roles for tool, version in images[role]["tools"].items()}
+        required.update(entry["tools"])
+        got = probe(ref, config.platform, required, binary)
+        for tool, want in required.items():
             if got.get(tool) != want:
                 problems.append(f"{name}: {tool} {got.get(tool)} (locked {want})")
     return problems
