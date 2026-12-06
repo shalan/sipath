@@ -3032,6 +3032,39 @@ class Doctor(unittest.TestCase):
             rc = doctor.main([])
         return rc, buf.getvalue()
 
+    def test_unified_defaults_and_checker_use_one_qualified_child(self):
+        from unittest import mock
+        from sipath import toolchain
+        from sipath.config import Config
+        from sipath.tools import toolchain as checker
+        data = toolchain.lock()
+        entry = data["images"]["sipath"]
+        entry["ref"] = "example/tools@sha256:" + "a" * 64
+        for arch, digit in (("amd64", "b"), ("arm64", "c")):
+            target = "linux/" + arch
+            digest = "sha256:" + digit * 64
+            child = "example/tools@" + digest
+            entry["qualified"][arch] = dict(qualified=True, suite="full", platform=target, digest=digest,
+                                            image=child, openframe_precheck=dict(image=child, passed=["lvs"], **{"pass": True}))
+        with mock.patch.object(toolchain, "lock", return_value=data), mock.patch.object(checker, "lock", return_value=data):
+            for arch in entry["qualified"]:
+                target = "linux/" + arch
+                child = entry["qualified"][arch]["image"]
+                with self.subTest(arch=arch), mock.patch.object(toolchain, "host_platform", return_value=target), \
+                        mock.patch.object(checker, "probe", return_value=entry["tools"]) as probe:
+                    cfg = Config()
+                    self.assertEqual((cfg.platform, cfg.image, cfg.magic_image, cfg.precheck_image), (target, child, child, child))
+                    self.assertEqual(checker.check(cfg), [])
+                    self.assertEqual(probe.call_count, 1)
+                    self.assertEqual(probe.call_args.args[:2], (child, target))
+            alternate = "other/tools@sha256:" + "d" * 64
+            cfg = Config(platform="linux/amd64", magic_image=alternate).replace(platform="linux/arm64")
+            self.assertEqual((cfg.image, cfg.magic_image), (entry["qualified"]["arm64"]["image"], alternate))
+            entry["qualified"]["arm64"]["openframe_precheck"]["pass"] = False
+            with mock.patch.object(toolchain, "host_platform", return_value="linux/arm64"):
+                cfg = Config()
+            self.assertEqual((cfg.platform, cfg.image), ("linux/amd64", data["images"]["orfs"]["ref"]))
+
     def test_no_openroad_fails_with_the_fix(self):
         rc, out = self.run_doctor(runner=None)
         self.assertEqual(rc, 1)
@@ -6315,7 +6348,8 @@ class ConfigTests(unittest.TestCase):
         self.addCleanup(env.stop)
         c = Config()
         self.assertTrue(c.require_digest)
-        self.assertEqual((c.image, c.magic_image), (toolchain.image("orfs"), toolchain.image("magic")))
+        defaults = toolchain.runtime_defaults()
+        self.assertEqual((c.image, c.magic_image), (defaults["image"], defaults["magic_image"]))
         self.assertTrue(toolchain.pinned(c.image) and toolchain.pinned(c.magic_image))
         with self.assertRaises(ConfigError):  # an unpinned image is refused by default
             Config(image="openroad/orfs:latest")

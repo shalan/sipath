@@ -51,7 +51,7 @@ from __future__ import annotations
 import os
 from dataclasses import asdict, dataclass, field, fields
 
-from .toolchain import image as _locked
+from .toolchain import image as _locked, runtime_defaults
 
 ORFS_IMAGE = _locked("orfs")  # openroad/orfs@sha256:... (toolchain.json)
 MAGIC_IMAGE = _locked("magic")
@@ -95,11 +95,11 @@ class Config:
     memory_gb: float = 0.0  # memory for attempts at once (0: none)
     container_cpus: float | None = None
     container_memory: str | None = None
-    image: str = ORFS_IMAGE
+    image: str | None = None
     openroad_binary: str = ""  # empty: the ORFS image's path
-    platform: str = "linux/amd64"
-    magic_image: str = MAGIC_IMAGE  # sipath/orfs-magic, built from docker/magic/Dockerfile
-    precheck_image: str = ""  # sipath/precheck (docker/precheck); empty: the locked one, once built
+    platform: str | None = None
+    magic_image: str | None = None
+    precheck_image: str | None = None
     native_tools: list = field(default_factory=list)  # e.g. ["klayout", "yosys"]: host binaries, not the image's
     runtime: str = "auto"  # auto | native | docker
     tools_root: str = ""  # empty: ~/.cache/sipath/orfs-root (sipath install-tools)
@@ -111,6 +111,10 @@ class Config:
     snapshots: str = "off"  # off | selected | all: layout pictures after every step (designfile.run)
 
     def __post_init__(self):
+        defaults = runtime_defaults(self.platform)
+        self._default_roles = {name for name in defaults if getattr(self, name) is None}
+        for name in self._default_roles:
+            setattr(self, name, defaults[name])
         self.validate()
 
     def validate(self):
@@ -152,7 +156,11 @@ class Config:
         unknown = set(kw) - {f.name for f in fields(self)}
         if unknown:
             raise ConfigError(f"unknown config fields: {sorted(unknown)}")
-        return Config(**{**self.to_dict(), **{k: _coerce(k, v) for k, v in kw.items() if v is not None}})
+        values = self.to_dict()
+        for name in self._default_roles:
+            values[name] = None
+        values.update({k: _coerce(k, v) for k, v in kw.items() if v is not None})
+        return Config(**values)
 
     @classmethod
     def load(cls, path: str | None = None, **overrides) -> "Config":
