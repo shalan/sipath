@@ -4346,6 +4346,33 @@ class ResumeIntegrity(unittest.TestCase):
             g3 = self.flow(td, resume=True)  # the graph it wrote loads
             self.assertEqual(g3.head.id, c2.selected.id)
 
+    def test_lost_signoff_evidence_invalidates_the_producer_and_descendants(self):
+        from pathlib import Path
+        from sipath import verdict
+        def check(ctx):
+            path = ctx.path("signoff.json")
+            _write_json(path, {"pass": False, "required": ["setup"], "checks": ["setup"],
+                               "failures": ["setup: negative slack"]})
+            ctx.outputs["signoff"] = path
+            ctx.metrics["wns"] = 0.0
+        for corrupt in (False, True):
+            with self.subTest(corrupt=corrupt), tempfile.TemporaryDirectory() as td:
+                f = self.flow(td)
+                producer = f.step("timing_review", check).selected
+                f.step("views", demo.fake_step(), parent=producer)
+                path = Path(producer.outputs["signoff"])
+                if corrupt:
+                    path.write_text("{")
+                else:
+                    path.unlink()
+                self.assertNotEqual(verdict.exit_code(f.verification()), 0)
+                f = self.flow(td, resume=True)
+                self.assertIsNone(f.head)
+                fresh = f.step("timing_review", check).selected
+                self.assertNotEqual(fresh.id, producer.id)
+                self.assertFalse(f.step("views", demo.fake_step(), parent=fresh).resumed)
+                self.assertEqual(verdict.exit_code(f.verification()), 1)
+
     def test_an_imported_steps_code_is_in_its_fingerprint(self):
         from sipath import designfile, params, steps
         with tempfile.TemporaryDirectory() as td:
