@@ -3099,6 +3099,9 @@ class Doctor(unittest.TestCase):
                 with self.subTest(arch=arch), mock.patch.object(toolchain, "host_platform", return_value=target), \
                         mock.patch.object(checker, "probe", return_value=entry["tools"]) as probe:
                     cfg = Config()
+                    if arch == "amd64":
+                        self.assertEqual(cfg.native_install_ref, data["images"]["orfs"]["ref"])
+                        self.assertEqual(cfg.replace(image=child).native_install_ref, child)
                     self.assertEqual((cfg.platform, cfg.image, cfg.magic_image, cfg.precheck_image), (target, child, child, child))
                     self.assertEqual(checker.check(cfg), [])
                     self.assertEqual(probe.call_count, 1)

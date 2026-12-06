@@ -87,7 +87,7 @@ Apple silicon (see below for the arm64 options).
 ```bash
 python3 -m pip install -e . ciel
 python3 -m sipath install-pdk
-docker pull openroad/orfs@sha256:751a77afcade9882b51427e6d9d079b8e270e7a8f4aa66df2d0659457d1c29fd
+docker pull "$(python3 -c 'from sipath.config import Config; print(Config.load().image)')"
 # optional, in this order: Magic (magic_drc, xor, integrate), then the precheck image built on it
 docker build --platform linux/amd64 -t sipath/orfs-magic:8.3.685 docker/magic
 docker build --platform linux/amd64 -t sipath/precheck:1.3.7 docker/precheck
@@ -128,6 +128,10 @@ outside. On Linux the containers run as the calling user, so the files they
 write stay the user's (`SIPATH_DOCKER_AS_ROOT=1` keeps the image's user).
 
 Without Docker, on Linux x86_64 with glibc 2.35 or newer (Ubuntu 22.04+, Colab),
+The unpacked Linux x86_64 runtime follows the locked ORFS build supported by its host ABI.
+A promoted Docker image becomes the container default. An explicit OpenROAD image override
+requires that exact digest for reuse of an unpacked installation.
+
 `python3 -m sipath install-tools [dir]` downloads the locked ORFS image's
 layers from the registry, checks each against its digest and unpacks them
 (1.6 GB to download; without ORFS's test designs and headers, 4 GB unpacked) into `dir` (default
