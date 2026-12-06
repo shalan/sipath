@@ -518,7 +518,9 @@ def verilator_lint(ctx) -> dict:
     for _ in range(2):  # a second run with stubs for the library modules it could not find
         # an unknown /*verilator ...*/ comment (another tool version's pragma, e.g. ORFS's
         # "-xinit: zeros") is a counted warning, not a design error
-        args = [*binary, "--lint-only", "-Wall", "-Wno-fatal", "-Wwarn-BADVLTPRAGMA", "--top-module", d.top,
+        # -Wfuture allows older Verilator releases that do not define this diagnostic.
+        args = [*binary, "--lint-only", "-Wall", "-Wno-fatal", "-Wfuture-BADVLTPRAGMA",
+                "-Wwarn-BADVLTPRAGMA", "--top-module", d.top,
                 *defs, *incs, *(f"-G{k}={v}" for k, v in _parameters(d)), *extra, *d.rtl, *d.rtl_blackboxes, *d.rtl_verilog]
         if host:
             from .tools import process
@@ -528,10 +530,13 @@ def verilator_lint(ctx) -> dict:
             try:
                 out, rc = run_tool(ctx, args, log), 0
             except Exception as e:
-                out, rc = open(log, errors="replace").read() if os.path.isfile(log) else str(e), 1
+                out, rc = str(e), 1
+                if os.path.isfile(log):
+                    with open(log, errors="replace") as fh:
+                        out = fh.read()
         # Verilator writes some characters as __0<hex> (a double underscore: ___05F)
         missing = sorted({re.sub(r"__0([0-9A-Fa-f]{2})", lambda h: chr(int(h.group(1), 16)), n)
-                          for n in re.findall(r"Cannot find file containing module: '([^']+)'", out)})
+                          for n in re.findall(r"(?:Cannot find file containing module|Can't resolve module reference): '([^']+)'", out)})
         known = _liberty_cells([std, *others])
         if missing and not extra and set(missing) <= set(known):
             with open(stubs, "w") as f:

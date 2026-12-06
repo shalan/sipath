@@ -127,4 +127,9 @@ ENV PATH=/OpenROAD-flow-scripts/tools/install/OpenROAD/bin:/OpenROAD-flow-script
 RUN openroad -version && yosys -V && yosys -Q -p "help read_slang" >/dev/null && klayout -b -v \
  && magic -dnull -noconsole --version && netgen -batch quit && command -v cvc_rv && cf-precheck --version \
  && iverilog -V 2>/dev/null | head -1 && verilator --version && python3 -c "import yaml"
+# Exercise the frontend options used by synthesis and simulate with the bundled Icarus.
+RUN printf '%s\n' 'module smoke; initial $finish; endmodule' > /tmp/smoke.v \
+ && verilator --lint-only -Wall -Wno-fatal -Wfuture-BADVLTPRAGMA -Wwarn-BADVLTPRAGMA --top-module smoke /tmp/smoke.v \
+ && iverilog -s smoke -o /tmp/smoke.vvp /tmp/smoke.v && vvp /tmp/smoke.vvp \
+ && rm /tmp/smoke.v /tmp/smoke.vvp
 WORKDIR /work

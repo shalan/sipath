@@ -15,6 +15,8 @@ from . import klayout, magic, netgen, yosys
 PROBES = {
     "openroad": ("{openroad} -version", r"(\S+)"),
     "yosys": yosys.VERSION,
+    "iverilog": ("iverilog -V", r"Icarus Verilog version (\S+)"),
+    "verilator": ("verilator --version", r"Verilator (\S+)"),
     "klayout": klayout.VERSION,
     "magic": magic.VERSION,
     "cf-precheck": ("cf-precheck --version", r"cf-precheck (\S+)"),
