@@ -25,6 +25,10 @@ import platform as _platform
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from .image_release import precheck_passed
 
 from ..toolchain import LOCK, lock, pinned
 
@@ -113,10 +117,24 @@ def run(ref: str, plat: str, suite: str = "quick", jobs: int = 2, keep: str | No
     env = _test_env(image, plat, jobs, keep)
     names = sorted(SUITES[suite], key=lambda n: -EXPECTED.get(n, 60))
     rec["classes"] = {}
-    with ThreadPoolExecutor(max_workers=jobs) as ex:
+    source = subprocess.run(["git", "-C", os.path.dirname(__file__), "rev-parse", "HEAD"],
+                            capture_output=True, text=True)
+    rec["source_commit"] = source.stdout.strip() if source.returncode == 0 else None
+    env.pop("SIPATH_QUALIFY_PRECHECK_REPORT", None)
+    with TemporaryDirectory(prefix="sipath-qualification-") as directory, ThreadPoolExecutor(max_workers=jobs) as ex:
+        report = Path(directory, "precheck.json")
+        if suite == "full":
+            if "LiveOpenFrame" not in names:
+                raise ValueError("full qualification requires LiveOpenFrame")
+            env["SIPATH_QUALIFY_PRECHECK_REPORT"] = str(report)
         for fu in as_completed([ex.submit(run_class, n, env) for n in names]):
             r = fu.result()
             ok = r["rc"] == 0 and r["tests"] > 0 and r["skipped"] < r["tests"]
+            if suite == "full" and r["class"] == "LiveOpenFrame":
+                rec["openframe_precheck"] = json.loads(report.read_text()) if report.is_file() else None
+                if r["skipped"] or not precheck_passed(rec, env["SIPATH_PRECHECK_IMAGE"]):
+                    ok = False
+                    r["output"] += "\nMissing passing OpenFrame cf-precheck and LVS for the candidate image."
             rec["classes"][r["class"]] = {"ok": ok, "tests": r["tests"], "skipped": r["skipped"],
                                           "seconds": r["seconds"]}
             skips = f" ({r['skipped']} skipped)" if r["skipped"] else ""

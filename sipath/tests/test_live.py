@@ -1407,6 +1407,10 @@ class LiveOpenFrame(unittest.TestCase):
         flow = [s for s in spec if s["step"] not in ("signoff", "integrate")]
         flow += [{"step": "signoff", "variants": [{"checks": checks, "require": checks}]}]
         image = _precheck_image()
+        evidence = os.environ.get("SIPATH_QUALIFY_PRECHECK_REPORT")
+        if evidence:
+            self.assertTrue(image, "full qualification requires the candidate cf-precheck image")
+            self.assertEqual(image, os.environ["SIPATH_PRECHECK_IMAGE"])
         if image:
             flow.append({"step": "precheck"})
         flow.append({"step": "integrate", "variants": [{"seal_ring": True}]})
@@ -1421,6 +1425,10 @@ class LiveOpenFrame(unittest.TestCase):
             pc = f.steps["precheck"].selected.outputs["precheck"]
             self.assertTrue(pc["pass"], pc.get("failed"))
             self.assertIn("lvs", pc["passed"])
+            if evidence:
+                self.assertNotIn("precheck_exit", f.steps["precheck"].selected.outputs)
+                _write_json(evidence, {"image": image, "pass": pc["pass"], "passed": pc["passed"],
+                                       "skipped": pc["skipped"], "version": pc["version"]})
         it = f.steps["integrate"].selected
         chk = it.outputs["chipcheck"]
         self.assertTrue(chk["pass"], chk)

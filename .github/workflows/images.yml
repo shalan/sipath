@@ -12,7 +12,7 @@ on:
         description: "image tag (e.g. 26q4.1)"
         required: true
       suite:
-        description: "qualification suite"
+        description: "qualification suite (quick: staging tags only; full: required to publish the release tag)"
         type: choice
         options: [quick, full]
         default: quick
@@ -54,11 +54,11 @@ jobs:
           TAG: ${{ inputs.tag }}
           ARCH: ${{ matrix.arch }}
         run: |
-          docker buildx build --platform "linux/$ARCH" --provenance=false --push \
+          docker buildx build --platform "linux/$ARCH" --provenance=false --push --metadata-file build.json \
             --label org.opencontainers.image.revision="${{ github.sha }}" \
             --label org.opencontainers.image.version="$TAG" \
             -t "$IMAGE:$TAG-$ARCH" docker/sipath
-          digest="$(docker buildx imagetools inspect "$IMAGE:$TAG-$ARCH" --format '{{json .Manifest.Digest}}' | tr -d '"')"
+          digest="$(jq -er '."containerimage.digest"' build.json)"
           echo "$IMAGE@$digest" > "ref-$ARCH.txt"
           cat "ref-$ARCH.txt"
 
@@ -111,7 +111,8 @@ jobs:
           SUITE: ${{ inputs.suite }}
         run: |
           ref="$(cat "ref-$ARCH.txt")"
-          docker pull "$ref"
+          docker pull --platform "linux/$ARCH" "$ref"
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$ref")" = "linux/$ARCH"
           python -m sipath qualify --image "$ref" --platform "linux/$ARCH" --suite "$SUITE" -j 2 \
             --out "qualification-$ARCH.json"
 
@@ -124,11 +125,16 @@ jobs:
 
   publish:
     needs: qualify
+    if: ${{ success() && inputs.suite == 'full' }}
     runs-on: ubuntu-24.04
     steps:
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v7
         with:
           merge-multiple: true
+
+      - name: Verify full release evidence for both native manifests
+        run: python3 sipath/tools/image_release.py "$IMAGE" "$GITHUB_SHA" > release-refs.txt
 
       - name: Log in to ghcr.io
         run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
@@ -137,7 +143,8 @@ jobs:
         env:
           TAG: ${{ inputs.tag }}
         run: |
-          docker buildx imagetools create -t "$IMAGE:$TAG" "$(cat ref-amd64.txt)" "$(cat ref-arm64.txt)"
+          mapfile -t refs < release-refs.txt
+          docker buildx imagetools create -t "$IMAGE:$TAG" "${refs[@]}"
           index="$(docker buildx imagetools inspect "$IMAGE:$TAG" --format '{{json .Manifest.Digest}}' | tr -d '"')"
           {
             echo "### Published and qualified"
