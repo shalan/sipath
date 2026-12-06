@@ -37,7 +37,8 @@ def live_classes() -> list[str]:
 
 def run_class(name: str, env: dict) -> dict:
     t0 = time.time()
-    p = subprocess.run([sys.executable, "-m", "unittest", "-v", "--durations", "0", f"sipath.tests.test_live.{name}"],
+    timing = ["--durations", "0"] if sys.version_info >= (3, 12) else []
+    p = subprocess.run([sys.executable, "-m", "unittest", "-v", *timing, f"sipath.tests.test_live.{name}"],
                        env=env, capture_output=True, text=True)
     out = p.stdout + p.stderr
     ran = re.search(r"^Ran (\d+) tests? in", out, re.M)
