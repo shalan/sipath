@@ -6,6 +6,31 @@ from .common import *  # noqa: F401,F403  (helpers, fixtures and the modules the
 from .common import _big_def, _check_limits, _check_outputs, _lib, _pins, _read_json, _rmtree, _workdir, _write_json  # noqa: F401
 
 
+class QualificationIsolation(unittest.TestCase):
+    def test_candidate_owns_lint_even_if_host_has_verilator(self):
+        from sipath import synth
+        r = types.SimpleNamespace(kind="docker", image="candidate", native_tools={})
+        with unittest.mock.patch.dict(os.environ, {"SIPATH_QUALIFY_IMAGE": "candidate"}), \
+                unittest.mock.patch.object(synth, "_runner", return_value=r), \
+                unittest.mock.patch.object(shutil, "which", side_effect=AssertionError("looked on the host")):
+            self.assertEqual(synth.verilator_binary(None), ["verilator"])
+            r.native_tools["yosys"] = "/host/yosys"
+            with self.assertRaisesRegex(RuntimeError, "native tool"):
+                synth.verilator_binary(None)
+
+    def test_qualification_drops_native_and_config_overrides(self):
+        from sipath.tools.qualify import _test_env
+        with unittest.mock.patch.dict(os.environ, {"SIPATH_NATIVE_TOOLS": "verilator,yosys",
+                "SIPATH_CONFIG": "/host/config", "SIPATH_OPENROAD": "/host/openroad",
+                "SIPATH_REQUIRE_PDK": "0", "PDK_ROOT": "/pdk"}):
+            env = _test_env("candidate", "linux/arm64", 2, None)
+        self.assertFalse({"SIPATH_NATIVE_TOOLS", "SIPATH_CONFIG", "SIPATH_OPENROAD"} & env.keys())
+        self.assertEqual(env["SIPATH_REQUIRE_PDK"], "1")
+        self.assertEqual(env["PDK_ROOT"], "/pdk")
+        for key in ("SIPATH_QUALIFY_IMAGE", "SIPATH_OPENROAD_IMAGE", "SIPATH_MAGIC_IMAGE", "SIPATH_PRECHECK_IMAGE"):
+            self.assertEqual(env[key], "candidate")
+
+
 class RtlIncludeDependencies(unittest.TestCase):
     def test_literal_transitive_headers_ignore_unrelated_outputs(self):
         from pathlib import Path
