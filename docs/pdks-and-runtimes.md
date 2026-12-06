@@ -171,6 +171,9 @@ the same versions (`images.sipath` in `sipath/toolchain.json`): OpenROAD and
 Yosys as OpenROAD-flow-scripts builds them at a pinned commit (OpenROAD
 26Q4-2853-g93e80ffb10, Yosys 0.68+ with slang), KLayout 0.30.13, Magic
 8.3.685, Netgen 1.5.325, CVC 1.1.7, cf-precheck 1.3.7, Icarus and Verilator.
+The runtime starts from a digest-pinned Ubuntu base and signed archive snapshot.
+The image copies the ORFS flow data, EDA binaries, signoff scripts and two Python
+environments from the builders. Python runtime distributions have locked SHA-256 hashes.
 Its layout is the ORFS image's (`/OpenROAD-flow-scripts/tools/install`,
 `flow/platforms`), so the same image serves as `image`, `magic_image` and
 `precheck_image`, and on Apple silicon it runs natively:
@@ -184,7 +187,10 @@ An image is used once it is qualified: `sipath qualify` checks that it reports
 the locked tool versions and runs live designs through the flow with their
 assertions and regression limits ([testing](testing.md#qualifying-a-tools-image)).
 The `images` workflow (run by hand) builds both architectures on native
-GitHub runners, qualifies each, and only then joins them under one tag on
+GitHub runners. A quick run publishes architecture-specific staging tags. A release
+requires the full suite and a successful OpenFrame ChipFoundry precheck (including
+Netgen LVS) for each exact child digest. The publish job verifies both records
+against the source commit and joins those immutable manifests under one tag on
 ghcr.io; its summary gives the digest and the qualification records that go
 into `images.sipath`. Until that lock is filled, the ORFS, Magic and precheck
 images above stay the default. What this OpenROAD build changed, and how the

@@ -1,0 +1,6 @@
+klayout==0.30.13 --hash=sha256:374bacf0a336e09f6fb09763297741ddd4949367da421e0c4eace6de1219b87a \
+    --hash=sha256:92db0b4422dc9550ad3ca42d218736a89d086c61b78f3ed59b63eae9a03037b5 \
+    --hash=sha256:a2e99af41c557a375bba41eec9014b1b8bfcf725aa1f7a9f1579c7b17c956f75
+PyYAML==6.0.4 --hash=sha256:c604dc2613c417130479cdd6e55c2faa691b6365aa82b3dafddfcecc2eaf1ac7 \
+    --hash=sha256:e24bf71af8a432d7808fabff134d38dfe16d3cbb41f2873bb4b1e42422de0a1a \
+    --hash=sha256:ed9b957abb12f6ffcd92d5db32fa3ffd4e4a8423d80ddd51b4efa63b42f6a76b

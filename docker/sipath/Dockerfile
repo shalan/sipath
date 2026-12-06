@@ -12,10 +12,18 @@
 #   /usr/bin/klayout                                        KLayout (Ruby and Python, Qt 6)
 #   /usr/local/bin/{magic,netgen,cvc_rv,cf-precheck}       Magic, Netgen, CVC, ChipFoundry's precheck
 #   iverilog, verilator                                     RTL simulation and lint (Ubuntu packages)
-ARG BASE=ubuntu:26.04
+ARG BASE=ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
+
+FROM ${BASE} AS ubuntu
+# Bootstrap HTTPS before the base has ca-certificates. APT still verifies the Ubuntu archive signatures.
+ADD --chmod=0644 --checksum=sha256:e356a5219f234da64b8589947e3a6f1ed9fc0906358c8d354d804bf3c0ff2f12 https://curl.se/ca/cacert-2026-12-03.pem /etc/ssl/certs/ca-certificates.crt
+ARG UBUNTU_SNAPSHOT=20261205T000000Z
+RUN sed -i "s|^URIs: .*|URIs: https://snapshot.ubuntu.com/ubuntu/${UBUNTU_SNAPSHOT}/|" /etc/apt/sources.list.d/ubuntu.sources \
+ && printf '%s\n' 'Acquire::Check-Valid-Until "false";' 'Acquire::https::CaInfo "/etc/ssl/certs/ca-certificates.crt";' \
+      'APT::Update::Error-Mode "any";' > /etc/apt/apt.conf.d/99snapshot
 
 # --- OpenROAD's dependencies, by ORFS's own installer at the pinned commit -----------------------
-FROM ${BASE} AS deps
+FROM ubuntu AS deps
 ARG ORFS_REPO=https://github.com/The-OpenROAD-Project/OpenROAD-flow-scripts.git
 # ORFS 26Q4-639-g0a50d3f18: OpenROAD 93e80ffb10 (26Q4-2853), Yosys a5af9d690 (0.68+)
 ARG ORFS_COMMIT=0a50d3f18e509052c9fc29a717d82c33e21db406
@@ -60,7 +68,7 @@ RUN --mount=type=cache,target=/root/.cache/bazel,id=bazel-${TARGETARCH} cd /Open
  && tools/install/OpenROAD/bin/openroad -version && tools/install/yosys/bin/yosys -V
 
 # --- KLayout (the program: DRC and LVS decks run in its Ruby engine) -----------------------------
-FROM ${BASE} AS klayout
+FROM ubuntu AS klayout
 ARG KLAYOUT_TAG=v0.30.13
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
@@ -69,7 +77,7 @@ RUN apt-get update \
       libgl-dev zlib1g-dev libgit2-dev libcurl4-openssl-dev libexpat1-dev \
  && rm -rf /var/lib/apt/lists/*
 RUN git clone --depth 1 --branch "${KLAYOUT_TAG}" https://github.com/KLayout/klayout.git /tmp/klayout \
- && cd /tmp/klayout \
+ && cd /tmp/klayout && test "$(git rev-parse HEAD)" = 06b8ff4909ad1696c06c634183d8fd0eaa8a1b83 \
  && ./build.sh -qmake /usr/lib/qt6/bin/qmake -j"$(nproc)" -without-qtbinding -without-qt-multimedia \
       -bin /usr/lib/klayout -rpath /usr/lib/klayout -build /tmp/kl-build \
  && /usr/lib/klayout/klayout -b -v
@@ -80,15 +88,11 @@ RUN find /usr/lib/klayout -type f \( -name klayout -o -name 'strm*' -o -name '*.
  && cat /usr/lib/klayout/runtime-packages.txt
 
 # --- the image ----------------------------------------------------------------------------------
-FROM deps
+FROM deps AS payload
 ARG MAGIC_TAG=8.3.685
 ARG NETGEN_TAG=1.5.325
 ARG CVC_TAG=v1.1.7
-ARG CF_PRECHECK=1.3.7
-LABEL org.opencontainers.image.title="SiPath tools" \
-      org.opencontainers.image.description="OpenROAD, Yosys, KLayout, Magic, Netgen, CVC, cf-precheck, Icarus, Verilator for SiPath" \
-      org.opencontainers.image.source="https://github.com/shalan/sipath" \
-      org.opencontainers.image.licenses="Apache-2.0"
+COPY precheck-requirements.txt /tmp/precheck-requirements.txt
 COPY --from=klayout /usr/lib/klayout /usr/lib/klayout
 # KLayout's runtime packages (as its build listed them), Ruby; Magic, Netgen and CVC build deps; simulators, lint
 RUN apt-get update \
@@ -102,27 +106,61 @@ RUN ln -s /usr/lib/klayout/klayout /usr/bin/klayout \
 # Magic and Netgen are K&R-style C (`void f();` declares any arguments), which GCC 15's default C23 rejects:
 # compiled as gnu17. Serial make for Magic: its recursive Makefile breaks the jobserver under -j
 RUN git clone --depth 1 --branch "${MAGIC_TAG}" https://github.com/RTimothyEdwards/magic.git /tmp/magic \
- && cd /tmp/magic && ./configure --prefix=/usr/local CFLAGS="-O2 -std=gnu17" && make && make install && rm -rf /tmp/magic
+ && cd /tmp/magic && test "$(git rev-parse HEAD)" = bed8d4ff84333767aa923d469d339cd05c56a00a \
+  && ./configure --prefix=/usr/local CFLAGS="-O2 -std=gnu17" && make && make install && rm -rf /tmp/magic
 RUN git clone --depth 1 --branch "${NETGEN_TAG}" https://github.com/RTimothyEdwards/netgen.git /tmp/netgen \
- && cd /tmp/netgen && ./configure --prefix=/usr/local CFLAGS="-O2 -std=gnu17" && make -j"$(nproc)" && make install \
+ && cd /tmp/netgen && test "$(git rev-parse HEAD)" = 85bddb8f273c00fb402f3492f5e2bb4337a568b4 \
+  && ./configure --prefix=/usr/local CFLAGS="-O2 -std=gnu17" && make -j"$(nproc)" && make install \
  && rm -rf /tmp/netgen
 RUN git clone --depth 1 --branch "${CVC_TAG}" https://github.com/d-m-bailey/cvc.git /tmp/cvc \
- && cd /tmp/cvc && autoreconf -i && ./configure --prefix=/usr/local --disable-nls && make -j"$(nproc)" \
+ && cd /tmp/cvc && test "$(git rev-parse HEAD)" = 23c3867bb9c227ec395e2812b318379ffb9a0df9 \
+  && autoreconf -i && ./configure --prefix=/usr/local --disable-nls && make -j"$(nproc)" \
  && make install && rm -rf /tmp/cvc
 # cf-precheck in its own environment: it pins the klayout Python module to 0.29.12, which would replace ORFS's
 # 0.30.13; with no wheel of 0.29.12 for this Python, pip builds it (curl, expat, png headers)
 RUN apt-get update \
  && apt-get install -y --no-install-recommends libcurl4-openssl-dev libexpat1-dev libpng-dev zlib1g-dev \
  && rm -rf /var/lib/apt/lists/* \
- && python3 -m venv /opt/precheck && /opt/precheck/bin/pip install --no-cache-dir "cf-precheck==${CF_PRECHECK}" \
- && ln -s /opt/precheck/bin/cf-precheck /usr/local/bin/cf-precheck \
- && pip install --no-cache-dir pyyaml setuptools
+ && python3 -m venv /opt/precheck \
+ && /opt/precheck/bin/pip install --no-cache-dir --require-hashes -r /tmp/precheck-requirements.txt
 # the ORFS sources stay only for their platform files
 RUN cd /OpenROAD-flow-scripts && find . -mindepth 1 -maxdepth 1 ! -name flow ! -name tools ! -name env.sh -exec rm -rf {} + \
  && find tools -mindepth 1 -maxdepth 1 ! -name install -exec rm -rf {} + \
  && rm -rf flow/designs flow/tutorials \
  && chmod -R a+rX /OpenROAD-flow-scripts
-ENV PATH=/OpenROAD-flow-scripts/tools/install/OpenROAD/bin:/OpenROAD-flow-scripts/tools/install/yosys/bin:$PATH
+# Only the two runtime Python packages go into this venv. The ORFS build venv stays in its build stage.
+FROM payload AS runtime_components
+COPY eda-python-requirements.txt runtime-packages.py /tmp/
+RUN rm -rf /opt/orfs-python && /usr/bin/python3 -m venv /opt/orfs-python \
+ && /opt/orfs-python/bin/pip install --no-cache-dir --require-hashes -r /tmp/eda-python-requirements.txt \
+ && /usr/bin/python3 /tmp/runtime-packages.py > /tmp/runtime-packages.txt
+
+FROM ubuntu AS runtime
+LABEL org.opencontainers.image.title="SiPath tools" \
+      org.opencontainers.image.description="OpenROAD, Yosys, KLayout, Magic, Netgen, CVC, cf-precheck, Icarus, Verilator for SiPath" \
+      org.opencontainers.image.source="https://github.com/shalan/sipath" \
+      org.opencontainers.image.licenses="Apache-2.0"
+COPY --from=runtime_components /tmp/runtime-packages.txt /tmp/runtime-packages.txt
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $(cat /tmp/runtime-packages.txt) \
+      bash ca-certificates file gawk git gzip make ruby tcl tk tcllib tcsh python3 qt6-qpa-plugins \
+      iverilog=12.0-3 verilator=5.032-1 \
+ && rm -rf /var/lib/apt/lists/* /tmp/runtime-packages.txt
+COPY --from=payload /OpenROAD-flow-scripts/tools/install/OpenROAD /OpenROAD-flow-scripts/tools/install/OpenROAD
+COPY --from=payload /OpenROAD-flow-scripts/tools/install/yosys /OpenROAD-flow-scripts/tools/install/yosys
+COPY --from=payload /OpenROAD-flow-scripts/flow /OpenROAD-flow-scripts/flow
+COPY --from=payload /OpenROAD-flow-scripts/env.sh /OpenROAD-flow-scripts/env.sh
+COPY --from=payload /usr/lib/klayout /usr/lib/klayout
+COPY --from=payload /usr/local/lib/magic /usr/local/lib/magic
+COPY --from=payload /usr/local/lib/netgen /usr/local/lib/netgen
+COPY --from=payload /usr/local/share/scripts/cvc_rv /usr/local/share/scripts/cvc_rv
+COPY --from=payload /usr/local/bin/magic /usr/local/bin/netgen /usr/local/bin/ext2sim /usr/local/bin/ext2spice /usr/local/bin/cvc* /usr/local/bin/*kisei /usr/local/bin/clean_cvc_log /usr/local/bin/calibre_cvc /usr/local/bin/expand_cells.py /usr/local/bin/
+COPY --from=payload /opt/precheck /opt/precheck
+COPY --from=runtime_components /opt/orfs-python /opt/orfs-python
+ENV VIRTUAL_ENV=/opt/orfs-python \
+    PATH=/OpenROAD-flow-scripts/tools/install/OpenROAD/bin:/OpenROAD-flow-scripts/tools/install/yosys/bin:/opt/orfs-python/bin:$PATH
+RUN ln -s /opt/precheck/bin/cf-precheck /usr/local/bin/cf-precheck \
+ && for t in klayout strm2gds strm2oas strm2txt strmclip strmcmp strmxor; do ln -s /usr/lib/klayout/$t /usr/bin/$t; done
 # every tool answers (versions are compared with sipath/toolchain.json by `sipath qualify`)
 RUN openroad -version && yosys -V && yosys -Q -p "help read_slang" >/dev/null && klayout -b -v \
  && magic -dnull -noconsole --version && netgen -batch quit && command -v cvc_rv && cf-precheck --version \
