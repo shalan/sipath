@@ -6249,6 +6249,26 @@ class ResumeAndCancel(unittest.TestCase):
             self.chain(f2)
             self.assertEqual(made, [])
 
+    def test_pdk_file_edits_change_the_run_identity(self):
+        from pathlib import Path
+        from sipath import fingerprint
+        with tempfile.TemporaryDirectory() as td:
+            d = Design("block", "block", "x.v", None, "macro")
+            p = sky130hd("/container/platforms")
+            paths = [Path(td, name) for name in ("audit.drc", "cells.lib", "rules.rcx")]
+            p.signoff["drc_deck"], p.liberty, p.rcx_rules = map(str, paths)
+            for path in paths:
+                path.write_text("initial")
+            original = fingerprint.inputs(d, p, allow_missing_sdc=True)
+            for path in paths:
+                with self.subTest(path=path.name):
+                    path.write_text("updated")
+                    changed = fingerprint.inputs(d, p, allow_missing_sdc=True)
+                    self.assertNotEqual(original["digest"], changed["digest"])
+                    self.assertIn(path.name + " changed", fingerprint.changes(original, changed))
+                    path.write_text("initial")
+                    self.assertEqual(original["digest"], fingerprint.inputs(d, p, allow_missing_sdc=True)["digest"])
+
     def test_input_fingerprint_is_stable_across_processes(self):
         import subprocess
         import sys
