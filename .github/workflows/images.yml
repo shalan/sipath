@@ -12,10 +12,10 @@ on:
         description: "image tag (e.g. 26q4.1)"
         required: true
       suite:
-        description: "qualification suite"
+        description: "qualification suite (quick: staging tags only; full: required to publish the release tag)"
         type: choice
         options: [quick, full]
-        default: full
+        default: quick
 
 permissions:
   contents: read
