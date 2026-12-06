@@ -8,6 +8,8 @@
    "tools": {
     "openroad": "26Q4-2853-g93e80ffb10",
     "yosys": "0.68+",
+    "iverilog": "12.0",
+    "verilator": "5.032",
     "klayout": "0.30.13",
     "magic": "8.3.685",
     "netgen": "1.5.325",
