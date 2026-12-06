@@ -26,7 +26,7 @@ RESULT_CONFIG = ("image", "openroad_binary", "platform", "magic_image", "prechec
                  "runtime", "tools_root", "placer_python")
 # provenance keys that do not change results: how fast it ran, and SiPath's own version (recorded, not compared)
 VOLATILE = ("threads", "cpus", "memory", "sipath")
-_FILES: dict[tuple, str] = {}  # (path, size, mtime) -> sha256: a file is hashed once per process
+_FILES: dict[tuple, str] = {}  # path and stat identity -> content hash
 
 
 def _json(x) -> str:
@@ -53,7 +53,7 @@ def file_hash(path: str) -> str | None:
         return None
     if not os.path.isfile(path):
         return None
-    key = (os.path.abspath(path), st.st_size, st.st_mtime_ns)
+    key = (os.path.abspath(path), st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
     if key not in _FILES:
         h = hashlib.sha256()
         with open(path, "rb") as f:
@@ -140,9 +140,11 @@ def code_identity() -> dict:
     return dict(_CODE)
 
 
-def inputs(design, pdk, config=None, provenance: dict | None = None) -> dict:
+def inputs(design, pdk, config=None, provenance: dict | None = None, *, allow_missing_sdc=False) -> dict:
     """The run's description: {design, files, pdk, tools, config, digest}."""
-    files = [f for f in (*design.input_files(), *_rtl_include_files(design)) if f]
+    from .sdc import dependencies
+    sourced, opaque = dependencies(design.sdc, design.signoff_sdc, allow_missing_roots=allow_missing_sdc)
+    files = [f for f in (*design.input_files(), *_rtl_include_files(design), *sourced) if f]
     file_hashes = {os.path.abspath(f): file_hash(f) for f in dict.fromkeys(files)}
     prov = {k: v for k, v in (provenance or {}).items() if k not in VOLATILE}
     import sys
@@ -162,6 +164,10 @@ def inputs(design, pdk, config=None, provenance: dict | None = None) -> dict:
         "config": {k: cfg.get(k) for k in RESULT_CONFIG if k in cfg},
         "code": code_identity(),
     }
+    if sourced:
+        out["sourced_sdc"] = sourced
+    if opaque:
+        out["unverified_sdc"] = opaque
     if cfg.get("strict_reproducibility"):
         out["config"].update({k: cfg.get(k) for k in
                               ("strict_reproducibility", "threads", "container_cpus", "container_memory")})
