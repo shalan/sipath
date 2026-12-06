@@ -44,8 +44,14 @@ docs_current() {
 }
 
 wheel() {
-  in_orfs 'set -e; d=$(mktemp -d); python3 -m pip wheel -q --no-deps --no-build-isolation -w "$d" . >/dev/null
-           rm -rf build sipath.egg-info; scripts/check_wheel.sh "$d"/*.whl && echo "wheel ok: $(basename "$d"/*.whl)"'
+  # The checkout is bind-mounted at /work. Keep setuptools' build and
+  # egg-info directories in the container along with the wheel.
+  in_orfs 'set -e
+           d=$(mktemp -d)
+           mkdir "$d/project" "$d/dist"
+           cp -R pyproject.toml README.md LICENSE sipath "$d/project/"
+           python3 -m pip wheel -q --no-deps --no-build-isolation -w "$d/dist" "$d/project" >/dev/null
+           scripts/check_wheel.sh "$d"/dist/*.whl && echo "wheel ok: $(basename "$d"/dist/*.whl)"'
 }
 
 unit() {
