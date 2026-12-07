@@ -2235,6 +2235,35 @@ class MacroPublication(unittest.TestCase):
             self.assertEqual(_read_json(output / "sipath-export.json")["attempt"], "signoff.1")
 
 
+    def test_harden_publishes_only_views_of_a_passing_signoff(self):
+        from pathlib import Path
+        from sipath import designfile, macro_export
+        from sipath.scheduler import StepFailed
+        with tempfile.TemporaryDirectory() as td:
+            report = Path(td, "signoff.json")
+            signoff = types.SimpleNamespace(id="signoff.0", outputs={"signoff": str(report)}, parent=None)
+            views = types.SimpleNamespace(outputs={"views": {}}, parent=signoff)
+            passed = {"execution": "completed", "verification": "passed", "checks": {}, "notes": [], "omitted": []}
+            failed = dict(passed, verification="failed", checks={"setup": {"status": "failed", "required": True}})
+            for verdict_, signed, published in ((failed, False, False), (passed, False, False), (passed, True, True)):
+                with self.subTest(verdict=verdict_["verification"], signed=signed):
+                    _write_json(report, {"pass": signed})
+                    flow = unittest.mock.MagicMock()
+                    flow.verification.return_value = verdict_
+                    flow.result.return_value = views
+                    with unittest.mock.patch.object(designfile, "load", return_value=(
+                            types.SimpleNamespace(name="blk"), [{"step": "signoff"}, {"step": "views"}])), \
+                            unittest.mock.patch.object(designfile, "run", return_value=flow), \
+                            unittest.mock.patch.object(macro_export, "publish") as publish:
+                        if published:
+                            designfile.harden("blk.yaml", td, workdir=td, config=object())
+                        else:
+                            with self.assertRaisesRegex(StepFailed, "cannot export macro"):
+                                designfile.harden("blk.yaml", td, workdir=td, config=object())
+                    self.assertEqual(publish.called, published)
+                    flow.close.assert_called_once()
+
+
 class HardenedViewsAndFill(unittest.TestCase):
     """P2.1 views directories, P0.2 fill/density and P1.5 opt-in checks, without OpenROAD."""
 
