@@ -131,20 +131,22 @@ _CODE: dict = {}
 
 
 def code_identity() -> dict:
-    """SiPath's own implementation: its version and the content digest of its Python sources (tests left out),
-    so a resume after the code changed does not reuse what the old code produced."""
+    """SiPath's own implementation: its version and the content digest of every file the package ships but its
+    tests and examples (Python and Tcl, and the data the code reads: ABC recipes, PDK descriptions, harness
+    views, templates), so a resume after any of them changed does not reuse what the old ones produced."""
     if not _CODE:
         from . import __version__
         import hashlib
         root = os.path.dirname(os.path.abspath(__file__))
         h = hashlib.sha256()
-        for d, dirs, names in sorted(os.walk(root)):
-            dirs[:] = sorted(x for x in dirs if x not in ("tests", "__pycache__"))
-            for n in sorted(names):
-                if n.endswith((".py", ".tcl", ".json", ".yaml")):
-                    p = os.path.join(d, n)
-                    h.update(os.path.relpath(p, root).encode())
-                    h.update((file_hash(p) or "").encode())
+        files = []
+        for d, dirs, names in os.walk(root):  # not sorted(os.walk(...)): that walks it all before dirs is pruned
+            dirs[:] = [x for x in dirs if x not in ("tests", "__pycache__") and
+                       not (d == root and x == "examples")]  # examples are a design's inputs, hashed as such
+            files += [os.path.join(d, n) for n in names if not n.endswith((".pyc", ".pyo")) and not n.startswith(".")]
+        for p in sorted(files, key=lambda f: os.path.relpath(f, root)):
+            h.update(os.path.relpath(p, root).encode())
+            h.update((file_hash(p) or "").encode())
         _CODE.update(version=__version__, digest=h.hexdigest()[:16])
     return dict(_CODE)
 

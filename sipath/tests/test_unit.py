@@ -6453,6 +6453,32 @@ class ResumeAndCancel(unittest.TestCase):
                     self.assertEqual(first == second, cached)
                     fingerprint._FILES.clear()
 
+    def test_code_identity_covers_shipped_data_but_not_tests_or_examples(self):
+        """#100: an ABC recipe (or any data file the package ships) edited in place changes the code identity;
+        the package's tests and examples do not."""
+        from pathlib import Path
+        from sipath import fingerprint
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            for rel in ("fingerprint.py", "synth_recipes/area_map.abc", "harnesses/frame.gds", "tests/t.py",
+                        "examples/rtl/top.v"):
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                (root / rel).write_text("one\n")
+
+            def digest():
+                fingerprint._CODE.clear()
+                with unittest.mock.patch.object(fingerprint, "__file__", str(root / "fingerprint.py")):
+                    return fingerprint.code_identity()["digest"]
+            self.addCleanup(fingerprint._CODE.clear)
+            first = digest()
+            for rel, changes in (("tests/t.py", False), ("examples/rtl/top.v", False),
+                                 ("synth_recipes/area_map.abc", True), ("harnesses/frame.gds", True)):
+                with self.subTest(rel=rel):
+                    before = digest()
+                    (root / rel).write_text("two, longer\n")
+                    self.assertEqual(digest() != before, changes)
+            self.assertNotEqual(digest(), first)
+
     def test_input_fingerprint_is_stable_across_processes(self):
         import subprocess
         import sys
