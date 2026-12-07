@@ -27,6 +27,18 @@ class QualificationIsolation(unittest.TestCase):
             self.assertNotEqual(first, second)
             self.assertEqual(first.parent, Path(td).resolve())
             self.assertTrue(second.is_dir())
+        repo_runs = Path(common.__file__).resolve().parents[2] / "runs"
+        with unittest.mock.patch.object(common, "KEEP", None), unittest.mock.patch.dict(os.environ):
+            os.environ.pop("SIPATH_TEST_TMPDIR", None)
+            here = Path(common._workdir("simulate"))
+            self.addCleanup(shutil.rmtree, here, True)
+            if os.access(repo_runs, os.W_OK):  # a checkout: under runs/, which Docker hosts share
+                self.assertEqual(here.parent, repo_runs.resolve())
+            # a read-only installed package cannot hold it: the system temp directory
+            with unittest.mock.patch.object(common.os, "access", return_value=False):
+                elsewhere = Path(common._workdir("simulate"))
+            self.addCleanup(shutil.rmtree, elsewhere, True)
+            self.assertEqual(elsewhere.parent, Path(tempfile.gettempdir()).resolve())
 
     def test_qualification_drops_native_and_config_overrides(self):
         from sipath.tools.qualify import _test_env

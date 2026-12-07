@@ -73,9 +73,19 @@ def _workdir(name):
         shutil.rmtree(d, ignore_errors=True)
         os.makedirs(d)
         return d
-    # Individual test directories are mounted by the runner. Installed
-    # packages may be read-only, including system and container installations.
-    return os.path.realpath(tempfile.mkdtemp(prefix=f"test_{name}_", dir=os.environ.get("SIPATH_TEST_TMPDIR")))
+    # SIPATH_TEST_TMPDIR (qualification sets it) first; else runs/ in the checkout, which every Docker host
+    # shares with its containers (Colima, for one, shares only the home directory, not the system temp
+    # directory); else, for an installed package that cannot be written, the system temp directory
+    base = os.environ.get("SIPATH_TEST_TMPDIR")
+    if not base:
+        repo_runs = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "runs")
+        try:
+            os.makedirs(repo_runs, exist_ok=True)
+            if os.access(repo_runs, os.W_OK):
+                base = repo_runs
+        except OSError:
+            pass
+    return os.path.realpath(tempfile.mkdtemp(prefix=f"test_{name}_", dir=base))
 
 
 def _lib(cells):
