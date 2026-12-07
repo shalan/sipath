@@ -499,11 +499,21 @@ class Flow:
                 raise ValueError(f"{path}: attempt {a.id} names unknown parent {j['parent']}")
             if a.status in ("running", "pending"):
                 a.status = "interrupted"  # the process that ran it is gone
-            if a.status in ("ok", "selected", "rejected", "kept") and not (a.checkpoint and os.path.isfile(a.checkpoint)):
-                # kept as a record (its id is not handed out again; what continued from it is judged by its
-                # parent when it is asked for again)
-                a.status, a.stale_reason = "stale", f"checkpoint {a.checkpoint} missing on resume"
-                lost.append(a)
+            if a.status in ("ok", "selected", "rejected", "kept"):
+                from .verdict import signoff_evidence
+                reason = None
+                if a.parent and a.parent.status == "stale":
+                    reason = f"parent {a.parent.id} stale on resume"
+                elif not (a.checkpoint and os.path.isfile(a.checkpoint)):
+                    reason = f"checkpoint {a.checkpoint} missing on resume"
+                else:
+                    try:
+                        signoff_evidence(a.outputs, a.metrics)
+                    except ValueError as exc:
+                        reason = str(exc)
+                if reason:
+                    a.status, a.stale_reason = "stale", reason
+                    lost.append(a)
             by_id[a.id] = a
             self.attempts.append(a)
         self.decisions = list(g.get("decisions") or [])

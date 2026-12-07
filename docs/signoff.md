@@ -159,6 +159,10 @@ The aes benchmark run, for example, reads `execution completed; verification
 FAILED; failed: setup, drv; inconclusive: equivalence`, with the note that
 its signoff ran with `fail_on_violation: false`.
 
+A completed attempt that recorded signoff needs its readable `signoff.json` to verify.
+If the report is lost or damaged, the verdict is inconclusive. Resume reruns the check
+and its descendants and keeps the previous attempts in the graph.
+
 ## Tapeout precheck
 
 The `precheck` step runs ChipFoundry's own tapeout precheck,
