@@ -4818,6 +4818,18 @@ class DrvScope(unittest.TestCase):
                 params.check(step, {"drv_scope": "every"})
 
 
+class SignoffSpefCoverage(unittest.TestCase):
+    def test_shared_view_and_missing_corner(self):
+        from sipath.signoff import _signoff_spefs, SignoffError
+        with tempfile.NamedTemporaryFile() as view:
+            corners = ["typ", "slow"]
+            good = dict.fromkeys(corners, view.name)
+            self.assertEqual(_signoff_spefs(corners, good), good)
+            for bad in ({}, {"typ": view.name}, dict(good, slow=view.name + ".missing")):
+                with self.subTest(bad=bad), self.assertRaisesRegex(SignoffError, "slow"):
+                    _signoff_spefs(corners, bad)
+
+
 class SignoffConstraints(unittest.TestCase):
     """#6: signoff can read its own SDC, and judge slew by the Liberty limits."""
 

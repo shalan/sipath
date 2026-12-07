@@ -77,6 +77,11 @@ check can also run as a step of its own.
   netlists disagree (parallel devices merged across cells, tap diodes and tie
   resistors, well pins).
 
+Extracted timing requires a readable SPEF mapping for every signoff corner. Corners may
+share a file. The timing record names each file in `spef_corners` and gives each corner's
+annotation counts or pin lists and report path in `annotation_by_corner`. The top-level
+unannotated pin lists combine the corners.
+
 `signoff.json` holds every result; a failed required check fails the attempt.
 Measured:
 - gcd8, dp8 and dp8_hs: DRC 0, density clean, LVS match, antennas 0, timing

@@ -18,6 +18,9 @@ class LiveRtl(unittest.TestCase):
         if not KEEP:
             self.addCleanup(_rmtree, wd)
         f = designfile.run(os.path.join(os.path.dirname(__file__), "..", "examples", "gcd8.yaml"), wd, RUNNER)
+        signed = _read_json(f.result("signoff").outputs["signoff"])["timing"]
+        self.assertEqual(set(signed["annotation_by_corner"]), set(signed["expected_corners"]))
+        self.assertTrue(all(os.path.isfile(result["report"]) for result in signed["annotation_by_corner"].values()))
         sy = f.steps["synth"].selected
         self.assertEqual(sy.kind, "tool")
         # heatmaps, after each checkpoint was saved: every map these steps give, IR drop after extraction
@@ -341,16 +344,16 @@ class OpenRoad(unittest.TestCase):
                 # Static validation must not try to evaluate Tcl.
                 d.validate(check_pdk_files=False)
                 if matches:
-                    result = signoff.timing(ctx, v, {})
+                    result = signoff.timing(ctx, v, None)
                     self.assertEqual(result["sdc"]["clock_ports"],
                                      {"implementation": ["clk"], "signoff": ["clk"]})
                     self.assertTrue(os.path.isfile(os.path.join(wd, "sta", "implementation", "applied.sdc")))
                 else:
                     with self.assertRaisesRegex(ValueError, "signoff_sdc clocks the ports"):
-                        signoff.timing(ctx, v, {})
+                        signoff.timing(ctx, v, None)
         # The optional signoff SDC must not change the existing single-SDC path.
         d.signoff_sdc = None
-        result = signoff.timing(ctx, v, {})
+        result = signoff.timing(ctx, v, None)
         self.assertEqual(result["sdc"]["role"], "implementation")
         self.assertNotIn("clock_ports", result["sdc"])
 
