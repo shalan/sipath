@@ -144,7 +144,9 @@ def inputs(design, pdk, config=None, provenance: dict | None = None, *, allow_mi
     """The run's description: {design, files, pdk, tools, config, digest}."""
     from .sdc import dependencies
     sourced, opaque = dependencies(design.sdc, design.signoff_sdc, allow_missing_roots=allow_missing_sdc)
-    files = [f for f in (*design.input_files(), *_rtl_include_files(design), *sourced) if f]
+    # Host PDK files may be project overrides at stable paths. Container-only
+    # views are pinned by the runner image; file_hash returns None for those.
+    files = [f for f in (*design.input_files(), *_rtl_include_files(design), *sourced, *pdk.files()) if f]
     file_hashes = {os.path.abspath(f): file_hash(f) for f in dict.fromkeys(files)}
     prov = {k: v for k, v in (provenance or {}).items() if k not in VOLATILE}
     import sys
