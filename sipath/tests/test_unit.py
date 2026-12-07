@@ -3083,6 +3083,18 @@ class Doctor(unittest.TestCase):
             rc = doctor.main([])
         return rc, buf.getvalue()
 
+    def test_toolchain_probes_every_role_assigned_to_a_shared_base(self):
+        from sipath.config import Config
+        from sipath.tools import toolchain as checker
+        base = checker.lock()["images"]["orfs"]
+        cfg = Config(platform=base["platform"], image=base["ref"], magic_image=base["ref"], precheck_image=base["ref"])
+        with unittest.mock.patch.object(checker, "probe", return_value=base["tools"]) as probe:
+            problems = checker.check(cfg)
+        probe.assert_called_once()
+        self.assertIn("cf-precheck", probe.call_args.args[2])
+        self.assertTrue(any("cf-precheck" in p for p in problems))
+        self.assertTrue(any("magic " in p for p in problems))
+
     def test_unified_defaults_and_checker_use_one_qualified_child(self):
         from unittest import mock
         from sipath import toolchain
