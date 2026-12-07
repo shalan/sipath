@@ -20,6 +20,7 @@ import hashlib
 import json
 import os
 import re
+import time
 
 # configuration keys whose value changes what a run produces (the rest: how fast, how verbose)
 RESULT_CONFIG = ("image", "openroad_binary", "platform", "magic_image", "precheck_image", "native_tools",
@@ -27,6 +28,10 @@ RESULT_CONFIG = ("image", "openroad_binary", "platform", "magic_image", "prechec
 # provenance keys that do not change results: how fast it ran, and SiPath's own version (recorded, not compared)
 VOLATILE = ("threads", "cpus", "memory", "sipath")
 _FILES: dict[tuple, str] = {}  # path and stat identity -> content hash
+# A file changed within this long of being hashed can change again without its stat changing: a filesystem
+# (or a bind mount into a container) with coarse timestamps gives two quick same-size writes the same size,
+# mtime and ctime. Such a file is hashed again each time instead of cached (git's "racy" files, likewise).
+_RACY_NS = 2_000_000_000
 
 
 def _json(x) -> str:
@@ -54,13 +59,17 @@ def file_hash(path: str) -> str | None:
     if not os.path.isfile(path):
         return None
     key = (os.path.abspath(path), st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
-    if key not in _FILES:
-        h = hashlib.sha256()
-        with open(path, "rb") as f:
-            for block in iter(lambda: f.read(1 << 20), b""):
-                h.update(block)
-        _FILES[key] = h.hexdigest()[:16]
-    return _FILES[key]
+    if key in _FILES:
+        return _FILES[key]
+    started = time.time_ns()
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    digest = h.hexdigest()[:16]
+    if started - max(st.st_mtime_ns, st.st_ctime_ns) >= _RACY_NS:  # settled: its stat identifies this content
+        _FILES[key] = digest
+    return digest
 
 
 def _include_files(dirs) -> list[str]:

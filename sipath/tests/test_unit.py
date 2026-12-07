@@ -6341,6 +6341,31 @@ class ResumeAndCancel(unittest.TestCase):
                     path.write_text("initial")
                     self.assertEqual(original["digest"], fingerprint.inputs(d, p, allow_missing_sdc=True)["digest"])
 
+    def test_a_file_rewritten_without_a_stat_change_is_hashed_again(self):
+        """Two quick same-size writes on a filesystem with coarse timestamps leave the stat unchanged: a file
+        that changed within the racy window is not cached, so the second content is seen; a settled one is."""
+        from sipath import fingerprint
+        with tempfile.TemporaryDirectory() as td:
+            path = os.path.join(td, "new.py")
+            real = os.stat
+            for age_ns, cached in ((0, False), (10 * fingerprint._RACY_NS, True)):
+                with self.subTest(age_ns=age_ns):
+                    with open(path, "w") as fh:
+                        fh.write("one\n")
+                    st = real(path)
+                    now = st.st_mtime_ns + age_ns
+                    fake = types.SimpleNamespace(st_mode=st.st_mode, st_ino=st.st_ino, st_dev=st.st_dev,
+                                                 st_size=st.st_size, st_mtime_ns=st.st_mtime_ns,
+                                                 st_ctime_ns=st.st_mtime_ns)
+                    with unittest.mock.patch.object(fingerprint.os, "stat", return_value=fake), \
+                            unittest.mock.patch.object(fingerprint.time, "time_ns", return_value=now):
+                        first = fingerprint.file_hash(path)
+                        with open(path, "w") as fh:
+                            fh.write("two\n")  # same size, and (patched) the same stat
+                        second = fingerprint.file_hash(path)
+                    self.assertEqual(first == second, cached)
+                    fingerprint._FILES.clear()
+
     def test_input_fingerprint_is_stable_across_processes(self):
         import subprocess
         import sys
