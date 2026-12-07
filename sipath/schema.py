@@ -51,6 +51,8 @@ MACRO = {
                      "from the PDK"),
     "views": F("path", "a hardened macro's views directory (python3 -m sipath harden, or the views step): "
                        "lef, gds, lib, cdl and supplies come from its macro.yaml unless given here"),
+    "allow_failed_signoff": F("bool", "use views whose own signoff failed (their macro.yaml records it): "
+                                      "exploration only; refused otherwise"),
     "lib": F("lib", "Liberty: one file, or {corner or process: file}; null for none"),
     "location": F("point", "lower-left (um); null: autoplaced by the macros step"),
     "orient": F("str", "orientation", choices=("R0", "R90", "R180", "R270", "MX", "MY", "MXR90", "MYR90")),
@@ -245,7 +247,7 @@ DESIGN = {
 }
 
 # design-file key -> dataclass field, where they differ (no difference today)
-FILE_ONLY = {"description", "config", "inputs", "flow", "views"}  # not Design fields (views: read into a Macro)
+FILE_ONLY = {"description", "config", "inputs", "flow", "views", "allow_failed_signoff"}  # not Design fields (views: read into a Macro)
 INTERNAL = {"straps_from_pdk"}  # dataclass fields set by the flow, not in a design file
 
 

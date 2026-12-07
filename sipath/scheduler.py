@@ -500,7 +500,7 @@ class Flow:
             if a.status in ("running", "pending"):
                 a.status = "interrupted"  # the process that ran it is gone
             if a.status in ("ok", "selected", "rejected", "kept"):
-                from .verdict import signoff_evidence
+                from .verdict import signoff_evidence, views_evidence
                 reason = None
                 if a.parent and a.parent.status == "stale":
                     reason = f"parent {a.parent.id} stale on resume"
@@ -509,6 +509,7 @@ class Flow:
                 else:
                     try:
                         signoff_evidence(a.outputs, a.metrics)
+                        views_evidence(a.outputs)  # damaged or replaced views are made again (#97)
                     except ValueError as exc:
                         reason = str(exc)
                 if reason:

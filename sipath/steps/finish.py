@@ -66,16 +66,21 @@ def views(ctx):
     bloat_occupied_layers (True), check_corner_order (True)."""
     import shutil
     d, s, p = ctx.design, ctx.session, ctx.params
-    so = {}
-    for k in ("gds", "signoff"):  # the nearest signoff in the chain, whatever its step is called
-        try:
-            so[k] = ctx.ancestor_output(k)
-        except KeyError:
-            pass
-    if not (so.get("gds") and os.path.isfile(so["gds"])):
+    from ..verdict import layout_source
+    # The GDS and signoff report of this layout: from the attempt that wrote the GDS (a timing-only check
+    # after it writes none, and its report is not the physical one); a step between that may have changed
+    # the layout (fill, an ECO) makes that GDS another layout's (#94, #99)
+    source, passed = layout_source(ctx.parent)
+    if source is None:
         raise RuntimeError("views need a signed-off GDS (no signoff in the parent chain wrote one)")
+    if passed:
+        raise RuntimeError(f"views: the layout may have changed after its GDS ({source.id}) in {passed}: run "
+                           "signoff again after them")
+    so = {"gds": source.outputs["gds"], "signoff": source.outputs.get("signoff")}
+    if not os.path.isfile(so["gds"]):
+        raise RuntimeError(f"views: the signed-off GDS {so['gds']} ({source.id}) is missing")
     # Views of a design that failed signoff are still made (exploration, fail_on_violation: false); the
-    # verdict is recorded, and `sipath harden` refuses to publish them.
+    # verdict is recorded, in macro.yaml too, and `sipath harden` refuses to publish them.
     report = so.get("signoff")
     signed = {}
     if report and os.path.isfile(report):
@@ -149,15 +154,23 @@ def views(ctx):
         if c.name in libs and getattr(c, "process", "") and c.process not in lib_map:
             lib_map[c.process] = rel(libs[c.name])
     entry = {"inst": "<instance name>", "lef": rel(lef), "gds": rel(gds), "lib": lib_map,
-             "location": None, "supplies": sup_map, **({"cdl": rel(cdl)} if cdl else {"lvs": "blackbox"})}
+             "location": None, "supplies": sup_map, **({"cdl": rel(cdl)} if cdl else {"lvs": "blackbox"}),
+             # the child's own verdict, for a parent that imports these views (#101)
+             "signoff": {"attempt": source.id, "pass": signed.get("pass") is True,
+                         "failures": list(signed.get("failures") or ([] if signed else ["no signoff report"]))}}
     import json as _json
     with open(os.path.join(out, "macro.yaml"), "w") as f:
         f.write(f"# {top} hardened by SiPath ({ctx.dir}); a parent design lists it with\n"
                 f"#   macros: [{{inst: <name>, views: <this directory>, location: [x, y]}}]\n")
         f.write(_json.dumps({"macros": [entry]}, indent=1) + "\n")  # JSON is YAML
+    from ..fingerprint import file_hash
     ctx.outputs["views"] = {"dir": out, "lef": lef, "gds": gds, "lib": libs, "spef": spef_out, "verilog": v,
                             "verilog_pwr": pv, "cdl": cdl, "macro_yaml": os.path.join(out, "macro.yaml"),
-                            "supplies": sorted(supplies), "ports": len(ports)}
+                            "supplies": sorted(supplies), "ports": len(ports),
+                            # what was written: resume and harden check the files against it (#97)
+                            "digests": {n: file_hash(os.path.join(out, n)) for n in sorted(os.listdir(out))
+                                        if os.path.isfile(os.path.join(out, n))},
+                            "source": source.id}
     ctx.metrics["view_corners"] = len(libs)
 
 def corner_models(ctx, corners: list[str], spefs: dict, out: str, top: str, check_order: bool = True,
@@ -231,7 +244,9 @@ def integrate(ctx):
     f = h.spec.get("frame") or {}
     if not f.get("magic"):
         raise ValueError(f"harness {d.harness} gives no frame layout to integrate into (frame.magic)")
-    wrapper_gds = ctx.ancestor_output("gds")
+    from ..verdict import layout_source
+    source = layout_source(ctx.parent)[0]  # the nearest GDS written (a timing-only check writes gds: null)
+    wrapper_gds = source.outputs["gds"] if source else None
     if not (wrapper_gds and os.path.isfile(wrapper_gds)):
         raise RuntimeError("integrate needs the signed-off wrapper GDS (run signoff first)")
     work = ctx.path("frame_work")
@@ -305,7 +320,9 @@ def precheck(ctx):
     image = getattr(ctx.config, "precheck_image", "") or toolchain.lock()["images"].get("precheck", {}).get("ref")
     if not image:
         raise RuntimeError("no precheck image: build docker/precheck and set precheck_image")
-    gds, netlist = ctx.ancestor_output("gds"), ctx.ancestor_output("verilog_pwr")
+    from ..verdict import layout_source
+    source = layout_source(ctx.parent)[0]  # the nearest GDS written (a timing-only check writes gds: null)
+    gds, netlist = (source.outputs["gds"] if source else None), ctx.ancestor_output("verilog_pwr")
     for what, f in (("wrapper GDS", gds), ("netlist with supply pins", netlist)):
         if not (f and os.path.isfile(f)):
             raise RuntimeError(f"precheck needs the signed-off {what} (run signoff first)")
