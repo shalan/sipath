@@ -122,6 +122,7 @@ def run(ref: str, plat: str, suite: str = "quick", jobs: int = 2, keep: str | No
     rec["source_commit"] = source.stdout.strip() if source.returncode == 0 else None
     env.pop("SIPATH_QUALIFY_PRECHECK_REPORT", None)
     with TemporaryDirectory(prefix="sipath-qualification-") as directory, ThreadPoolExecutor(max_workers=jobs) as ex:
+        env["SIPATH_TEST_TMPDIR"] = os.path.realpath(directory)
         report = Path(directory, "precheck.json")
         if suite == "full":
             if "LiveOpenFrame" not in names:
