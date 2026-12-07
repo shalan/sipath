@@ -65,7 +65,7 @@ checked before it is pushed:
   supported version, with no download: the image is already pulled), the
   example RTL simulations (Icarus on the host), the reference-docs check, and
   the wheel check (`scripts/check_wheel.sh`, built in the ORFS image, which
-  has setuptools). The unit workflow calls the same wheel check.
+  has setuptools). The wheel builds from a temporary copy of the package inputs inside the container. The unit workflow calls the same wheel check.
 - `scripts/ci_local.sh live [classes...]`: `sipath doctor`, `sipath validate`
   and the live classes (default: the workflow's blocks group), regression
   limits except wall time, `LIVE_JOBS` at a time (default 2).
