@@ -122,6 +122,14 @@ def signoff_evidence(outputs, metrics):
             report = json.load(stream)
         if not isinstance(report, dict) or not isinstance(report.get("pass"), bool):
             raise ValueError("missing signoff verdict")
+        for key in ("checks", "required", "failures"):
+            items = report.get(key)
+            if not isinstance(items, list) or not all(isinstance(item, str) for item in items):
+                raise ValueError(f"invalid signoff field {key}")
+        if not set(report["required"]).issubset(report["checks"]):
+            raise ValueError("required checks missing from signoff")
+        if "signoff_pass" in metrics and report["pass"] != metrics["signoff_pass"]:
+            raise ValueError("signoff verdict differs from the recorded attempt")
     except (OSError, TypeError, ValueError) as exc:
         raise ValueError(f"signoff evidence {path!r}: {exc}") from exc
     return report

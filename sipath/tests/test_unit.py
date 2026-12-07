@@ -4354,17 +4354,18 @@ class ResumeIntegrity(unittest.TestCase):
             _write_json(path, {"pass": False, "required": ["setup"], "checks": ["setup"],
                                "failures": ["setup: negative slack"]})
             ctx.outputs["signoff"] = path
-            ctx.metrics["wns"] = 0.0
-        for corrupt in (False, True):
-            with self.subTest(corrupt=corrupt), tempfile.TemporaryDirectory() as td:
+            ctx.metrics.update(wns=0.0, signoff_pass=False)
+        inconsistent = '{"pass":true,"checks":["setup"],"required":["setup"],"failures":[]}'
+        for damaged in (None, "{", '{"pass":false}', inconsistent):
+            with self.subTest(damaged=damaged), tempfile.TemporaryDirectory() as td:
                 f = self.flow(td)
                 producer = f.step("timing_review", check).selected
                 f.step("views", demo.fake_step(), parent=producer)
                 path = Path(producer.outputs["signoff"])
-                if corrupt:
-                    path.write_text("{")
-                else:
+                if damaged is None:
                     path.unlink()
+                else:
+                    path.write_text(damaged)
                 self.assertNotEqual(verdict.exit_code(f.verification()), 0)
                 f = self.flow(td, resume=True)
                 self.assertIsNone(f.head)
