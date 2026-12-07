@@ -110,12 +110,35 @@ def _equivalence(a: dict, checks: dict, notes: list, omitted: list):
         omitted.append(f"equivalence ({eq.get('reason', 'skipped')})")
 
 
-def _signoff(a: dict, checks: dict, notes: list):
-    path = (a.get("outputs") or {}).get("signoff")
-    if not (path and os.path.isfile(path)):
+def signoff_evidence(outputs, metrics):
+    """Read the report promised by a completed check, including aliased steps."""
+    if "signoff" not in outputs and "signoff_pass" not in metrics:
         return None
-    with open(path) as f:
-        s = json.load(f)
+    path = outputs.get("signoff")
+    try:
+        if not path:
+            raise ValueError("no report path recorded")
+        with open(path) as stream:
+            report = json.load(stream)
+        if not isinstance(report, dict) or not isinstance(report.get("pass"), bool):
+            raise ValueError("missing signoff verdict")
+        for key in ("checks", "required", "failures"):
+            items = report.get(key)
+            if not isinstance(items, list) or not all(isinstance(item, str) for item in items):
+                raise ValueError(f"invalid signoff field {key}")
+        if not set(report["required"]).issubset(report["checks"]):
+            raise ValueError("required checks missing from signoff")
+        if "signoff_pass" in metrics and report["pass"] != metrics["signoff_pass"]:
+            raise ValueError("signoff verdict differs from the recorded attempt")
+    except (OSError, TypeError, ValueError) as exc:
+        raise ValueError(f"signoff evidence {path!r}: {exc}") from exc
+    return report
+
+
+def _signoff(a: dict, checks: dict, notes: list):
+    s = signoff_evidence(a.get("outputs") or {}, a.get("metrics") or {})
+    if s is None:
+        return None
     required = set(s.get("required") or [])
     failed = {f.split(":")[0]: f for f in s.get("failures") or []}
     for c in s.get("checks") or []:
@@ -188,14 +211,21 @@ def verify(g: dict) -> dict:
         if a.get("step") == "synth" or "equiv" in (a.get("outputs") or {}):
             rtl = True
             _equivalence(a, checks, notes, omitted)
-        s = _signoff(a, checks, notes)
-        if s is not None:
-            signoffs.append(s)
+        try:
+            s = _signoff(a, checks, notes)
+        except ValueError as exc:
+            checks[f"signoff evidence ({a['id']})"] = dict(status="inconclusive", required=True,
+                                                            attempt=a["id"], detail=str(exc))
+            notes.append(str(exc))
+        else:
+            if s is not None:
+                signoffs.append(s)
         _precheck(a, checks)
     # a check holds for the design it saw: one followed by a change (an ECO, a re-route) is stale, not passed
     changed = [(position[a["id"]], a["id"]) for a in chain if _modifies(a)]
     for name, c in checks.items():
-        if name == "equivalence":  # the synthesized netlist against the RTL; later netlist changes check their own
+        if name == "equivalence" or name.startswith("signoff evidence ("):
+            # A later physical step cannot supply missing evidence for an earlier check.
             continue
         later = [aid for i, aid in changed if i > position.get(c["attempt"], len(chain))]
         if later:

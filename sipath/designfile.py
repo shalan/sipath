@@ -89,6 +89,8 @@ def design_from_dict(data: dict, base: str) -> Design:
     from . import params
     params.check_defaults("design file", data.get("step_defaults"))
     kw = {k: data[k] for k in SIMPLE if k in data}
+    if isinstance(kw.get("pdk"), str) and kw["pdk"].endswith((".yaml", ".yml", ".json")):
+        kw["pdk"] = _path(base, kw["pdk"])
     for k in PATH_FIELDS:
         if k in data:
             kw[k] = _path(base, data[k])

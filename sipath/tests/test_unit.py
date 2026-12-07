@@ -1304,6 +1304,21 @@ class Layers(unittest.TestCase):
 class PdkFiles(unittest.TestCase):
     """PDK descriptions are data (sipath/pdks); the library code names no PDK layer or cell."""
 
+    def test_inherited_resources_remember_the_defining_directory(self):
+        from pathlib import Path
+        from sipath.pdk import _with_base, read_file
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "base").mkdir()
+            (root / "child").mkdir()
+            base = root / "base/base.yml"
+            base.write_text('signoff: {lvs_deck: "${here}/${scl}.lvs", fill_rules: "${here}/base.json"}')
+            child = root / "child/child.yaml"
+            child.write_text('extends: ../base/base.yml\nsignoff: {fill_rules: "${here}/child.json"}')
+            data = _with_base(read_file(str(child)), str(child))
+            self.assertEqual(data["signoff"], {"lvs_deck": str(base.parent / "${scl}.lvs"),
+                                               "fill_rules": str(child.parent / "child.json")})
+
     def test_both_pdks_load(self):
         for name, site, tap, ties in (("sky130hd", "unithd", "sky130_fd_sc_hd__tapvpwrvgnd_1",
                                        [("sky130_fd_sc_hd__conb_1", "HI"), ("sky130_fd_sc_hd__conb_1", "LO")]),
@@ -2725,6 +2740,11 @@ class SdcDependencies(unittest.TestCase):
                 "set_input_delay 2 -clock core $data\n": ([], False),
                 "create_clock -name file -period 1 [get_ports clk]\n": ([], False),  # an argument, not a command
                 f"source {{{clock}}}\n": ([clock], False),
+                f"::source {{{clock}}}\n": ([clock], False),
+                f"::read_sdc {{{clock}}}\n": ([clock], False),
+                f"set dir {td}\nappend dir /sub\n::source $dir/clock.sdc\n": ([], True),
+                "set cmd ::source\n$cmd /elsewhere.sdc\n": ([], True),
+                "set t [::clock seconds]\n": ([], True),
                 f"read_sdc \\\n  {clock}\n": ([clock], False),
                 f"set dir {{{td}}}\nsource $dir/clock.sdc\n": ([clock], False),
                 f"set dir {td}\nset dir /elsewhere\nsource $dir/clock.sdc\n": ([], True),  # set twice
@@ -3110,6 +3130,18 @@ class Doctor(unittest.TestCase):
                 mock.patch.object(toolchain, "pdk_status", lambda pdk: status), redirect_stdout(buf):
             rc = doctor.main([])
         return rc, buf.getvalue()
+
+    def test_toolchain_probes_every_role_assigned_to_a_shared_base(self):
+        from sipath.config import Config
+        from sipath.tools import toolchain as checker
+        base = checker.lock()["images"]["orfs"]
+        cfg = Config(platform=base["platform"], image=base["ref"], magic_image=base["ref"], precheck_image=base["ref"])
+        with unittest.mock.patch.object(checker, "probe", return_value=base["tools"]) as probe:
+            problems = checker.check(cfg)
+        probe.assert_called_once()
+        self.assertIn("cf-precheck", probe.call_args.args[2])
+        self.assertTrue(any("cf-precheck" in p for p in problems))
+        self.assertTrue(any("magic " in p for p in problems))
 
     def test_unified_defaults_and_checker_use_one_qualified_child(self):
         from unittest import mock
@@ -4379,6 +4411,34 @@ class ResumeIntegrity(unittest.TestCase):
             g3 = self.flow(td, resume=True)  # the graph it wrote loads
             self.assertEqual(g3.head.id, c2.selected.id)
 
+    def test_lost_signoff_evidence_invalidates_the_producer_and_descendants(self):
+        from pathlib import Path
+        from sipath import verdict
+        def check(ctx):
+            path = ctx.path("signoff.json")
+            _write_json(path, {"pass": False, "required": ["setup"], "checks": ["setup"],
+                               "failures": ["setup: negative slack"]})
+            ctx.outputs["signoff"] = path
+            ctx.metrics.update(wns=0.0, signoff_pass=False)
+        inconsistent = '{"pass":true,"checks":["setup"],"required":["setup"],"failures":[]}'
+        for damaged in (None, "{", '{"pass":false}', inconsistent):
+            with self.subTest(damaged=damaged), tempfile.TemporaryDirectory() as td:
+                f = self.flow(td)
+                producer = f.step("timing_review", check).selected
+                f.step("views", demo.fake_step(), parent=producer)
+                path = Path(producer.outputs["signoff"])
+                if damaged is None:
+                    path.unlink()
+                else:
+                    path.write_text(damaged)
+                self.assertNotEqual(verdict.exit_code(f.verification()), 0)
+                f = self.flow(td, resume=True)
+                self.assertIsNone(f.head)
+                fresh = f.step("timing_review", check).selected
+                self.assertNotEqual(fresh.id, producer.id)
+                self.assertFalse(f.step("views", demo.fake_step(), parent=fresh).resumed)
+                self.assertEqual(verdict.exit_code(f.verification()), 1)
+
     def test_an_imported_steps_code_is_in_its_fingerprint(self):
         from sipath import designfile, params, steps
         with tempfile.TemporaryDirectory() as td:
@@ -4844,6 +4904,18 @@ class DrvScope(unittest.TestCase):
             params.check(step, {"drv_scope": "all"})
             with self.assertRaises(ValueError):
                 params.check(step, {"drv_scope": "every"})
+
+
+class SignoffSpefCoverage(unittest.TestCase):
+    def test_shared_view_and_missing_corner(self):
+        from sipath.signoff import _signoff_spefs, SignoffError
+        with tempfile.NamedTemporaryFile() as view:
+            corners = ["typ", "slow"]
+            good = dict.fromkeys(corners, view.name)
+            self.assertEqual(_signoff_spefs(corners, good), good)
+            for bad in ({}, {"typ": view.name}, dict(good, slow=view.name + ".missing")):
+                with self.subTest(bad=bad), self.assertRaisesRegex(SignoffError, "slow"):
+                    _signoff_spefs(corners, bad)
 
 
 class SignoffConstraints(unittest.TestCase):
@@ -6147,7 +6219,7 @@ class ResumeAndCancel(unittest.TestCase):
                 files = self.inputs(td)
                 shared, nested, wrapper = [Path(td, name) for name in ("clock.sdc", "nested.sdc", "wrapper.sdc")]
                 shared.write_text("create_clock -period 10 [get_ports {clk}]\n")
-                nested.write_text(f"source {{{shared}}}\n")
+                nested.write_text(f"::source {{{shared}}}\n")
                 wrapper.write_text(f"read_sdc {{{nested}}}\n")
                 if entry == "sdc":
                     files["x.sdc"] = str(wrapper)
@@ -6281,6 +6353,26 @@ class ResumeAndCancel(unittest.TestCase):
             self.assertIn("without input fingerprints", " ".join(logs.output))
             self.chain(f2)
             self.assertEqual(made, [])
+
+    def test_pdk_file_edits_change_the_run_identity(self):
+        from pathlib import Path
+        from sipath import fingerprint
+        with tempfile.TemporaryDirectory() as td:
+            d = Design("block", "block", "x.v", None, "macro")
+            p = sky130hd("/container/platforms")
+            paths = [Path(td, name) for name in ("audit.drc", "cells.lib", "rules.rcx")]
+            p.signoff["drc_deck"], p.liberty, p.rcx_rules = map(str, paths)
+            for path in paths:
+                path.write_text("initial")
+            original = fingerprint.inputs(d, p, allow_missing_sdc=True)
+            for path in paths:
+                with self.subTest(path=path.name):
+                    path.write_text("updated")
+                    changed = fingerprint.inputs(d, p, allow_missing_sdc=True)
+                    self.assertNotEqual(original["digest"], changed["digest"])
+                    self.assertIn(path.name + " changed", fingerprint.changes(original, changed))
+                    path.write_text("initial")
+                    self.assertEqual(original["digest"], fingerprint.inputs(d, p, allow_missing_sdc=True)["digest"])
 
     def test_input_fingerprint_is_stable_across_processes(self):
         import subprocess
