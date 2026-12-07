@@ -4475,7 +4475,9 @@ class ResumeIntegrity(unittest.TestCase):
             ctx.outputs["signoff"] = path
             ctx.metrics.update(wns=0.0, signoff_pass=False)
         inconsistent = '{"pass":true,"checks":["setup"],"required":["setup"],"failures":[]}'
-        for damaged in (None, "{", '{"pass":false}', inconsistent):
+        # #98: the verdict and the attempt agree (failed), but the failures were emptied
+        contradictory = '{"pass":false,"checks":["setup"],"required":["setup"],"failures":[]}'
+        for damaged in (None, "{", '{"pass":false}', inconsistent, contradictory):
             with self.subTest(damaged=damaged), tempfile.TemporaryDirectory() as td:
                 f = self.flow(td)
                 producer = f.step("timing_review", check).selected

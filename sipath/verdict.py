@@ -128,6 +128,11 @@ def signoff_evidence(outputs, metrics):
                 raise ValueError(f"invalid signoff field {key}")
         if not set(report["required"]).issubset(report["checks"]):
             raise ValueError("required checks missing from signoff")
+        # signoff writes pass = no required check among the failures: a report saying otherwise was changed
+        failed_required = sorted({f.split(":")[0] for f in report["failures"]} & set(report["required"]))
+        if report["pass"] == bool(failed_required):
+            raise ValueError(f"pass: {str(report['pass']).lower()} contradicts the failed required checks "
+                             f"{failed_required or 'listed (none)'}")
         if "signoff_pass" in metrics and report["pass"] != metrics["signoff_pass"]:
             raise ValueError("signoff verdict differs from the recorded attempt")
     except (OSError, TypeError, ValueError) as exc:
