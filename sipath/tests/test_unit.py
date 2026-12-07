@@ -4960,6 +4960,29 @@ class DrvScope(unittest.TestCase):
                 params.check(step, {"drv_scope": "every"})
 
 
+class DensityWithoutDeck(unittest.TestCase):
+    def test_a_required_top_level_density_without_a_deck_fails_the_verdict(self):
+        """#96: no density deck fails a top-level layout's density (and so a run requiring it); an embedded
+        macro's, informational anyway, is skipped."""
+        from sipath import verdict
+        from sipath.signoff import density_without_deck
+        for top_level, passes in ((True, False), (False, True)):
+            with self.subTest(top_level=top_level), tempfile.TemporaryDirectory() as td:
+                entry, failure = density_without_deck(top_level)
+                self.assertEqual((entry["pass"], failure is None), (passes, passes))
+                report = os.path.join(td, "signoff.json")
+                _write_json(report, {"pass": passes, "checks": ["density"], "required": ["density"],
+                                     "failures": [failure] if failure else [], "density": entry})
+                a = {"id": "signoff.0", "step": "signoff", "kind": "step", "status": "selected", "parent": None,
+                     "outputs": {"signoff": report}, "metrics": {"signoff_pass": passes}, "params": {}}
+                checks, notes = {}, []
+                verdict._signoff(a, checks, notes)
+                self.assertEqual(checks["density"]["status"], "skipped" if passes else "failed")
+                self.assertTrue(checks["density"]["required"])
+                if not passes:
+                    self.assertIn("signoff.density_deck", checks["density"]["detail"])
+
+
 class SignoffSpefCoverage(unittest.TestCase):
     def test_shared_view_and_missing_corner(self):
         from sipath.signoff import _signoff_spefs, SignoffError

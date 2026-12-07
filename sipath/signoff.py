@@ -977,6 +977,17 @@ def _annotation(session, text: str) -> dict:
 
 
 # -------------------------------------------------------------------- driver
+def density_without_deck(top_level: bool) -> tuple[dict, str | None]:
+    """The density result when the PDK gives no deck, and the failure it is: a gating (top-level) check that
+    cannot run is not a pass; for an embedded macro, informational anyway, it is skipped."""
+    if top_level:
+        return ({"pass": False, "scope": "top level", "reason": "the PDK gives no signoff.density_deck"},
+                "density: the PDK gives no signoff.density_deck, which a top-level layout needs "
+                "(drop density from the checks, or give the PDK a deck)")
+    return {"pass": True, "scope": "embedded macro: informational",
+            "skipped": "the PDK gives no signoff.density_deck"}, None
+
+
 def run(ctx) -> dict:
     """All signoff checks on the parent's final database; returns the summary."""
     d, s, p = ctx.design, ctx.session, ctx.params
@@ -1035,9 +1046,13 @@ def run(ctx) -> dict:
             out.update(gds=drc_gds, abstract_macros=[m.inst for m in d.macros if m.abstract])
             return out
         jobs["drc"] = run_drc
+    # the density deck measures each layer over the whole layout: a chip-level rule. An embedded macro's
+    # density counts in its parent's (reported, not gating)
+    top_level = d.mode == "die" or bool(d.harness) or d.is_core
     if "density" in checks:
         if not _cfg(ctx).get("density_deck"):
-            summary["density"] = {"pass": True, "skipped": "the PDK gives no signoff.density_deck"}
+            summary["density"], failure = density_without_deck(top_level)
+            failures += [failure] if failure else []
         elif "gds" not in summary:
             failures.append("density: no GDS (density needs drc or lvs among the checks)")
         else:
@@ -1122,9 +1137,6 @@ def run(ctx) -> dict:
             failures.append(f"xor: Magic and KLayout stream-outs differ on {sorted(summary['xor']['differences'])}")
     if "density" in results:
         summary["density"] = results["density"]
-        # the deck measures each layer over the whole layout: a chip-level rule.
-        # An embedded macro's density counts in its parent's (reported, not gating)
-        top_level = d.mode == "die" or bool(d.harness) or d.is_core
         summary["density"]["scope"] = "top level" if top_level else "embedded macro: informational"
         if summary["density"]["count"] and top_level:
             failures.append(f"density: {summary['density']['count']} violations {summary['density']['by_rule']} "
