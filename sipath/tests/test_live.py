@@ -1159,7 +1159,7 @@ class LiveResume(unittest.TestCase):
         shared, wrapper = wd / "clock.sdc", wd / "wrapper.sdc"
         original = (examples / "rtl/clkmix.sdc").read_text()
         shared.write_text(original)
-        wrapper.write_text(f"source {{{shared}}}\n")
+        wrapper.write_text(f"::source {{{shared}}}\n")
 
         def run(out, resume=False):
             d, steps = designfile.load(str(examples / "clkmix.yaml"))

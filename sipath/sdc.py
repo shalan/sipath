@@ -14,36 +14,67 @@ _SET = re.compile(r"^\s*set\s+(\w+)\s+(.+?)\s*$")
 _PORTS = re.compile(r"get_ports\s+(?:-\w+\s+)*(\{[^}]*\}|\"[^\"]*\"|[^\]\s]+)")  # options (-quiet) first
 
 
-# What makes a constraints script depend on more than its own text. The script's
-# Tcl (variables, expr, foreach, if, procs, design queries) is deterministic given
-# its text and the design; these commands, in command position, reach outside it.
-_EXTERNAL = re.compile(r"(?:^|[\[;{]|\bthen\b|\belse\b)\s*(?:open|glob|exec|file|load|package|pwd|cd|eval|uplevel|"
-                       r"subst|interp|socket|chan|gets|read|info\s+script|source|read_sdc)\b")
-_ENV = re.compile(r"(?:::|\$)env\b|\$\{?::env")  # the process environment, read or written
-_SOURCE = re.compile(r'(?:source|read_sdc)\s+(?:\{([^{}\\]+)\}|"([^"\[\]\\]+)"|([^\s{}"\[\];]+))')
+# Recognize file-independent statements. Unknown Tcl still runs in the tool,
+# but its results cannot be reused. In particular, command names are not a
+# reliable blacklist: Tcl can qualify, compute, or redefine them.
+_CONSTRAINTS = set("""
+    current_design create_clock create_generated_clock group_path set_clock_groups
+    set_clock_latency set_clock_transition set_clock_uncertainty set_disable_timing
+    set_driving_cell set_false_path set_ideal_network set_input_delay set_input_transition
+    set_load set_max_capacitance set_max_delay set_max_fanout set_max_transition
+    set_min_delay set_multicycle_path set_output_delay set_propagated_clock
+    set_case_analysis set_clock_sense set_timing_derate set_units
+""".split())
+_VAR = r"\$(?:[A-Za-z_]\w*|\{[A-Za-z_]\w*\})"
+_LITERAL = r"[-+.\w/:*?]+"
+# Braced bus selectors are data. Other brackets are command substitutions.
+_BRACED = r"\{(?:[^{}\\$\[\]]|\[(?:\*|\d+(?::\d+)?)\])*\}"
+_WORD = rf"(?:{_LITERAL}|{_VAR}|{_BRACED})"
+_QUERY = (r"\[(?:::)?(?:get_ports|get_pins|get_cells|get_clocks|get_nets|get_name|all_inputs|"
+          rf"all_outputs|all_clocks|all_registers|current_design|lsearch|list)(?:[ \t]+{_WORD})*\]")
+_VALUE = rf"(?:{_WORD}|{_QUERY})"
+_ARGS = re.compile(rf"(?:[ \t]+{_VALUE})*")
+_FOREACH = re.compile(rf"foreach\s+\w+\s+{_VALUE}\s+\{{")
+_IF = re.compile(rf"if\s+\{{{_VALUE}(?:\s+(?:eq|ne|==|!=|<|>)\s+{_VALUE})?\}}\s+\{{(.*)")
+_ARITH = re.compile(r"\[(?:::)?expr\s+([^\[\]{};\\]+)\]")
+_SOURCE = re.compile(r'(?:::)?(?:source|read_sdc)\s+(?:\{([^{}\\]+)\}|"([^"\[\]\\]+)"|([^\s{}"\[\];\\]+))')
+_BINDING = re.compile(rf'(?:::)?set\s+(\w+)\s+(?:\{{([^{{}}\\$]+)\}}|"([^"$\[\]\\]+)"|({_LITERAL}))')
 
 
-def _source_path(word: str, env: dict[str, str]) -> str | None:
-    """A sourced file's absolute path, from a literal or from variables this
-    script set to literals; None when it is computed or relative."""
-    path = _subst(word, env)
-    if "$" in path or "[" in path or not os.path.isabs(path) or os.path.normpath(path) != path:
-        return None
-    return path
+def _independent(line, bindings):
+    """Common SDC, pure queries and simple control statements, without executing Tcl."""
+    def arithmetic(match):
+        # Unbraced expr reparses its arguments. Only inline known numeric values.
+        expr = _subst(match[1], bindings)
+        return "0" if re.fullmatch(r"[\d.\s+*/%()-]+", expr) else match[0]
+
+    line = _ARITH.sub(arithmetic, line).removeprefix("::")
+    # Reduce nested, verified pure queries from the inside out.
+    while True:
+        line, count = re.subn(_QUERY, "0", line)
+        if not count:
+            break
+    if line == "}" or _FOREACH.fullmatch(line):
+        return True
+    conditional = _IF.fullmatch(line)
+    if conditional:
+        body = conditional[1].strip()
+        return not body or (body.endswith("}") and _independent(body[:-1].strip(), bindings))
+    head = re.match(r"\w+", line)
+    if not head:
+        return False
+    if head[0] in ("set", "lappend"):
+        return bool(re.fullmatch(rf"(?:set|lappend)\s+\w+\s+{_VALUE}", line))
+    return head[0] in _CONSTRAINTS and bool(_ARGS.fullmatch(line[head.end():]))
 
 
 def dependencies(*roots, allow_missing_roots=False):
     """The files constraints scripts source (transitively), and the scripts whose
     inputs cannot be established from their text.
 
-    ``source`` / ``read_sdc`` of a literal absolute path, or of one built from
-    variables the script set to literals (``set dir /x``, ``source $dir/c.sdc``),
-    is followed. Variables, ``expr``, ``foreach``, ``if`` and design queries are
-    deterministic and do not count. A script is opaque when it reads the
-    environment (``$::env``), files or processes (``open``, ``glob``, ``exec``,
-    ``file``, ...), evaluates built strings (``eval``, ``subst``, ``uplevel``), or
-    sources a path that is relative (the tool's working directory varies by
-    attempt), computed, or inside a loop or condition.
+    Literal includes and simple unconditional path bindings are followed. Common
+    SDC commands, pure queries and basic Tcl control statements are recognized.
+    An unrecognized statement or computed input makes the script opaque.
     """
     entries = {os.path.abspath(p) for p in roots if p}
     pending, visited, files, opaque = list(entries), set(), set(), set()
@@ -59,37 +90,44 @@ def dependencies(*roots, allow_missing_roots=False):
             if not (allow_missing_roots and path in entries and not os.path.exists(path)):
                 opaque.add(path)
             continue
-        env: dict[str, str] = {}
-        varied: set[str] = set()
+        bindings = {}
+        varied = set()
+        straight_line = True
         for raw in lines:
             line = raw.strip()
             if not line or line.startswith("#"):
                 continue
-            if _ENV.search(line):
-                opaque.add(path)
-                continue
-            m = _SET.match(line)
-            if m:
-                value = m.group(2).strip()
-                if len(value) > 1 and value[0] + value[-1] in ("{}", '""'):
-                    value = value[1:-1]
-                value, name = _subst(value, env), m.group(1)
-                if "[" in value or "$" in value or name in varied or env.get(name, value) != value:
-                    env.pop(name, None)  # computed, or set twice (branches, loops): a path built from it
-                    varied.add(name)     # is not followed
-                else:
-                    env[name] = value
             source = _SOURCE.fullmatch(line)
             if source:
-                child = _source_path(next(w for w in source.groups() if w is not None), env)
-                if child:
+                literal, quoted, bare = source.groups()
+                word = quoted or bare or ""
+                # Tcl arrays and namespace variables are not local scalar bindings.
+                dynamic = re.search(r"\$\w+(?:::|\()", word)
+                child = literal if literal is not None else (word if dynamic else _subst(word, bindings))
+                if "$" in child or not os.path.isabs(child) or os.path.normpath(child) != child:
+                    opaque.add(path)
+                else:
                     files.add(child)
                     pending.append(child)
-                else:
-                    opaque.add(path)
+                bindings.clear()  # the sourced script shares its caller's variables
                 continue
-            if _EXTERNAL.search(line):
+            if not _independent(line, bindings) and not _BINDING.fullmatch(line):
                 opaque.add(path)
+                bindings.clear()
+                continue
+            if line.removeprefix("::").startswith(("foreach ", "if ")):
+                straight_line = False  # assignments inside a branch or loop may never run
+                bindings.clear()
+            assignment = re.match(r"(?:::)?(?:set|lappend)\s+(\w+)\s+", line)
+            if straight_line and assignment:
+                name = assignment[1]
+                known = _BINDING.fullmatch(line)
+                value = next((x for x in known.groups()[1:] if x is not None), None) if known else None
+                if value is None or name in varied or (name in bindings and bindings[name] != value):
+                    varied.add(name)
+                    bindings.pop(name, None)
+                else:
+                    bindings[name] = value
     return sorted(files), sorted(opaque)
 
 
