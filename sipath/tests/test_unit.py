@@ -1231,7 +1231,7 @@ class Layers(unittest.TestCase):
     ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     CORE = {"scheduler", "params", "scores", "registry", "config", "report", "recipes", "toolchain", "fingerprint",
             "verdict", "convergence"}
-    MODEL = {"design", "pdk", "netlist", "lef", "heatmap", "sdc"}
+    MODEL = {"design", "pdk", "netlist", "lef", "heatmap", "sdc", "decks"}
     FLOWS = {"designfile", "mcp_server", "__main__", ""}  # "": the package's __init__ (its public API)
     ALIASES = {"session", "tcl", "tclquote", "nativetools"}  # = sipath.tools.openroad.*, sipath.tools.native
     FORBIDDEN = {("synth", "signoff")}  # synthesis reaches its tools through sipath.tools
@@ -6291,6 +6291,31 @@ class ResumeAndCancel(unittest.TestCase):
             self.chain(f4)
             self.assertEqual(made, [])
 
+    def test_resume_reruns_after_an_included_rule_changes_and_reuses_otherwise(self):
+        """#95 through a resume: an unchanged included rule reuses, an edited one runs again, and a deck whose
+        inputs cannot be read from its text runs again every time."""
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as td:
+            files = self.inputs(td)
+            deck, rule = Path(td, "audit.drc"), Path(td, "metal1.drc")
+            deck.write_text("source($input, $topcell)\n# %include metal1.drc\n")
+            rule.write_text("(m1 - m1).output('REVIEW_MET1')\n")
+
+            def run(resume):
+                p = sky130hd("/p")
+                p.signoff["drc_deck"] = str(deck)
+                d = Design("fake", "fake", files["x.v"], files["x.sdc"], "macro", floorplan_def=files["x.def"])
+                f = Flow(d, p, os.path.join(td, "run"), demo.fake_factory(), validate_inputs=False, resume=resume)
+                return self.chain(f)[1].selected.id
+            original = run(False)
+            self.assertEqual(run(True), original)
+            rule.write_text("m1.output('REVIEW_MET1')\n")
+            edited = run(True)
+            self.assertNotEqual(edited, original)
+            self.assertEqual(run(True), edited)
+            deck.write_text("source($input, $topcell)\nload ENV['RULES']\n")
+            self.assertNotEqual(run(True), run(True))
+
     def test_resume_hashes_nested_sdc_and_reruns_opaque_tcl(self):
         from pathlib import Path
         for entry in ("sdc", "signoff_sdc"):
@@ -6503,6 +6528,44 @@ class ResumeAndCancel(unittest.TestCase):
                     (root / rel).write_text("two, longer\n")
                     self.assertEqual(digest() != before, changes)
             self.assertNotEqual(digest(), first)
+
+    def test_an_edited_rule_a_deck_includes_changes_the_run_identity(self):
+        """#95: what a KLayout deck pulls in (``# %include``, relative to the including file, transitively;
+        ``require_relative``) is fingerprinted; a computed or environment-dependent input makes the deck
+        opaque, and a resume then runs everything again."""
+        from pathlib import Path
+        from sipath import decks, fingerprint
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "rules" / "more").mkdir(parents=True)
+            deck, metal1, nested, helper = (root / "audit.drc", root / "rules/metal1.drc",
+                                            root / "rules/more/via.drc", root / "rules/helper.rb")
+            deck.write_text('require "time"\nsource($input, $topcell)\n# %include rules/metal1.drc\n')
+            metal1.write_text('require_relative "helper"\n# %include more/via.drc\nm1 = input(68, 20)\n')
+            nested.write_text("v1 = input(68, 44)\n")
+            helper.write_text("def rule; end\n")
+            self.assertEqual(decks.dependencies(str(deck)),
+                             (sorted(map(str, (metal1, nested, helper))), []))
+            d = Design("block", "block", "x.v", None, "macro")
+            p = sky130hd("/container/platforms")
+            p.signoff["drc_deck"] = str(deck)
+            original = fingerprint.inputs(d, p, allow_missing_sdc=True)
+            self.assertEqual(original["deck_includes"], sorted(map(str, (metal1, nested, helper))))
+            for path in (metal1, nested, helper):
+                with self.subTest(path=path.name):
+                    text = path.read_text()
+                    path.write_text(text + "# edited\n")
+                    changed = fingerprint.inputs(d, p, allow_missing_sdc=True)
+                    self.assertNotEqual(original["digest"], changed["digest"])
+                    self.assertIn(path.name + " changed", fingerprint.changes(original, changed))
+                    path.write_text(text)
+            self.assertEqual(fingerprint.inputs(d, p, allow_missing_sdc=True)["digest"], original["digest"])
+            for text in ("# %include $(rules)/metal1.drc\n", 'load "rules/x.rb"\n', 'require "./rules/x"\n',
+                         'm = ENV["RULES"]\n', 'eval(File.read("x.rb"))\n', "name = 'x'\nrequire name\n"):
+                with self.subTest(text=text):
+                    deck.write_text(text)
+                    self.assertEqual(decks.dependencies(str(deck))[1], [str(deck)])
+                    self.assertEqual(fingerprint.inputs(d, p, allow_missing_sdc=True)["unverified_decks"], [str(deck)])
 
     def test_input_fingerprint_is_stable_across_processes(self):
         import subprocess

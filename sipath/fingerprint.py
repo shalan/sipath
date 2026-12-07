@@ -27,6 +27,8 @@ RESULT_CONFIG = ("image", "openroad_binary", "platform", "magic_image", "prechec
                  "runtime", "tools_root", "placer_python")
 # provenance keys that do not change results: how fast it ran, and SiPath's own version (recorded, not compared)
 VOLATILE = ("threads", "cpus", "memory", "sipath")
+# the PDK's KLayout rule decks: what they include is an input too (sipath.decks)
+DECKS = ("drc_deck", "lvs_deck", "lvs_full_deck", "density_deck")
 _FILES: dict[tuple, str] = {}  # path and stat identity -> content hash
 # A file changed within this long of being hashed can change again without its stat changing: a filesystem
 # (or a bind mount into a container) with coarse timestamps gives two quick same-size writes the same size,
@@ -154,10 +156,14 @@ def code_identity() -> dict:
 def inputs(design, pdk, config=None, provenance: dict | None = None, *, allow_missing_sdc=False) -> dict:
     """The run's description: {design, files, pdk, tools, config, digest}."""
     from .sdc import dependencies
+    from . import decks
     sourced, opaque = dependencies(design.sdc, design.signoff_sdc, allow_missing_roots=allow_missing_sdc)
     # Host PDK files may be project overrides at stable paths. Container-only
     # views are pinned by the runner image; file_hash returns None for those.
-    files = [f for f in (*design.input_files(), *_rtl_include_files(design), *sourced, *pdk.files()) if f]
+    so = getattr(pdk, "signoff", None) or {}
+    included, opaque_decks = decks.dependencies(*(so.get(k) for k in DECKS))
+    files = [f for f in (*design.input_files(), *_rtl_include_files(design), *sourced, *pdk.files(), *included)
+             if f]
     file_hashes = {os.path.abspath(f): file_hash(f) for f in dict.fromkeys(files)}
     prov = {k: v for k, v in (provenance or {}).items() if k not in VOLATILE}
     import sys
@@ -181,6 +187,10 @@ def inputs(design, pdk, config=None, provenance: dict | None = None, *, allow_mi
         out["sourced_sdc"] = sourced
     if opaque:
         out["unverified_sdc"] = opaque
+    if included:
+        out["deck_includes"] = included
+    if opaque_decks:
+        out["unverified_decks"] = opaque_decks
     if cfg.get("strict_reproducibility"):
         out["config"].update({k: cfg.get(k) for k in
                               ("strict_reproducibility", "threads", "container_cpus", "container_memory")})

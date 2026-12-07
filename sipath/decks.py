@@ -1,0 +1,79 @@
+"""What a KLayout rule deck reads besides itself, read without running it.
+
+A deck's result depends on the files it pulls in: ``# %include <file>`` (KLayout's
+preprocessor, relative to the including file), ``require_relative`` and ``load``.
+``dependencies(*decks)`` follows the literal ones transitively and lists the decks
+whose inputs cannot be established from their text (a computed path, a load-path
+or working-directory dependent one, or code that reads files or the environment):
+a resume cannot tell whether those changed, so it runs their checks again.
+"""
+from __future__ import annotations
+
+import os
+import re
+
+_INCLUDE = re.compile(r"^\s*#\s*%include\s+(.+?)\s*$")
+_RUBY_LOAD = re.compile(r"""\b(require_relative|require|load)\b\s*\(?\s*(['"])(.*?)\2""")
+# reads files, the environment or other code at run time
+_DYNAMIC = re.compile(r"""\b(?:eval|instance_eval|class_eval|File\.(?:read|open|readlines|foreach)|IO\.(?:read|readlines)|"""
+                      r"""Dir(?:\[|\.glob)|ENV\b|system\b|exec\b|spawn\b)|`|%x[{(\[]""")
+
+
+def _literal(word: str) -> str | None:
+    word = word.strip()
+    if len(word) > 1 and word[0] == word[-1] and word[0] in "'\"":
+        word = word[1:-1]
+    return None if not word or "$(" in word or "#{" in word or "$" in word else word
+
+
+def dependencies(*decks) -> tuple[list[str], list[str]]:
+    """(files the decks include, transitively; decks whose inputs cannot be established)."""
+    roots = [os.path.abspath(d) for d in decks if d and os.path.isfile(d)]
+    pending, seen, files, opaque = list(roots), set(), set(), set()
+    while pending:
+        path = pending.pop()
+        if path in seen:
+            continue
+        seen.add(path)
+        try:
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                lines = fh.read().splitlines()
+        except OSError:
+            opaque.add(path)
+            continue
+        here = os.path.dirname(path)
+        for line in lines:
+            inc = _INCLUDE.match(line)
+            if inc:
+                child = _literal(inc.group(1))
+                if child is None:
+                    opaque.add(path)
+                    continue
+                child = os.path.normpath(os.path.join(here, child))
+                files.add(child)
+                pending.append(child)
+                continue
+            code = line.strip()
+            if not code or code.startswith("#"):  # a whole-line comment (a trailing one is read as code: safe)
+                continue
+            if _DYNAMIC.search(code):
+                opaque.add(path)
+            for kind, _, target in _RUBY_LOAD.findall(code):
+                target = _literal(target)
+                if target is None:
+                    opaque.add(path)
+                elif kind == "require_relative":
+                    child = os.path.normpath(os.path.join(here, target))
+                    child += "" if child.endswith(".rb") else ".rb"
+                    files.add(child)
+                    pending.append(child)
+                elif kind == "require" and "/" not in target and not target.endswith(".rb"):
+                    continue  # a Ruby library (time, logger, ...): part of the pinned tool, not an input
+                elif kind == "load" and os.path.isabs(target):
+                    files.add(os.path.normpath(target))
+                    pending.append(os.path.normpath(target))
+                else:  # resolved against Ruby's load path or the working directory
+                    opaque.add(path)
+            if re.search(r"\b(?:require_relative|require|load)\b(?!\s*\(?\s*['\"])", code):
+                opaque.add(path)  # a computed argument
+    return sorted(files), sorted(opaque)

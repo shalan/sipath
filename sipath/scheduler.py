@@ -387,8 +387,8 @@ class Flow:
         # what the results depend on (fingerprint.inputs); a resume compares it with the recorded run's
         self.inputs = fp_mod.inputs(self.design, pdk, self.config, self.provenance,
                                     allow_missing_sdc=not validate_inputs)
-        if runner and self.inputs.get("sourced_sdc"):
-            runner.mount(*self.inputs["sourced_sdc"])
+        if runner and (self.inputs.get("sourced_sdc") or self.inputs.get("deck_includes")):
+            runner.mount(*self.inputs.get("sourced_sdc", []), *self.inputs.get("deck_includes", []))
         self.input_changes: list[str] = []  # what differs from the recorded run (resume)
         self.stale: list[dict] = []  # steps a resume ran again, and why
         self._unfingerprinted = False  # a graph recorded before fingerprints: steps reused unchecked
@@ -531,10 +531,12 @@ class Flow:
                                        resumed=True, rounds=list(s.get("rounds") or []),
                                        fingerprint=s.get("fingerprint"), kept=list(s.get("kept") or []))
         unknown = self.inputs.get("unverified_sdc", [])
+        unknown_decks = self.inputs.get("unverified_decks", [])
         legacy_sources = self.inputs.get("sourced_sdc") and not (g.get("inputs") or {}).get("sourced_sdc")
-        if unknown or legacy_sources:
+        if unknown or unknown_decks or legacy_sources:
             reason = ("unverified Tcl dependencies in " + ", ".join(unknown) if unknown
-                      else "earlier graph did not fingerprint sourced constraints")
+                      else "rule decks whose inputs cannot be read from their text: " + ", ".join(unknown_decks)
+                      if unknown_decks else "earlier graph did not fingerprint sourced constraints")
             self.input_changes.append(reason)
             for step in dict.fromkeys(a.step for a in self.attempts if a.status != "stale"):
                 self._make_stale(step, reason)
