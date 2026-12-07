@@ -74,6 +74,17 @@ def views(ctx):
             pass
     if not (so.get("gds") and os.path.isfile(so["gds"])):
         raise RuntimeError("views need a signed-off GDS (no signoff in the parent chain wrote one)")
+    # Views of a design that failed signoff are still made (exploration, fail_on_violation: false); the
+    # verdict is recorded, and `sipath harden` refuses to publish them.
+    report = so.get("signoff")
+    signed = {}
+    if report and os.path.isfile(report):
+        with open(report) as fh:
+            signed = json.load(fh)
+    ctx.metrics["views_signoff_passed"] = signed.get("pass") is True
+    if signed.get("pass") is not True:
+        log.warning("views: made from a design without passing signoff (%s): `sipath harden` will not publish them",
+                    signed.get("failures") if signed else f"no signoff report{f' at {report}' if report else ''}")
     out = ctx.path("views")
     os.makedirs(out, exist_ok=True)
     top = d.top

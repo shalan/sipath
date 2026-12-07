@@ -90,9 +90,10 @@ def check(deep: bool = False) -> Report:  # noqa: C901 (one list of independent 
     stamp = os.path.join(root, ".sipath-image")
     if os.path.isfile(stamp):
         ref = open(stamp).read().strip()
-        rep.add("ok" if ref == cfg.image else "warn", "native tools", f"{root} holds {ref}"
-                + ("" if ref == cfg.image else f", not the configured image {cfg.image}: not used"),
-                "" if ref == cfg.image else f"python3 -m sipath install-tools {root} --force")
+        expected = cfg.native_install_ref
+        rep.add("ok" if ref == expected else "warn", "native tools", f"{root} holds {ref}"
+                + ("" if ref == expected else f", expected {expected} for native execution"),
+                "" if ref == expected else "use the locked native installation or select the Docker runtime")
     elif osname == "linux" and arch in ("x86_64", "AMD64"):
         ok, libc = native.glibc_ok()
         rep.add("warn" if ok else "warn", "native tools", f"not installed in {root}"
