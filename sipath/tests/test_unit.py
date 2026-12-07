@@ -2196,15 +2196,25 @@ class MacroPublication(unittest.TestCase):
             source.mkdir()
             report = Path(td, "signoff.json")
             _write_json(report, {"pass": True})
-            (source / "macro.yaml").write_text("first")
-            macro_export.publish(source, output, report, "signoff.0")
+            views = dict(dir=source, lef=source / "block.lef", gds=source / "block.gds",
+                         verilog=source / "block.v", verilog_pwr=source / "block.pwr.v",
+                         macro_yaml=source / "macro.yaml", lib={"tt": source / "tt.lib"},
+                         spef={"tt": source / "tt.spef"})
+            for entry in ("block.lef", "block.gds", "block.v", "block.pwr.v", "tt.lib", "tt.spef", "macro.yaml"):
+                (source / entry).write_text("first")
+            macro_export.publish(views, output, report, "signoff.0")
             (output / "user.txt").write_text("preserve")
             (source / "macro.yaml").write_text("second")
             with unittest.mock.patch.object(macro_export.shutil, "copy2", side_effect=OSError("copy failed")):
                 with self.assertRaisesRegex(OSError, "copy failed"):
-                    macro_export.publish(source, output, report, "signoff.1")
+                    macro_export.publish(views, output, report, "signoff.1")
+            views["lib"]["tt"].unlink()
+            with self.assertRaises(FileNotFoundError):
+                macro_export.publish(views, output, report, "signoff.1")
+            self.assertEqual((output / "tt.lib").read_text(), "first")
             self.assertEqual((output / "macro.yaml").read_text(), "first")
-            macro_export.publish(source, output, report, "signoff.1")
+            views["lib"]["tt"].write_text("second")
+            macro_export.publish(views, output, report, "signoff.1")
             self.assertEqual((output / "macro.yaml").read_text(), "second")
             self.assertEqual((output / "user.txt").read_text(), "preserve")
             self.assertEqual(_read_json(output / "sipath-export.json")["attempt"], "signoff.1")

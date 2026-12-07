@@ -672,7 +672,7 @@ def harden(path: str, outdir: str, workdir: str | None = None, runner=None, conf
     macro.yaml) to ``outdir``; a parent lists the macro with ``views: outdir``."""
     from .config import Config
     from . import macro_export, verdict
-    from .scheduler import StepFailed, run_chain
+    from .scheduler import StepFailed
     d, spec = load(path)
     names = [s["step"] for s in spec]
     if "signoff" not in names:
@@ -686,14 +686,18 @@ def harden(path: str, outdir: str, workdir: str | None = None, runner=None, conf
         status = flow.verification()
         if verdict.exit_code(status) or any(c["required"] and c["status"] == "stale" for c in status["checks"].values()):
             raise StepFailed("cannot export macro: " + verdict.line(status))
-        chain = run_chain(flow.graph())
-        signed = next((a for a in reversed(chain) if a["outputs"].get("signoff")), None)
+        views = flow.result("views")
+        if views is None:
+            raise StepFailed("the selected run has no hardened views")
+        signed = views.parent
+        while signed is not None and not signed.outputs.get("signoff"):
+            signed = signed.parent
         if signed is None:
             raise StepFailed("cannot export macro without its child signoff evidence")
-        report = signed["outputs"]["signoff"]
+        report = signed.outputs["signoff"]
         if read_file(report).get("pass") is not True:
             raise StepFailed(f"cannot export macro with failed signoff in {report}")
-        macro_export.publish(flow.result("views").outputs["views"]["dir"], outdir, report, signed["id"])
+        macro_export.publish(views.outputs["views"], outdir, report, signed.id)
     finally:
         flow.close()
     return outdir

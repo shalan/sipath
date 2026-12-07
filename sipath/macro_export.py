@@ -36,8 +36,16 @@ def _publish_directory(staged, output):
 def publish(views, outdir, report, attempt):
     output = Path(outdir).resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
-    source = Path(views)
-    names = {p.name for p in source.iterdir()} | {"signoff.json", "sipath-export.json"}
+    source = Path(views["dir"])
+    files = {p.name for p in source.iterdir()}
+    # The selected attempt records every expected view, including optional CDL
+    # and each corner model. A lost file must fail even when resuming old runs.
+    paths = [views[k] for k in ("macro_yaml", "lef", "gds", "verilog", "verilog_pwr")]
+    paths.extend([*views["lib"].values(), *views["spef"].values()])
+    if views.get("cdl"):
+        paths.append(views["cdl"])
+    files.update(Path(path).name for path in paths)
+    names = files | {"signoff.json", "sipath-export.json"}
     # Serialize publishers across the exchange, so an earlier directory cannot
     # be mistaken for the current one while preserving user-supplied files.
     parent = os.open(output.parent, os.O_RDONLY)
@@ -53,8 +61,8 @@ def publish(views, outdir, report, attempt):
                     old_names.update(json.loads(manifest.read_text())["files"])
                 shutil.copytree(output, stage, dirs_exist_ok=True, symlinks=True,
                                 ignore=lambda path, entries: old_names if Path(path) == output else ())
-            for p in source.iterdir():
-                shutil.copy2(p, stage / p.name)
+            for name in sorted(files):
+                shutil.copy2(source / name, stage / name)
             shutil.copy2(report, stage / "signoff.json")
             (stage / "sipath-export.json").write_text(json.dumps(
                 {"attempt": attempt, "report": "signoff.json", "files": sorted(names)}, indent=2) + "\n")
