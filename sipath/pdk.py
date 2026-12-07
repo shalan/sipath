@@ -223,14 +223,26 @@ def _merge(base: dict, over: dict) -> dict:
     return out
 
 
+def _bind_here(value, directory):
+    """Bind file-local paths before merging. Other variables belong to the final overlay."""
+    if isinstance(value, str):
+        return value.replace("${here}", directory)
+    if isinstance(value, list):
+        return [_bind_here(v, directory) for v in value]
+    if isinstance(value, dict):
+        return {k: _bind_here(v, directory) for k, v in value.items()}
+    return value
+
+
 def _with_base(data: dict, path: str, depth: int = 0) -> dict:
     """``extends: <name or file>``: start from that description, then this one."""
+    data = _bind_here(data, os.path.dirname(os.path.abspath(path)))
     base = data.get("extends")
     if not base:
         return data
     if depth > 4:
         raise ValueError(f"{path}: 'extends' nests too deep")
-    bpath = resolve_spec(os.path.join(os.path.dirname(path), base) if base.endswith((".yaml", ".json")) else base)
+    bpath = resolve_spec(os.path.join(os.path.dirname(path), base) if base.endswith((".yaml", ".yml", ".json")) else base)
     merged = _merge(_with_base(read_file(bpath), bpath, depth + 1), {k: v for k, v in data.items() if k != "extends"})
     return merged
 
