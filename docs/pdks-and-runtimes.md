@@ -87,7 +87,7 @@ Apple silicon (see below for the arm64 options).
 ```bash
 python3 -m pip install -e . ciel
 python3 -m sipath install-pdk
-docker pull openroad/orfs@sha256:751a77afcade9882b51427e6d9d079b8e270e7a8f4aa66df2d0659457d1c29fd
+docker pull "$(python3 -c 'from sipath.config import Config; print(Config.load().image)')"
 # optional, in this order: Magic (magic_drc, xor, integrate), then the precheck image built on it
 docker build --platform linux/amd64 -t sipath/orfs-magic:8.3.685 docker/magic
 docker build --platform linux/amd64 -t sipath/precheck:1.3.7 docker/precheck
@@ -136,7 +136,10 @@ layers from the registry, checks each against its digest and unpacks them
 `yosys-abc` and `klayout` wrappers that run the image's binaries with the
 image's libraries; the steps call them and read the image's platform tree, with
 nothing on PATH. Magic, Netgen and the precheck are other images, so their
-checks need Docker.
+checks need Docker. The unpacked tools are always the locked ORFS image, even
+once a qualified SiPath tools image becomes the Docker default; with an
+explicit `image` set, they are used only when they were unpacked from that
+exact digest.
 
 On macOS, runs use the ORFS image (`openroad/orfs`, amd64: under Rosetta on Apple
 silicon). Two ways to avoid the emulation:

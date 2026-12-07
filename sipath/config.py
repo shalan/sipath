@@ -142,6 +142,13 @@ class Config:
                     raise ConfigError(f"require_digest: {name} {ref!r} is not pinned (use name@sha256:<digest>, "
                                       "see sipath/toolchain.json; SIPATH_REQUIRE_DIGEST=0 allows it)")
 
+    @property
+    def native_install_ref(self):
+        """The unpacked Linux x86_64 toolchain supported by install-tools."""
+        if self.platform == "linux/amd64" and "image" in self._default_roles:
+            return _locked("orfs")
+        return self.image
+
     def cap(self, parallel: int) -> int:
         """Attempts that may run at once for a step asking for ``parallel``."""
         if self.strict_reproducibility:

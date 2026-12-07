@@ -254,11 +254,12 @@ def installed_tools(config: Config | None = None) -> NativeRunner | None:
             ref = f.read().strip()
     except OSError:
         return None
-    if ref != cfg.image or not os.access(binary, os.X_OK):
-        if ref != cfg.image:
+    expected = cfg.native_install_ref
+    if ref != expected or not os.access(binary, os.X_OK):
+        if ref != expected:
             import logging
             logging.getLogger("sipath").warning("tools in %s are %s, not the configured image %s: not used",
-                                                root, ref, cfg.image)
+                                                root, ref, expected)
         return None
     return NativeRunner(binary, threads=cfg.threads, bindir=os.path.dirname(binary),
                         platforms=os.path.join(root, "OpenROAD-flow-scripts", "flow", "platforms"))

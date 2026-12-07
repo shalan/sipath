@@ -58,7 +58,7 @@ are locked in `sipath/toolchain.json`.
 ```bash
 python3 -m pip install -e . ciel               # the sipath package and console script; ciel installs PDKs
 python3 -m sipath install-pdk                  # the locked open_pdks release (sky130) through ciel
-docker pull openroad/orfs@sha256:751a77afcade9882b51427e6d9d079b8e270e7a8f4aa66df2d0659457d1c29fd
+docker pull "$(python3 -c 'from sipath.config import Config; print(Config.load().image)')"
                                                # or, on Linux x86_64 without Docker: python3 -m sipath install-tools
 python3 -m sipath doctor                       # ready? what a run would use, and the fix for anything missing
 ```
