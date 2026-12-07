@@ -128,10 +128,6 @@ outside. On Linux the containers run as the calling user, so the files they
 write stay the user's (`SIPATH_DOCKER_AS_ROOT=1` keeps the image's user).
 
 Without Docker, on Linux x86_64 with glibc 2.35 or newer (Ubuntu 22.04+, Colab),
-The unpacked Linux x86_64 runtime follows the locked ORFS build supported by its host ABI.
-A promoted Docker image becomes the container default. An explicit OpenROAD image override
-requires that exact digest for reuse of an unpacked installation.
-
 `python3 -m sipath install-tools [dir]` downloads the locked ORFS image's
 layers from the registry, checks each against its digest and unpacks them
 (1.6 GB to download; without ORFS's test designs and headers, 4 GB unpacked) into `dir` (default
@@ -140,7 +136,10 @@ layers from the registry, checks each against its digest and unpacks them
 `yosys-abc` and `klayout` wrappers that run the image's binaries with the
 image's libraries; the steps call them and read the image's platform tree, with
 nothing on PATH. Magic, Netgen and the precheck are other images, so their
-checks need Docker.
+checks need Docker. The unpacked tools are always the locked ORFS image, even
+once a qualified SiPath tools image becomes the Docker default; with an
+explicit `image` set, they are used only when they were unpacked from that
+exact digest.
 
 On macOS, runs use the ORFS image (`openroad/orfs`, amd64: under Rosetta on Apple
 silicon). Two ways to avoid the emulation:
