@@ -69,9 +69,10 @@ def check(deep: bool = False) -> Report:  # noqa: C901 (one list of independent 
     rep.add("ok" if py >= (3, 10) else "FAIL", "python", f"{platform.python_version()} ({sys.executable})",
             "" if py >= (3, 10) else "Python 3.10 or newer")
     osname, arch = sys.platform, platform.machine()
+    rosetta = osname == "darwin" and arch == "arm64" and toolchain.runtime_defaults()["platform"] == "linux/amd64"
     rep.add("ok", "machine", f"{osname} {arch}, {os.cpu_count()} cores"
             + ("; the amd64 images run under Rosetta here (see docs/pdks-and-runtimes.md for arm64 options)"
-               if osname == "darwin" and arch == "arm64" else ""))
+               if rosetta else ""))
     for mod, why in (("yaml", "design files and PDK descriptions"),):
         if importlib.util.find_spec(mod) is None:
             rep.add("FAIL", "python packages", f"{mod} missing ({why})", "python3 -m pip install -e .")
@@ -127,15 +128,17 @@ def check(deep: bool = False) -> Report:  # noqa: C901 (one list of independent 
         rep.add("ok" if locked else "warn", "runtime", f"docker: {cfg.image}"
                 + (" (the locked image)" if locked else " (not the locked image)"))
 
-    # images: the locked ORFS one, Magic, the precheck
+    # images: OpenROAD's, Magic's and the precheck's (one image when the SiPath tools image is selected)
     if has_docker:
         pre = cfg.precheck_image or toolchain.lock()["images"].get("precheck", {}).get("ref", "")
         for name, ref, need, fix in (
                 ("OpenROAD image", cfg.image, runner is None or runner.kind == "docker", f"docker pull {cfg.image}"),
                 ("magic image", cfg.magic_image, False,
+                 f"docker pull {cfg.magic_image}" if cfg.magic_image == cfg.image else
                  "docker build --platform linux/amd64 -t sipath/orfs-magic:8.3.685 docker/magic, then name it "
                  "(docs/examples.md, recipe 8)"),
                 ("precheck image", pre, False,
+                 f"docker pull {pre}" if pre == cfg.image else
                  "after the Magic image: docker build --platform linux/amd64 -t sipath/precheck:1.3.7 "
                  "docker/precheck, then name it (docs/examples.md, recipe 8)")):
             if not ref:

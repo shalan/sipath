@@ -81,20 +81,23 @@ gives the fix for each problem and exits 1 when a run could not start
 (`--deep` also runs every locked image and compares its tools' versions with
 the lock).
 
-**macOS (Docker).** The locked images are amd64 and run under Rosetta on
-Apple silicon (see below for the arm64 options).
+**macOS and Linux (Docker).** The default is the qualified SiPath tools
+image's child for the host's architecture (arm64 on Apple silicon, natively);
+it carries Magic, Netgen and the precheck as well, so one pull covers every
+check:
 
 ```bash
 python3 -m pip install -e . ciel
 python3 -m sipath install-pdk
 docker pull "$(python3 -c 'from sipath.config import Config; print(Config.load().image)')"
-# optional, in this order: Magic (magic_drc, xor, integrate), then the precheck image built on it
-docker build --platform linux/amd64 -t sipath/orfs-magic:8.3.685 docker/magic
-docker build --platform linux/amd64 -t sipath/precheck:1.3.7 docker/precheck
 python3 -m sipath doctor
 ```
 
-A locally built image has another digest than the lock's: name it as
+With an explicit `image` (or on a platform without a qualified record) the
+split images are used instead: the ORFS image, and Magic and the precheck built
+on it (`docker build --platform linux/amd64 -t sipath/orfs-magic:8.3.685
+docker/magic`, then `docker/precheck`). A locally built image has another
+digest than the lock's: name it as
 [recipe 8](examples.md#8-an-openframe-chip-prechecked-with-its-seal-ring)
 shows (`SIPATH_MAGIC_IMAGE`, `SIPATH_PRECHECK_IMAGE`).
 
@@ -141,9 +144,10 @@ once a qualified SiPath tools image becomes the Docker default; with an
 explicit `image` set, they are used only when they were unpacked from that
 exact digest.
 
-On macOS, runs use the ORFS image (`openroad/orfs`, amd64: under Rosetta on Apple
-silicon). Two ways to avoid the emulation:
-- an arm64 image with the tools on PATH, e.g. LibreLane's multi-arch image
+On Apple silicon, runs use the SiPath tools image's arm64 child natively.
+`SIPATH_PLATFORM=linux/amd64` selects its amd64 child instead (under Rosetta),
+for instance to compare with a CI result. Other options:
+- another arm64 image with the tools on PATH, e.g. LibreLane's multi-arch image
   3.0.16, by the digest `sipath/toolchain.json` records for it
   (`images.librelane_arm64`; a tag is refused while `require_digest` is on):
 
@@ -160,7 +164,8 @@ silicon). Two ways to avoid the emulation:
   host while OpenROAD stays in the image (gcd8 synthesis 10.0 s to 4.4 s with
   Homebrew's Yosys).
 
-Magic (opt-in checks) runs from `config.magic_image`
+Magic (opt-in checks) runs from `config.magic_image`: the SiPath tools image by
+default, or, with the split images, `sipath/orfs-magic`
 (`docker build --platform linux/amd64 -t sipath/orfs-magic:8.3.685 docker/magic`, on the locked ORFS
 image). Each run's
 provenance records the image digest, platform, binary, tool versions and the
@@ -201,8 +206,35 @@ requires the full suite and a successful OpenFrame ChipFoundry precheck (includi
 Netgen LVS) for each exact child digest. The publish job verifies both records
 against the source commit and joins those immutable manifests under one tag on
 ghcr.io; its summary gives the digest and the qualification records that go
-into `images.sipath`. Until that lock is filled, the ORFS, Magic and precheck
-images above stay the default. What this OpenROAD build changed, and how the
+into `images.sipath`.
+
+The lock holds `ghcr.io/shalan/sipath-tools:26q4.1` (index digest
+`sha256:0cf1d7fe…`), published by images run 48084137398 at `79a8a7c`; both
+children passed the full suite, all 13 classes, and OpenFrame's
+cf-precheck with Netgen LVS (12 checks passed; the precheck skipped its
+Magic DRC check). The records, with each class's time, are `images.sipath.qualified`.
+On an Apple silicon Mac (18 cores) with no `SIPATH_*` settings, the
+README's install steps selected the arm64 child (`sha256:e4642a8b…`), `doctor
+--deep` and `toolchain --check` agreed with the lock, the pull took 402 s and
+`python3 -m sipath run sipath/examples/gcd8.yaml` took 136 s from RTL to a
+signed-off GDS: equivalence, DRC, density, LVS, antenna, setup, hold, DRV and
+annotation passed (sky130A, open_pdks 8afc8346; 2026-12-08). That machine
+already had Python and the PDK installed.
+
+**A failed promotion changes nothing.** The publish job runs only after both
+architectures pass, and the lock changes only by a commit, so during a failed
+promotion runs keep the last qualified digests (and, without a record for a
+platform, the split images). To reproduce a failure, take the child digest
+from the qualify job's log and run the suite on a machine of that
+architecture, keeping the run directories; the record's `tail` holds the
+failing class's output:
+
+```bash
+python3 -m sipath qualify --image ghcr.io/shalan/sipath-tools@sha256:<child> --platform linux/arm64 --suite full --keep qual-runs
+```
+
+A single class runs with `python3 -m sipath.tests.run_live <Class>` under the
+same `SIPATH_*_IMAGE` settings. What this OpenROAD build changed, and how the
 flow handles both builds, is under [workarounds](workarounds.md#openroad-26q4).
 
 **Runs are resumable.** `graph.json` records every attempt: params, parent,

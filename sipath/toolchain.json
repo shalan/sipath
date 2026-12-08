@@ -2,9 +2,12 @@
  "about": "Tool images and PDK releases SiPath is tested with (P1.6). Config defaults come from here; `python3 -m sipath toolchain --check` compares the configured images and the installed PDK trees against it.",
  "images": {
   "sipath": {
-   "ref": null,
-   "tag": "ghcr.io/shalan/sipath-tools (docker/sipath/Dockerfile; ref and qualification records set once published by the images workflow)",
-   "platforms": ["linux/amd64", "linux/arm64"],
+   "ref": "ghcr.io/shalan/sipath-tools@sha256:0cf1d7fec8a18fe453967ca0c1a2bcfc2110e750b58cfaf30fc346abe97bae4c",
+   "tag": "ghcr.io/shalan/sipath-tools:26q4.1 (docker/sipath/Dockerfile at 79a8a7c; images workflow run 48084137398, full suite on native amd64 and arm64)",
+   "platforms": [
+    "linux/amd64",
+    "linux/arm64"
+   ],
    "tools": {
     "openroad": "26Q4-2853-g93e80ffb10",
     "yosys": "0.68+",
@@ -16,7 +19,320 @@
     "cvc": "1.1.7",
     "cf-precheck": "1.3.7"
    },
-   "qualified": {}
+   "qualified": {
+    "amd64": {
+     "image": "ghcr.io/shalan/sipath-tools@sha256:952bc53bbacaf8b19ff53d0b07b32684cc87d75c12699574c3069c22bd3142b0",
+     "digest": "sha256:952bc53bbacaf8b19ff53d0b07b32684cc87d75c12699574c3069c22bd3142b0",
+     "platform": "linux/amd64",
+     "arch": "amd64",
+     "sipath": "79a8a7cd2757",
+     "suite": "full",
+     "date": "2026-12-08",
+     "host": "Linux x86_64",
+     "runtime_image": "ghcr.io/shalan/sipath-tools@sha256:952bc53bbacaf8b19ff53d0b07b32684cc87d75c12699574c3069c22bd3142b0",
+     "executables": {
+      "openroad": "/OpenROAD-flow-scripts/tools/install/OpenROAD/bin/openroad",
+      "yosys": "/OpenROAD-flow-scripts/tools/install/yosys/bin/yosys",
+      "iverilog": "/usr/bin/iverilog",
+      "verilator": "/usr/bin/verilator",
+      "klayout": "/usr/bin/klayout",
+      "magic": "/usr/local/bin/magic",
+      "netgen": "/usr/local/bin/netgen",
+      "cvc": "/usr/local/bin/cvc_rv",
+      "cf-precheck": "/usr/local/bin/cf-precheck"
+     },
+     "pdks": {
+      "sky130A": {
+       "family": "sky130",
+       "tree": "/home/runner/pdk/sky130A",
+       "version": "8afc8346a57fe1ab7934ba5a6056ea8b43078e71",
+       "locked": "8afc8346a57fe1ab7934ba5a6056ea8b43078e71",
+       "match": true,
+       "missing_libraries": []
+      },
+      "sky130B": {
+       "family": "sky130",
+       "tree": "/home/runner/pdk/sky130B",
+       "version": "8afc8346a57fe1ab7934ba5a6056ea8b43078e71",
+       "locked": "8afc8346a57fe1ab7934ba5a6056ea8b43078e71",
+       "match": true,
+       "missing_libraries": []
+      }
+     },
+     "tools": {
+      "openroad": "26Q4-2853-g93e80ffb10",
+      "yosys": "0.68+",
+      "iverilog": "12.0",
+      "verilator": "5.032",
+      "klayout": "0.30.13",
+      "magic": "8.3.685",
+      "netgen": "1.5.325",
+      "cvc": "1.1.7",
+      "cf-precheck": "1.3.7"
+     },
+     "tool_mismatches": {},
+     "classes": {
+      "LiveMcuDie": {
+       "ok": true,
+       "tests": 16,
+       "skipped": 0,
+       "seconds": 377.4
+      },
+      "LiveHardenedParent": {
+       "ok": true,
+       "tests": 1,
+       "skipped": 0,
+       "seconds": 75.1
+      },
+      "LiveClkmix": {
+       "ok": true,
+       "tests": 1,
+       "skipped": 0,
+       "seconds": 18.5
+      },
+      "LiveSoftMacro": {
+       "ok": true,
+       "tests": 13,
+       "skipped": 0,
+       "seconds": 57.3
+      },
+      "LiveUart": {
+       "ok": true,
+       "tests": 1,
+       "skipped": 0,
+       "seconds": 65.6
+      },
+      "LiveHs": {
+       "ok": true,
+       "tests": 1,
+       "skipped": 0,
+       "seconds": 46.7
+      },
+      "LiveRtl": {
+       "ok": true,
+       "tests": 5,
+       "skipped": 0,
+       "seconds": 63.9
+      },
+      "LiveIhp": {
+       "ok": true,
+       "tests": 3,
+       "skipped": 0,
+       "seconds": 14.0
+      },
+      "LiveDanglingNets": {
+       "ok": true,
+       "tests": 1,
+       "skipped": 0,
+       "seconds": 13.9
+      },
+      "LiveMagic": {
+       "ok": true,
+       "tests": 1,
+       "skipped": 0,
+       "seconds": 3.6
+      },
+      "MacroPdnNames": {
+       "ok": true,
+       "tests": 1,
+       "skipped": 0,
+       "seconds": 0.8
+      },
+      "OpenRoad": {
+       "ok": true,
+       "tests": 7,
+       "skipped": 0,
+       "seconds": 13.6
+      },
+      "LiveOpenFrame": {
+       "ok": true,
+       "tests": 1,
+       "skipped": 0,
+       "seconds": 924.2
+      }
+     },
+     "source_commit": "79a8a7cd2757a249379b0bd17d6a0d83cf982c89",
+     "openframe_precheck": {
+      "image": "ghcr.io/shalan/sipath-tools@sha256:952bc53bbacaf8b19ff53d0b07b32684cc87d75c12699574c3069c22bd3142b0",
+      "pass": true,
+      "passed": [
+       "illegal_cellname_check",
+       "klayout_beol",
+       "klayout_feol",
+       "klayout_met_min_ca_density",
+       "klayout_offgrid",
+       "klayout_pin_label_purposes_overlapping_drawing",
+       "klayout_zeroarea",
+       "lvs",
+       "oeb",
+       "spike_check",
+       "topcell_check",
+       "xor"
+      ],
+      "skipped": [
+       "magic_drc"
+      ],
+      "version": "1.3.7"
+     },
+     "qualified": true
+    },
+    "arm64": {
+     "image": "ghcr.io/shalan/sipath-tools@sha256:e4642a8bc01181582a44b0fc7de4622b51e4811a8c7f80c2df59d1900422ea31",
+     "digest": "sha256:e4642a8bc01181582a44b0fc7de4622b51e4811a8c7f80c2df59d1900422ea31",
+     "platform": "linux/arm64",
+     "arch": "arm64",
+     "sipath": "79a8a7cd2757",
+     "suite": "full",
+     "date": "2026-12-08",
+     "host": "Linux aarch64",
+     "runtime_image": "ghcr.io/shalan/sipath-tools@sha256:e4642a8bc01181582a44b0fc7de4622b51e4811a8c7f80c2df59d1900422ea31",
+     "executables": {
+      "openroad": "/OpenROAD-flow-scripts/tools/install/OpenROAD/bin/openroad",
+      "yosys": "/OpenROAD-flow-scripts/tools/install/yosys/bin/yosys",
+      "iverilog": "/usr/bin/iverilog",
+      "verilator": "/usr/bin/verilator",
+      "klayout": "/usr/bin/klayout",
+      "magic": "/usr/local/bin/magic",
+      "netgen": "/usr/local/bin/netgen",
+      "cvc": "/usr/local/bin/cvc_rv",
+      "cf-precheck": "/usr/local/bin/cf-precheck"
+     },
+     "pdks": {
+      "sky130A": {
+       "family": "sky130",
+       "tree": "/home/runner/pdk/sky130A",
+       "version": "8afc8346a57fe1ab7934ba5a6056ea8b43078e71",
+       "locked": "8afc8346a57fe1ab7934ba5a6056ea8b43078e71",
+       "match": true,
+       "missing_libraries": []
+      },
+      "sky130B": {
+       "family": "sky130",
+       "tree": "/home/runner/pdk/sky130B",
+       "version": "8afc8346a57fe1ab7934ba5a6056ea8b43078e71",
+       "locked": "8afc8346a57fe1ab7934ba5a6056ea8b43078e71",
+       "match": true,
+       "missing_libraries": []
+      }
+     },
+     "tools": {
+      "openroad": "26Q4-2853-g93e80ffb10",
+      "yosys": "0.68+",
+      "iverilog": "12.0",
+      "verilator": "5.032",
+      "klayout": "0.30.13",
+      "magic": "8.3.685",
+      "netgen": "1.5.325",
+      "cvc": "1.1.7",
+      "cf-precheck": "1.3.7"
+     },
+     "tool_mismatches": {},
+     "classes": {
+      "LiveMcuDie": {
+       "ok": true,
+       "tests": 16,
+       "skipped": 0,
+       "seconds": 285.8
+      },
+      "LiveHardenedParent": {
+       "ok": true,
+       "tests": 1,
+       "skipped": 0,
+       "seconds": 66.1
+      },
+      "LiveClkmix": {
+       "ok": true,
+       "tests": 1,
+       "skipped": 0,
+       "seconds": 16.2
+      },
+      "LiveSoftMacro": {
+       "ok": true,
+       "tests": 13,
+       "skipped": 0,
+       "seconds": 47.5
+      },
+      "LiveUart": {
+       "ok": true,
+       "tests": 1,
+       "skipped": 0,
+       "seconds": 55.0
+      },
+      "LiveHs": {
+       "ok": true,
+       "tests": 1,
+       "skipped": 0,
+       "seconds": 42.6
+      },
+      "LiveRtl": {
+       "ok": true,
+       "tests": 5,
+       "skipped": 0,
+       "seconds": 51.9
+      },
+      "LiveIhp": {
+       "ok": true,
+       "tests": 3,
+       "skipped": 0,
+       "seconds": 12.2
+      },
+      "LiveDanglingNets": {
+       "ok": true,
+       "tests": 1,
+       "skipped": 0,
+       "seconds": 13.2
+      },
+      "LiveMagic": {
+       "ok": true,
+       "tests": 1,
+       "skipped": 0,
+       "seconds": 3.4
+      },
+      "MacroPdnNames": {
+       "ok": true,
+       "tests": 1,
+       "skipped": 0,
+       "seconds": 0.5
+      },
+      "OpenRoad": {
+       "ok": true,
+       "tests": 7,
+       "skipped": 0,
+       "seconds": 12.1
+      },
+      "LiveOpenFrame": {
+       "ok": true,
+       "tests": 1,
+       "skipped": 0,
+       "seconds": 732.7
+      }
+     },
+     "source_commit": "79a8a7cd2757a249379b0bd17d6a0d83cf982c89",
+     "openframe_precheck": {
+      "image": "ghcr.io/shalan/sipath-tools@sha256:e4642a8bc01181582a44b0fc7de4622b51e4811a8c7f80c2df59d1900422ea31",
+      "pass": true,
+      "passed": [
+       "illegal_cellname_check",
+       "klayout_beol",
+       "klayout_feol",
+       "klayout_met_min_ca_density",
+       "klayout_offgrid",
+       "klayout_pin_label_purposes_overlapping_drawing",
+       "klayout_zeroarea",
+       "lvs",
+       "oeb",
+       "spike_check",
+       "topcell_check",
+       "xor"
+      ],
+      "skipped": [
+       "magic_drc"
+      ],
+      "version": "1.3.7"
+     },
+     "qualified": true
+    }
+   }
   },
   "orfs": {
    "ref": "openroad/orfs@sha256:751a77afcade9882b51427e6d9d079b8e270e7a8f4aa66df2d0659457d1c29fd",
