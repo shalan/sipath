@@ -3867,6 +3867,85 @@ class BoundedSearch(unittest.TestCase):
             self.assertEqual(g["decisions"][-1]["winner"], "route@place.0.0")
             self.assertEqual(g["steps"]["place"]["kept"], ["place.3", "place.2", "place.0"])
 
+    def verified_items(self, failing=(0,), raise_on_fail=True, **opts):
+        """place -> route (ranked there: the baseline first, then d=2, then d=3) -> signoff, which fails for the
+        placements in ``failing`` (raising, as fail_on_violation does, or with a failed report) -> views."""
+        def signoff(ctx):
+            a = ctx.parent
+            while not a.step.startswith("place"):
+                a = a.parent
+            bad = a.params.get("d", 0) in failing
+            rpt = ctx.path("signoff.json")
+            _write_json(rpt, {"pass": not bad, "checks": ["drc", "setup"], "required": ["drc", "setup"],
+                              "failures": ["setup: -0.3 ns"] if bad else []})
+            if bad and raise_on_fail:
+                raise RuntimeError("signoff failed: setup")
+            ctx.outputs["signoff"] = rpt
+            ctx.metrics.update(wns=0.0, signoff_pass=not bad)
+        from sipath import demo
+        place, route, _ = self.items(keep=2, decide_at="route", **opts)
+        return [place, route, ("signoff", "signoff", signoff, {"step": "signoff"}),
+                ("views", "views", demo.fake_step(), {"step": "views"})]
+
+    def test_a_verified_search_takes_the_best_finalist_that_passes(self):
+        """#107: the branch with the best routed score fails signoff; the next one passes and the run continues
+        from it. Each branch is recorded passed, failed or unverified, with what verifying cost; the failure
+        of the first is handled (the run's execution completed)."""
+        from sipath import designfile, verdict
+        for raise_on_fail in (True, False):
+            with self.subTest(raise_on_fail=raise_on_fail), tempfile.TemporaryDirectory() as td:
+                f = self.flow(td)
+                designfile.run_items(f, self.verified_items(raise_on_fail=raise_on_fail, verify_at="signoff"))
+                d = f.decisions[-1]
+                self.assertEqual((d["at"], d["ranked_at"], d["verified"], d["complete"]),
+                                 ("signoff", "route", True, True))
+                self.assertEqual([(c["attempt"], c["outcome"]) for c in d["candidates"]],
+                                 [("route@place.0.0", "failed"), ("route@place.2.0", "passed"),
+                                  ("route.0", "unverified")])
+                self.assertEqual(d["winner"], "signoff@place.2.0")
+                self.assertIn("setup", d["candidates"][0]["detail"])
+                self.assertIn("attempt_seconds", d["spent"])
+                self.assertEqual(f.steps["views"].selected.parent.id, "signoff@place.2.0")
+                self.assertNotIn("signoff@place.3", f.steps)  # the third was never verified
+                v = verdict.verify(_read_json(os.path.join(td, "graph.json")))
+                self.assertEqual(v["execution"], "completed")
+                self.assertNotIn("setup", [c for c, x in v["checks"].items() if x["status"] == "failed"])
+
+    def test_a_verified_search_with_no_passing_finalist_fails_and_says_so(self):
+        from sipath import designfile, verdict
+        from sipath.scheduler import StepFailed
+        for opts, outcomes in (({}, ["failed", "failed", "failed"]),
+                               ({"finalists": 1}, ["failed", "unverified", "unverified"])):
+            with self.subTest(**opts), tempfile.TemporaryDirectory() as td:
+                f = self.flow(td)
+                with self.assertRaisesRegex(StepFailed, "no finalist passed"):
+                    designfile.run_items(f, self.verified_items(failing=(0, 2, 3), verify_at="signoff", **opts))
+                d = f.decisions[-1]
+                self.assertEqual(([c["outcome"] for c in d["candidates"]], d["complete"], d["winner"]),
+                                 (outcomes, False, None))
+                self.assertEqual(verdict.verify(_read_json(os.path.join(td, "graph.json")))["execution"], "failed")
+
+    def test_a_verified_search_resumes_without_running_again(self):
+        from sipath import designfile
+        with tempfile.TemporaryDirectory() as td:
+            designfile.run_items(self.flow(td), self.verified_items(verify_at="signoff"))
+            f = Flow(Design("fake", "fake", "x.v", "x.sdc", "macro", floorplan_def="x.def"), sky130hd("/p"), td,
+                     demo.fake_factory(), validate_inputs=False, resume=True)
+            designfile.run_items(f, self.verified_items(verify_at="signoff"))
+            # only the finalist whose signoff failed runs again (a failed attempt is never reused)
+            self.assertEqual([a.id for a in f.attempts if not a.resumed], ["signoff@place.0.0"])
+            self.assertEqual(f.decisions[-1]["winner"], "signoff@place.2.0")
+            self.assertEqual(f.head.parent.id, "signoff@place.2.0")
+
+    def test_verify_at_needs_a_check_step_after_decide_at(self):
+        from sipath import designfile
+        for opts, msg in (({"verify_at": "views"}, "needs a check step"), ({"verify_at": "place"}, "needs a check"),
+                          ({"finalists": 2}, "finalists needs verify_at"),
+                          ({"verify_at": "signoff", "finalists": 0}, "finalists needs verify_at")):
+            with self.subTest(**opts), tempfile.TemporaryDirectory() as td:
+                with self.assertRaisesRegex(ValueError, msg):
+                    designfile.run_items(self.flow(td), self.verified_items(**opts))
+
     def test_a_failed_branch_drops_out_and_bad_settings_are_refused(self):
         from sipath import designfile
         with tempfile.TemporaryDirectory() as td:

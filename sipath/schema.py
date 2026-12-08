@@ -163,6 +163,10 @@ FLOW_STEP = {
     "decide_at": F("str", "with keep: the later step where the branches are compared (its score, or decide_score) "
                           "and the run continues from the winner"),
     "decide_score": F("str", "with keep: the named score for that comparison (default: decide_at's score, else auto)"),
+    "verify_at": F("str", "with keep: a check step at or after decide_at (signoff, or a named profile of it); the "
+                          "branches, ranked at decide_at, run to it one at a time, best first, and the first whose "
+                          "checks pass wins; each is recorded passed, failed or unverified"),
+    "finalists": F("int", "with verify_at: how many of the ranked branches may be verified (default: all)"),
 }
 DESIGN = {
     "name": F("str", "run and report name", required=True),

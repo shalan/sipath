@@ -233,6 +233,8 @@ YAML or JSON; relative paths are relative to the file. Keys not listed are error
 | `keep` | int |  | bounded search: carry this step's best keep attempts (by its score; the baseline, the variant with no parameters or else the first, always among them) through the following steps as branches, each step named <step>@<attempt>, to decide_at |
 | `decide_at` | str |  | with keep: the later step where the branches are compared (its score, or decide_score) and the run continues from the winner |
 | `decide_score` | str |  | with keep: the named score for that comparison (default: decide_at's score, else auto) |
+| `verify_at` | str |  | with keep: a check step at or after decide_at (signoff, or a named profile of it); the branches, ranked at decide_at, run to it one at a time, best first, and the first whose checks pass wins; each is recorded passed, failed or unverified |
+| `finalists` | int |  | with verify_at: how many of the ranked branches may be verified (default: all) |
 
 ## Step parameters
 

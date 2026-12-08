@@ -113,6 +113,8 @@ proc ::flow_metrics {} {
   set core [$block getCoreArea]
   set carea [expr {double([$core dx]) * [$core dy]}]
   dict set m std_util [expr {$carea > 0 ? $area / $carea : 0}]
+  set dbu [$block getDbUnitsPerMicron]
+  dict set m cell_area_um2 [expr {$area / (double($dbu) * $dbu)}]
   return $m
 }
 proc ::flow_flag {key} {
