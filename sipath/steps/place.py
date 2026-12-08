@@ -245,12 +245,25 @@ def loop_clock_gates(ctx, nets, gates=None) -> list[tuple[str, str, str, str]]:
     loop (a ring oscillator's mux). With one of these on a clock net, this
     OpenROAD's clock tree synthesis dies balancing latency (#38, clkmix: the
     ring mux's A1 on clk; an AND clock gate on clk alone builds fine; the same
-    in 26Q4-2853)."""
+    in 26Q4-2853; upstream The-OpenROAD-Project/OpenROAD#12631)."""
     gates = combinational_clock_sinks(ctx, nets) if gates is None else gates
     if not gates:
         return []
     in_loops = {p.rsplit("/", 1)[0] for lp in timing_loops(ctx) for p in lp["pins"]}
     return [g for g in gates if g[1] in in_loops]
+
+
+def loop_clock_sources(ctx) -> list[str]:
+    """The clocks defined on an instance pin in a combinational timing loop (a
+    ring oscillator's clock on its mux output). With one of these, this
+    OpenROAD's latency balancing dies when CTS inserts a dummy load, even with
+    the loop's clock-net pin lifted (#45, upstream
+    The-OpenROAD-Project/OpenROAD#12631; 26Q4-2853)."""
+    internal = [(c, p) for c, p in db.clock_source_pins(ctx.session) if "/" in p]  # not a port
+    if not internal:
+        return []
+    in_loops = {p for lp in timing_loops(ctx) for p in lp["pins"]}
+    return sorted({f"{c} on {p}" for c, p in internal if p in in_loops})
 
 
 def gates_to_lift(ctx, nets, mode: str) -> tuple[list, list]:
@@ -278,6 +291,12 @@ def cts(ctx):
         log.warning("cts: %d combinational clock-net pin(s)%s kept out of the tree and joined to its root: %s",
                     len(lifted), " in a timing loop" if mode == "loops" else "", ctx.outputs["cts_lifted_pins"])
         place_ops.lift_pins(s, [(i, q) for _, i, q, _ in lifted])
+    # a dummy load with a timing loop in the clock's reach kills latency balancing (#45): none then
+    no_dummy = ([f"clock-net pins lifted out of a timing loop ({len(lifted)})"] if lifted else []) + \
+        [f"clock {c} in a timing loop" for c in loop_clock_sources(ctx)]
+    if no_dummy:
+        ctx.outputs["cts_dummy_loads_off"] = no_dummy
+        log.warning("cts: no dummy loads: %s", "; ".join(no_dummy))
     analog_before = _analog_terms(ctx)
     if p.get("max_slew") is not None:
         ctx.outputs["cts_characterization"] = {"max_slew_ns": p["max_slew"], "max_cap_pf": p["max_cap"]}
@@ -285,7 +304,7 @@ def cts(ctx):
         place_ops.clock_tree(s, ctx.pdk, nets, p.get("sink_clustering_size"), p.get("sink_clustering_levels"),
                              p.get("distance_between_buffers"),
                              place_ops.reconnect_tcl([(i, q, n) for n, i, q, _ in lifted]),
-                             p.get("max_slew"), p.get("max_cap"))
+                             p.get("max_slew"), p.get("max_cap"), dummy_loads=not no_dummy)
     except SessionDied as e:
         if not kept:
             raise

@@ -21,10 +21,14 @@ Found by running it:
   step (a fresh process). Patch routes time out after 30 min.
 - `clock_tree_synthesis -clk_nets` splits its value on spaces: names are
   passed space-joined, not list-quoted.
-- TritonCTS segfaults when a clock net drives a combinational cell that sits
-  in a timing loop (clkmix: the ring mux's A1); an AND clock gate alone does
-  not. Such pins are kept out of the tree and reconnected after it
-  (`lift_clock_gates`). 26Q4-2853 crashes the same way.
+- TritonCTS segfaults in latency balancing when a clock net drives a
+  combinational cell that sits in a timing loop (clkmix: the ring mux's A1);
+  an AND clock gate alone does not. Such pins are kept out of the tree and
+  reconnected after it (`lift_clock_gates`). A clock defined on a pin inside
+  the loop (clkmix's `ring`, on the mux output) still crashes it, with the
+  pin lifted, when CTS inserts a dummy load: CTS then runs without dummy
+  loads. 26Q3-1867 and 26Q4-2853 crash the same way; reported as
+  The-OpenROAD-Project/OpenROAD#12631.
 - `configure_cts_characterization` takes SI units (s, F) and ignores
   `-max_slew` or `-max_cap` given alone: both come from the Liberty unless
   both are set (`max_slew` and `max_cap` go as a pair).
