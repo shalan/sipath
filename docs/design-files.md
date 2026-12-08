@@ -50,6 +50,8 @@ macros:
   halo: 15
   supplies: {"^vpwr[amp]$": VDD, "^vgnd$": VSS}
   grid_stripes: [{layer: met3, width: 2, pitch: 30, offset: 5}]
+  supply_adapter: mypkg.ram:supplies   # tabs pdngen leaves off the grid: this adapter, not the generic strap
+  supply_adapter_options: {escape: met2}   # read by the adapter (docs/flow.md, Power)
   grid_connects: [[met3, met4]]
   auto_blackbox: true               # no lib: a black-box Liberty model from the LEF (opt-in)
   gds: ip/sram.gds                  # signoff DRC (and LVS when cdl is given)
@@ -155,7 +157,7 @@ writes generated inputs under `examples/inputs/` (`examples/designs.py`,
 | `tb/openframe_gcd8_tb.v` | functional RTL testbench for the shared OpenFrame wrapper: all 256 four-bit operand pairs and GPIO controls |
 | `dp8.py`, `mcu8.py` | Python entry points that build dp8 and mcu8 and run them from code |
 | `agent_sdk.py` | an agent session through the Claude Agent SDK and the MCP server ([agents](agents.md)) |
-| `plugin_example.py` | a plugin with one of each extension point (step, score, signoff check, design-file extension) |
+| `plugin_example.py` | a plugin with one of each extension point (step, score, signoff check, design-file extension, supply adapter) |
 
 The two testbenches exercise the shared RTL, independent of the search flow.
 With Icarus Verilog (`iverilog` and `vvp`) installed, run the reusable test hook:

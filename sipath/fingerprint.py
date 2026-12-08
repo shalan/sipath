@@ -172,6 +172,7 @@ def inputs(design, pdk, config=None, provenance: dict | None = None, *, allow_mi
     for name in sorted(loaded.get("plugins") or []):  # registry.loaded(): the plugin modules by name
         f = getattr(sys.modules.get(name), "__file__", None)
         plugins[name] = file_hash(f) if f else None
+    adapters = supply_adapter_code(design)
     cfg = config.to_dict() if hasattr(config, "to_dict") else dict(config or {})
     out = {
         "design": digest(design),
@@ -183,6 +184,8 @@ def inputs(design, pdk, config=None, provenance: dict | None = None, *, allow_mi
         "config": {k: cfg.get(k) for k in RESULT_CONFIG if k in cfg},
         "code": code_identity(),
     }
+    if adapters:
+        out["supply_adapters"] = adapters
     if sourced:
         out["sourced_sdc"] = sourced
     if opaque:
@@ -227,6 +230,8 @@ def changes(old: dict | None, new: dict) -> list[str]:
                    f"{nc.get('version')} {nc.get('digest')})")
     if old.get("plugin_code") != new.get("plugin_code"):
         out.append("plugin code changed")
+    if old.get("supply_adapters") != new.get("supply_adapters"):
+        out.append("a macro's supply adapter changed")
     if old.get("config") != new.get("config"):
         keys = [k for k in set(old.get("config") or {}) | set(new.get("config") or {})
                 if (old.get("config") or {}).get(k) != (new.get("config") or {}).get(k)]
@@ -244,6 +249,17 @@ def attempt(run_digest: str, step: str, params: dict, parent_fp: str | None, def
                    **({"code": code} if code else {})})
 
 
+def supply_adapter_code(design) -> dict:
+    """{macro inst: the code of its supply adapter} (step_code: a plugin's or module:function's file hash), for the
+    macros that name one: an edited adapter draws other wiring."""
+    named = {m.inst: m.supply_adapter for m in getattr(design, "macros", None) or []
+             if getattr(m, "supply_adapter", None)}
+    if not named:
+        return {}
+    from . import registry
+    return {inst: step_code(registry.resolve_supply_adapter(ref)) for inst, ref in sorted(named.items())}
+
+
 def step(run_digest: str, step_name: str, variants, score, parent_fp: str | None, defaults=None,
          code: str | None = None) -> str:
     """A step: the same over all its variants and the score that selects among them."""
@@ -255,14 +271,15 @@ def step_code(fn) -> str | None:
     """Which function a step runs, and its source: ``module:qualified_name`` (two functions of one module are two
     steps), and for a function from outside sipath (a plugin's, a design file's ``module:function``) the hash of
     its module's file, which holds the function and what it calls there. sipath's own steps: the name alone (the
-    run's code identity covers their source). None without a function."""
+    run's code identity covers their source; not its examples' and tests', which are hashed like a plugin's). None without a function."""
     import inspect
     import sys
     if fn is None:
         return None
     mod = getattr(fn, "__module__", None) or ""
     ident = f"{mod}:{getattr(fn, '__qualname__', None) or getattr(fn, '__name__', None) or type(fn).__qualname__}"
-    if not mod or mod == "sipath" or mod.startswith("sipath."):
+    # sipath's own code is in code_identity, but for its examples and tests (sipath.examples.plugin_example)
+    if not mod or mod == "sipath" or (mod.startswith("sipath.") and mod.split(".")[1] not in ("examples", "tests")):
         return ident
     try:
         f = inspect.getsourcefile(sys.modules[mod]) or inspect.getfile(fn)

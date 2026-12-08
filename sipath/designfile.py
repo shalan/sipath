@@ -137,6 +137,13 @@ def design_from_dict(data: dict, base: str) -> Design:
             m["grid_stripes"] = [_strap(s) for s in m["grid_stripes"]]
         if m.get("grid_connects") is not None:
             m["grid_connects"] = [tuple(c) for c in m["grid_connects"]]
+        if m.get("supply_adapter"):  # after the plugins: a name they register, or module:function
+            try:
+                registry.resolve_supply_adapter(m["supply_adapter"])
+            except registry.RegistryError as e:
+                raise ValueError(f"macro {m.get('inst')}: {e}") from e
+        elif m.get("supply_adapter_options"):
+            raise ValueError(f"macro {m.get('inst')}: supply_adapter_options without a supply_adapter")
         macros.append(Macro(**m))
     kw["macros"] = macros
     kw["groups"] = [Group(**{**g, "box": tuple(g["box"]) if g.get("box") else None}) for g in data.get("groups", [])]

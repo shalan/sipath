@@ -13,8 +13,25 @@ than the margin without touching it (a notch) is bridged with a fill shape.
 Every shape is snapped inward to the manufacturing grid (pin edges in some
 vendor LEFs are not on it) and via arrays are centred on their landing. The
 result is verified afterwards with ``check_power_grid`` by the caller.
+
+A macro whose supply tabs need geometry the generic strap cannot draw (a tab
+narrower than the strap minimum, an escape with a bend) names a supply adapter
+(``supply_adapter``, sipath.registry). The adapter gets a ``SupplyRequest`` per
+pin pdngen left off the grid: the pin's shapes, the special shapes and the
+instance's obstructions in die coordinates, ``draw`` (special wiring with via
+arrays from the PDK's vias) and ``connect`` (the generic strap, with its limits
+overridden for this macro). What it adds is judged as a strap is (``judge``):
+inside the die, clear of every macro's obstructions on its layer but on the
+pin's own metal (an abstract's obstruction often covers its pins), and the pin
+touched by a shape of its net on the pin's layer; the caller then fails on
+shorts between special nets, ``check_power_grid`` checks the grid and signoff
+DRC the rules (enclosures, spacing).
 """
 from __future__ import annotations
+
+import functools
+import re
+from dataclasses import dataclass, field
 
 from .tools.openroad.tcl import q, tcl_parse
 
@@ -136,6 +153,145 @@ def connect(session, inst: str, pin_pattern: str, layers: list[str], die, *, max
                         "length": best["length"], "notch_fills": len(best["fills"]),
                         "vias_already_there": best["skipped_vias"]})
     return records
+
+
+@dataclass
+class SupplyRequest:
+    """One supply pin of ``inst`` that a supply adapter connects to ``net``'s grid. Coordinates in DBU, die
+    coordinates; ``layers`` the routing layers bottom to top; ``options`` the macro's ``supply_adapter_options``."""
+    session: object
+    inst: str
+    pin: str
+    net: str
+    layers: list
+    die: tuple
+    via_pitch: int = 1600
+    via_inset: int = 800
+    options: dict = field(default_factory=dict)
+    macro: object = None
+    pdk: object = None
+
+    @functools.cached_property
+    def _dump(self):
+        self.session.run(DUMP)
+        o, bx0, by0, bx1, by1, W, H, pins, obs = tcl_parse(self.session.value(
+            f"::flow_pc_dump {q(self.inst)} {q('^' + re.escape(self.pin) + '$')}"))
+        bx0, by0, bx1, by1, W, H = map(int, (bx0, by0, bx1, by1, W, H))
+        shapes = [(ly, _rect(o, bx0, by0, W, H, *map(int, r))) for _, _, sh in pins for ly, *r in sh]
+        return (bx0, by0, bx1, by1), shapes, [(ly, _rect(o, bx0, by0, W, H, *map(int, r))) for ly, *r in obs]
+
+    @property
+    def bbox(self) -> tuple:
+        """The instance's box."""
+        return self._dump[0]
+
+    @property
+    def pin_shapes(self) -> list:
+        """[(layer, box)] of the pin."""
+        return self._dump[1]
+
+    @property
+    def obstructions(self) -> list:
+        """[(layer, box)] of the instance's obstructions."""
+        return self._dump[2]
+
+    @property
+    def special(self) -> list:
+        """[(net, layer, box)]: the special wiring on the routing layers now (grid, rings, straps, vias)."""
+        return special_shapes(self.session, self.layers)
+
+    @functools.cached_property
+    def dbu(self) -> int:
+        """Database units per micron."""
+        return int(self.session.value("[ord::get_db_block] getDbUnitsPerMicron"))
+
+    @functools.cached_property
+    def grid(self) -> int:
+        """The manufacturing grid (DBU)."""
+        return max(1, int(self.session.value("[ord::get_db_tech] getManufacturingGrid") or 1))
+
+    def draw(self, layer: str, box, to_layer: str | None = None, via_box=None) -> int:
+        """Special wiring of ``net``: ``box`` on ``layer`` and, with ``to_layer``, a landing on each layer between
+        and via arrays (the PDK's vias, at ``via_pitch``) in ``via_box`` up to ``to_layer``. Boxes are snapped
+        inward to the manufacturing grid. Returns how many via positions an existing via of the net already held."""
+        if layer not in self.layers or (to_layer and to_layer not in self.layers):
+            raise ValueError(f"draw: {layer!r} / {to_layer!r} is not a routing layer {self.layers}")
+        if to_layer and self.layers.index(to_layer) < self.layers.index(layer):
+            raise ValueError(f"draw: vias go up, from {layer} to {to_layer}")
+        s = _on_grid({"box": tuple(box), "layer": layer, "to_layer": to_layer or layer,
+                      "via_box": tuple(via_box or box)}, self.grid)
+        for b in (s["box"], s["via_box"]):
+            if b[2] <= b[0] or b[3] <= b[1]:
+                raise ValueError(f"draw: empty box {b} after snapping to the {self.grid} DBU grid")
+        placed = [(n, ly, int(x), int(y)) for n, ly, x, y in tcl_parse(self.session.value("::flow_pc_vias"))]
+        return _draw(self.session, self.net, s, self.layers, _via_table(self.session, self.layers),
+                     self.via_pitch, self.via_inset, self.grid, placed)
+
+    def connect(self, **limits) -> dict:
+        """The generic strap for this pin, with ``limits`` (max_len, margin, min_width, ...) for this macro: its
+        record, as ``connect`` gives it."""
+        recs = connect(self.session, self.inst, f"^{re.escape(self.pin)}$", self.layers, self.die,
+                       **{"via_pitch": self.via_pitch, "via_inset": self.via_inset, **limits})
+        return recs[0] if recs else {"ok": False, "why": [f"{self.inst} has no pin {self.pin} on a net"]}
+
+
+def special_shapes(session, layers) -> list:
+    """[(net, layer, box)] of the special wiring on ``layers`` (vias on their bottom and top layers)."""
+    session.run(DUMP)
+    return [(n, ly, tuple(map(int, r))) for n, ly, *r in tcl_parse(session.value(
+        "::flow_pc_special {" + " ".join(layers) + "}"))]
+
+
+def obstructions(session, inst: str) -> list:
+    """[(layer, box)] of the obstructions of ``inst``, in die coordinates."""
+    session.run(DUMP)
+    o, bx0, by0, _, _, W, H, _, obs = tcl_parse(session.value(f"::flow_pc_dump {q(inst)} {q('^$')}"))
+    bx0, by0, W, H = map(int, (bx0, by0, W, H))
+    return [(ly, _rect(o, bx0, by0, W, H, *map(int, r))) for ly, *r in obs]
+
+
+def _covered(r, rects) -> bool:
+    """Whether the rectangles ``rects`` cover ``r`` entirely."""
+    if r[2] <= r[0] or r[3] <= r[1]:
+        return True
+    for c in rects:
+        if _overlap(r, c):
+            x0, y0, x1, y1 = r
+            parts = [(x0, y0, x1, max(y0, c[1])), (x0, min(y1, c[3]), x1, y1),  # below, above c
+                     (x0, max(y0, c[1]), max(x0, c[0]), min(y1, c[3])),  # left of c
+                     (min(x1, c[2]), max(y0, c[1]), x1, min(y1, c[3]))]  # right of c
+            rest = [x for x in rects if x is not c]
+            return all(_covered(p, rest) for p in parts)
+    return False
+
+
+def judge(rec, added, blocked, die, connected: bool, pin_shapes=(), limit: int = 8) -> dict:
+    """A supply adapter's record against what it drew: ``added`` [(net, layer, box)] the special shapes it added,
+    ``blocked`` [(inst, layer, box)] the macros' obstructions, ``connected`` whether a shape of the pin's net now
+    touches the pin on its layer, ``pin_shapes`` [(layer, box)] the pin's own shapes. An adapter's word is not the
+    connection: a record claiming ``ok`` with a shape outside the die or across an obstruction (other than on the
+    pin's own metal, which an abstract's obstruction often covers too), or with the pin still untouched, fails."""
+    if not isinstance(rec, dict) or not isinstance(rec.get("ok"), bool):
+        return {"ok": False, "why": [f"the adapter returned {rec!r:.200}, not a record with ok: true or false"],
+                "shapes": len(added)}
+    out = dict(rec, shapes=len(added))
+    why = [str(w) for w in (rec.get("why") or [])] if isinstance(rec.get("why"), (list, tuple)) else \
+        ([str(rec["why"])] if rec.get("why") else [])
+    problems = []
+    for net, ly, b in added:
+        if not (die[0] <= b[0] and b[2] <= die[2] and die[1] <= b[1] and b[3] <= die[3]):
+            problems.append(f"{net} on {ly} at {b} is outside the die")
+        own = [pb for pl, pb in pin_shapes if pl == ly]
+        problems += [f"{net} on {ly} at {b} crosses the obstruction of {inst} on {ly} at {ob}"
+                     for inst, ol, ob in blocked if ol == ly and _overlap(b, ob) and not _covered(
+                         (max(b[0], ob[0]), max(b[1], ob[1]), min(b[2], ob[2]), min(b[3], ob[3])), own)]
+    if rec["ok"] and not connected:
+        problems.append("reported connected, but no special shape of its net touches the pin on the pin's layer")
+    if problems:
+        out.update(ok=False, why=problems[:limit] + why)
+    elif not rec["ok"]:
+        out["why"] = why or ["the adapter gave no reason"]
+    return out
 
 
 def connect_bterms(session, nets: list[str], layers: list[str], die, *, max_len: int = 10 ** 7,

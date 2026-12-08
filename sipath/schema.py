@@ -63,6 +63,10 @@ MACRO = {
     "grid_connects": F("list[pair]", "macro grid layer pairs"),
     "grid_starts_with": F("str", "first macro grid stripe polarity; omitted keeps OpenROAD default", choices=("POWER", "GROUND")),
     "grid_halo": F("number", "macro grid halo (um)"),
+    "supply_adapter": F("str", "supply pins pdngen leaves off the grid are connected by this adapter (a plugin's "
+                               "registered name, or module:function) instead of the generic strap; what it draws "
+                               "is checked like a strap"),
+    "supply_adapter_options": F("dict", "options the supply adapter reads (req.options)"),
     "gds": F("path", "layout for signoff and the written GDS"),
     "cdl": F("path", "transistor/subcircuit netlist for LVS"),
     "lvs": F("str", "blackbox: LVS checks only the connections to its pins", choices=("blackbox",)),

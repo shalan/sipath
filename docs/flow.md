@@ -113,6 +113,27 @@ capabilities in `graph.json`.
   (`power_connections_failed` lists them with each direction's reason; a tab
   whose overlap with a reachable target is under the 1 µm strap minimum says
   `narrow` rather than out of reach).
+- A macro whose tabs need geometry the generic strap cannot draw (a tab
+  narrower than the strap minimum, an escape that bends around its
+  obstructions) names a supply adapter: `supply_adapter: <name>` (a plugin's,
+  `@registry.supply_adapter("name")`, or `module:function`) and
+  `supply_adapter_options`. The adapter connects each of its grid-net tabs
+  pdngen left off the grid, in place of the generic strap. It gets a
+  `powerconnect.SupplyRequest`: the pin's shapes, the special wiring and the
+  macro's obstructions in die coordinates, `draw` (special wiring and via
+  arrays from the PDK's vias) and `connect` (the generic strap with this
+  macro's own limits). It returns `{ok, why}`, and its word is not the
+  connection: the step fails the pin when what it added leaves the die or
+  crosses any macro's obstruction on that layer (other than on the pin's own
+  metal, which an abstract's obstruction often covers), when no special shape of the
+  net then touches the pin on the pin's layer, or when the adapter raises.
+  Shorts between special nets fail the step as for straps, `extract` fails a
+  grid `check_power_grid` finds unconnected, and signoff DRC checks
+  enclosures and spacing. `power_connections` names the adapter on each of
+  its pins (metric `power_straps_adapted`); the adapter's code is part of the
+  run's identity, so a resume redoes `physical` after it changes. The global
+  strap minimum is not lowered. `sipath/examples/plugin_example.py` has one
+  (`listed_shapes`: boxes listed per pin in the design file).
 - 3.3 V analog supplies (VDDA/VSSA) are routed from a launch point at the pad
   tab to the macro tabs on met3–met5 with a 2 µm rule, frozen as special nets
   and strapped to the pad.
