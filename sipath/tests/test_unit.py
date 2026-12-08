@@ -3417,7 +3417,8 @@ class Doctor(unittest.TestCase):
         rc, out = self.run_doctor(runner=None)
         self.assertEqual(rc, 1)
         self.assertIn("FAIL  runtime: no OpenROAD found", out)
-        self.assertIn("docker pull openroad/orfs@sha256:", out)
+        from sipath.toolchain import runtime_defaults
+        self.assertIn("docker pull " + runtime_defaults()["image"], out)
         self.assertTrue(out.rstrip().endswith("not ready: fix the FAIL lines"))
 
     def test_a_native_runner_is_named_and_a_pdk_of_another_release_fails(self):
@@ -7231,8 +7232,8 @@ class ConfigTests(unittest.TestCase):
                 fh.write("#!/bin/sh\n")
             os.chmod(os.path.join(d, "sipath-bin", name), 0o755)
         cfg = Config(tools_root=d)
-        with open(os.path.join(d, ".sipath-image"), "w") as fh:
-            fh.write(cfg.image + "\n")
+        with open(os.path.join(d, ".sipath-image"), "w") as fh:  # install-tools' image: ORFS on Linux amd64
+            fh.write(cfg.native_install_ref + "\n")
         saved = {k: os.environ.pop(k, None) for k in ("SIPATH_OPENROAD", "SIPATH_PLATFORMS")}
         path = os.environ["PATH"]
         os.environ["PATH"] = "/nonexistent"  # no openroad, no docker

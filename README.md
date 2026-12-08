@@ -146,22 +146,28 @@ diagram is drawn by `docs/diagrams/flow_diagram.py`.
 
 Versions are the ones locked in `sipath/toolchain.json` (images pinned by
 digest); `python3 -m sipath toolchain --check` compares what is installed.
+With Docker, runs use the SiPath tools image (`docker/sipath`), one image with
+every tool below, built from pinned sources and qualified on linux/amd64 and
+linux/arm64 alike: `ghcr.io/shalan/sipath-tools:26q4.1`, the child for the
+host's architecture by digest, so Apple silicon runs natively
+([PDKs and runtimes](docs/pdks-and-runtimes.md#the-sipath-tools-image)).
 
-| tool | version | what SiPath uses it for | from |
-|---|---|---|---|
-| [OpenROAD](https://github.com/The-OpenROAD-Project/OpenROAD) (OpenSTA, OpenRCX, PDNSim, RePlAce, TritonCTS, FastRoute, TritonRoute, Resizer, ICeWall) | 26Q3-1867-g84e3ff1eb2 | floorplan to extraction in live sessions; timing at synthesis and nine-corner signoff STA; antenna checks; heatmaps; layout pictures | ORFS image, or `install-tools` |
-| [Yosys](https://github.com/YosysHQ/yosys) with ABC and slang | 0.68 | synthesis and the ABC recipe sweep, SystemVerilog through slang, lint, equivalence (bounded, induction) | ORFS image |
-| [Verilator](https://github.com/verilator/verilator) | not locked | RTL lint (`--lint-only -Wall`), when it is found | host, optional |
-| [KLayout](https://github.com/KLayout/klayout) | 0.30.7 | GDS stream-out, DRC, density, standard-cell and full-device LVS, XOR, seal ring, chip check | ORFS image |
-| [Magic](https://github.com/RTimothyEdwards/magic) | 8.3.685 | chip assembly into a frame (`integrate`); optional Magic DRC and XOR | Magic image (`docker/magic`) |
-| [cf-precheck](https://pypi.org/project/cf-precheck/), with [Netgen](https://github.com/RTimothyEdwards/netgen) and [CVC](https://github.com/d-m-bailey/cvc) | 1.3.7 (Netgen 1.5.325, CVC 1.1.7) | ChipFoundry's tapeout precheck on harness designs: LVS (Netgen), OEB and ERC (CVC), XOR, DRC | precheck image (`docker/precheck`) |
-| [open_pdks](https://github.com/RTimothyEdwards/open_pdks) via [ciel](https://github.com/fossi-foundation/ciel) | 8afc8346 | the Sky130 PDK: sky130A/B, hd and hs cells, IO, SRAM macros | `python3 -m sipath install-pdk` |
-| CD-LNS macro placer (PyTorch) | vendored | the `cdlns` macro placement method | `python3 -m sipath setup-placer` |
+| tool | version | what SiPath uses it for |
+|---|---|---|
+| [OpenROAD](https://github.com/The-OpenROAD-Project/OpenROAD) (OpenSTA, OpenRCX, PDNSim, RePlAce, TritonCTS, FastRoute, TritonRoute, Resizer, ICeWall) | 26Q4-2853-g93e80ffb10 | floorplan to extraction in live sessions; timing at synthesis and nine-corner signoff STA; antenna checks; heatmaps; layout pictures |
+| [Yosys](https://github.com/YosysHQ/yosys) with ABC and slang | 0.68+ | synthesis and the ABC recipe sweep, SystemVerilog through slang, lint, equivalence (bounded, induction) |
+| [Verilator](https://github.com/verilator/verilator), [Icarus Verilog](https://github.com/steveicarus/iverilog) | 5.032, 12.0 | RTL lint (`--lint-only -Wall`); simulation in tests |
+| [KLayout](https://github.com/KLayout/klayout) | 0.30.13 | GDS stream-out, DRC, density, standard-cell and full-device LVS, XOR, seal ring, chip check |
+| [Magic](https://github.com/RTimothyEdwards/magic) | 8.3.685 | chip assembly into a frame (`integrate`); optional Magic DRC and XOR |
+| [cf-precheck](https://pypi.org/project/cf-precheck/), with [Netgen](https://github.com/RTimothyEdwards/netgen) and [CVC](https://github.com/d-m-bailey/cvc) | 1.3.7 (Netgen 1.5.325, CVC 1.1.7) | ChipFoundry's tapeout precheck on harness designs: LVS (Netgen), OEB and ERC (CVC), XOR, DRC |
+| [open_pdks](https://github.com/RTimothyEdwards/open_pdks) via [ciel](https://github.com/fossi-foundation/ciel) | 8afc8346 | the Sky130 PDK: sky130A/B, hd and hs cells, IO, SRAM macros (`python3 -m sipath install-pdk`) |
+| CD-LNS macro placer (PyTorch) | vendored | the `cdlns` macro placement method (`python3 -m sipath setup-placer`) |
 
-The SiPath tools image (`docker/sipath`) carries every tool above in one image, built from pinned sources for
-linux/amd64 and linux/arm64 alike: OpenROAD 26Q4-2853-g93e80ffb10, Yosys 0.68+, KLayout 0.30.13, Magic 8.3.685,
-Netgen 1.5.325, CVC 1.1.7 and cf-precheck 1.3.7 (`images.sipath`). It replaces the images above as the default once
-it is published and qualified ([PDKs and runtimes](docs/pdks-and-runtimes.md#the-sipath-tools-image)).
+Without Docker, `install-tools` unpacks the locked ORFS image (OpenROAD
+26Q3-1867-g84e3ff1eb2, Yosys 0.68, KLayout 0.30.7) on Linux x86_64; the
+split ORFS, Magic and precheck images it comes with remain the Docker default
+for a platform without a qualified record, and an explicit image override
+always wins.
 
 ## Results
 
