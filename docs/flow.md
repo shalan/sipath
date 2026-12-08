@@ -484,6 +484,26 @@ for all, `box` for those in a box).
   is applied to the branches' attempts the same way (its reason recorded in
   the decision). Branches run one after
   another, each within the budgets; `--plan` shows the steps on branches.
+- **Verified search** (`verify_at: signoff`, optional `finalists: n`). A
+  score at `decide_at` cannot see a hold, slew, antenna or DRC failure that
+  signoff finds later. With `verify_at` (a check step at or after
+  `decide_at`: `signoff`, a check, or a named profile of signoff with its own
+  `checks`), the branches are ranked at `decide_at` and then run on to
+  `verify_at` one at a time, best first; the first whose checks on its layout
+  all pass (every check since the layout last changed) wins, and the run
+  continues from it. `finalists` caps how many are verified. The decision in
+  `graph.json` lists each branch with its rank score and its outcome
+  (`passed`, `failed` with what failed, or `unverified`: not reached), and
+  `spent` (the attempt seconds and wall time verifying took). A finalist that
+  failed is a handled branch; when none passes, the decision is recorded
+  incomplete and the run fails with that list. `--plan` counts the steps
+  after `decide_at` once per finalist (the most it can run). On resume the
+  passing finalist and those before it are reused, but a failed signoff
+  attempt runs again, as any failed attempt does. Objectives for the ranking:
+  `min_area` (standard-cell area, `cell_area_um2`, recorded on every
+  checkpoint) and `min_power` (`power_total_w`, vectorless, which `cts`, the
+  routing steps and `route_repair` report: decide there, not at `extract`),
+  next to the timing scores; the clock period comes from the SDC.
   Measured with `keep: 2` to `extract`: on gcd8 the selected placement
   (density 0.75) also won after extraction (setup slack 4.364 against 4.249
   ns for the baseline); on dp8 the two kept placements (target density 0.55

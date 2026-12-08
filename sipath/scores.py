@@ -69,6 +69,18 @@ def drc_then_slack(m):
     return (-m["drc"], worst)
 
 
+def min_area(m):
+    """Smaller standard-cell area (cell_area_um2) is better."""
+    v = m.get("cell_area_um2")
+    return None if v is None else -float(v)
+
+
+def min_power(m):
+    """Lower total power (power_total_w: the typical corner's, vectorless unless activity was read) is better."""
+    v = m.get("power_total_w")
+    return None if v is None else -float(v)
+
+
 def auto(m):
     """Setup slack when the design is constrained, else wirelength. Works for
     designs without clocks (where slack is undefined)."""
@@ -170,7 +182,7 @@ synth_select.selector = True  # chooses among all attempts (Flow._select), not o
 
 SCORES = {f.__name__: f for f in (setup_wns, hpwl, drc_then_wns, drc_then_slack, wns_then_hpwl, macro_hpwl,
                                            macro_quick, routability_then_wns, hotspots_then_wns, synth_area, synth_wns_then_area,
-                                           synth_select, auto)}
+                                           synth_select, min_area, min_power, auto)}
 
 
 def get(name):

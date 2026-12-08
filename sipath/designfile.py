@@ -398,14 +398,88 @@ def drv_passes(flow, name, fn, r, attempted_steps=None):
     return r
 
 
+def _branch_step(flow, name, ref, fn, item, suffix, parent, score, failed):
+    """Step ``name`` on one bounded-search branch (``<name>@<suffix>``; the selected branch keeps the plain name).
+    Its selection, or None when it failed there (recorded in ``failed``); a cancel or a budget stops the run."""
+    bname = f"{name}@{suffix}" if suffix else name
+    attempted_steps = {bname}
+    try:
+        br = flow.step(bname, fn, parent=parent, variants=item.get("variants"), score=score,
+                       parallel=item.get("parallel", 1))
+        if ref == "route_repair":
+            br = drv_passes(flow, bname, fn, br, attempted_steps)
+    except (StepCancelled, BudgetExceeded):
+        raise  # the run stops (resumable): not a branch that lost, and no comparison is recorded
+    except StepFailed as e:
+        lines = str(e).splitlines() or [type(e).__name__]
+        log.warning("bounded search: branch %s ended at %s: %s", suffix or "selected", name, lines[0])
+        # the step's line, and the first attempt's error under it (what failed, not only that it did)
+        reason = lines[0] + (f": {lines[1].strip()}" if len(lines) > 1 else "")
+        failed.append({"branch": suffix or "selected", "at": name, "reason": reason[:300],
+                       # the exact executions this decision handled (a later run of the step is not them)
+                       "attempts": [{"id": a.id, "finished_at": a.finished_at} for a in flow.attempts
+                                    if a.step in attempted_steps and a.status == "failed"]})
+        return None
+    return br.selected
+
+
+def verify_branches(flow, tail, branches, ranked_at, score, verify_at, finalists, failed):
+    """#107: the branches, ranked at ``ranked_at`` by ``score``, run the ``tail`` steps (after ``ranked_at``, through
+    the check step ``verify_at``) one at a time, best first; the first whose checks on its layout all pass wins
+    (verdict.layout_verdict). At most ``finalists`` are verified; each is recorded passed, failed or unverified,
+    with the attempt seconds spent. None passing: recorded, and the run fails."""
+    from . import verdict
+    import time
+    ranked = flow.rank([a for _, a in branches], score)
+    suffix = {id(a): s for s, a in branches}
+    outcomes, winner, spent, t0 = {}, None, 0.0, time.time()
+    for n, (value, cand) in enumerate(ranked):
+        if winner is not None or (finalists and n >= finalists):
+            outcomes[cand.id] = {"outcome": "unverified",
+                                 "detail": "a better-ranked branch passed" if winner is not None else
+                                           f"beyond finalists: {finalists}"}
+            continue
+        before = {a.id for a in flow.attempts}
+        p = cand
+        for name, ref, fn, item in tail:
+            p = _branch_step(flow, name, ref, fn, item, suffix[id(cand)], p,
+                             item.get("score"), failed)
+            if p is None:
+                break
+        spent += sum(a.seconds or 0 for a in flow.attempts if a.id not in before and not a.resumed)
+        if p is None:
+            outcomes[cand.id] = {"outcome": "failed", "detail": failed[-1]["reason"]}
+            continue
+        try:
+            v = verdict.layout_verdict(p)
+        except ValueError as exc:
+            outcomes[cand.id] = {"outcome": "failed", "checked_by": p.id, "detail": str(exc)[:200]}
+            continue
+        if v["pass"]:
+            outcomes[cand.id] = {"outcome": "passed", "checked_by": p.id}
+            winner = p
+        else:
+            outcomes[cand.id] = {"outcome": "failed", "checked_by": p.id,
+                                 "detail": "; ".join(v["failures"])[:200] or "no signoff report"}
+    return flow.record_verified(verify_at, ranked_at, score, ranked, outcomes, winner, failed,
+                                {"attempt_seconds": round(spent, 1), "wall_seconds": round(time.time() - t0, 1)})
+
+
 def run_items(flow, items, cfg=None):
     """Run resolved flow items ([(name, ref, fn, item)]) on ``flow``, each from the previous selection; a step
     with ``keep`` carries its best attempts as branches (steps named <step>@<attempt>) to its ``decide_at``,
-    where the winner continues (Flow.keep, Flow.decide)."""
+    where the winner continues (Flow.keep, Flow.decide), or, with ``verify_at``, where the branches are ranked
+    and verified in that order (verify_branches)."""
     snapshots = getattr(cfg, "snapshots", "off") if cfg is not None else "off"
     check_search(items)
+    names = [n for n, _, _, _ in items]
     parent, branches, decide = None, None, None  # branches: [(suffix, attempt)] while a bounded search runs
-    for name, ref, fn, item in items:
+    skip_through = None  # the steps verify_branches ran on the winner's branch
+    for i, (name, ref, fn, item) in enumerate(items):
+        if skip_through is not None:
+            if name == skip_through:
+                skip_through = None
+            continue
         score = item.get("score") or ("hotspots_then_wns" if item.get("adapt") else None)
         if branches is None:
             r = flow.step(name, fn, parent=parent, variants=item.get("variants"), score=score,
@@ -424,39 +498,32 @@ def run_items(flow, items, cfg=None):
                 baseline = next((a for a in r.attempts if a.params == variants[base]), None)
                 kept = flow.keep(name, int(item["keep"]), baseline)
                 branches, failed = [("" if a is r.selected else a.id, a) for a in kept], []
-                decide = (item["decide_at"], item.get("decide_score"))
+                decide = (item["decide_at"], item.get("decide_score"), item.get("verify_at"), item.get("finalists"))
             continue
         alive = []
         for suffix, p in branches:  # the same step on every branch; a branch that fails ends there
-            bname = f"{name}@{suffix}" if suffix else name
-            attempted_steps = {bname}
-            try:
-                br = flow.step(bname, fn, parent=p, variants=item.get("variants"), score=score,
-                               parallel=item.get("parallel", 1))
-                if ref == "route_repair":
-                    br = drv_passes(flow, bname, fn, br, attempted_steps)
-            except (StepCancelled, BudgetExceeded):
-                raise  # the run stops (resumable): not a branch that lost, and no comparison is recorded
-            except StepFailed as e:
-                log.warning("bounded search: branch %s ended at %s: %s", suffix or "selected", name,
-                            str(e).splitlines()[0])
-                failed.append({"branch": suffix or "selected", "at": name, "reason": str(e).splitlines()[0][:200],
-                               # the exact executions this decision handled (a later run of the step is not them)
-                               "attempts": [{"id": a.id, "finished_at": a.finished_at} for a in flow.attempts
-                                            if a.step in attempted_steps and a.status == "failed"]})
-                continue
-            alive.append((suffix, br.selected))
+            sel = _branch_step(flow, name, ref, fn, item, suffix, p, score, failed)
+            if sel is not None:
+                alive.append((suffix, sel))
         if not alive:
             raise StepFailed(f"bounded search: every branch failed at {name}")
         branches = alive
         if name == decide[0]:
-            parent = flow.decide(name, [a for _, a in branches], decide[1] or score or "auto", failed=failed)
+            how = decide[1] or score or "auto"
+            if decide[2]:
+                tail = items[i + 1:names.index(decide[2]) + 1]
+                parent = verify_branches(flow, tail, branches, name, how, decide[2], decide[3], failed)
+                skip_through = decide[2] if tail else None
+            else:
+                parent = flow.decide(name, [a for _, a in branches], how, failed=failed)
             branches, decide = None, None
     return flow
 
 
 def check_search(items) -> None:
-    """keep needs a decide_at that names a later step of the same flow (and no other search open)."""
+    """keep needs a decide_at that names a later step of the same flow (and no other search open); verify_at a
+    check step at or after it."""
+    from .params import CHECK_STEPS
     names = [n for n, _, _, _ in items]
     for i, (name, _, _, item) in enumerate(items):
         k = int(item.get("keep") or 1)
@@ -469,8 +536,15 @@ def check_search(items) -> None:
                                  f"({', '.join(names[i + 1:]) or 'none after it'})")
             if any(int(x.get("keep") or 1) > 1 for _, _, _, x in items[i + 1:names.index(at)]):
                 raise ValueError(f"step {name}: another keep before its decide_at {at}")
-        elif item.get("decide_at") or item.get("decide_score"):
-            raise ValueError(f"step {name}: decide_at/decide_score need keep > 1")
+            v = item.get("verify_at")
+            if v is not None and (v not in names[names.index(at):] or
+                                  not (items[names.index(v)][1] == "signoff" or items[names.index(v)][1] in CHECK_STEPS)):
+                raise ValueError(f"step {name}: verify_at {v!r} needs a check step (signoff or a check) at or after "
+                                 f"decide_at {at}")
+            if item.get("finalists") is not None and (v is None or int(item["finalists"]) < 1):
+                raise ValueError(f"step {name}: finalists needs verify_at and must be >= 1")
+        elif item.get("decide_at") or item.get("decide_score") or item.get("verify_at") or item.get("finalists"):
+            raise ValueError(f"step {name}: decide_at/decide_score/verify_at/finalists need keep > 1")
 
 
 def resolve_steps(spec, overrides: dict | None = None) -> list[tuple]:
@@ -536,6 +610,7 @@ def plan(path_or_design, workdir: str | None = None, config=None, flow_steps=Non
     rows, total = [], 0
     groups = len(((getattr(pdk, "signoff", None) or {}).get("drc_groups")) or [])
     branches, until = 1, None  # a bounded search: the steps up to its decide_at run once per branch
+    verify, verify_until = None, None  # and with verify_at, those after it up to verify_at once per finalist (at most)
     # what the run would refuse at its start: a parameter it does not take, an input file that is not there
     missing = [f for f in dict.fromkeys(d.input_files()) if f and not os.path.isfile(f)]
     try:
@@ -559,11 +634,22 @@ def plan(path_or_design, workdir: str | None = None, config=None, flow_steps=Non
         row = {"step": name, "attempts": len(variants) * branches, "at_once": at_once, "threads_each": each,
                "cores": at_once * each, **({"limited_by": why} if why else {}),
                **({"branches": branches} if branches > 1 else {})}
+        if name == verify_until:
+            row["verifies"] = True
+            branches, verify_until = 1, None
         if name == until:
             row["decides"] = True
-            branches, until = 1, None
+            if verify and verify[0] != name:  # the finalists, one at a time, may each run to verify_at
+                branches, verify_until = min(branches, int(verify[1] or branches)), verify[0]
+                row["finalists"] = branches
+            else:
+                if verify:
+                    row["verifies"] = True
+                branches = 1
+            until, verify = None, None
         if int(item.get("keep") or 1) > 1:  # the baseline may join the best keep: up to keep + 1 branches
             branches, until = min(len(variants), int(item["keep"]) + 1), item.get("decide_at")
+            verify = (item["verify_at"], item.get("finalists")) if item.get("verify_at") else None
         if ref == "signoff" or ref in CHECK_STEPS:  # concurrent checks share the attempt's threads
             checks = list(resolve(fn, name, variants[0] or {}).get("checks") or (CHECK_STEPS.get(ref) or SIGNOFF_CHECKS))
             jobs = [j for j in ("drc", "density", "magic_drc", "xor", "lvs", "lvs_full") if j in checks]

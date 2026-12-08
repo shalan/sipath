@@ -1064,6 +1064,48 @@ class Flow:
         log.info("decide at %s by %s: %s", at, score, best.id)
         return best
 
+    def rank(self, candidates: list["Attempt"], score: str) -> list[tuple]:
+        """[(value, attempt)], best first: a value score orders by value (attempts without one last, in their
+        order); a selector score (synth_select) is applied again to what remains, as ``keep`` ranks."""
+        fn = score_mod.get(score)
+        if getattr(fn, "selector", False):
+            out, rest = [], list(candidates)
+            while rest:
+                nxt, _ = fn(rest)
+                if nxt is None:
+                    break
+                out.append((None, nxt))
+                rest.remove(nxt)
+            return out + [(None, a) for a in rest]
+        scored = [(fn(a.metrics), a) for a in candidates]
+        return (sorted([x for x in scored if x[0] is not None], key=lambda x: x[0], reverse=True) +
+                [x for x in scored if x[0] is None])
+
+    def record_verified(self, at: str, ranked_at: str, score: str, ranked: list[tuple], outcomes: dict,
+                        winner: "Attempt | None", failed: list[dict], spent: dict) -> "Attempt":
+        """Record a verified bounded-search decision (designfile.verify_branches): the branches as ranked at
+        ``ranked_at``, each one's outcome at ``at``, the winner (the check attempt that passed) and the compute
+        spent verifying. The winner becomes the run's head. None passed: the decision is recorded incomplete and
+        StepFailed is raised (the failed checks are then the run's failure, not a handled branch)."""
+        self._check_owner()
+        self.decisions = [d for d in self.decisions if d["at"] != at]
+        self.decisions.append({
+            "at": at, "ranked_at": ranked_at, "score": score, "verified": True,
+            "winner": winner.id if winner is not None else None, "complete": winner is not None,
+            "candidates": [{"attempt": a.id, "score": v if isinstance(v, (int, float, type(None))) else list(v),
+                            "fingerprint": a.fingerprint, "finished_at": a.finished_at, **outcomes.get(a.id, {})}
+                           for v, a in ranked],
+            **({"failed_branches": failed} if failed else {}), "spent": spent})
+        if winner is None:
+            self.save_graph()
+            raise StepFailed(f"verified search at {at}: no finalist passed its checks ("
+                             + "; ".join(f"{a.id}: {outcomes.get(a.id, {}).get('outcome')}" for _, a in ranked)
+                             + f"; {spent.get('attempt_seconds')} attempt-seconds spent)")
+        self.head = winner
+        self.save_graph()
+        log.info("verified search at %s by %s, ranked at %s: %s", at, score, ranked_at, winner.id)
+        return winner
+
     def fork(self, attempt, workdir: str) -> "Flow":
         """A new run in ``workdir`` that continues from ``attempt`` (an id or an Attempt): any finished attempt of
         this run, a rejected one included. The new run's graph starts with that attempt and its ancestors, each
