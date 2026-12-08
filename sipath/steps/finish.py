@@ -79,17 +79,24 @@ def views(ctx):
     so = {"gds": source.outputs["gds"], "signoff": source.outputs.get("signoff")}
     if not os.path.isfile(so["gds"]):
         raise RuntimeError(f"views: the signed-off GDS {so['gds']} ({source.id}) is missing")
+    # the GDS and report signoff judged, not a file at their paths since (truncated, replaced) (#104)
+    from ..scheduler import artifacts_changed
+    damaged = artifacts_changed(source)
+    if damaged:
+        raise RuntimeError(f"views: the signed-off layout is not the one signoff judged ({damaged}): run signoff "
+                           "again")
     # Views of a design that failed signoff are still made (exploration, fail_on_violation: false); the
-    # verdict is recorded, in macro.yaml too, and `sipath harden` refuses to publish them.
-    report = so.get("signoff")
-    signed = {}
-    if report and os.path.isfile(report):
-        with open(report) as fh:
-            signed = json.load(fh)
-    ctx.metrics["views_signoff_passed"] = signed.get("pass") is True
-    if signed.get("pass") is not True:
+    # verdict is recorded, in macro.yaml too, and `sipath harden` refuses to publish them. The verdict is every
+    # check on this layout: a later partial check (DRC only) does not hide an earlier failure (#104)
+    from ..verdict import layout_verdict
+    try:
+        signed = layout_verdict(ctx.parent)
+    except ValueError as exc:
+        raise RuntimeError(f"views: {exc}: run signoff again") from exc
+    ctx.metrics["views_signoff_passed"] = signed["pass"]
+    if not signed["pass"]:
         log.warning("views: made from a design without passing signoff (%s): `sipath harden` will not publish them",
-                    signed.get("failures") if signed else f"no signoff report{f' at {report}' if report else ''}")
+                    signed["failures"] or "no signoff report")
     out = ctx.path("views")
     os.makedirs(out, exist_ok=True)
     top = d.top
@@ -156,8 +163,8 @@ def views(ctx):
     entry = {"inst": "<instance name>", "lef": rel(lef), "gds": rel(gds), "lib": lib_map,
              "location": None, "supplies": sup_map, **({"cdl": rel(cdl)} if cdl else {"lvs": "blackbox"}),
              # the child's own verdict, for a parent that imports these views (#101)
-             "signoff": {"attempt": source.id, "pass": signed.get("pass") is True,
-                         "failures": list(signed.get("failures") or ([] if signed else ["no signoff report"]))}}
+             "signoff": {"attempt": source.id, "pass": signed["pass"], "checked_by": signed["attempts"],
+                         "failures": signed["failures"] or ([] if signed["attempts"] else ["no signoff report"])}}
     import json as _json
     with open(os.path.join(out, "macro.yaml"), "w") as f:
         f.write(f"# {top} hardened by SiPath ({ctx.dir}); a parent design lists it with\n"
