@@ -538,11 +538,13 @@ def detailed_place() -> str:
 
 
 def cts(pdk: Pdk, clk_nets: list[str], sink_clustering_size=None, sink_clustering_levels=None, distance_between_buffers=None,
-        after_tree: str = "", max_slew=None, max_cap=None) -> str:
+        after_tree: str = "", max_slew=None, max_cap=None, dummy_loads: bool = True) -> str:
     # with several corner libraries loaded, this CTS build cannot resolve its
-    # dummy-load cells (CTS-0118, even with -library), so dummy loads are off
+    # dummy-load cells (CTS-0118, even with -library), so dummy loads are off;
+    # dummy_loads=False turns them off with one corner too (a timing loop on the clock: #45)
+    single = "{}" if dummy_loads else "{-dont_use_dummy_load}"
     lib = ("[expr {[info exists ::flow_cts_library] ? "
-           "\"-library $::flow_cts_library -dont_use_dummy_load\" : {}}]")
+           f"\"-library $::flow_cts_library -dont_use_dummy_load\" : {single}}}]")
     ndr = f" -apply_ndr {pdk.cts_apply_ndr}" if getattr(pdk, "cts_apply_ndr", "") else ""
     clustering = "".join(f" -{k} {int(v)}" for k, v in
                          (("sink_clustering_size", sink_clustering_size),

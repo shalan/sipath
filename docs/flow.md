@@ -194,6 +194,11 @@ capabilities in `graph.json`.
   lifts every combinational sink of a clock net, `none` none; when CTS dies
   with combinational sinks still on the net, the step names them instead of
   failing on a dead session. OpenROAD 26Q4-2853 crashes the same way.
+- With a pin lifted, or a clock defined on a pin inside a timing loop (the
+  ring's clock on its mux output), CTS runs without dummy loads
+  (`cts_dummy_loads_off` gives the reasons): latency balancing also crashes
+  when it meets a dummy load there, with the loop pin lifted. Multi-corner
+  runs never use dummy loads (see [workarounds](workarounds.md)).
 - `max_slew` (ns) and `max_cap` (pF) are the ceilings of CTS's wire-segment
   characterization (`configure_cts_characterization`), set as a pair:
   OpenROAD ignores either one alone and takes both from the buffer's Liberty.

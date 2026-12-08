@@ -5359,12 +5359,51 @@ class LoopClockGates(unittest.TestCase):
                 mock.patch.object(place, "clock_nets", return_value=["clk"]), \
                 mock.patch.object(place, "_analog_terms", return_value={}), \
                 mock.patch.object(place, "gates_to_lift", return_value=([], self.GATES[1:])), \
+                mock.patch.object(place, "loop_clock_sources", return_value=[]), \
                 mock.patch.object(place.place_ops, "clock_tree", side_effect=SessionDied("openroad exited")):
             with self.assertRaisesRegex(RuntimeError, r"u_cgand/A \(and2_2\) on clk.*lift_clock_gates: all"):
                 place.cts(self._cts_ctx(lift_clock_gates="none"))
             place.gates_to_lift.return_value = ([], [])  # nothing to name: the session's own error
             with self.assertRaises(SessionDied):
                 place.cts(self._cts_ctx())
+
+    def test_no_dummy_loads_with_a_timing_loop_in_reach_of_the_clock(self):
+        from unittest import mock
+        from sipath.tools.openroad import tcl
+        from sipath.tools.openroad.session import SessionDied
+        place = __import__("importlib").import_module("sipath.steps.place")
+        # the switch: one corner keeps OpenROAD's default unless told; several corners never use them
+        on, off = tcl.cts(sky130hd("/p"), ["clk"]), tcl.cts(sky130hd("/p"), ["clk"], dummy_loads=False)
+        self.assertIn('-dont_use_dummy_load" : {}}]', on)
+        self.assertIn('-dont_use_dummy_load" : {-dont_use_dummy_load}}]', off)
+        # a clock on an instance pin in a loop (ring on the mux output); a port clock or a pin outside it is not
+        loops = [{"pins": ["u_ring_mux/X", "u_dl_0/A", "u_dl_0/Y", "u_ring_mux/A0"], "cut": "u_ring_mux/X"}]
+        with mock.patch.object(place.db, "clock_source_pins",
+                               return_value=[("clk", "clk"), ("ring", "u_ring_mux/X"), ("div", "u_div/Q")]), \
+                mock.patch.object(place, "timing_loops", return_value=loops) as tl:
+            self.assertEqual(place.loop_clock_sources(self._cts_ctx()), ["ring on u_ring_mux/X"])
+            tl.return_value = []
+            self.assertEqual(place.loop_clock_sources(self._cts_ctx()), [])
+        with mock.patch.object(place.db, "clock_source_pins", return_value=[("clk", "clk")]), \
+                mock.patch.object(place, "timing_loops") as tl:
+            self.assertEqual(place.loop_clock_sources(self._cts_ctx()), [])
+            self.assertFalse(tl.called)  # port clocks only: no loop report
+
+        def run(lifted, sources):
+            ctx = self._cts_ctx()
+            with mock.patch.object(place.heatmaps, "schedule"), \
+                    mock.patch.object(place, "clock_nets", return_value=["clk"]), \
+                    mock.patch.object(place, "_analog_terms", return_value={}), \
+                    mock.patch.object(place, "gates_to_lift", return_value=(lifted, [])), \
+                    mock.patch.object(place.place_ops, "lift_pins"), \
+                    mock.patch.object(place, "loop_clock_sources", return_value=sources), \
+                    mock.patch.object(place.place_ops, "clock_tree", side_effect=SessionDied("stop here")) as ct:
+                with self.assertRaises(SessionDied):
+                    place.cts(ctx)
+            return ct.call_args.kwargs["dummy_loads"], ctx.outputs.get("cts_dummy_loads_off")
+        self.assertEqual(run([], []), (True, None))
+        self.assertEqual(run(self.GATES[:1], []), (False, ["clock-net pins lifted out of a timing loop (1)"]))
+        self.assertEqual(run([], ["ring on u_ring_mux/X"]), (False, ["clock ring on u_ring_mux/X in a timing loop"]))
 
     def test_cts_characterization_ceilings_go_as_a_pair_in_si_units(self):
         from unittest import mock

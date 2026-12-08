@@ -77,6 +77,14 @@ def inst_master_types(s, insts) -> dict[str, str]:
     return dict(zip(flat[0::2], flat[1::2]))
 
 
+def clock_source_pins(s) -> list[tuple[str, str]]:
+    """(clock, source pin or port) of every SDC clock (``create_clock`` sources)."""
+    w = tcl_parse(s.value(
+        "set o {}; foreach c [all_clocks] { foreach p [get_property $c sources] { "
+        "lappend o [list [get_name $c] [get_full_name $p]] } }; set o"))
+    return [(c, p) for c, p in w]
+
+
 def net_input_pins(s, net: str) -> list[tuple[str, str, str, str]]:
     """(instance, master, pin, master type) of every instance input pin on ``net``."""
     w = tcl_parse(s.value(
