@@ -213,6 +213,44 @@ def _same(a, b) -> bool:
     return json.dumps(a, sort_keys=True, default=str) == json.dumps(b, sort_keys=True, default=str)
 
 
+def artifact_digests(a: "Attempt") -> dict:
+    """{file: content hash} of what attempt ``a`` wrote: its checkpoint and every output value naming a file in its
+    own directory (a GDS, SPEF, netlist, report), logs aside. Inputs and other attempts' files are not its own."""
+    from .fingerprint import file_hash
+    root = os.path.abspath(a.dir) + os.sep
+    found = set()
+
+    def walk(v):
+        if isinstance(v, str):
+            if os.path.isabs(v) and os.path.abspath(v).startswith(root) and not v.endswith(".log") \
+                    and os.path.isfile(v):
+                found.add(os.path.abspath(v))
+        elif isinstance(v, dict):
+            for x in v.values():
+                walk(x)
+        elif isinstance(v, (list, tuple)):
+            for x in v:
+                walk(x)
+    walk(a.outputs)
+    walk(a.checkpoint)
+    return {f: file_hash(f) for f in sorted(found)}
+
+
+def artifacts_changed(a: "Attempt") -> str | None:
+    """Why ``a``'s files are not the ones it wrote (missing, truncated, replaced), or None. An attempt that finished
+    without the record (a graph from before it) cannot show its files are intact: it runs again."""
+    if a.artifacts is None:
+        return f"{a.id}: no record of the files it wrote (an older graph)"
+    from .fingerprint import file_hash
+    bad = sorted(os.path.basename(f) for f, h in a.artifacts.items() if file_hash(f) != h)
+    return f"{a.id}: files differ from what it wrote: {bad[:8]}" if bad else None
+
+
+def _ran_checks(a: "Attempt") -> bool:
+    """``a`` judged a layout with the PDK's rule decks: a signoff report (signoff and its check aliases)."""
+    return "signoff" in (a.outputs or {}) or "signoff_pass" in (a.metrics or {})
+
+
 @dataclass
 class Attempt:
     id: str
@@ -246,6 +284,9 @@ class Attempt:
     capabilities: list | None = None  # what its chain has after it (CAPABILITIES); None: unknown (an old graph)
     forked_from: str | None = None  # "<original run's workdir>:<attempt id>" when a fork took it over (Flow.fork)
     threads: int | None = None  # OpenROAD threads the scheduler gave it (None: a tool step, no OpenROAD process)
+    # {file: content hash} of what it wrote (its checkpoint, every output naming a file in its directory): a resume
+    # reuses it only while each is unchanged (#104); None: not recorded (an old graph, or it did not finish)
+    artifacts: dict | None = None
     retry: dict | None = field(default=None, repr=False)  # params a RetryWith asked for (not recorded)
     retry_why: str | None = field(default=None, repr=False)  # its reason, handed to the retry
 
@@ -263,7 +304,7 @@ class Attempt:
             "retry_reason": self.retry_reason, "adapted_from": self.adapted_from, "adapt_reason": self.adapt_reason,
             "fingerprint": self.fingerprint, **({"stale_reason": self.stale_reason} if self.stale_reason else {}),
             "capabilities": self.capabilities, **({"forked_from": self.forked_from} if self.forked_from else {}),
-            "threads": self.threads,
+            "threads": self.threads, **({"artifacts": self.artifacts} if self.artifacts is not None else {}),
         }
 
 
@@ -494,7 +535,7 @@ class Flow:
                         adapted_from=j.get("adapted_from"), adapt_reason=j.get("adapt_reason"),
                         fingerprint=j.get("fingerprint"), stale_reason=j.get("stale_reason"),
                         capabilities=j.get("capabilities"), forked_from=j.get("forked_from"),
-                        threads=j.get("threads"))
+                        threads=j.get("threads"), artifacts=j.get("artifacts"))
             if j["parent"] and a.parent is None:
                 raise ValueError(f"{path}: attempt {a.id} names unknown parent {j['parent']}")
             if a.status in ("running", "pending"):
@@ -510,6 +551,7 @@ class Flow:
                     try:
                         signoff_evidence(a.outputs, a.metrics)
                         views_evidence(a.outputs)  # damaged or replaced views are made again (#97)
+                        reason = artifacts_changed(a)  # a truncated GDS, a lost SPEF, an edited report (#104)
                     except ValueError as exc:
                         reason = str(exc)
                 if reason:
@@ -534,14 +576,23 @@ class Flow:
         unknown = self.inputs.get("unverified_sdc", [])
         unknown_decks = self.inputs.get("unverified_decks", [])
         legacy_sources = self.inputs.get("sourced_sdc") and not (g.get("inputs") or {}).get("sourced_sdc")
-        if unknown or unknown_decks or legacy_sources:
+        if unknown or legacy_sources:
             reason = ("unverified Tcl dependencies in " + ", ".join(unknown) if unknown
-                      else "rule decks whose inputs cannot be read from their text: " + ", ".join(unknown_decks)
-                      if unknown_decks else "earlier graph did not fingerprint sourced constraints")
+                      else "earlier graph did not fingerprint sourced constraints")
             self.input_changes.append(reason)
             for step in dict.fromkeys(a.step for a in self.attempts if a.status != "stale"):
                 self._make_stale(step, reason)
             self.decisions.clear()
+        elif unknown_decks:
+            # a rule deck reads what its text does not say: the checks that ran decks run again (and what continued
+            # from them, their parent being new); the layout they checked is reused
+            reason = "rule decks whose inputs cannot be read from their text: " + ", ".join(unknown_decks)
+            checks = [s for s in dict.fromkeys(a.step for a in self.attempts if a.status != "stale")
+                      if any(_ran_checks(a) for a in self.attempts if a.step == s)]
+            if checks:
+                self.input_changes.append(reason)
+            for step in checks:
+                self._make_stale(step, reason)
         log.info("resumed %s: %d attempts, %d completed steps", path, len(self.attempts), len(self.steps))
 
     def _resolve(self, fn, name, params) -> dict:
@@ -1049,7 +1100,7 @@ class Flow:
                         process=x.process, timing=x.timing, resumed=True, fingerprint=x.fingerprint,
                         capabilities=x.capabilities, forked_from=f"{self.workdir}:{x.id}", threads=x.threads,
                         retry_of=x.retry_of, retry_reason=x.retry_reason, adapted_from=x.adapted_from,
-                        adapt_reason=x.adapt_reason)
+                        adapt_reason=x.adapt_reason, artifacts=x.artifacts)
             copies[x.id] = c
             f.attempts.append(c)
             f.steps[x.step] = StepRun(x.step, [c], "fork", c, x.parent.id if x.parent else None, [dict(x.params)],
@@ -1261,6 +1312,8 @@ class Flow:
                     session.close()
                 except Exception as e:  # recorded, not hidden
                     a.outputs["close_error"] = f"{type(e).__name__}: {e}"
+            if a.status == "ok":  # after its process closed: nothing writes its files any more
+                a.artifacts = artifact_digests(a)
             a.finished_at = time.time()
             a.seconds = time.time() - t0
             a.timing = {"phases": phases, "slowest": _slowest(session)}

@@ -723,6 +723,11 @@ def harden(path: str, outdir: str, workdir: str | None = None, runner=None, conf
         try:
             evidence = verdict.signoff_evidence(signed.outputs, signed.metrics)
             verdict.views_evidence(views.outputs)
+            from .scheduler import artifacts_changed
+            for a in (signed, views):  # what signoff judged and what views wrote, unchanged since (#104)
+                damaged = artifacts_changed(a)
+                if damaged:
+                    raise ValueError(damaged)
         except ValueError as e:
             raise StepFailed(f"cannot export macro: {e}") from e
         if not evidence or evidence.get("pass") is not True:

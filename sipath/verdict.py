@@ -154,6 +154,29 @@ def layout_source(attempt):
     return None, passed
 
 
+def layout_verdict(attempt) -> dict:
+    """The signoff verdict of the layout ``attempt`` is on, from every signoff report in its chain since that
+    layout last changed: a later report's result for a check replaces an earlier one's (as ``verify``), so a
+    DRC-only pass after a full signoff keeps that signoff's failed setup (#104). {"pass", "failures",
+    "attempts"}; pass is False without any report. ValueError when a report is not intact."""
+    reports, a = [], attempt
+    while a is not None:
+        s = signoff_evidence(a.outputs or {}, a.metrics or {})
+        if s is not None:
+            reports.append((a.id, s))
+        elif _modifies({"step": a.step, "kind": a.kind}):
+            break
+        a = a.parent
+    checks = {}
+    for aid, s in reversed(reports):  # earliest first: later results win
+        failed = {f.split(":")[0]: f for f in s["failures"]}
+        for c in s["checks"]:
+            checks[c] = (c in s["required"], failed.get(c))
+    failures = [f for required, f in checks.values() if required and f]
+    return {"pass": bool(reports) and not failures, "failures": failures,
+            "attempts": [aid for aid, _ in reversed(reports)]}
+
+
 def views_evidence(outputs) -> None:
     """Raise ValueError when a views attempt's files are not the ones it wrote (missing, truncated, replaced):
     each file's content against the digest the views step recorded."""

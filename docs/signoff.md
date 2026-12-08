@@ -20,8 +20,16 @@ check can also run as a step of its own.
   `# %include` (relative to the including file, transitively),
   `require_relative`, and `load` of an absolute path. A deck with a computed
   include, a load-path or working-directory dependent `require`/`load`, or
-  code that reads files or the environment cannot be fingerprinted from its
-  text: a resume reruns every attempt and records why.
+  code that reads files (any `File` method but path arithmetic such as
+  `join` and `dirname`, `IO`, `Dir`, `YAML`, `open`, the DSL's `source`,
+  `layout` or `schematic` given a literal path) or the environment cannot be
+  fingerprinted from its text: a resume reruns the checks (and what
+  continued from them) and records why; the layout they checked is reused.
+  A deck that reads data files names them, one per line, relative to
+  itself: `# sipath-input: mode.txt`. They are fingerprinted with the inputs
+  (and mounted for a container), and the deck's file reads count as covered;
+  reading the environment, running commands or evaluating strings still
+  cannot be.
 - **LVS.** `sipath/pdks/sky130/sky130_stdcell.lvs` (derived from ORFS's deck)
   against a reference netlist from `write_cdl` after the supply connections
   are re-applied: only the subcircuits the design uses, tie cells as the poly

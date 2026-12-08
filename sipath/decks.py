@@ -6,6 +6,11 @@ preprocessor, relative to the including file), ``require_relative`` and ``load``
 whose inputs cannot be established from their text (a computed path, a load-path
 or working-directory dependent one, or code that reads files or the environment):
 a resume cannot tell whether those changed, so it runs their checks again.
+
+A deck that reads data files names them, one per line, relative to itself:
+``# sipath-input: <file>``. Those files are fingerprinted (and mounted for a
+container), and the deck's file reads count as covered by them; code that reads
+the environment, runs commands or evaluates strings still cannot be established.
 """
 from __future__ import annotations
 
@@ -13,10 +18,27 @@ import os
 import re
 
 _INCLUDE = re.compile(r"^\s*#\s*%include\s+(.+?)\s*$")
+_DECLARED = re.compile(r"^\s*#\s*sipath-input:\s*(.+?)\s*$")
 _RUBY_LOAD = re.compile(r"""\b(require_relative|require|load)\b\s*\(?\s*(['"])(.*?)\2""")
-# reads files, the environment or other code at run time
-_DYNAMIC = re.compile(r"""\b(?:eval|instance_eval|class_eval|File\.(?:read|open|readlines|foreach)|IO\.(?:read|readlines)|"""
-                      r"""Dir(?:\[|\.glob)|ENV\b|system\b|exec\b|spawn\b)|`|%x[{(\[]""")
+# reads the environment, runs commands or evaluates code: never established from the text
+_DYNAMIC = re.compile(r"""\b(?:eval|instance_eval|class_eval|module_eval|ENV|system|exec|spawn|Open3|ObjectSpace)\b|"""
+                      r"""`|%x[{(\[]""")
+# a string's text is not code (an "open" in a marker's description reads nothing); one with interpolation is kept
+_STRING = re.compile(r"'(?:[^'\\]|\\.)*'" + r'|"(?:[^"\\#]|\\.|#(?!\{))*"')
+# reads files: covered by the deck's own ``# sipath-input:`` declarations, else not established. File's path
+# arithmetic (join, dirname, ...) reads nothing; any other File method (read, binread, exist?, size, ...) does.
+_FILE_CALL = re.compile(r"\bFile\s*(?:\.|::)\s*([A-Za-z_]\w*[?!]?)")
+_FILE_PATH_ONLY = {"join", "dirname", "basename", "extname", "expand_path", "absolute_path", "split",
+                   "SEPARATOR", "ALT_SEPARATOR", "PATH_SEPARATOR", "absolute_path?"}
+_READS = re.compile(r"""\b(?:IO|Dir|Pathname|FileUtils|FileTest|YAML|Psych|JSON|CSV|Marshal|Kernel|ARGF|STDIN|URI|"""
+                    r"""Net|Zlib|GzipReader)\s*(?:\.|::|\[)|\$stdin\b|\b(?:open|gets|readlines?|binread)\b\s*[('"\s]|"""
+                    r"""\.(?:read|load|read_file)\b\s*\(|"""
+                    # the DRC/LVS DSL's own readers given a literal path (SiPath passes its files as $variables)
+                    r"""\b(?:source|layout|schematic|netlist)\s*\(\s*\"\"\s*[,)]""")
+
+
+def _reads_files(code: str) -> bool:
+    return bool(_READS.search(code)) or any(m not in _FILE_PATH_ONLY for m in _FILE_CALL.findall(code))
 
 
 def _literal(word: str) -> str | None:
@@ -42,6 +64,10 @@ def dependencies(*decks) -> tuple[list[str], list[str]]:
             opaque.add(path)
             continue
         here = os.path.dirname(path)
+        declared = [_literal(m.group(1)) for m in map(_DECLARED.match, lines) if m]
+        if None in declared:
+            opaque.add(path)
+        files.update(os.path.normpath(os.path.join(here, f)) for f in declared if f)
         for line in lines:
             inc = _INCLUDE.match(line)
             if inc:
@@ -56,7 +82,8 @@ def dependencies(*decks) -> tuple[list[str], list[str]]:
             code = line.strip()
             if not code or code.startswith("#"):  # a whole-line comment (a trailing one is read as code: safe)
                 continue
-            if _DYNAMIC.search(code):
+            bare = _STRING.sub('""', code)
+            if _DYNAMIC.search(bare) or (not declared and _reads_files(bare)):
                 opaque.add(path)
             for kind, _, target in _RUBY_LOAD.findall(code):
                 target = _literal(target)

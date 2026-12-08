@@ -236,7 +236,12 @@ digest of its sources): a resume after the code changed runs again and says
 so. The parameters fingerprinted are the ones execution resolves (the
 variant, the design's and the PDK's `step_defaults`, the declared defaults),
 as are those that prerequisites and admission judge, and each attempt
-records the threads it ran with. A selected attempt's directory is never deleted, and no attempt
+records the threads it ran with. Each finished attempt also records the
+content digest of the files it wrote (its checkpoint and every output in its
+directory, logs aside: GDS, SPEF, netlists, reports); a resume reuses it only
+while they are unchanged, so a truncated GDS or a lost SPEF runs that step
+again, and the steps after it. An attempt recorded without those digests (an
+older graph) runs again. A selected attempt's directory is never deleted, and no attempt
 directory is reused. The library logs to the `sipath` logger and is silent
 unless the caller configures logging.
 

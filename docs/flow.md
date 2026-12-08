@@ -547,16 +547,20 @@ for all, `box` for those in a box).
   kept as the library's, so LVS pairs them. `views` takes the GDS and the
   signoff report from the attempt that wrote the GDS (a timing-only check
   after it writes none), and fails when a step between them may have changed
-  the layout (fill, an ECO). It records each file's content digest and the
-  child's verdict (`signoff` in `macro.yaml`). It also runs after a signoff
+  the layout (fill, an ECO) or when that GDS is not the file signoff judged
+  (changed since). It records each file's content digest and the child's
+  verdict (`signoff` in `macro.yaml`): every check on that layout, a later
+  result for a check replacing an earlier one, so a DRC-only pass after a
+  signoff that failed setup still reads failed (`checked_by` lists the
+  attempts). It also runs after a signoff
   that failed (with `fail_on_violation: false`), with a warning and
   `views_signoff_passed: false`; a parent then refuses those views unless
   the macro sets `allow_failed_signoff: true`. `harden` makes the views last
   (a flow that goes on after its `views` step has it moved to its end) and
   publishes them only when they are the selected head, the run's
   verdict has no failed or stale required check, their signoff passed, and
-  every file matches its digest. A resume makes views whose files changed
-  again. An export carries the child's `signoff.json` and, in
+  every file matches its digest, and the signoff attempt's own files are the
+  ones it judged. A resume makes views whose files changed again. An export carries the child's `signoff.json` and, in
   `sipath-export.json`, the signoff attempt, the file list and the digests;
   the complete directory replaces the previous export in one exchange (Linux
   and macOS filesystems that support it), and files of the user's own in it
