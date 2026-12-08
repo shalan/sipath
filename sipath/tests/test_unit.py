@@ -1850,6 +1850,8 @@ class Plugins(unittest.TestCase):
         scores.SCORES.pop("fewest_cells", None)
         registry.CHECKS.pop("cell_budget", None)
         registry.EXTENSIONS.pop("example", None)
+        for k in [k for k in registry.SUPPLY_ADAPTERS if "listed_shapes" in k or k.startswith("sipath.tests")]:
+            registry.SUPPLY_ADAPTERS.pop(k)
         registry._LOADED.discard("sipath.examples.plugin_example")
         sys.modules.pop("sipath.examples.plugin_example", None)  # a later load registers again
         registry._refresh_signoff_params()
@@ -1882,6 +1884,69 @@ class Plugins(unittest.TestCase):
             schema.validate(dict(base, extensions={"nosuch": {}}))
         with self.assertRaisesRegex(ValueError, "plugin 'no.such.module' could not be imported"):
             designfile.design_from_dict(dict(base, plugins=["no.such.module"]), "/x")
+
+    def test_a_macro_names_a_supply_adapter_that_resolves(self):
+        from sipath import designfile, fingerprint, registry
+        base = {"name": "t", "top": "t", "mode": "macro", "pdk": "sky130A", "netlist": "n.v", "sdc": "s.sdc",
+                "floorplan_def": "f.def", "plugins": ["sipath.examples.plugin_example"]}
+        mac = {"inst": "u_adc", "lef": "a.lef", "supply_adapter": "listed_shapes",
+               "supply_adapter_options": {"pins": {"vccd1": []}}}
+        d = designfile.design_from_dict(dict(base, macros=[mac]), "/x")
+        self.assertEqual((d.macros[0].supply_adapter, d.macros[0].supply_adapter_options),
+                         ("listed_shapes", {"pins": {"vccd1": []}}))
+        self.assertIn("listed_shapes", registry.loaded()["supply_adapters"])
+        # module:function also resolves (and registers under that name)
+        ref = "sipath.examples.plugin_example:listed_shapes"
+        d2 = designfile.design_from_dict(dict(base, macros=[dict(mac, supply_adapter=ref)]), "/x")
+        self.assertIs(registry.resolve_supply_adapter(d2.macros[0].supply_adapter), registry.SUPPLY_ADAPTERS["listed_shapes"])
+        for bad, msg in (({"supply_adapter": "nosuch"}, r"macro u_adc: supply adapter 'nosuch': not registered"),
+                         ({"supply_adapter": "no.such:fn"}, r"macro u_adc: supply adapter 'no.such:fn' could not be imported"),
+                         ({"supply_adapter": None}, r"macro u_adc: supply_adapter_options without a supply_adapter")):
+            with self.assertRaisesRegex(ValueError, msg):
+                designfile.design_from_dict(dict(base, macros=[dict(mac, **bad)]), "/x")
+        with self.assertRaisesRegex(registry.RegistryError, "already registered"):  # no silent override
+            registry.register_supply_adapter("listed_shapes", lambda req: None)
+        # the adapter's code is in the run's identity: an edit to it draws other wiring
+        code = fingerprint.supply_adapter_code(d)
+        self.assertRegex(code["u_adc"], r"^sipath\.examples\.plugin_example:listed_shapes@[0-9a-f]{16}$")
+        self.assertEqual(fingerprint.supply_adapter_code(Design("t", "t", "n.v", "s.sdc", "macro")), {})
+        self.assertIn("a macro's supply adapter changed",
+                      fingerprint.changes({"supply_adapters": code}, {"supply_adapters": {"u_adc": "x@0"}}))
+
+    def test_the_example_adapter_draws_its_listed_shapes(self):
+        from sipath import powerconnect, registry
+
+        class Ses:
+            def __init__(self):
+                self.ran = []
+
+            def run(self, tcl):
+                self.ran.append(tcl)
+
+            def value(self, tcl):
+                if "getDbUnitsPerMicron" in tcl:
+                    return "1000"
+                if "getManufacturingGrid" in tcl:
+                    return "5"
+                if "getVias" in tcl:
+                    return "{M1M2_PR met1 met2} {M2M3_PR met2 met3} {M3M4_PR met3 met4}"
+                return ""  # no vias placed yet
+        ses = Ses()
+        req = powerconnect.SupplyRequest(ses, "u_adc", "vccd1", "VDD", ["met1", "met2", "met3", "met4"],
+                                         (0, 0, 10 ** 6, 10 ** 6), options={"pins": {"vccd1": [
+                                             {"layer": "met2", "box": [398.2, 310.0, 400.6, 310.3]},
+                                             {"layer": "met2", "box": [396.0, 309.4, 398.4, 311.0], "to": "met4"}]}})
+        self.assertEqual(registry.SUPPLY_ADAPTERS["listed_shapes"](req), {"ok": True, "shapes_listed": 2})
+        drawn = "\n".join(ses.ran)
+        self.assertIn("findLayer met2] 398200 310000 400600 310300 STRIPE", drawn)
+        self.assertIn("findLayer met3] 396000 309400 398400 311000 STRIPE", drawn)  # the landing between
+        self.assertIn("findVia M2M3_PR", drawn)
+        self.assertIn("findVia M3M4_PR", drawn)
+        self.assertNotIn("M1M2_PR", drawn)
+        with self.assertRaisesRegex(ValueError, "vias go up"):
+            req.draw("met3", (0, 0, 1000, 1000), "met2")
+        with self.assertRaisesRegex(ValueError, "empty box"):
+            req.draw("met2", (0, 0, 3, 3))
 
     def test_plugin_step_runs_with_variants_and_score(self):
         from sipath import steps
@@ -6094,6 +6159,106 @@ class PowerStrap(unittest.TestCase):
                 common.connect_supplies(ctx)
         self.assertEqual(ctx.outputs["power_connections_failed"], ["u_ram/vccd1"])
         self.assertEqual((ctx.metrics["power_straps"], ctx.metrics["power_connections_failed"]), (0, 1))
+
+    def test_an_adapter_claim_is_judged_by_what_it_drew(self):
+        from sipath.powerconnect import judge
+        die = (0, 0, 100000, 100000)
+        blocked = [("u_adc", "met2", (50000, 50000, 60000, 60000)), ("u_ram", "met3", (0, 0, 20000, 20000))]
+        strap = ("VDD", "met2", (40000, 52000, 50000, 52300))  # up to the macro's obstruction, not into it
+        ok = judge({"ok": True}, [strap], blocked, die, True)
+        self.assertEqual((ok["ok"], ok["shapes"]), (True, 1))
+        r = judge({"ok": True}, [strap], blocked, die, False)  # the pin is still untouched by its net
+        self.assertFalse(r["ok"])
+        self.assertIn("no special shape of its net touches the pin", r["why"][0])
+        r = judge({"ok": True}, [("VDD", "met2", (49000, 52000, 51000, 52300))], blocked, die, True)
+        self.assertFalse(r["ok"])
+        self.assertIn("crosses the obstruction of u_adc on met2", r["why"][0])
+        r = judge({"ok": True}, [("VDD", "met3", (10000, 10000, 30000, 10300))], blocked, die, True)
+        self.assertIn("obstruction of u_ram", r["why"][0])  # any macro's, not only its own
+        # an abstract's obstruction over its own pin: a shape on the pin's metal is not a crossing ...
+        pin = [("met2", (50000, 51000, 51000, 53000))]
+        self.assertTrue(judge({"ok": True}, [("VDD", "met2", (50000, 52000, 51000, 52300))], blocked, die, True,
+                              pin)["ok"])
+        self.assertTrue(judge({"ok": True}, [("VDD", "met2", (45000, 52000, 51000, 52300))], blocked, die, True,
+                              pin)["ok"])  # out of the macro from the pin
+        # ... but a shape that leaves the pin inside the obstruction is
+        r = judge({"ok": True}, [("VDD", "met2", (50000, 52000, 52000, 52300))], blocked, die, True, pin)
+        self.assertIn("crosses the obstruction of u_adc", r["why"][0])
+        from sipath.powerconnect import _covered
+        self.assertTrue(_covered((0, 0, 10, 10), [(0, 0, 6, 10), (5, 0, 10, 4), (5, 3, 10, 10)]))
+        self.assertFalse(_covered((0, 0, 10, 10), [(0, 0, 6, 10), (5, 0, 10, 4), (5, 5, 10, 10)]))
+        self.assertIn("outside the die", judge({"ok": True}, [("VDD", "met2", (-10, 0, 10, 10))], [], die,
+                                               True)["why"][0])
+        for bad in (None, {"ok": "yes"}, ["ok"]):
+            self.assertIn("not a record with ok: true or false", judge(bad, [], [], die, True)["why"][0])
+        self.assertEqual(judge({"ok": False}, [], [], die, False)["why"], ["the adapter gave no reason"])
+        self.assertEqual(judge({"ok": False, "why": "too narrow"}, [], [], die, False)["why"], ["too narrow"])
+
+    def test_a_macro_with_an_adapter_is_connected_by_it_and_checked(self):
+        from unittest import mock
+        from sipath import registry
+        from sipath.steps import common
+        grid = ("VDD", "met4", (0, 0, 100000, 1600))
+        calls = []
+
+        def adapter(req):
+            calls.append((req.inst, req.pin, req.net, req.options, req.via_pitch))
+            return outcome.pop(0)
+        registry.register_supply_adapter("sipath.tests.adapter", adapter)
+        m = types.SimpleNamespace(inst="u_adc", supply_adapter="sipath.tests.adapter",
+                                  supply_adapter_options={"w": 1})
+        d = types.SimpleNamespace(mode="macro", macros=[m], pdn=None)
+
+        def run(result, after, connected):
+            outcome[:] = [result]
+            ctx = types.SimpleNamespace(design=d, session=None, outputs={}, metrics={},
+                                        pdk=types.SimpleNamespace(layers=["met1", "met2", "met3", "met4"]))
+            pins = iter([{"unconnected": ["vccd1->VDD"], "connected": []},
+                         {"unconnected": [] if connected else ["vccd1->VDD"],
+                          "connected": ["vccd1->VDD"] if connected else []}])
+            with mock.patch.object(common.db, "die_box", return_value=(0, 0, 100000, 100000)), \
+                    mock.patch.object(common, "_via_array", return_value={"via_pitch": 1600, "via_inset": 800}), \
+                    mock.patch.object(common, "macro_supply_pins", side_effect=lambda s, i: next(pins)), \
+                    mock.patch.object(common, "grid_nets", return_value={"VDD", "VSS"}), \
+                    mock.patch.object(common, "_no_supply_shorts"), \
+                    mock.patch("sipath.powerconnect.special_shapes", side_effect=[[grid], [grid, *after]]), \
+                    mock.patch("sipath.powerconnect.obstructions",
+                               return_value=[("met2", (50000, 50000, 60000, 60000))]), \
+                    mock.patch("sipath.powerconnect.SupplyRequest.pin_shapes", new_callable=mock.PropertyMock,
+                               return_value=[("met2", (50000, 52000, 50500, 52300))]), \
+                    mock.patch("sipath.powerconnect.connect") as generic:
+                try:
+                    common.connect_supplies(ctx)
+                    err = None
+                except RuntimeError as e:
+                    err = str(e)
+            self.assertFalse(generic.called)  # the macro's adapter, not the generic strap
+            return ctx, err
+        outcome = []
+        strap = ("VDD", "met2", (40000, 52000, 50000, 52300))
+        try:
+            ctx, err = run({"ok": True}, [strap], True)
+            self.assertIsNone(err)
+            self.assertEqual(calls[-1], ("u_adc", "vccd1", "VDD", {"w": 1}, 1600))
+            self.assertEqual(ctx.outputs["power_connections"], [
+                {"ok": True, "shapes": 1, "pin": "vccd1", "net": "VDD", "inst": "u_adc",
+                 "adapter": "sipath.tests.adapter"}])
+            self.assertEqual((ctx.metrics["power_straps"], ctx.metrics["power_straps_adapted"]), (1, 1))
+            # a success claim with the pin still off its net is a failed connection, not a connected design
+            ctx, err = run({"ok": True}, [strap], False)
+            self.assertRegex(err, r"1 supply pin\(s\).*u_adc/vccd1 \(VDD\).*no special shape of its net touches")
+            self.assertEqual(ctx.outputs["power_connections_failed"], ["u_adc/vccd1"])
+            ctx, err = run({"ok": True}, [("VDD", "met2", (49000, 52000, 51000, 52300))], True)
+            self.assertIn("crosses the obstruction of u_adc", err)
+            outcome_err = ValueError("no landing")
+
+            def raising(req):
+                raise outcome_err
+            registry.SUPPLY_ADAPTERS["sipath.tests.adapter"] = raising
+            ctx, err = run(None, [], False)
+            self.assertIn("the adapter raised ValueError: no landing", err)
+        finally:
+            registry.SUPPLY_ADAPTERS.pop("sipath.tests.adapter", None)
 
     def test_odd_box_made_even(self):
         from sipath.powerconnect import _even

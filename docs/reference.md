@@ -117,6 +117,8 @@ YAML or JSON; relative paths are relative to the file. Keys not listed are error
 | `grid_connects` | list[pair] |  | macro grid layer pairs |
 | `grid_starts_with` | str |  | first macro grid stripe polarity; omitted keeps OpenROAD default (one of: POWER, GROUND) |
 | `grid_halo` | number |  | macro grid halo (um) |
+| `supply_adapter` | str |  | supply pins pdngen leaves off the grid are connected by this adapter (a plugin's registered name, or module:function) instead of the generic strap; what it draws is checked like a strap |
+| `supply_adapter_options` | dict |  | options the supply adapter reads (req.options) |
 | `gds` | path |  | layout for signoff and the written GDS |
 | `cdl` | path |  | transistor/subcircuit netlist for LVS |
 | `lvs` | str |  | blackbox: LVS checks only the connections to its pins (one of: blackbox) |

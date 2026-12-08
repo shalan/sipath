@@ -18,13 +18,19 @@ A plugin is a Python module that registers what it adds when imported::
 
     registry.register_extension("mypkg", {"layers": schema.Field("list[str]", "fill layers")})
 
+    @registry.supply_adapter("my_ram_supplies")
+    def my_ram_supplies(req): ...          # a macro's own supply-pin geometry (sipath.powerconnect)
+
 It is loaded by a design file (``plugins: [mypkg.sipath_ext]``, imported
 before the file is validated) or, for an installed package, through the
 ``sipath.plugins`` entry-point group. Registered steps get what built-in steps
 have: typed parameters, ``describe_step``, the generated reference, variants,
 scores and resume. A registered signoff check runs after the built-in checks;
 it returns a dict with ``pass`` (and anything else to report) and fails
-signoff when it is required (``require``) and does not pass.
+signoff when it is required (``require``) and does not pass. A supply adapter
+connects the supply pins of the macros that name it (``supply_adapter``) which
+pdngen left off the grid, in place of the generic strap; what it draws is
+checked as the generic straps are (sipath.powerconnect.SupplyRequest).
 """
 from __future__ import annotations
 
@@ -42,6 +48,9 @@ ADAPTERS: dict[str, Callable] = {}
 HARNESSES: dict[str, type] = {}  # harness name -> Harness subclass
 EXTENSIONS: dict[str, dict] = {}  # design-file extensions namespace -> {key: schema.Field}
 TEMPLATES: dict[str, str] = {}  # design template name -> its directory (sipath.templates)
+# supply adapter name -> fn(req: sipath.powerconnect.SupplyRequest) -> {"ok": bool, "why": [...], ...}: a macro's own
+# hookup of a supply pin pdngen left off the grid (``supply_adapter`` on the macro)
+SUPPLY_ADAPTERS: dict[str, Callable] = {}
 _LOADED: set[str] = set()
 _ENTRY_POINTS_DONE = False
 # What the core runs by default, named like plugins (module or module:attribute) and imported on first
@@ -208,6 +217,39 @@ def harness(name: str):
     return wrap
 
 
+# ------------------------------------------------------------- supply adapters
+def register_supply_adapter(name: str, fn: Callable, replace: bool = False):
+    """A macro-specific supply hookup: ``fn(req)`` connects one supply pin (req: sipath.powerconnect.SupplyRequest)
+    and returns a record with ``ok`` (and ``why`` when it fails)."""
+    if name in SUPPLY_ADAPTERS and not replace:
+        raise RegistryError(f"supply adapter {name!r} is already registered")
+    if not callable(fn):
+        raise RegistryError(f"supply adapter {name!r} is not a function")
+    SUPPLY_ADAPTERS[name] = fn
+    return fn
+
+
+def supply_adapter(name: str):
+    def wrap(fn):
+        return register_supply_adapter(name, fn)
+    return wrap
+
+
+def resolve_supply_adapter(ref: str) -> Callable:
+    """The adapter a macro names: a registered name, or ``module:function`` (imported and registered under it)."""
+    if ref in SUPPLY_ADAPTERS:
+        return SUPPLY_ADAPTERS[ref]
+    mod, _, attr = (ref or "").partition(":")
+    if not mod or not attr:
+        raise RegistryError(f"supply adapter {ref!r}: not registered (known: {sorted(SUPPLY_ADAPTERS)}) "
+                            "and not module:function")
+    try:
+        fn = getattr(importlib.import_module(mod), attr)
+    except (ImportError, AttributeError) as e:
+        raise RegistryError(f"supply adapter {ref!r} could not be imported: {e}") from e
+    return register_supply_adapter(ref, fn)
+
+
 # ------------------------------------------------------------------- templates
 def register_template(name: str, directory: str, replace: bool = False):
     """A design template (a directory with template.yaml, see sipath.templates)."""
@@ -288,4 +330,4 @@ def loaded() -> dict:
                "route_repair", "fill", "extract", "signoff", "views", "integrate", "ppa"}
     return {"plugins": sorted(_LOADED), "steps": sorted(set(steps) - builtin),
             "checks": sorted(CHECKS), "harnesses": sorted(HARNESSES), "extensions": sorted(EXTENSIONS),
-            "templates": sorted(TEMPLATES)}
+            "templates": sorted(TEMPLATES), "supply_adapters": sorted(SUPPLY_ADAPTERS)}

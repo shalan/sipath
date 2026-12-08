@@ -22,7 +22,7 @@ attempts. The infrastructure runs it:
   selects the one the next step continues from; runs resume and cancel;
 - a **step library** and **tool adapters** (OpenROAD in live sessions, Yosys,
   KLayout, Magic, Netgen), extended by plugins: your own steps, scores,
-  signoff checks, harnesses and templates;
+  signoff checks, harnesses, templates and macro supply adapters;
 - **signoff** as the judge: a failed required check fails the run;
 - an **MCP server**, so an AI agent drives the same runs: it opens runs,
   launches sweeps, reads metrics, heatmaps and reports, and runs ECOs.

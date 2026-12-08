@@ -12,6 +12,18 @@ Load it from a design file::
     - step: signoff            # cell_budget runs with the built-in checks
 
 or list it with ``python3 -m sipath plugins sipath.examples.plugin_example``.
+
+``listed_shapes`` is a supply adapter: a macro names it to have the supply pins
+pdngen leaves off the grid wired with the shapes its options list::
+
+    macros:
+    - inst: u_adc
+      location: [400, 300]            # the shapes are in die coordinates
+      supply_adapter: listed_shapes
+      supply_adapter_options:
+        pins:
+          vccd1: [{layer: met2, box: [398.2, 310.0, 400.6, 310.3]},
+                  {layer: met2, box: [396.0, 309.4, 398.4, 311.0], to: met4}]
 """
 from sipath import registry, schema
 from sipath.params import Param
@@ -46,3 +58,19 @@ def cell_budget(ctx, summary):
         return {"pass": True, "skipped": "no extensions.example.max_cells"}
     n = int(ctx.session.value("llength [[ord::get_db_block] getInsts]"))
     return {"pass": n <= limit, "cells": n, "limit": limit, "reason": f"{n} instances, budget {limit}"}
+
+
+@registry.supply_adapter("listed_shapes")
+def listed_shapes(req):
+    """Draw the shapes ``supply_adapter_options.pins.<pin>`` lists (microns, die coordinates): each a box on
+    ``layer`` and, with ``to``, via arrays up to that layer in ``vias`` (default: the box). A pin with nothing
+    listed gets the generic strap. The flow then checks the result as it checks a strap."""
+    listed = (req.options.get("pins") or {}).get(req.pin)
+    if not listed:
+        return req.connect()
+
+    def um(box):
+        return [int(round(v * req.dbu)) for v in box]
+    for sh in listed:
+        req.draw(sh["layer"], um(sh["box"]), sh.get("to"), um(sh["vias"]) if sh.get("vias") else None)
+    return {"ok": True, "shapes_listed": len(listed)}

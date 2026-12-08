@@ -73,6 +73,10 @@ class Macro:
     analog: bool | None = None  # None: analog if it connects to an analog net or analog supply
     sram: str | None = None  # one of the PDK's SRAM macros (its sram table): lef and lib from there
     grid_starts_with: str | None = None  # POWER or GROUND; None keeps OpenROAD default
+    # supply pins pdngen leaves off the grid: connected by this adapter (a registered name or module:function,
+    # sipath.registry) instead of the generic strap, with these options (sipath.powerconnect.SupplyRequest)
+    supply_adapter: str | None = None
+    supply_adapter_options: dict = field(default_factory=dict)
 
 
 @dataclass

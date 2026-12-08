@@ -84,10 +84,16 @@ def connect_supplies(ctx):
         rep = macro_supply_pins(s, m.inst)
         for item in rep["unconnected"]:
             pin, net = item.split("->")
-            if net in grid_nets(d):
+            if net not in grid_nets(d):
+                continue
+            if getattr(m, "supply_adapter", None):
+                done.append(adapt_supply(ctx, m, pin, net, layers, die, vias))
+            else:
                 done += [dict(r, inst=m.inst) for r in powerconnect.connect(s, m.inst, f"^{re.escape(pin)}$", layers, die, **vias)]
     ctx.outputs["power_connections"] = done
     ctx.metrics["power_straps"] = sum(1 for r in done if r["ok"])
+    if any(r.get("adapter") for r in done):
+        ctx.metrics["power_straps_adapted"] = sum(1 for r in done if r["ok"] and r.get("adapter"))
     failed = [f"{r['inst']}/{r['pin']}" for r in done if not r["ok"]]
     _no_supply_shorts(ctx, layers)
     if failed:  # a required supply tab left off the grid is not a connected design
@@ -96,6 +102,25 @@ def connect_supplies(ctx):
         raise RuntimeError(f"{len(failed)} supply pin(s) reach no grid shape of their net: "
                            + "; ".join(f"{r['inst']}/{r['pin']} ({r['net']}): {r.get('why', [])[:3]}"
                                        for r in done if not r["ok"])[:2000])
+
+def adapt_supply(ctx, m, pin, net, layers, die, vias) -> dict:
+    """One supply pin of macro ``m`` connected by its supply adapter, and judged: what the adapter added must stay
+    in the die and off every macro's obstructions (but on the pin's own metal), and leave the pin touched by its net on the pin's layer
+    (powerconnect.judge); an adapter that raises fails the pin. Shorts, the grid and DRC are checked after."""
+    from .. import powerconnect, registry
+    s = ctx.session
+    req = powerconnect.SupplyRequest(s, m.inst, pin, net, layers, die, vias.get("via_pitch", 1600),
+                                     vias.get("via_inset", 800), dict(m.supply_adapter_options or {}), m, ctx.pdk)
+    before = set(powerconnect.special_shapes(s, layers))
+    try:
+        rec = registry.resolve_supply_adapter(m.supply_adapter)(req)
+    except Exception as e:  # noqa: BLE001 - the pin fails with the adapter's error; the step reports every pin
+        rec = {"ok": False, "why": [f"the adapter raised {type(e).__name__}: {e}"]}
+    added = [x for x in powerconnect.special_shapes(s, layers) if x not in before]
+    blocked = [(x.inst, ly, b) for x in ctx.design.macros for ly, b in powerconnect.obstructions(s, x.inst)]
+    connected = f"{pin}->{net}" in macro_supply_pins(s, m.inst)["connected"]
+    rec = powerconnect.judge(rec, added, blocked, die, connected, req.pin_shapes)
+    return dict(rec, pin=pin, net=net, inst=m.inst, adapter=m.supply_adapter)
 
 def apply_dont_touch(ctx):
     """Freeze the design's ``dont_touch`` cells and nets (after the supply
