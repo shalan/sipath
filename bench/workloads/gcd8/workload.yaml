@@ -1,0 +1,15 @@
+# gcd8 (SiPath's example): the quick smoke test of #113, an embedded macro on Sky130 HD.
+name: gcd8
+top: gcd8
+rtl: [../../../sipath/examples/rtl/gcd8.v]
+sdc: ../../../sipath/examples/rtl/gcd8.sdc
+clock_port: clk
+clock_period_ns: 10.0
+core_utilization: 0.35
+aspect_ratio: 1.0
+core_margin_um: 6.0
+max_route_layer: met4
+# design-rule limits of the PDK's reference configuration, added to the SDC of every flow
+limits: {max_transition_ns: 0.75, max_fanout: 10}
+is_core: false
+timeout_s: 1800

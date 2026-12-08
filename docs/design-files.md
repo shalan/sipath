@@ -118,6 +118,15 @@ core_utilization: 0.4
 
 `examples/gcd8.yaml` is the same design with its flow spelled out, at 0.35
 utilization, a 6 µm core margin and `is_core: false`. Field notes:
+- **Another flow's layout.** `layout: final.odb` (a routed OpenROAD database,
+  from ORFS or LibreLane) with `netlist:` its final netlist starts the run
+  from that database instead of the netlist: it is past CTS (clocks
+  propagated) and routed, so the default flow is `extract` then `signoff`, and
+  SiPath's checks judge that flow's layout the same way they judge its own
+  (`bench/flow_compare.py` does this for every flow). The layout's content is
+  part of the run's fingerprint. Supply nets named otherwise than the PDK's
+  (LibreLane's `VPWR`/`VGND`) go in `supply_names`; cells the PDK excludes
+  that the layout uses need `allow_excluded`.
 - **Steps.** A step may run under another name with `fn:` (`{step:
   signoff_fast, fn: signoff}`); `fn:` and `step:` also take `module:function`.
   Without a `flow:` list the default chain is used.

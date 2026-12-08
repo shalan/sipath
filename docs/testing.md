@@ -24,7 +24,9 @@ Part of the [SiPath documentation](../README.md#documentation).
   nightly CI (`notebooks/smoke.py`, which runs the notebook's own cells).
 - **Benchmarks** (`bench/`): against OpenROAD-flow-scripts both ways, the
   synthesis bench, amd64 against arm64, and configurations × repeats
-  (`bench/repeat_compare.py`); results in [benchmarks](benchmarks.md).
+  (`bench/repeat_compare.py`), and SiPath, ORFS and LibreLane under one
+  judge (`bench/flow_compare.py`, its records in `bench/results/flows/`);
+  results in [benchmarks](benchmarks.md).
   `orfs_compare.py` and `repeat_compare.py` write one record per result into
   `bench/results/` (`bench/records.py`: metrics named for what they measure,
   the run's verdict, step times, SiPath commit, image digest and open_pdks

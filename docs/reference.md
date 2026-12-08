@@ -19,6 +19,7 @@ YAML or JSON; relative paths are relative to the file. Keys not listed are error
 | `pdk` | str | yes | PDK description name (sipath/pdks) or path |
 | `description` | str |  | free text |
 | `netlist` | path |  | flattened gate-level Verilog (or give rtl) |
+| `layout` | path |  | a routed OpenROAD database from another flow (ORFS, LibreLane): the run starts from it instead of the netlist (default flow: extract, signoff), so SiPath's checks judge that layout; netlist: its final netlist |
 | `rtl` | list[path] |  | RTL (Verilog/SystemVerilog) files; the synth step writes the netlist |
 | `rtl_defines` | dict |  | RTL defines: name -> value ("" for a bare define) |
 | `rtl_includes` | list[path] |  | RTL include directories |
@@ -428,8 +429,8 @@ Set per attempt in `variants` (design file `flow:` or MCP `run_step`), or as def
 
 | parameter | type | default | allowed | description |
 |---|---|---|---|---|
-| `checks` | list[str] | drc, density, lvs, antenna, setup, hold, drv, annotation, unconstrained, harness | drc, density, lvs, antenna, setup, hold, drv, annotation, unconstrained, harness, magic_drc, xor, lvs_full | checks to run (opt-in: magic_drc and xor need the Magic image; lvs_full runs the PDK's full-device LVS deck and needs lvs and no black boxes) |
-| `require` | list[str] | drc, density, lvs, antenna, setup, hold, drv, annotation, harness, magic_drc, xor, lvs_full | drc, density, lvs, antenna, setup, hold, drv, annotation, unconstrained, harness, magic_drc, xor, lvs_full | checks whose failure fails signoff (of those run) |
+| `checks` | list[str] | drc, density, lvs, antenna, setup, hold, drv, annotation, unconstrained, harness | drc, density, lvs, antenna, setup, hold, drv, annotation, unconstrained, harness, magic_drc, xor, lvs_full, lvs_netgen | checks to run (opt-in: magic_drc and xor need the Magic image; lvs_full runs the PDK's full-device LVS deck and needs lvs and no black boxes; lvs_netgen is a second LVS engine: Magic's extraction compared by Netgen, as LibreLane and ChipFoundry's precheck do) |
+| `require` | list[str] | drc, density, lvs, antenna, setup, hold, drv, annotation, harness, magic_drc, xor, lvs_full, lvs_netgen | drc, density, lvs, antenna, setup, hold, drv, annotation, unconstrained, harness, magic_drc, xor, lvs_full, lvs_netgen | checks whose failure fails signoff (of those run) |
 | `fail_on_violation` | bool | true |  | fail the attempt when a required check fails (signoff.json is written either way) |
 | `drc_split` | bool | true |  | run the PDK's DRC rule groups (signoff.drc_groups) as concurrent processes and merge their reports |
 | `drv_scope` | str | core | core, all | pins the drv check counts: core (standard cells, the PDK's limits; IO-ring cells, hard macros and top-level ports reported apart in drv_excluded) or all (every violator fails, macro and port pins against their Liberty and SDC limits) |
@@ -510,6 +511,14 @@ Set per attempt in `variants` (design file `flow:` or MCP `run_step`), or as def
 | parameter | type | default | allowed | description |
 |---|---|---|---|---|
 | `require` | list[str] | xor | xor | of these checks, those whose failure fails the step |
+| `fail_on_violation` | bool | true |  | fail the attempt when a required check fails (signoff.json is written either way) |
+| `threads` | int | – | 1.. | OpenROAD threads for this step's attempts (set_thread_count; signoff: also KLayout DRC); unset: the run's threads, shared among the attempts running at once |
+
+### lvs_netgen
+
+| parameter | type | default | allowed | description |
+|---|---|---|---|---|
+| `require` | list[str] | lvs_netgen | lvs_netgen | of these checks, those whose failure fails the step |
 | `fail_on_violation` | bool | true |  | fail the attempt when a required check fails (signoff.json is written either way) |
 | `threads` | int | – | 1.. | OpenROAD threads for this step's attempts (set_thread_count; signoff: also KLayout DRC); unset: the run's threads, shared among the attempts running at once |
 

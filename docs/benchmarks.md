@@ -5,9 +5,10 @@ Part of the [SiPath documentation](../README.md#documentation).
 Each table says when it was measured. The ORFS comparisons (both ways), the
 aes step table and the strategy table are written from the benchmark records
 in `bench/results/` (`python3 bench/tables.py`), as is the synthesis fallback
-table in [synthesis](synthesis.md); the synthesis bench, macro placement,
-analog coupling, arm64 and exploration tables are still transcribed from their
-runs.
+table in [synthesis](synthesis.md); the three-flow table is transcribed
+from its records in `bench/results/flows/`, and the synthesis bench, macro
+placement, analog coupling, arm64 and exploration tables are still
+transcribed from their runs.
 
 ## Against ORFS
 
@@ -117,6 +118,79 @@ post-route repair includes 393 s of an incremental patch that failed,
 | **tools, summed** | 2,549 | 4,207 |
 | **whole run (wall)** | 2,724 | 4,207 |
 <!-- /table -->
+
+
+## Three flows, one judge
+
+`python3 bench/flow_compare.py WORKLOAD` runs SiPath, ORFS and LibreLane
+from the same RTL, SDC, core utilization, margin, top routing layer and power
+grid style. It then judges every final layout the same way: a SiPath run
+starts from the flow's routed database (`layout:` in a design file) and runs
+extraction and signoff. A run passes when every required check passes:
+
+- DRC (the PDK's KLayout deck);
+- metal density;
+- LVS (KLayout or Netgen);
+- antennas;
+- setup and hold on all nine corners;
+- slew, capacitance and fanout limits;
+- parasitic annotation;
+- constrained endpoints.
+
+The limits are the PDK reference configuration's (0.75 ns transition, fanout
+10). They are added to the SDC that every flow and the judge read, so no flow
+is judged against a limit it was not given. Cells the PDK excludes are allowed
+and listed in the record.
+
+Each record (`record.json`) holds:
+
+- the budget: Docker CPU and memory limits, and the timeout, the same for every flow;
+- the image digests, tool versions and open_pdks release;
+- the SiPath commit;
+- the machine and its load;
+- the hashes of the inputs, outputs and generated configuration;
+- the judge's verdict;
+- each flow's own timing report.
+
+A timeout or a missing final GDS or database is a failed run.
+`--repeat N` gives the pass count and the wall-time spread, and
+`--config tuned` adds what each flow's own reference configuration sets
+(`tuned:` in the workload). `--summary` prints the scorecard: `python3 bench/flow_compare.py --summary --out bench/results/flows`
+prints the one below from its committed records.
+
+Two workloads, measured 2026-12-08, one run each:
+
+- **`gcd8`**: SiPath's example, 10 ns clock, routed to met4, no core ring.
+- **`aes`**: ORFS's sky130hd reference design with its SDC (3.6 ns clock), routed to met5, with a core ring.
+
+The machine was an Apple-silicon Mac running native arm64 images with 12 CPUs
+and 24 GB per flow. Other jobs on the machine kept its load
+between 5 and 25 (one-minute average, taken as each flow finished) on 18
+cores, so wall times are indicative only.
+
+| workload | flow | passed | wall (s) | DRC | LVS KLayout / Netgen | antenna | setup WNS tt / ss / ff (ns) | flow's own report, tt / ss / ff | worst hold (ns) | DRV slew/cap/fanout | cell area (µm²) | wirelength (µm) | power (mW, vectorless) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| gcd8 | SiPath | yes | 70 | 0 | ✓ / ✓ | 0 | +6.92 / +4.02 / +8.04 | +6.92 / +4.02 / +8.04 | +0.176 | 0/0/0 | 1,667 | 3,390 | 0.418 |
+| gcd8 | ORFS | no | 39 | 0 | ✓ / ✓ | 0 | +7.27 / +4.59 / +8.08 | +7.30 / – / – | +0.100 | 38/0/0 | 1,897 | 4,292 | 0.323 |
+| gcd8 | LibreLane | no | 78 | 0 | ✗ / ✓ | 0 | +6.61 / +3.37 / +7.78 | +6.61 / +3.37 / +7.78 | +0.181 | 33/0/0 | 2,308 | 4,098 | 0.439 |
+| aes | SiPath | no | 4,377 | 0 | ✓ / ✓ | 0 | +0.19 / −2.67 / +0.90 | +0.19 / −2.67 / +0.90 | +0.071 | 109/0/0 | 157,077 | 616,953 | 72.3 |
+| aes | ORFS | no | 672 | 0 | ✗ / ✓ | 0 | −0.31 / −4.01 / +0.77 | −0.17 / – / – | +0.282 | 1,449/1/0 | 116,652 | 577,164 | 65.7 |
+| aes | LibreLane | no | 962 | 0 | ✗ / ✓ | 0 | −2.01 / −6.31 / −0.44 | −1.98 / −6.31 / −0.42 | +0.282 | 3,580/0/12 | 115,501 | 595,245 | 65.4 |
+
+How to read the table:
+
+- **The judge agrees with each flow's own timing** wherever both analyse the same corner. SiPath's own signoff and the judge's, which reloads SiPath's routed database, give the same slack to the last digit, so starting from a database loses nothing. ORFS reports only the typical corner: on aes it reports −0.167 ns where the judge measures −0.153 at nominal RC (−0.31 is the worst RC corner). LibreLane reports nine corners, all within 30 ps of the judge. The differences in the table are therefore the layouts', not the measurement's.
+- **On `gcd8`, ORFS and LibreLane fail only on slew at the slow corner.** Checked per corner with OpenSTA: ORFS has 38 violations at ss and none at tt or ff; LibreLane has 33 at ss and none at tt or ff. Both repair design rules at the typical corner, and the judge checks all nine. Before the limits were added to the common SDC, ORFS also had 8 fanout violations and LibreLane 5; with the limits, both have none.
+- **On `aes`, no flow meets the slow corner at ORFS's 3.6 ns clock.** SiPath meets the typical and fast corners, and is 2.67 ns short at ss. ORFS misses typical by 0.17 ns by its own report, and LibreLane by 1.98 ns. SiPath got there with 35% more cell area and 6.5 times the wall time:
+  - 18 of its 73 minutes are a formal equivalence check of synthesis that the other flows do not run (the SAT proof timed out after 11 minutes, then induction proved equivalence in 8);
+  - 27 minutes are routing and 18 post-route repair.
+- **KLayout LVS fails on cells, not wiring.** On the ORFS and LibreLane aes layouts (and LibreLane's gcd8), KLayout's deck cannot compare some PDK-excluded cells those flows map to (`a2111oi_2`, `a21oi_2`, and others). Netgen, the open sky130 sign-off LVS, matches all six layouts. The judge's LVS passes when either engine matches, and a layout with one rewired pin fails Netgen (see [signoff](signoff.md)).
+- **LibreLane's aes fails metal density.** Its li1 covers 61.8% of the die, where the density deck allows at most 60%; LibreLane fills the empty rows with decaps. SiPath caps li1 at 58% when it places fill.
+- **Power is vectorless:** OpenSTA's default switching activity at the typical corner, not a workload trace.
+
+Wall time is each flow's whole run. SiPath's includes its own signoff and
+LibreLane's its own checks. ORFS runs no signoff, and the judge's time is
+not counted for any flow.
 
 
 ## SiPath's own designs through ORFS

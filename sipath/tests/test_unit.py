@@ -8278,3 +8278,154 @@ class TimingViews(unittest.TestCase):
         self.assertIn("OpenRoadSession(", src)
         self.assertNotIn("-scene", inspect.getsource(finish.views))
         self.assertIn("corners", inspect.signature(tcl.load_checkpoint).parameters)
+
+
+class ForeignLayouts(unittest.TestCase):
+    """#113: a design may start from another flow's routed database (``layout``), judged by extract and signoff,
+    and signoff has a second LVS engine (Magic extraction, Netgen comparison)."""
+
+    def design(self, **kw):
+        base = dict(name="t", top="t", netlist="t.v", sdc="t.sdc", mode="macro", core_utilization=0.4)
+        return Design(**{**base, **kw})
+
+    def test_a_layout_starts_at_routing_and_defaults_to_extract_and_signoff(self):
+        from types import SimpleNamespace
+        from sipath import designfile
+        d = self.design(layout="final.odb")
+        self.assertEqual(d.root_capabilities(), {"netlist", "floorplan", "power_grid", "placed", "clock_tree", "routed"})
+        self.assertEqual(self.design().root_capabilities(), {"netlist"})
+        self.assertEqual(self.design(netlist=None, rtl=["x.v"]).root_capabilities(), set())
+        decks = SimpleNamespace(signoff={"drc_deck": "d"})
+        self.assertEqual([s["step"] for s in designfile.default_flow(d, decks)], ["extract", "signoff"])
+        self.assertEqual([s["step"] for s in designfile.default_flow(d, SimpleNamespace(signoff={}))], ["extract"])
+        self.assertIn("final.odb", d.input_files())  # fingerprinted: another layout is another run
+        # extract and signoff find what they need in the layout; placement does not (it is routed already)
+        self.assertEqual(designfile.flow_problems(d, [{"step": "extract"}, {"step": "signoff"}]), [])
+        self.assertEqual(designfile.flow_problems(self.design(), [{"step": "extract"}]) != [], True)
+        problems = []
+        try:
+            self.design(layout="final.odb", netlist=None, rtl=["x.v"]).validate()
+        except Exception as e:  # MissingInput lists every problem
+            problems = str(e)
+        self.assertIn("layout starts from a routed database", problems)
+
+    def test_the_root_load_reads_the_layout_past_cts(self):
+        from types import SimpleNamespace
+        from unittest import mock
+        from sipath.tools.openroad import tcl
+        from sipath.tools.openroad.checkpoint import OpenRoadCheckpoints
+        ran = []
+        session = SimpleNamespace(run=ran.append)
+        d = self.design(layout="/x/final.odb")
+        with mock.patch.object(tcl, "load_checkpoint", return_value="read_db {/x/final.odb}") as lc, \
+                mock.patch.object(tcl, "load_root") as lr:
+            OpenRoadCheckpoints().load(session, SimpleNamespace(), d, None)
+        lr.assert_not_called()
+        self.assertEqual(lc.call_args.args[2], "/x/final.odb")
+        self.assertIn("::flow_set_flag flow_post_cts", ran[0])
+        self.assertIn("set_propagated_clock [all_clocks]", ran[0])
+        with mock.patch.object(tcl, "load_root", return_value="link") as lr:
+            OpenRoadCheckpoints().load(session, SimpleNamespace(), self.design(), None)
+        lr.assert_called_once()
+
+    def test_netgen_verdict(self):
+        from sipath.tools import netgen
+        ok = "Cell pin lists are equivalent.\nFinal result: \nCircuits match uniquely.\n"
+        self.assertEqual(netgen.result(ok), {"match": True, "reason": None})
+        bad = "Final result: \nNetlists do not match.\nPort matching may fail to disambiguate symmetries.\n"
+        self.assertEqual(netgen.result(bad), {"match": False, "reason": "Netlists do not match."})
+        props = "Final result: \nCircuits match uniquely.\nProperty errors were found.\n"
+        self.assertEqual(netgen.result(props), {"match": False, "reason": "device properties differ"})
+        self.assertEqual(netgen.result("Netgen 1.5 ...\n")["reason"], "Netgen gave no final result")
+        # an earlier subcircuit's result is not the verdict: the last "Final result" is
+        self.assertFalse(netgen.result("Final result: \nCircuits match uniquely.\n" + bad)["match"])
+        script = netgen.compare_script("/w/l.spice", ["/p/cells.spice"], "/w/t.pwr.v", "t", "/p/setup.tcl", "/w/r")
+        self.assertIn("readnet spice {/p/cells.spice} $source", script)
+        self.assertIn('lvs "$layout t" "$source t" {/p/setup.tcl} {/w/r} -json', script)
+        ext = netgen.extract_script("/w/t.gds", "t", "/w/x", "/w/x/t.spice")
+        for line in ("gds read {/w/t.gds}", "extract no capacitance", "ext2spice lvs", "ext2spice -o {/w/x/t.spice} t.ext"):
+            self.assertIn(line, ext)
+
+    def test_lvs_netgen_is_an_opt_in_check_and_a_check_step(self):
+        from sipath import params, signoff
+        self.assertIn("lvs_netgen", params.SIGNOFF_OPTIONAL)
+        self.assertNotIn("lvs_netgen", params.SIGNOFF_CHECKS)  # not run unless asked
+        self.assertIn("lvs_netgen", signoff.ALL_CHECKS)
+        self.assertEqual(params.CHECK_STEPS["lvs_netgen"], ("lvs_netgen",))
+        from sipath.steps import STEPS
+        self.assertIn("gds", STEPS["lvs_netgen"].provides)  # it streams the GDS it extracts
+        pdk = load_pdk("sky130A") if os.path.isdir(os.path.expanduser("~/.ciel/sky130A")) else None
+        if pdk is not None:
+            self.assertTrue(pdk.signoff["netgen_setup"].endswith("libs.tech/netgen/sky130A_setup.tcl"))
+            self.assertIn(pdk.signoff["netgen_setup"], pdk.files())
+
+
+class FlowComparison(unittest.TestCase):
+    """#113: bench/flow_compare.py gives every flow the same settings and judges each layout the same way."""
+
+    ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+    def setUp(self):
+        sys.path.insert(0, os.path.join(self.ROOT, "bench"))
+
+    def test_workloads_load_with_their_inputs(self):
+        import flow_compare as fc
+        for name in ("gcd8", "aes"):
+            w = fc.load_workload(name)
+            for p in w["rtl"] + [w["sdc"]]:
+                self.assertTrue(os.path.isfile(p), p)
+            for k in ("top", "clock_port", "clock_period_ns", "core_utilization", "core_margin_um", "max_route_layer",
+                      "is_core", "timeout_s"):
+                self.assertIn(k, w, (name, k))
+        aes = fc.load_workload("aes")
+        self.assertTrue(os.path.isfile(aes["tuned"]["orfs"]["FASTROUTE_TCL"]))
+        self.assertEqual(aes["top"], "aes_cipher_top")
+        self.assertTrue(os.path.isfile(os.path.join(self.ROOT, "bench", "workloads", "aes", "rtl", "LICENSE")))
+
+    def test_librelane_margins_round_to_rows_and_sites(self):
+        import flow_compare as fc
+        self.assertEqual(fc.lib_margins(6.0), {"TOP_MARGIN_MULT": 2, "BOTTOM_MARGIN_MULT": 2, "LEFT_MARGIN_MULT": 13,
+                                               "RIGHT_MARGIN_MULT": 13})
+        self.assertEqual(fc.lib_margins(0.1)["TOP_MARGIN_MULT"], 1)
+
+    def test_the_scorecard_counts_passes_and_timeouts(self):
+        import flow_compare as fc
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+
+        def rec(flow, n, wall, ok, timed_out=False):
+            p = os.path.join(d, "w", "default", f"{flow}.{n}")
+            os.makedirs(p)
+            j = {"pass": ok, "drc": 0, "lvs_klayout": True, "lvs_netgen": True, "antenna": 0, "setup_wns_ns": 0.1,
+                 "hold_whs_ns": 0.05, "drv_slew": 0, "drv_cap": 0, "drv_fanout": 0, "cell_area_um2": 100.0,
+                 "wirelength_um": 1000, "power_total_w": 1e-3}
+            with open(os.path.join(p, "record.json"), "w") as f:
+                json.dump({"workload": "w", "config": "default", "flow": flow, "budget": {"cpus": 12}, "pass": ok,
+                           "flow_result": {"wall_s": wall, "timed_out": timed_out}, "judge": j}, f)
+        rec("orfs", 0, 100, True)
+        rec("orfs", 1, 140, False)
+        rec("orfs", 2, 9999, False, timed_out=True)
+        row = [r for r in fc.summary(d).splitlines() if "| orfs |" in r][0].split("|")
+        self.assertEqual([c.strip() for c in row[4:9]], ["3", "1", "120", "40", "0.40"])  # timeout: no wall
+
+    def test_each_flow_s_own_timing_is_read_beside_the_judge_s(self):
+        import flow_compare as fc
+        self.assertEqual(fc._by_process({"tt_nom": {"wns": 0.2}, "tt_max": {"wns": 0.1}, "ss_max": {"wns": -2.0},
+                                         "ff_min": {"wns": None}}, "wns"), {"tt": 0.1, "ss": -2.0})
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        os.makedirs(os.path.join(d, "runs", "bench", "final"))
+        with open(os.path.join(d, "runs", "bench", "final", "metrics.json"), "w") as f:
+            json.dump({"timing__setup__ws__corner:nom_tt_025C_1v80": -1.8,
+                       "timing__setup__ws__corner:max_tt_025C_1v80": -2.0,
+                       "timing__setup__ws__corner:max_ss_100C_1v60": -6.3, "timing__setup__ws": -6.3,
+                       "timing__hold__ws__corner:min_ff_n40C_1v95": 0.28}, f)
+        own = fc.own_report("librelane", {}, d)
+        self.assertEqual(own["setup_wns_by_process"], {"tt": -2.0, "ss": -6.3})
+        self.assertEqual(own["hold_whs_by_process"], {"ff": 0.28})
+        rep = os.path.join(d, "orfs", "logs", "sky130hd", "w", "base")
+        os.makedirs(rep)
+        with open(os.path.join(rep, "6_report.json"), "w") as f:
+            json.dump({"finish__timing__setup__ws": -0.167, "finish__timing__hold__ws": 0.44}, f)
+        self.assertEqual(fc.own_report("orfs", {}, d)["setup_wns_by_process"], {"tt": -0.167})
+        self.assertEqual(fc.own_report("sipath", {"odb": os.path.join(d, "none", "x.odb")}, d), {"source": None})

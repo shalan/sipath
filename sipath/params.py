@@ -93,7 +93,7 @@ SIGNOFF_CHECKS = ("drc", "density", "lvs", "antenna", "setup", "hold", "drv", "a
                   "harness")
 SIGNOFF_REQUIRED = ("drc", "density", "lvs", "antenna", "setup", "hold", "drv", "annotation", "harness")
 # opt-in (need the Magic image, config magic_image): a second DRC engine and the stream-out XOR
-SIGNOFF_OPTIONAL = ("magic_drc", "xor", "lvs_full")
+SIGNOFF_OPTIONAL = ("magic_drc", "xor", "lvs_full", "lvs_netgen")
 
 _ITERS = "detailed-router iterations"
 _FAIL = "fail the attempt when setup or hold is not met after the step"
@@ -322,7 +322,8 @@ STEP_PARAMS: dict[str, list[Param]] = {
     ],
     "signoff": [
         Param("checks", "list[str]", SIGNOFF_CHECKS, "checks to run (opt-in: magic_drc and xor need the Magic "
-              "image; lvs_full runs the PDK's full-device LVS deck and needs lvs and no black boxes)",
+              "image; lvs_full runs the PDK's full-device LVS deck and needs lvs and no black boxes; lvs_netgen is a "
+              "second LVS engine: Magic's extraction compared by Netgen, as LibreLane and ChipFoundry's precheck do)",
               choices=SIGNOFF_CHECKS + SIGNOFF_OPTIONAL),
         Param("require", "list[str]", SIGNOFF_REQUIRED + SIGNOFF_OPTIONAL, "checks whose failure fails signoff "
               "(of those run)", choices=SIGNOFF_CHECKS + SIGNOFF_OPTIONAL),
@@ -344,7 +345,7 @@ STEP_PARAMS: dict[str, list[Param]] = {
 # checks only (lvs_full brings the LVS reference netlist it compares against)
 CHECK_STEPS = {"drc": ("drc",), "density": ("density",), "lvs": ("lvs",), "lvs_full": ("lvs", "lvs_full"),
                "antenna": ("antenna",), "timing": ("setup", "hold", "drv", "annotation", "unconstrained"),
-               "magic_drc": ("magic_drc",), "xor": ("xor",), "harness": ("harness",)}
+               "magic_drc": ("magic_drc",), "xor": ("xor",), "lvs_netgen": ("lvs_netgen",), "harness": ("harness",)}
 for _name, _checks in CHECK_STEPS.items():
     _req = tuple(c for c in SIGNOFF_REQUIRED + SIGNOFF_OPTIONAL if c in _checks)
     STEP_PARAMS[_name] = [

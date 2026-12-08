@@ -277,6 +277,13 @@ def load_checkpoint(pdk: Pdk, d: Design, odb: str, corners=None) -> str:
     return "\n".join(out)
 
 
+def load_layout(pdk: Pdk, d: Design) -> str:
+    """Another flow's routed database (``d.layout``) with the analysis corners; it is past CTS, so the
+    clocks are propagated from here on (the flag later steps read)."""
+    return "\n".join([load_checkpoint(pdk, d, d.layout), "::flow_set_flag flow_post_cts",
+                      "set_propagated_clock [all_clocks]"])
+
+
 def _clamp_wire_rc(script: str, pdk: Pdk, d: Design | None) -> str:
     """A ``set_wire_rc -layer`` above the design's top routing layer (e.g. the
     clock on the top metal while an embedded macro stops below it) uses the

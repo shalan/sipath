@@ -92,6 +92,18 @@ check can also run as a step of its own.
   vendor schematic lacks its `decoder3to8`; on dp8 the deck and the PDK's cell
   netlists disagree (parallel devices merged across cells, tap diodes and tie
   resistors, well pins).
+  `lvs_netgen`: a second LVS engine, the open sky130 path that LibreLane and
+  ChipFoundry's precheck use. Magic reads the GDS and extracts its devices and
+  connections (`ext2spice lvs`, no parasitics) in the Magic image; Netgen
+  compares that netlist with the powered netlist signoff writes
+  (`write_verilog -include_pwr_gnd`) over the PDK's full cell SPICE, with the
+  PDK's Netgen setup (`signoff.netgen_setup`), in the image that carries
+  Netgen (`precheck_image`; the SiPath tools image has both). A match with
+  device property errors is not a match. It pairs cells KLayout's
+  standard-cell deck cannot (`a21oi_2` and the other cells in
+  `sipath/pdks/sky130/lvs_exclude_*.cells`): on LibreLane's gcd8 layout the
+  KLayout deck failed on `a21oi_2` and Netgen matched uniquely, and Netgen
+  reported a mismatch when one input of one cell was rewired in the netlist.
 
 Extracted timing requires a readable SPEF mapping for every signoff corner. Corners may
 share a file. The timing record names each file in `spef_corners` and gives each corner's

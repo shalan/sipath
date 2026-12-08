@@ -1,0 +1,203 @@
+{
+ "workload": "gcd8",
+ "workload_file": "/private/tmp/claude-501/s/882774526231/scratchpad/wt113/bench/workloads/gcd8/workload.yaml",
+ "flow": "sipath",
+ "config": "default",
+ "repeat": 0,
+ "budget": {
+  "cpus": 12,
+  "memory": "24g",
+  "timeout": 1800
+ },
+ "platform": "linux/arm64",
+ "host": "Darwin arm64",
+ "cpus_host": 18,
+ "started": "2026-12-08T22:03:07+0200",
+ "load_avg_start": null,
+ "sipath_commit": "2af748ef76dc-dirty",
+ "tools": {
+  "openroad": "26Q4-2853-g93e80ffb10",
+  "yosys": "0.68+",
+  "iverilog": "12.0",
+  "verilator": "5.032",
+  "klayout": "0.30.13",
+  "magic": "8.3.685",
+  "netgen": "1.5.325",
+  "cvc": "1.1.7",
+  "cf-precheck": "1.3.7"
+ },
+ "pdk": {
+  "version": "8afc8346a57fe1ab7934ba5a6056ea8b43078e71",
+  "locked": "8afc8346a57fe1ab7934ba5a6056ea8b43078e71",
+  "match": true
+ },
+ "inputs": {
+  "/private/tmp/claude-501/s/882774526231/scratchpad/wt113/sipath/examples/rtl/gcd8.v": "90f3152c1285920e4b4111226eb52f732bd1c9c09e415dbf4fa6affeb31c5c1f",
+  "/private/tmp/claude-501/s/882774526231/scratchpad/wt113/sipath/examples/rtl/gcd8.sdc": "9632479ac45b94ab552fffa6ffa666cd3fb9fdbbe0ba1234ad0c649f8d52ff4c",
+  "/private/tmp/claude-501/s/882774526231/scratchpad/b113/flows/gcd8/constraints.sdc": "d4dcc33e8031881a2c792c688ce64faa0c1ed5459f106be9a6c0f0b613062c7e"
+ },
+ "limits": {
+  "max_transition_ns": 0.75,
+  "max_fanout": 10
+ },
+ "config_sha256": "d79431c761476845c4dd144a43170f31d040af2a7a414949774615572be240f0",
+ "flow_result": {
+  "exit": 0,
+  "wall_s": 69.8,
+  "timed_out": false,
+  "image": "ghcr.io/shalan/sipath-tools@sha256:e4642a8bc01181582a44b0fc7de4622b51e4811a8c7f80c2df59d1900422ea31",
+  "gds": "/private/tmp/claude-501/s/882774526231/scratchpad/b113/flows/gcd8/default/sipath.0/run/signoff/0/gcd8.gds",
+  "odb": "/private/tmp/claude-501/s/882774526231/scratchpad/b113/flows/gcd8/default/sipath.0/run/signoff/0/signoff.0.odb",
+  "netlist": "/private/tmp/claude-501/s/882774526231/scratchpad/b113/flows/gcd8/default/sipath.0/run/signoff/0/gcd8.v",
+  "config_file": "/private/tmp/claude-501/s/882774526231/scratchpad/b113/flows/gcd8/default/sipath.0/design.yaml",
+  "own_verdict": {
+   "execution": "completed",
+   "verification": "passed",
+   "checks": {
+    "equivalence": {
+     "status": "passed",
+     "required": true,
+     "attempt": "synth.0",
+     "detail": "equivalent for 10 cycles from reset (bounded, not a full proof)"
+    },
+    "drc": {
+     "status": "passed",
+     "required": true,
+     "attempt": "signoff.0",
+     "detail": ""
+    },
+    "density": {
+     "status": "passed",
+     "required": true,
+     "attempt": "signoff.0",
+     "detail": ""
+    },
+    "lvs": {
+     "status": "passed",
+     "required": true,
+     "attempt": "signoff.0",
+     "detail": ""
+    },
+    "antenna": {
+     "status": "passed",
+     "required": true,
+     "attempt": "signoff.0",
+     "detail": ""
+    },
+    "setup": {
+     "status": "passed",
+     "required": true,
+     "attempt": "signoff.0",
+     "detail": ""
+    },
+    "hold": {
+     "status": "passed",
+     "required": true,
+     "attempt": "signoff.0",
+     "detail": ""
+    },
+    "drv": {
+     "status": "passed",
+     "required": true,
+     "attempt": "signoff.0",
+     "detail": ""
+    },
+    "annotation": {
+     "status": "passed",
+     "required": true,
+     "attempt": "signoff.0",
+     "detail": ""
+    },
+    "unconstrained": {
+     "status": "passed",
+     "required": false,
+     "attempt": "signoff.0",
+     "detail": ""
+    },
+    "harness": {
+     "status": "skipped",
+     "required": true,
+     "attempt": "signoff.0",
+     "detail": "no harness"
+    }
+   },
+   "omitted": [],
+   "notes": [
+    "density: informational for an embedded macro (judged in its parent)"
+   ],
+   "head": "signoff.0"
+  }
+ },
+ "load_avg_end": [
+  24.3,
+  24.6,
+  31.3
+ ],
+ "outputs": {
+  "gds": "d92013113de647a6cfc85d8e40393dda4984c1f298c8d933c436451bd4d3b8d2",
+  "odb": "9100f2acec9c2ae89fec6c580689d9a0c75988334537e9bd5b520c33e1a750d8",
+  "netlist": "5bb498f7bc9edc555f8fa887004c008c378b4d8264d9180a6817d1633fa115a3"
+ },
+ "judge": {
+  "exit": 0,
+  "wall_s": 8.2,
+  "excluded_cells_waived": [],
+  "pass": true,
+  "failures": [],
+  "blocking": [],
+  "drc": 0,
+  "density": 0,
+  "lvs_klayout": true,
+  "lvs_netgen": true,
+  "antenna": 0,
+  "setup_wns_ns": 4.016846968741337,
+  "setup_tns_ns": 0.0,
+  "hold_whs_ns": 0.17578924924385483,
+  "setup_wns_by_process": {
+   "tt": 6.916227342151539,
+   "ss": 4.016846968741337,
+   "ff": 8.036550319361213
+  },
+  "hold_whs_by_process": {
+   "tt": 0.3393898869115693,
+   "ss": 0.6328863168227992,
+   "ff": 0.17578924924385483
+  },
+  "corners": [
+   "ff_max",
+   "ff_min",
+   "ff_nom",
+   "ss_max",
+   "ss_min",
+   "ss_nom",
+   "tt_max",
+   "tt_min",
+   "tt_nom"
+  ],
+  "drv_slew": 0,
+  "drv_cap": 0,
+  "drv_fanout": 0,
+  "cell_area_um2": 1666.5984,
+  "logic_insts": 205.0,
+  "std_util": 0.43873517786561267,
+  "wirelength_um": 3390,
+  "power_total_w": 0.000418,
+  "power_note": "vectorless default activity at the typical corner (OpenSTA), not a workload trace",
+  "judge_dir": "/private/tmp/claude-501/s/882774526231/scratchpad/b113/flows/gcd8/default/sipath.0/judge"
+ },
+ "pass": true,
+ "own_report": {
+  "source": "/private/tmp/claude-501/s/882774526231/scratchpad/b113/flows/gcd8/default/sipath.0/run/signoff/0/signoff.json",
+  "setup_wns_by_process": {
+   "tt": 6.916227342151539,
+   "ss": 4.016846968741337,
+   "ff": 8.036550319361213
+  },
+  "hold_whs_by_process": {
+   "tt": 0.3393898869115693,
+   "ss": 0.6328863168227992,
+   "ff": 0.17578924924385483
+  }
+ },
+ "started_note": "recorded before the start-time fix: started is the flow's end less its wall time, and the only load recorded is load_avg_end, taken as the flow finished"
+}

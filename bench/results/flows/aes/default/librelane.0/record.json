@@ -1,0 +1,147 @@
+{
+ "workload": "aes",
+ "workload_file": "/private/tmp/claude-501/s/882774526231/scratchpad/wt113/bench/workloads/aes/workload.yaml",
+ "flow": "librelane",
+ "config": "default",
+ "repeat": 0,
+ "budget": {
+  "cpus": 12,
+  "memory": "24g",
+  "timeout": 10800
+ },
+ "platform": "linux/arm64",
+ "host": "Darwin arm64",
+ "cpus_host": 18,
+ "started": "2026-12-08T23:35:55+0200",
+ "load_avg_start": null,
+ "sipath_commit": "2af748ef76dc-dirty",
+ "tools": {
+  "openroad": "dcf36133a369abc8f3c5e5738cd4d82e4903c0e0",
+  "yosys": "0.62",
+  "klayout": "0.30.7",
+  "magic": "8.3.623"
+ },
+ "pdk": {
+  "version": "8afc8346a57fe1ab7934ba5a6056ea8b43078e71",
+  "locked": "8afc8346a57fe1ab7934ba5a6056ea8b43078e71",
+  "match": true
+ },
+ "inputs": {
+  "/private/tmp/claude-501/s/882774526231/scratchpad/wt113/bench/workloads/aes/rtl/aes_cipher_top.v": "ab39a4a094dc8cfde90fcaa4c1aaf7dc9bf75b57ed762e11a985b88f6b23996c",
+  "/private/tmp/claude-501/s/882774526231/scratchpad/wt113/bench/workloads/aes/rtl/aes_inv_cipher_top.v": "2f629dab66518aac9e76cb7dbbcf9365785e02531aadcca0cff8f4eb62c963a6",
+  "/private/tmp/claude-501/s/882774526231/scratchpad/wt113/bench/workloads/aes/rtl/aes_inv_sbox.v": "ce684a8941f3bd0a1b1345bcb4eb1cff01399a28935f89ce5b8e0be31652bbb2",
+  "/private/tmp/claude-501/s/882774526231/scratchpad/wt113/bench/workloads/aes/rtl/aes_key_expand_128.v": "bf06921c6fe80a69674f8b38160e8d677e1c4cc1a96befee2ac136bed3fe48c6",
+  "/private/tmp/claude-501/s/882774526231/scratchpad/wt113/bench/workloads/aes/rtl/aes_rcon.v": "1e8a0d1f8c3da8d382adb94e98bacfab455683ca3bca282b982179c0f7607e8e",
+  "/private/tmp/claude-501/s/882774526231/scratchpad/wt113/bench/workloads/aes/rtl/aes_sbox.v": "7f4fe4173d58017eb2520fb130b3b779d63a373463cb0198bd66c4371184d7fb",
+  "/private/tmp/claude-501/s/882774526231/scratchpad/wt113/bench/workloads/aes/rtl/timescale.v": "0833b736793bc11f640ed66357614c0f5cf30a548a7e515333b1e46438b2cb6b",
+  "/private/tmp/claude-501/s/882774526231/scratchpad/wt113/bench/workloads/aes/orfs/constraint.sdc": "d87b13b726bd0f8926ac9236914619fd630b0afc4cbd902bd4cd760f214e53cb",
+  "/private/tmp/claude-501/s/882774526231/scratchpad/b113/flows/aes/constraints.sdc": "4605fe121f475cc359ebaa1662e5179e54eb501e5fcb30037b066095134b30e1"
+ },
+ "limits": {
+  "max_transition_ns": 0.75,
+  "max_fanout": 10
+ },
+ "config_sha256": "17ec780cf8559016067ad1c140c4765d019707ee736f3056011e08218e0a9173",
+ "flow_result": {
+  "exit": 2,
+  "wall_s": 962.4,
+  "timed_out": false,
+  "image": "ghcr.io/librelane/librelane@sha256:02d50f259d483979e126ef188a50f5b61e1d285b9d538312f280b087439b0302",
+  "gds": "/private/tmp/claude-501/s/882774526231/scratchpad/b113/flows/aes/default/librelane.0/runs/bench/final/gds/aes_cipher_top.gds",
+  "odb": "/private/tmp/claude-501/s/882774526231/scratchpad/b113/flows/aes/default/librelane.0/runs/bench/final/odb/aes_cipher_top.odb",
+  "netlist": "/private/tmp/claude-501/s/882774526231/scratchpad/b113/flows/aes/default/librelane.0/runs/bench/final/nl/aes_cipher_top.nl.v",
+  "config_file": "/private/tmp/claude-501/s/882774526231/scratchpad/b113/flows/aes/default/librelane.0/config.json",
+  "supply_names": {
+   "VDD": "VPWR",
+   "VSS": "VGND"
+  }
+ },
+ "load_avg_end": [
+  5.5,
+  8.2,
+  10.5
+ ],
+ "outputs": {
+  "gds": "013917c1126b502e66d4b4ed0da6e5265c3e2b1af04dba190f5e699f86691ea0",
+  "odb": "49a9d19b976238ebcb47f9f0e3f72965cb14fceefcd92bb0fc1017df2f699156",
+  "netlist": "670fa6ef8fb8cc430d22f8cf7fda7295de876e6ad5d06425f211ee81d14950a0"
+ },
+ "judge": {
+  "exit": 1,
+  "wall_s": 113.1,
+  "excluded_cells_waived": [
+   "sky130_fd_sc_hd__a2111oi_2",
+   "sky130_fd_sc_hd__a211oi_4",
+   "sky130_fd_sc_hd__a21boi_2",
+   "sky130_fd_sc_hd__a21oi_2",
+   "sky130_fd_sc_hd__a31o_4",
+   "sky130_fd_sc_hd__o211a_4"
+  ],
+  "pass": false,
+  "failures": [
+   "density: 1 violations {'li1.pd.1d': 1} (metal density {'li1': 0.6179, 'm1': 0.3193, 'm2': 0.1531, 'm3': 0.0798, 'm4': 0.062, 'm5': 0.0276})",
+   "lvs: netlists do not match (97 errors, e.g. ['Circuits aes_cipher_top and AES_CIPHER_TOP could not be compared because the following subcircuits failed to compare:\\\\n  A: sky130_fd_sc_hd__a2111oi_2,sky130_fd_sc_hd__a211oi_4,sky130_fd_sc_hd__a21boi_2,sky130_fd_sc_hd__a21oi_2,sky130_fd_sc_hd__a31o_4,sky130_fd_sc_hd__o211a_4\\\\n  B: SKY130_FD_SC_HD__A2111OI_2,SKY130_FD_SC_HD__A211OI_4,SKY130_FD_SC_HD__A21BOI_2,SKY130_FD_SC_HD__A21OI_2,SKY130_FD_SC_HD__A31O_4,SKY130_FD_SC_HD__O211A_4', 'Net $14 is not matching any net from reference netlist', 'Net $15 is not matching any net from reference netlist'])",
+   "setup: worst -6.309 ns (['tt_nom', 'tt_min', 'tt_max', 'ss_nom', 'ss_min', 'ss_max', 'ff_nom', 'ff_min', 'ff_max'])",
+   "drv: slew 3580, cap 0, fanout 12 on standard cells"
+  ],
+  "blocking": [
+   "density: 1 violations {'li1.pd.1d': 1} (metal density {'li1': 0.6179, 'm1': 0.3193, 'm2': 0.1531, 'm3': 0.0798, 'm4': 0.062, 'm5': 0.0276})",
+   "setup: worst -6.309 ns (['tt_nom', 'tt_min', 'tt_max', 'ss_nom', 'ss_min', 'ss_max', 'ff_nom', 'ff_min', 'ff_max'])",
+   "drv: slew 3580, cap 0, fanout 12 on standard cells"
+  ],
+  "drc": 0,
+  "density": 1,
+  "lvs_klayout": false,
+  "lvs_netgen": true,
+  "antenna": 0,
+  "setup_wns_ns": -6.3085516374180255,
+  "setup_tns_ns": -1055.0560617124147,
+  "hold_whs_ns": 0.2821211122347802,
+  "setup_wns_by_process": {
+   "tt": -2.0095476962371985,
+   "ss": -6.3085516374180255,
+   "ff": -0.4354912109746881
+  },
+  "hold_whs_by_process": {
+   "tt": 0.4518652802053113,
+   "ss": 0.7122067581719911,
+   "ff": 0.2821211122347802
+  },
+  "corners": [
+   "ff_max",
+   "ff_min",
+   "ff_nom",
+   "ss_max",
+   "ss_min",
+   "ss_nom",
+   "tt_max",
+   "tt_min",
+   "tt_nom"
+  ],
+  "drv_slew": 3580,
+  "drv_cap": 0,
+  "drv_fanout": 12,
+  "cell_area_um2": 115500.7744,
+  "logic_insts": 11113.0,
+  "std_util": 0.4459323024602795,
+  "wirelength_um": 595245,
+  "power_total_w": 0.0654,
+  "power_note": "vectorless default activity at the typical corner (OpenSTA), not a workload trace",
+  "judge_dir": "/private/tmp/claude-501/s/882774526231/scratchpad/b113/flows/aes/default/librelane.0/judge"
+ },
+ "pass": false,
+ "own_report": {
+  "source": "/private/tmp/claude-501/s/882774526231/scratchpad/b113/flows/aes/default/librelane.0/runs/bench/final/metrics.json",
+  "setup_wns_by_process": {
+   "tt": -1.9849873417918267,
+   "ss": -6.310613543677674,
+   "ff": -0.4213265411367063
+  },
+  "hold_whs_by_process": {
+   "tt": 0.4518128221659142,
+   "ss": 0.6656940742621541,
+   "ff": 0.2820622149016581
+  }
+ },
+ "started_note": "recorded before the start-time fix: started is the flow's end less its wall time, and the only load recorded is load_avg_end, taken as the flow finished"
+}

@@ -147,7 +147,7 @@ class Pdk:
             out += [c.liberty, c.rcx_rules]
         so = self.signoff or {}
         for k in ("klayout_tech", "klayout_map", "drc_deck", "lvs_deck", "lvs_full_deck", "density_deck", "fill_rules",
-                  "magic_rc"):
+                  "magic_rc", "netgen_setup"):
             if so.get(k):
                 out.append(so[k])
         for k in ("cell_gds", "cell_cdl", "io_gds", "io_cdl", "lvs_full_cell_spice"):

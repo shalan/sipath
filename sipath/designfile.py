@@ -29,7 +29,7 @@ from .scheduler import BudgetExceeded, StepCancelled, StepFailed, chain_problems
 
 log = logging.getLogger("sipath")
 
-PATH_FIELDS = ("netlist", "sdc", "signoff_sdc", "floorplan_def")
+PATH_FIELDS = ("netlist", "sdc", "signoff_sdc", "floorplan_def", "layout")
 SIMPLE = ("name", "top", "mode", "die", "core_margin", "analog_nets", "analog_ndr", "analog_row_blocked_layers",
           "is_core", "min_route_layer", "max_route_layer", "clock_ports", "clock_nets", "keepouts", "pad_supplies",
           "pad_kinds", "analog_supplies", "analog_supply_layers", "analog_supply_ndr", "macro_channel",
@@ -53,6 +53,8 @@ def default_flow(d: Design, pdk=None) -> list[dict]:
         except (ValueError, OSError):  # e.g. a PDK read from the ORFS platform tree, not known yet
             pdk = None
     so = (getattr(pdk, "signoff", None) or {}) if pdk is not None else {}
+    if d.layout:  # another flow's routed database: extraction and signoff judge it
+        return [{"step": s} for s in ["extract"] + (["signoff"] if so else [])]
     chain = (["synth"] if d.rtl else []) + ["floorplan"] + (["macros"] if d.macros else []) + [
         "physical", "place", "cts", "route_analog", "route_digital", "route_repair"]
     chain += (["fill"] if so.get("fill_rules") else []) + ["extract"] + (["signoff"] if so else [])
@@ -664,7 +666,7 @@ def plan(path_or_design, workdir: str | None = None, config=None, flow_steps=Non
         if mem:
             row["recorded_peak_mb"] = mem
         rows.append(row)
-    root = {"netlist"} if (d.netlist and not d.rtl) else set()
+    root = d.root_capabilities()
     problems = chain_problems(root, [(n, f, i.get("variants")) for n, _, f, i in items], resolve=resolve)
     problems += [f"input file missing: {f}" for f in missing]
     budget = {k: getattr(cfg, k) for k in ("threads", "parallel_cap", "budget_s", "step_budget_s", "max_attempts",
@@ -704,7 +706,7 @@ def plan_text(p: dict) -> str:
 
 def flow_problems(d: Design, spec) -> list[str]:
     """What keeps a flow list from running on design ``d`` (steps whose chain lacks what they need)."""
-    root = {"netlist"} if (d.netlist and not d.rtl) else set()
+    root = d.root_capabilities()
     return chain_problems(root, [(name, fn, item.get("variants")) for name, _, fn, item in resolve_steps(spec)])
 
 
