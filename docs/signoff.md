@@ -13,7 +13,15 @@ check can also run as a step of its own.
 - **DRC.** open_pdks `sky130A_mr.drc`, its rule groups in parallel processes
   (`drc_split`; aes 209 s to 156 s); every marker counts, also by owner (`top`
   or the macro or library whose cell it is in). Metal density with the PDK's
-  deck: gating for top-level layouts, reported for embedded macros.
+  deck: gating for top-level layouts, reported for embedded macros. A
+  top-level layout whose PDK gives no `density_deck` fails the check (it
+  names the missing deck); for an embedded macro it is skipped. A resume
+  fingerprints each rule deck (DRC, LVS, density) and what it pulls in:
+  `# %include` (relative to the including file, transitively),
+  `require_relative`, and `load` of an absolute path. A deck with a computed
+  include, a load-path or working-directory dependent `require`/`load`, or
+  code that reads files or the environment cannot be fingerprinted from its
+  text: a resume reruns every attempt and records why.
 - **LVS.** `sipath/pdks/sky130/sky130_stdcell.lvs` (derived from ORFS's deck)
   against a reference netlist from `write_cdl` after the supply connections
   are re-applied: only the subcircuits the design uses, tie cells as the poly

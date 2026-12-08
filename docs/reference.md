@@ -106,6 +106,7 @@ YAML or JSON; relative paths are relative to the file. Keys not listed are error
 | `lef` | path |  | abstract LEF (required unless views gives it) |
 | `sram` | str |  | one of the PDK's SRAM macros (the PDK description's sram table): lef and lib come from the PDK |
 | `views` | path |  | a hardened macro's views directory (python3 -m sipath harden, or the views step): lef, gds, lib, cdl and supplies come from its macro.yaml unless given here |
+| `allow_failed_signoff` | bool |  | use views whose own signoff failed (their macro.yaml records it): exploration only; refused otherwise |
 | `lib` | lib |  | Liberty: one file, or {corner or process: file}; null for none |
 | `location` | point |  | lower-left (um); null: autoplaced by the macros step |
 | `orient` | str |  | orientation (one of: R0, R90, R180, R270, MX, MY, MXR90, MYR90) |

@@ -128,11 +128,45 @@ def signoff_evidence(outputs, metrics):
                 raise ValueError(f"invalid signoff field {key}")
         if not set(report["required"]).issubset(report["checks"]):
             raise ValueError("required checks missing from signoff")
+        # signoff writes pass = no required check among the failures: a report saying otherwise was changed
+        failed_required = sorted({f.split(":")[0] for f in report["failures"]} & set(report["required"]))
+        if report["pass"] == bool(failed_required):
+            raise ValueError(f"pass: {str(report['pass']).lower()} contradicts the failed required checks "
+                             f"{failed_required or 'listed (none)'}")
         if "signoff_pass" in metrics and report["pass"] != metrics["signoff_pass"]:
             raise ValueError("signoff verdict differs from the recorded attempt")
     except (OSError, TypeError, ValueError) as exc:
         raise ValueError(f"signoff evidence {path!r}: {exc}") from exc
     return report
+
+
+def layout_source(attempt):
+    """The attempt whose GDS is this layout's: the nearest in ``attempt``'s chain (itself included) that wrote
+    a GDS, and the attempts passed on the way that may have changed the layout (an ECO, or a step that is not a
+    check: a fill or reroute after the GDS makes it another layout's). (None, passed) when none wrote one."""
+    passed, a = [], attempt
+    while a is not None:
+        if (a.outputs or {}).get("gds"):
+            return a, passed
+        if _modifies({"step": a.step, "kind": a.kind}):
+            passed.append(a.id)
+        a = a.parent
+    return None, passed
+
+
+def views_evidence(outputs) -> None:
+    """Raise ValueError when a views attempt's files are not the ones it wrote (missing, truncated, replaced):
+    each file's content against the digest the views step recorded."""
+    views = (outputs or {}).get("views")
+    if not isinstance(views, dict):
+        return
+    from .fingerprint import file_hash
+    digests = views.get("digests")
+    if not isinstance(digests, dict) or not digests:
+        raise ValueError(f"views in {views.get('dir')} recorded without content digests")
+    bad = sorted(n for n, h in digests.items() if file_hash(os.path.join(views.get("dir") or "", n)) != h)
+    if bad:
+        raise ValueError(f"views in {views.get('dir')} differ from what the step wrote: {bad[:8]}")
 
 
 def _signoff(a: dict, checks: dict, notes: list):

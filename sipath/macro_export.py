@@ -63,9 +63,18 @@ def publish(views, outdir, report, attempt):
                                 ignore=lambda path, entries: old_names if Path(path) == output else ())
             for name in sorted(files):
                 shutil.copy2(source / name, stage / name)
+            # what is published is what the views step wrote: a truncated, replaced or extra file stops the
+            # export before the previous one is touched (#97)
+            from .fingerprint import file_hash
+            digests = views.get("digests") or {}
+            bad = sorted(n for n in files if not digests.get(n) or file_hash(str(stage / n)) != digests[n])
+            if bad:
+                raise ValueError(f"views in {source} differ from what the views step wrote ({bad[:8]}): run it "
+                                 "again (without --resume, or remove that attempt)")
             shutil.copy2(report, stage / "signoff.json")
             (stage / "sipath-export.json").write_text(json.dumps(
-                {"attempt": attempt, "report": "signoff.json", "files": sorted(names)}, indent=2) + "\n")
+                {"attempt": attempt, "report": "signoff.json", "files": sorted(names),
+                 "digests": {n: digests[n] for n in sorted(files)}}, indent=2) + "\n")
             _publish_directory(stage, output)
     finally:
         os.close(parent)

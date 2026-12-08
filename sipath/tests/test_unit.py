@@ -1231,7 +1231,7 @@ class Layers(unittest.TestCase):
     ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     CORE = {"scheduler", "params", "scores", "registry", "config", "report", "recipes", "toolchain", "fingerprint",
             "verdict", "convergence"}
-    MODEL = {"design", "pdk", "netlist", "lef", "heatmap", "sdc"}
+    MODEL = {"design", "pdk", "netlist", "lef", "heatmap", "sdc", "decks"}
     FLOWS = {"designfile", "mcp_server", "__main__", ""}  # "": the package's __init__ (its public API)
     ALIASES = {"session", "tcl", "tclquote", "nativetools"}  # = sipath.tools.openroad.*, sipath.tools.native
     FORBIDDEN = {("synth", "signoff")}  # synthesis reaches its tools through sipath.tools
@@ -2237,11 +2237,17 @@ class MacroPublication(unittest.TestCase):
                          verilog=source / "block.v", verilog_pwr=source / "block.pwr.v",
                          macro_yaml=source / "macro.yaml", lib={"tt": source / "tt.lib"},
                          spef={"tt": source / "tt.spef"})
+            from sipath.fingerprint import file_hash
+
+            def written():  # what the views step records
+                views["digests"] = {p.name: file_hash(str(p)) for p in source.iterdir()}
             for entry in ("block.lef", "block.gds", "block.v", "block.pwr.v", "tt.lib", "tt.spef", "macro.yaml"):
                 (source / entry).write_text("first")
+            written()
             macro_export.publish(views, output, report, "signoff.0")
             (output / "user.txt").write_text("preserve")
             (source / "macro.yaml").write_text("second")
+            written()
             with unittest.mock.patch.object(macro_export.shutil, "copy2", side_effect=OSError("copy failed")):
                 with self.assertRaisesRegex(OSError, "copy failed"):
                     macro_export.publish(views, output, report, "signoff.1")
@@ -2251,6 +2257,17 @@ class MacroPublication(unittest.TestCase):
             self.assertEqual((output / "tt.lib").read_text(), "first")
             self.assertEqual((output / "macro.yaml").read_text(), "first")
             views["lib"]["tt"].write_text("second")
+            # #97: a damaged view (truncated, or replaced by other content) is not published over a good one
+            for damage in ("", "other!"):
+                with self.subTest(damage=damage):
+                    written()
+                    good = views["gds"].read_text()
+                    views["gds"].write_text(damage)
+                    with self.assertRaisesRegex(ValueError, "differ from what the views step wrote"):
+                        macro_export.publish(views, output, report, "signoff.1")
+                    self.assertEqual((output / "block.gds").read_text(), "first")
+                    views["gds"].write_text(good)
+            written()
             macro_export.publish(views, output, report, "signoff.1")
             self.assertEqual((output / "macro.yaml").read_text(), "second")
             self.assertEqual((output / "user.txt").read_text(), "preserve")
@@ -2260,30 +2277,97 @@ class MacroPublication(unittest.TestCase):
     def test_harden_publishes_only_views_of_a_passing_signoff(self):
         from pathlib import Path
         from sipath import designfile, macro_export
+        from sipath.fingerprint import file_hash
         from sipath.scheduler import StepFailed
         with tempfile.TemporaryDirectory() as td:
-            report = Path(td, "signoff.json")
-            signoff = types.SimpleNamespace(id="signoff.0", outputs={"signoff": str(report)}, parent=None)
-            views = types.SimpleNamespace(outputs={"views": {}}, parent=signoff)
+            report, vdir = Path(td, "signoff.json"), Path(td, "views")
+            vdir.mkdir()
+            (vdir / "blk.gds").write_text("gds")
+
+            def attempt(id_, step, parent, **outputs):
+                return types.SimpleNamespace(id=id_, step=step, kind="step", parent=parent, outputs=outputs,
+                                             metrics={})
             passed = {"execution": "completed", "verification": "passed", "checks": {}, "notes": [], "omitted": []}
             failed = dict(passed, verification="failed", checks={"setup": {"status": "failed", "required": True}})
-            for verdict_, signed, published in ((failed, False, False), (passed, False, False), (passed, True, True)):
-                with self.subTest(verdict=verdict_["verification"], signed=signed):
-                    _write_json(report, {"pass": signed})
-                    flow = unittest.mock.MagicMock()
+            cases = (("failed verdict", failed, False, None), ("failed report", passed, False, None),
+                     ("passing", passed, True, None), ("timing check between (#99)", passed, True, "timing"),
+                     ("fill between (#94)", passed, True, "fill"))
+            for name, verdict_, signed, between in cases:
+                with self.subTest(name):
+                    _write_json(report, {"pass": signed, "checks": ["setup"], "required": ["setup"],
+                                         "failures": [] if signed else ["setup: negative slack"]})
+                    signoff = attempt("signoff.0", "signoff", None, gds=str(vdir / "blk.gds"), signoff=str(report))
+                    signoff.metrics = {"signoff_pass": signed}
+                    parent = attempt(f"{between}.0", between, signoff, gds=None) if between else signoff
+                    views = attempt("views.0", "views", parent,
+                                    views={"dir": str(vdir), "digests": {"blk.gds": file_hash(str(vdir / "blk.gds"))}})
+                    flow = unittest.mock.MagicMock(head=views)
                     flow.verification.return_value = verdict_
                     flow.result.return_value = views
+                    publishes = signed and verdict_ is passed and between != "fill"
                     with unittest.mock.patch.object(designfile, "load", return_value=(
                             types.SimpleNamespace(name="blk"), [{"step": "signoff"}, {"step": "views"}])), \
                             unittest.mock.patch.object(designfile, "run", return_value=flow), \
                             unittest.mock.patch.object(macro_export, "publish") as publish:
-                        if published:
+                        if publishes:
                             designfile.harden("blk.yaml", td, workdir=td, config=object())
+                            self.assertEqual(publish.call_args.args[2:], (str(report), "signoff.0"))
                         else:
-                            with self.assertRaisesRegex(StepFailed, "cannot export macro"):
+                            with self.assertRaises(StepFailed):
                                 designfile.harden("blk.yaml", td, workdir=td, config=object())
-                    self.assertEqual(publish.called, published)
+                    self.assertEqual(publish.called, publishes)
                     flow.close.assert_called_once()
+
+    def test_harden_makes_views_last_when_the_flow_goes_on_after_them(self):
+        """#94: a flow that goes on after its views step (fill, another signoff) has it moved to its end, so
+        the views are of the final layout; one that ends with views is unchanged."""
+        from sipath import designfile
+        for spec, want in (([{"step": "signoff"}, {"step": "views"}], ["signoff", "views"]),
+                           ([{"step": "signoff"}, {"step": "views"}, {"step": "fill"},
+                             {"step": "signoff_after_fill", "fn": "signoff"}],
+                            ["signoff", "fill", "signoff_after_fill", "views"]),
+                           ([{"step": "route"}], ["route", "signoff", "views"])):
+            with self.subTest(want=want), unittest.mock.patch.object(designfile, "load", return_value=(
+                    types.SimpleNamespace(name="blk"), [dict(x) for x in spec])), \
+                    unittest.mock.patch.object(designfile, "run", side_effect=RuntimeError("stop")) as run:
+                with self.assertRaisesRegex(RuntimeError, "stop"):
+                    designfile.harden("blk.yaml", "out", workdir="wd", config=object())
+                steps = run.call_args.kwargs["flow_steps"]
+                self.assertEqual([x["step"] for x in steps], want)
+                self.assertEqual(steps[-1].get("fn", steps[-1]["step"]), "views")
+
+    def test_a_parent_refuses_child_views_of_a_failed_signoff_unless_allowed(self):
+        """#101: views SiPath made record the child's verdict in macro.yaml; a parent refuses failed ones
+        unless the macro says allow_failed_signoff; views without the record (older, or not SiPath's) load."""
+        from sipath import designfile
+        with tempfile.TemporaryDirectory() as td:
+            vdir = os.path.join(td, "blk")
+            os.makedirs(vdir)
+            for f in ("blk.lef", "blk.gds"):
+                open(os.path.join(vdir, f), "w").close()
+            base = {"name": "top", "top": "top", "mode": "macro", "pdk": "sky130A", "netlist": "n.v",
+                    "sdc": "s.sdc"}
+            for record, allow, ok in ((None, False, True), ({"attempt": "signoff.0", "pass": True}, False, True),
+                                      ({"attempt": "signoff.0", "pass": False, "failures": ["setup: -5.9"]},
+                                       False, False),
+                                      ({"attempt": "signoff.0", "pass": False, "failures": ["setup: -5.9"]},
+                                       True, True)):
+                with self.subTest(record=record, allow=allow):
+                    entry = {"inst": "<instance name>", "lef": "blk.lef", "gds": "blk.gds", "lib": None,
+                             "location": None, "lvs": "blackbox"}
+                    if record:
+                        entry["signoff"] = record
+                    _write_json(os.path.join(vdir, "macro.yaml"), {"macros": [entry]})
+                    m = {"inst": "u0", "views": "blk", "location": [1, 2]}
+                    if allow:
+                        m["allow_failed_signoff"] = True
+                    data = dict(base, macros=[m])
+                    if ok:
+                        d = designfile.design_from_dict(data, td)
+                        self.assertEqual(d.macros[0].gds, os.path.join(vdir, "blk.gds"))
+                    else:
+                        with self.assertRaisesRegex(ValueError, "failed.*allow_failed_signoff"):
+                            designfile.design_from_dict(data, td)
 
 
 class HardenedViewsAndFill(unittest.TestCase):
@@ -4465,6 +4549,32 @@ class ResumeIntegrity(unittest.TestCase):
             g3 = self.flow(td, resume=True)  # the graph it wrote loads
             self.assertEqual(g3.head.id, c2.selected.id)
 
+    def test_damaged_views_are_made_again_on_resume(self):
+        """#97: a views attempt whose files differ from the digests it recorded (truncated, replaced, gone) is
+        not reused: a resume makes them again; intact views are reused."""
+        from pathlib import Path
+        from sipath.fingerprint import file_hash
+
+        def views(ctx):
+            out = Path(ctx.path("views"))
+            out.mkdir()
+            (out / "blk.gds").write_text("layout")
+            ctx.outputs["views"] = {"dir": str(out), "digests": {"blk.gds": file_hash(str(out / "blk.gds"))}}
+            ctx.metrics["wns"] = 0.0
+        for damage in (None, "", "other", "gone"):
+            with self.subTest(damage=damage), tempfile.TemporaryDirectory() as td:
+                f = self.flow(td)
+                first = f.step("views", views).selected
+                gds = Path(first.outputs["views"]["dir"], "blk.gds")
+                if damage == "gone":
+                    gds.unlink()
+                elif damage is not None:
+                    gds.write_text(damage)
+                f = self.flow(td, resume=True)
+                again = f.step("views", views)
+                self.assertEqual(again.selected.id == first.id, damage is None)
+                self.assertEqual(Path(again.selected.outputs["views"]["dir"], "blk.gds").read_text(), "layout")
+
     def test_lost_signoff_evidence_invalidates_the_producer_and_descendants(self):
         from pathlib import Path
         from sipath import verdict
@@ -4475,7 +4585,9 @@ class ResumeIntegrity(unittest.TestCase):
             ctx.outputs["signoff"] = path
             ctx.metrics.update(wns=0.0, signoff_pass=False)
         inconsistent = '{"pass":true,"checks":["setup"],"required":["setup"],"failures":[]}'
-        for damaged in (None, "{", '{"pass":false}', inconsistent):
+        # #98: the verdict and the attempt agree (failed), but the failures were emptied
+        contradictory = '{"pass":false,"checks":["setup"],"required":["setup"],"failures":[]}'
+        for damaged in (None, "{", '{"pass":false}', inconsistent, contradictory):
             with self.subTest(damaged=damaged), tempfile.TemporaryDirectory() as td:
                 f = self.flow(td)
                 producer = f.step("timing_review", check).selected
@@ -4958,6 +5070,46 @@ class DrvScope(unittest.TestCase):
             params.check(step, {"drv_scope": "all"})
             with self.assertRaises(ValueError):
                 params.check(step, {"drv_scope": "every"})
+
+
+class LayoutSource(unittest.TestCase):
+    def test_the_gds_of_this_layout_skips_checks_and_reports_layout_changes(self):
+        """#94/#99: the attempt that wrote this layout's GDS, past checks that write none (gds: null), and the
+        steps on the way that may have changed the layout."""
+        from sipath.verdict import layout_source
+
+        def a(id_, step, parent, kind="step", **outputs):
+            return types.SimpleNamespace(id=id_, step=step, kind=kind, parent=parent, outputs=outputs)
+        signoff = a("signoff.0", "signoff", a("extract.0", "extract", None), gds="x.gds")
+        timing = a("timing.0", "timing", signoff, gds=None)
+        self.assertEqual(layout_source(timing), (signoff, []))
+        fill = a("fill.0", "fill", a("views.0", "views", signoff))
+        self.assertEqual(layout_source(a("extract.1", "extract", fill)), (signoff, ["extract.1", "fill.0"]))
+        self.assertEqual(layout_source(a("eco.0", "eco", signoff, kind="eco")), (signoff, ["eco.0"]))
+        self.assertEqual(layout_source(a("extract.0", "extract", None)), (None, ["extract.0"]))
+
+
+class DensityWithoutDeck(unittest.TestCase):
+    def test_a_required_top_level_density_without_a_deck_fails_the_verdict(self):
+        """#96: no density deck fails a top-level layout's density (and so a run requiring it); an embedded
+        macro's, informational anyway, is skipped."""
+        from sipath import verdict
+        from sipath.signoff import density_without_deck
+        for top_level, passes in ((True, False), (False, True)):
+            with self.subTest(top_level=top_level), tempfile.TemporaryDirectory() as td:
+                entry, failure = density_without_deck(top_level)
+                self.assertEqual((entry["pass"], failure is None), (passes, passes))
+                report = os.path.join(td, "signoff.json")
+                _write_json(report, {"pass": passes, "checks": ["density"], "required": ["density"],
+                                     "failures": [failure] if failure else [], "density": entry})
+                a = {"id": "signoff.0", "step": "signoff", "kind": "step", "status": "selected", "parent": None,
+                     "outputs": {"signoff": report}, "metrics": {"signoff_pass": passes}, "params": {}}
+                checks, notes = {}, []
+                verdict._signoff(a, checks, notes)
+                self.assertEqual(checks["density"]["status"], "skipped" if passes else "failed")
+                self.assertTrue(checks["density"]["required"])
+                if not passes:
+                    self.assertIn("signoff.density_deck", checks["density"]["detail"])
 
 
 class SignoffSpefCoverage(unittest.TestCase):
@@ -6266,6 +6418,31 @@ class ResumeAndCancel(unittest.TestCase):
             self.chain(f4)
             self.assertEqual(made, [])
 
+    def test_resume_reruns_after_an_included_rule_changes_and_reuses_otherwise(self):
+        """#95 through a resume: an unchanged included rule reuses, an edited one runs again, and a deck whose
+        inputs cannot be read from its text runs again every time."""
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as td:
+            files = self.inputs(td)
+            deck, rule = Path(td, "audit.drc"), Path(td, "metal1.drc")
+            deck.write_text("source($input, $topcell)\n# %include metal1.drc\n")
+            rule.write_text("(m1 - m1).output('REVIEW_MET1')\n")
+
+            def run(resume):
+                p = sky130hd("/p")
+                p.signoff["drc_deck"] = str(deck)
+                d = Design("fake", "fake", files["x.v"], files["x.sdc"], "macro", floorplan_def=files["x.def"])
+                f = Flow(d, p, os.path.join(td, "run"), demo.fake_factory(), validate_inputs=False, resume=resume)
+                return self.chain(f)[1].selected.id
+            original = run(False)
+            self.assertEqual(run(True), original)
+            rule.write_text("m1.output('REVIEW_MET1')\n")
+            edited = run(True)
+            self.assertNotEqual(edited, original)
+            self.assertEqual(run(True), edited)
+            deck.write_text("source($input, $topcell)\nload ENV['RULES']\n")
+            self.assertNotEqual(run(True), run(True))
+
     def test_resume_hashes_nested_sdc_and_reruns_opaque_tcl(self):
         from pathlib import Path
         for entry in ("sdc", "signoff_sdc"):
@@ -6452,6 +6629,70 @@ class ResumeAndCancel(unittest.TestCase):
                         second = fingerprint.file_hash(path)
                     self.assertEqual(first == second, cached)
                     fingerprint._FILES.clear()
+
+    def test_code_identity_covers_shipped_data_but_not_tests_or_examples(self):
+        """#100: an ABC recipe (or any data file the package ships) edited in place changes the code identity;
+        the package's tests and examples do not."""
+        from pathlib import Path
+        from sipath import fingerprint
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            for rel in ("fingerprint.py", "synth_recipes/area_map.abc", "harnesses/frame.gds", "tests/t.py",
+                        "examples/rtl/top.v"):
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                (root / rel).write_text("one\n")
+
+            def digest():
+                fingerprint._CODE.clear()
+                with unittest.mock.patch.object(fingerprint, "__file__", str(root / "fingerprint.py")):
+                    return fingerprint.code_identity()["digest"]
+            self.addCleanup(fingerprint._CODE.clear)
+            first = digest()
+            for rel, changes in (("tests/t.py", False), ("examples/rtl/top.v", False),
+                                 ("synth_recipes/area_map.abc", True), ("harnesses/frame.gds", True)):
+                with self.subTest(rel=rel):
+                    before = digest()
+                    (root / rel).write_text("two, longer\n")
+                    self.assertEqual(digest() != before, changes)
+            self.assertNotEqual(digest(), first)
+
+    def test_an_edited_rule_a_deck_includes_changes_the_run_identity(self):
+        """#95: what a KLayout deck pulls in (``# %include``, relative to the including file, transitively;
+        ``require_relative``) is fingerprinted; a computed or environment-dependent input makes the deck
+        opaque, and a resume then runs everything again."""
+        from pathlib import Path
+        from sipath import decks, fingerprint
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "rules" / "more").mkdir(parents=True)
+            deck, metal1, nested, helper = (root / "audit.drc", root / "rules/metal1.drc",
+                                            root / "rules/more/via.drc", root / "rules/helper.rb")
+            deck.write_text('require "time"\nsource($input, $topcell)\n# %include rules/metal1.drc\n')
+            metal1.write_text('require_relative "helper"\n# %include more/via.drc\nm1 = input(68, 20)\n')
+            nested.write_text("v1 = input(68, 44)\n")
+            helper.write_text("def rule; end\n")
+            self.assertEqual(decks.dependencies(str(deck)),
+                             (sorted(map(str, (metal1, nested, helper))), []))
+            d = Design("block", "block", "x.v", None, "macro")
+            p = sky130hd("/container/platforms")
+            p.signoff["drc_deck"] = str(deck)
+            original = fingerprint.inputs(d, p, allow_missing_sdc=True)
+            self.assertEqual(original["deck_includes"], sorted(map(str, (metal1, nested, helper))))
+            for path in (metal1, nested, helper):
+                with self.subTest(path=path.name):
+                    text = path.read_text()
+                    path.write_text(text + "# edited\n")
+                    changed = fingerprint.inputs(d, p, allow_missing_sdc=True)
+                    self.assertNotEqual(original["digest"], changed["digest"])
+                    self.assertIn(path.name + " changed", fingerprint.changes(original, changed))
+                    path.write_text(text)
+            self.assertEqual(fingerprint.inputs(d, p, allow_missing_sdc=True)["digest"], original["digest"])
+            for text in ("# %include $(rules)/metal1.drc\n", 'load "rules/x.rb"\n', 'require "./rules/x"\n',
+                         'm = ENV["RULES"]\n', 'eval(File.read("x.rb"))\n', "name = 'x'\nrequire name\n"):
+                with self.subTest(text=text):
+                    deck.write_text(text)
+                    self.assertEqual(decks.dependencies(str(deck))[1], [str(deck)])
+                    self.assertEqual(fingerprint.inputs(d, p, allow_missing_sdc=True)["unverified_decks"], [str(deck)])
 
     def test_input_fingerprint_is_stable_across_processes(self):
         import subprocess

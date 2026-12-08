@@ -109,9 +109,18 @@ def design_from_dict(data: dict, base: str) -> Design:
     for m in data.get("macros", []):
         m = dict(m)
         roots = {k: base for k in ("lef", "gds", "cdl", "lib")}
+        allow_failed = m.pop("allow_failed_signoff", False)
         if m.get("views"):  # a hardened macro: what the entry leaves out comes from its macro.yaml
             vdir = _path(base, m.pop("views"))
             got = hardened_entry(vdir)
+            child = got.get("signoff")  # the child's own verdict, in views SiPath made (#101)
+            if isinstance(child, dict) and child.get("pass") is False:
+                what = (f"macro {m.get('inst')}: its views ({vdir}) come from a signoff that failed "
+                        f"({child.get('attempt')}: {'; '.join(child.get('failures') or [])[:300]})")
+                if not allow_failed:
+                    raise ValueError(f"{what}; set allow_failed_signoff: true on the macro to use them anyway")
+                import logging
+                logging.getLogger("sipath").warning("%s: used (allow_failed_signoff)", what)
             for k in ("lef", "gds", "cdl", "lib", "lvs", "supplies"):
                 if m.get(k) is None and got.get(k) is not None:
                     m[k] = got[k]
@@ -679,8 +688,12 @@ def harden(path: str, outdir: str, workdir: str | None = None, runner=None, conf
     names = [s["step"] for s in spec]
     if "signoff" not in names:
         spec.append({"step": "signoff"})
-    if "views" not in names:
-        spec.append({"step": "views"})
+        names.append("signoff")
+    # the views published are made last, from the final layout: a flow that goes on after its views step
+    # (fill, another signoff) has that step moved to its end (views change nothing, so nothing else moves) (#94)
+    at = [i for i, x in enumerate(spec) if x["step"] == "views" or x.get("fn") == "views"]
+    spec.append(spec.pop(at[-1]) if at else {"step": "views"})
+    views_step = spec[-1]["step"]
     wd = workdir or os.path.join(os.getcwd(), "runs", d.name + "_harden")
     cfg = config or Config.load(**file_config(path))
     flow = run(d, wd, runner=runner, flow_steps=spec, config=cfg, resume=resume)
@@ -688,16 +701,24 @@ def harden(path: str, outdir: str, workdir: str | None = None, runner=None, conf
         status = flow.verification()
         if verdict.exit_code(status) or any(c["required"] and c["status"] == "stale" for c in status["checks"].values()):
             raise StepFailed("cannot export macro: " + verdict.line(status))
-        views = flow.result("views")
+        views = flow.result(views_step)
         if views is None:
             raise StepFailed("the selected run has no hardened views")
-        signed = views.parent
-        while signed is not None and not signed.outputs.get("signoff"):
-            signed = signed.parent
-        if signed is None:
+        if flow.head is not None and flow.head.id != views.id:
+            raise StepFailed(f"the views ({views.id}) are not the selected head ({flow.head.id})")
+        # the GDS and signoff report the views were made from: the attempt that wrote the GDS (#94, #99)
+        signed, passed = verdict.layout_source(views.parent)
+        if signed is None or not signed.outputs.get("signoff"):
             raise StepFailed("cannot export macro without its child signoff evidence")
+        if passed:
+            raise StepFailed(f"the layout may have changed after its signoff ({signed.id}) in {passed}")
         report = signed.outputs["signoff"]
-        if read_file(report).get("pass") is not True:
+        try:
+            evidence = verdict.signoff_evidence(signed.outputs, signed.metrics)
+            verdict.views_evidence(views.outputs)
+        except ValueError as e:
+            raise StepFailed(f"cannot export macro: {e}") from e
+        if not evidence or evidence.get("pass") is not True:
             raise StepFailed(f"cannot export macro with failed signoff in {report}")
         macro_export.publish(views.outputs["views"], outdir, report, signed.id)
     finally:

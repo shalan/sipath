@@ -27,6 +27,8 @@ RESULT_CONFIG = ("image", "openroad_binary", "platform", "magic_image", "prechec
                  "runtime", "tools_root", "placer_python")
 # provenance keys that do not change results: how fast it ran, and SiPath's own version (recorded, not compared)
 VOLATILE = ("threads", "cpus", "memory", "sipath")
+# the PDK's KLayout rule decks: what they include is an input too (sipath.decks)
+DECKS = ("drc_deck", "lvs_deck", "lvs_full_deck", "density_deck")
 _FILES: dict[tuple, str] = {}  # path and stat identity -> content hash
 # A file changed within this long of being hashed can change again without its stat changing: a filesystem
 # (or a bind mount into a container) with coarse timestamps gives two quick same-size writes the same size,
@@ -131,20 +133,22 @@ _CODE: dict = {}
 
 
 def code_identity() -> dict:
-    """SiPath's own implementation: its version and the content digest of its Python sources (tests left out),
-    so a resume after the code changed does not reuse what the old code produced."""
+    """SiPath's own implementation: its version and the content digest of every file the package ships but its
+    tests and examples (Python and Tcl, and the data the code reads: ABC recipes, PDK descriptions, harness
+    views, templates), so a resume after any of them changed does not reuse what the old ones produced."""
     if not _CODE:
         from . import __version__
         import hashlib
         root = os.path.dirname(os.path.abspath(__file__))
         h = hashlib.sha256()
-        for d, dirs, names in sorted(os.walk(root)):
-            dirs[:] = sorted(x for x in dirs if x not in ("tests", "__pycache__"))
-            for n in sorted(names):
-                if n.endswith((".py", ".tcl", ".json", ".yaml")):
-                    p = os.path.join(d, n)
-                    h.update(os.path.relpath(p, root).encode())
-                    h.update((file_hash(p) or "").encode())
+        files = []
+        for d, dirs, names in os.walk(root):  # not sorted(os.walk(...)): that walks it all before dirs is pruned
+            dirs[:] = [x for x in dirs if x not in ("tests", "__pycache__") and
+                       not (d == root and x == "examples")]  # examples are a design's inputs, hashed as such
+            files += [os.path.join(d, n) for n in names if not n.endswith((".pyc", ".pyo")) and not n.startswith(".")]
+        for p in sorted(files, key=lambda f: os.path.relpath(f, root)):
+            h.update(os.path.relpath(p, root).encode())
+            h.update((file_hash(p) or "").encode())
         _CODE.update(version=__version__, digest=h.hexdigest()[:16])
     return dict(_CODE)
 
@@ -152,10 +156,14 @@ def code_identity() -> dict:
 def inputs(design, pdk, config=None, provenance: dict | None = None, *, allow_missing_sdc=False) -> dict:
     """The run's description: {design, files, pdk, tools, config, digest}."""
     from .sdc import dependencies
+    from . import decks
     sourced, opaque = dependencies(design.sdc, design.signoff_sdc, allow_missing_roots=allow_missing_sdc)
     # Host PDK files may be project overrides at stable paths. Container-only
     # views are pinned by the runner image; file_hash returns None for those.
-    files = [f for f in (*design.input_files(), *_rtl_include_files(design), *sourced, *pdk.files()) if f]
+    so = getattr(pdk, "signoff", None) or {}
+    included, opaque_decks = decks.dependencies(*(so.get(k) for k in DECKS))
+    files = [f for f in (*design.input_files(), *_rtl_include_files(design), *sourced, *pdk.files(), *included)
+             if f]
     file_hashes = {os.path.abspath(f): file_hash(f) for f in dict.fromkeys(files)}
     prov = {k: v for k, v in (provenance or {}).items() if k not in VOLATILE}
     import sys
@@ -179,6 +187,10 @@ def inputs(design, pdk, config=None, provenance: dict | None = None, *, allow_mi
         out["sourced_sdc"] = sourced
     if opaque:
         out["unverified_sdc"] = opaque
+    if included:
+        out["deck_includes"] = included
+    if opaque_decks:
+        out["unverified_decks"] = opaque_decks
     if cfg.get("strict_reproducibility"):
         out["config"].update({k: cfg.get(k) for k in
                               ("strict_reproducibility", "threads", "container_cpus", "container_memory")})
