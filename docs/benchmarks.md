@@ -6,7 +6,7 @@ Each table says when it was measured. The ORFS comparisons (both ways), the
 aes step table and the strategy table are written from the benchmark records
 in `bench/results/` (`python3 bench/tables.py`), as is the synthesis fallback
 table in [synthesis](synthesis.md); the three-flow table is transcribed
-from its records in `bench/results/flows/`, and the synthesis bench, macro
+from its records in `bench/results/flows/` (except its DRC column, below), and the synthesis bench, macro
 placement, analog coupling, arm64 and exploration tables are still
 transcribed from their runs.
 
@@ -172,7 +172,7 @@ prints the one below from its committed records.
 Two workloads, measured 2026-12-08, one run each:
 
 - **`gcd8`**: SiPath's example, 10 ns clock, routed to met4, no core ring.
-- **`aes`**: ORFS's sky130hd reference design with its SDC (3.6 ns clock), routed to met5, with a core ring.
+- **`aes`**: ORFS's sky130hd reference design with its SDC (3.6 ns clock), routed to met5, with the top-level power grid: met1 rails, met4 and met5 straps, no core ring. That is what each flow built: none of the six aes layouts (both workloads) has a ring.
 
 The machine was an Apple-silicon Mac running native arm64 images with 12 CPUs
 and 24 GB per flow. Other jobs on the machine kept its load
@@ -185,11 +185,12 @@ cores, so wall times are indicative only.
 | gcd8 | ORFS | no | 39 | 0 | ✓ / ✓ | 0 | +7.27 / +4.59 / +8.08 | +7.30 / – / – | +0.100 | 38/0/0 | 1,897 | 4,292 | 0.323 |
 | gcd8 | LibreLane | no | 78 | 0 | ✗ / ✓ | 0 | +6.61 / +3.37 / +7.78 | +6.61 / +3.37 / +7.78 | +0.181 | 33/0/0 | 2,308 | 4,098 | 0.439 |
 | aes | SiPath | no | 2,045 | 0 | ✓ / ✓ | 0 | +0.29 / −2.32 / +0.96 | +0.29 / −2.32 / +0.96 | +0.104 | 0/0/0 | 136,157 | 581,826 | 63.6 |
-| aes | ORFS | no | 672 | 0 | ✗ / ✓ | 0 | −0.31 / −4.01 / +0.77 | −0.17 / – / – | +0.282 | 1,449/1/0 | 116,652 | 577,164 | 65.7 |
+| aes | ORFS | no | 672 | **18** | ✗ / ✓ | 0 | −0.31 / −4.01 / +0.77 | −0.17 / – / – | +0.282 | 1,449/1/0 | 116,652 | 577,164 | 65.7 |
 | aes | LibreLane | no | 962 | 0 | ✗ / ✓ | 0 | −2.01 / −6.31 / −0.44 | −1.98 / −6.31 / −0.42 | +0.282 | 3,580/0/12 | 115,501 | 595,245 | 65.4 |
 
 How to read the table:
 
+- **DRC is counted on the GDS each flow delivered** (the PDK's KLayout deck: FEOL, BEOL and off-grid). ORFS's aes layout has 18 errors, all `m3.6` (metal-3 area below 0.240 µm²). ORFS's aes_8ns layout has 23 (below), and the other seven delivered layouts have none. The records say 0 for ORFS too: the judge checks a GDS it writes itself from the flow's routed database, and that copy has none of these errors. It is the GDS ORFS delivers that has them. The judge should check the delivered file ([#113](https://github.com/shalan/sipath/issues/113)). ORFS failed on other checks anyway, so no verdict changes.
 - **The judge agrees with each flow's own timing** wherever both analyse the same corner. SiPath's own signoff and the judge's, which reloads SiPath's routed database, give the same slack to the last digit, so starting from a database loses nothing. ORFS reports only the typical corner: on aes it reports −0.167 ns where the judge measures −0.153 at nominal RC (−0.31 is the worst RC corner). LibreLane reports nine corners, all within 30 ps of the judge. The differences in the table are therefore the layouts', not the measurement's.
 - **On `gcd8`, ORFS and LibreLane fail only on slew at the slow corner.** Checked per corner with OpenSTA: ORFS has 38 violations at ss and none at tt or ff; LibreLane has 33 at ss and none at tt or ff. Both repair design rules at the typical corner, and the judge checks all nine. Before the limits were added to the common SDC, ORFS also had 8 fanout violations and LibreLane 5; with the limits, both have none.
 - **On `aes`, no flow meets the slow corner at ORFS's 3.6 ns clock.** SiPath meets the typical and fast corners, and is 2.32 ns short at ss. ORFS misses typical by 0.17 ns by its own report, and LibreLane by 1.98 ns. SiPath got there with 17% more cell area and 3 times the wall time (its row was rerun on 2026-12-09 with the two changes below, at a load of 4 to 10):
@@ -211,17 +212,28 @@ sizing and buffering on by default, at a load of 2 to 5.
 | workload | flow | passed | wall (s) | DRC | LVS KLayout / Netgen | antenna | setup WNS tt / ss / ff (ns) | flow's own report, tt / ss / ff | worst hold (ns) | DRV slew/cap/fanout | cell area (µm²) | wirelength (µm) | power (mW, vectorless) |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | aes_8ns | SiPath | yes | 2,134 | 0 | ✓ / ✓ | 0 | +3.07 / +0.33 / +4.03 | +3.07 / +0.33 / +4.03 | +0.309 | 0/0/0 | 91,530 | 518,673 | 21.4 |
-| aes_8ns | ORFS | no | 842 | 0 | ✗ / ✓ | 0 | +2.51 / −1.67 / +3.75 | +2.60 / – / – | +0.284 | 3,712/1/0 | 97,826 | 531,380 | 25.8 |
+| aes_8ns | ORFS | no | 842 | **23** | ✗ / ✓ | 0 | +2.51 / −1.67 / +3.75 | +2.60 / – / – | +0.284 | 3,712/1/0 | 97,826 | 531,380 | 25.8 |
 | aes_8ns | LibreLane | no | 4,984 | 0 | ✗ / ✓ | 0 | +1.82 / −1.81 / +3.29 | +1.83 / −1.82 / +3.29 | +0.282 | 3,508/0/11 | 115,696 | 596,690 | 29.5 |
 
 - **Only SiPath passes.** It meets setup and hold on all nine corners with no design-rule violation, and has the smallest cell area (6% below ORFS, 21% below LibreLane), wirelength and power.
 - **SiPath's slew violations appear at detailed routing.** After clock-tree synthesis it had none, and design-rule repair on the global routes found none left. Extraction after detailed routing found 499 at the slow corner, the worst 0.23 ns over the 0.75 ns limit. The first run repaired timing only after routing and failed signoff on 494 of them, with 89,417 µm² of cells and +0.16 ns at the slow corner. Post-route repair now also sizes up their drivers, and buffers a driver already at its largest size (`route_repair` `drv_sizing`, on by default). In the rerun two passes took them to none, with 2.4% more cell area and +0.33 ns at the slow corner ([flow](flow.md)). Its equivalence check took 73 s by the induction step alone; with the base check from reset it is inconclusive, as at 3.6 ns.
 - **ORFS and LibreLane miss the slow corner by 1.7 and 1.8 ns.** ORFS reports the typical corner only, and LibreLane's own nine-corner report gives the judge's numbers. LibreLane's 83 minutes are mostly its post-CTS timing repair (71 minutes), which ended 0.43 ns short on its own analysis.
+- **ORFS's delivered GDS has 23 DRC errors**, again all `m3.6`, where the judge's copy from its database has none (as at 3.6 ns).
 - **The 3.6 ns findings hold:** KLayout LVS fails ORFS's and LibreLane's layouts on PDK-excluded cells while Netgen matches all three, and LibreLane's li1 density is 61.8% against the 60% limit.
 
 Wall time is each flow's whole run. SiPath's includes its own signoff and
-LibreLane's its own checks. ORFS runs no signoff, and the judge's time is
-not counted for any flow.
+LibreLane's its own checks. ORFS runs no signoff. The judge's own run is not
+in the wall column. Time to a judged result adds it (seconds, from the
+records):
+
+| workload | flow | wall | judge | to a judged result |
+|---|---|---|---|---|
+| aes | SiPath | 2,045 | 104 | 2,149 |
+| aes | ORFS | 672 | 152 | 824 |
+| aes | LibreLane | 962 | 113 | 1,076 |
+| aes_8ns | SiPath (the only pass) | 2,134 | 93 | 2,226 |
+| aes_8ns | ORFS | 842 | 115 | 957 |
+| aes_8ns | LibreLane | 4,984 | 100 | 5,083 |
 
 
 ## SiPath's own designs through ORFS
