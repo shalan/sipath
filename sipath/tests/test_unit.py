@@ -6297,6 +6297,18 @@ class PadPlan(unittest.TestCase):
                     kinds[name] = kind
         return out, kinds
 
+    def test_bond_pin_is_told_by_its_area_not_its_direction(self):
+        """IHP's newer sg13g2_io.lef declares IOPadIn's bond pin `pad` INPUT (it was INOUT): counted as a
+        core-side pin, it turned the IHP pad rows around (R180/R90, the bond pads facing the core)."""
+        from sipath.chip import _bond_pin
+        pad = [[5000, 0, 75000, 3000]] * 6  # 70 x 3 um on six layers, on the die edge
+        p2c = [[39830, 157810, 40120, 180000], [39725, 179710, 40225, 180000]]
+        for io in ("INOUT", "INPUT"):
+            pins = [("iovdd", "POWER", "INOUT", [[0, 93500, 80000, 119000]]), ("p2c", "SIGNAL", "OUTPUT", p2c),
+                    ("pad", "SIGNAL", io, pad)]
+            self.assertEqual(_bond_pin(pins), "pad", io)
+        self.assertIsNone(_bond_pin([("vdd", "POWER", "INOUT", [[0, 0, 10, 10]])]))  # a supply pad: none
+
     def test_mcu8_pad_list_passes(self):
         from sipath import padplan
         m, meta = designs.mcu8_netlist()

@@ -305,13 +305,25 @@ def ring_pins(ctx) -> list[str]:
     return sorted(names or [])
 
 
+def _bond_pin(pins):
+    """The bond pin: the signal pin with the largest total shape area. Its LEF
+    direction is not a reliable mark: libraries declare an input pad's bond
+    pin INOUT or INPUT, and one changed from the first to the second."""
+    area = {}
+    for name, sig, io, shapes in pins:
+        if sig == "SIGNAL":
+            area[name] = sum((x1 - x0) * (y1 - y0) for x0, y0, x1, y1 in (tuple(map(int, r)) for r in shapes))
+    return max(area, key=area.get) if area else None
+
+
 def _core_side(s, master):
     """Master edge nearest the centroid of its core-side signal pins (INPUT or
-    OUTPUT signal pins; the INOUT bond pin is excluded). None if it has none."""
+    OUTPUT signal pins; INOUT pins and the bond pin are excluded). None if it has none."""
     w, h, pins = _master_pins(s, master)
+    bond = _bond_pin(pins)
     pts = []
     for name, sig, io, shapes in pins:
-        if sig == "SIGNAL" and io in ("INPUT", "OUTPUT"):
+        if sig == "SIGNAL" and io in ("INPUT", "OUTPUT") and name != bond:
             for x0, y0, x1, y1 in (tuple(map(int, r)) for r in shapes):
                 pts.append(((x0 + x1) / 2, (y0 + y1) / 2))
     if not pts:
