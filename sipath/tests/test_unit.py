@@ -6101,6 +6101,15 @@ class Adaptive(unittest.TestCase):
         self.assertEqual(glob_[0], {"density": 0.75})
         a.metrics = {"std_util": 0.754}  # global placement cannot go below the cells' utilization
         self.assertEqual(len(adapt_place(f, a, {})), 1)
+        # 600 um2 of cells in an 800 um2 core: the first blockage (256 um2 at 70%) leaves them 0.83 of the rest,
+        # the second (100 um2 more) would leave 0.87, over max_fill 0.85: skipped, as GPL-0301 would refuse it
+        a.metrics = {"std_util": 0.75, "cell_area_um2": 600.0}
+        (blk, why), = adapt_place(f, a, {})
+        self.assertEqual([b["box"] for b in blk["blockages"]], [[12, 2, 28, 18]])
+        self.assertNotIn("placement 91", why)
+        self.assertEqual(len(adapt_place(f, a, {"max_fill": 0.9})[0][0]["blockages"]), 2)
+        a.metrics = {"std_util": 0.84, "cell_area_um2": 672.0}  # no room for any: no blockage proposal
+        self.assertEqual(adapt_place(f, a, {}), [])
         a.outputs = {"heatmaps": {"placement": {"hotspots": []}}}
         self.assertEqual(adapt_place(f, a, {}), [])
 
