@@ -1730,10 +1730,12 @@ class RtlEquivalence(unittest.TestCase):
     BOUNDED_PASS = "SAT proof finished - no model found: SUCCESS!\n"
     BOUNDED_FAIL = "SAT proof finished - model found: FAIL!\n Time Signal Name  Dec Hex Bin\n"
 
-    def _equivalence(self, params, induct_log, induct_fails, bounded_log=BOUNDED_TIMEOUT):
+    BASE_MODULE = {"modules": {"base": {"cells": {}, "netnames": {}}}}
+
+    def _equivalence(self, params, induct_log, induct_fails, bounded_log=BOUNDED_TIMEOUT, base_log=BOUNDED_PASS):
         """synth.equivalence with Yosys faked: the bounded SAT run writes ``bounded_log`` (default: it hits its
-        limit), the induction writes ``induct_log`` (and exits non-zero when ``induct_fails``). Returns
-        (result, scripts run)."""
+        limit), the induction writes ``induct_log`` (and exits non-zero when ``induct_fails``), the base check
+        from reset ``base_log`` (default: every pair equal). Returns (result, scripts run)."""
         from types import SimpleNamespace
         from unittest import mock
         from sipath import synth
@@ -1744,26 +1746,97 @@ class RtlEquivalence(unittest.TestCase):
         ran = []
 
         def fake_yosys(ctx, script, log, out, timeout=None):
-            ran.append(os.path.basename(script))
+            name = os.path.basename(script)
+            ran.append(name)
             with open(log, "w") as fh:
-                if script.endswith("equiv_induct.ys"):
-                    fh.write(induct_log)
-                else:
-                    fh.write(bounded_log)
-            if script.endswith("equiv_induct.ys") and induct_fails:
+                fh.write({"equiv_induct.ys": induct_log, "equiv_base.ys": "",
+                          "equiv_base_sat.ys": base_log}.get(name, bounded_log))
+            if name == "equiv_base.ys":
+                with open(os.path.join(td, "equiv_base.json"), "w") as fh:
+                    json.dump(self.BASE_MODULE, fh)
+            if name == "equiv_induct.ys" and induct_fails:
                 raise RuntimeError(induct_fails if isinstance(induct_fails, str) else "yosys exited 1")
         ctx = SimpleNamespace(design=Design("t", "t", None, "s.sdc", "macro", rtl=["/r/t.v"]), pdk=None,
                               params=params, outputs={}, path=lambda n: os.path.join(td, n))
         with mock.patch.object(synth.yosys, "script", fake_yosys), \
                 mock.patch.object(synth, "equiv_script", lambda *a, **k: ""), \
+                mock.patch.object(synth, "base_script", lambda *a, **k: ""), \
                 mock.patch.object(synth, "induct_script", lambda *a, **k: ""):
             return synth.equivalence(ctx, net), ran
 
+    PROVEN = "equivalent by register correspondence (3 signal pairs, induction from reset)"
+    BASE = ["equiv_induct.ys", "equiv_base.ys", "equiv_base_sat.ys"]
+
     def test_auto_proves_by_induction_first(self):
         r, ran = self._equivalence({}, self.INDUCT_PROVEN, False)  # the default
-        self.assertEqual(ran, ["equiv_induct.ys"])
-        self.assertEqual(r["result"], "equivalent by register correspondence (3 signal pairs, induction)")
+        self.assertEqual(ran, self.BASE)
+        self.assertEqual(r["result"], self.PROVEN)
+        self.assertEqual((r["base"]["result"], r["base"]["depth"]), ("equal", 2))
         self.assertNotIn("bounded", r)
+
+    def test_induction_without_its_base_is_no_proof(self):
+        """#124: every pair inductive but not equal after reset (an unreset netlist flop where the RTL has a
+        constant). auto hands over to the bounded check, induct alone is inconclusive."""
+        from sipath import verdict
+        r, ran = self._equivalence({}, self.INDUCT_PROVEN, False, self.BOUNDED_PASS, base_log=self.BOUNDED_FAIL)
+        self.assertEqual(ran, [*self.BASE, "equiv.ys"])
+        self.assertEqual(r["result"], "equivalent for 10 cycles from reset")
+        self.assertEqual(r["induction"]["base"]["result"], "differs")
+        checks = {}
+        verdict._equivalence({"id": "synth.0", "outputs": {"equiv": r}}, checks, [], [])
+        self.assertEqual(checks["equivalence"]["detail"], "equivalent for 10 cycles from reset after induction: "
+                         "inconclusive (all 3 signal pairs inductive, but not all equal after reset) "
+                         "(bounded, not a full proof)")
+        with self.assertRaisesRegex(RuntimeError, "differs from the RTL within 10 cycles"):
+            self._equivalence({}, self.INDUCT_PROVEN, False, self.BOUNDED_FAIL, base_log=self.BOUNDED_FAIL)
+        r, _ = self._equivalence({"equiv_timeout": 5}, self.INDUCT_PROVEN, False, base_log=self.BOUNDED_FAIL)
+        self.assertEqual(r["result"], "inconclusive (induction: all 3 signal pairs inductive, but not all equal "
+                                      "after reset; bounded: timeout)")
+        r, _ = self._equivalence({"equiv": "induct"}, self.INDUCT_PROVEN, False, base_log=self.BOUNDED_TIMEOUT)
+        self.assertEqual((r["result"], r["on_timeout"]),
+                         ("inconclusive (all 3 signal pairs inductive; the check that they start equal after "
+                          "reset timed out)", "warn"))
+
+    def test_a_recorded_induction_without_a_base_is_inconclusive(self):
+        """A result written before the base check existed is not reported as a proof."""
+        from sipath import verdict
+        checks = {}
+        old = {"method": "induction", "result": "equivalent by register correspondence (3 signal pairs, induction)"}
+        verdict._equivalence({"id": "synth.0", "outputs": {"equiv": old}}, checks, [], [])
+        self.assertEqual(checks["equivalence"]["status"], "inconclusive")
+        checks = {}
+        verdict._equivalence({"id": "synth.0", "outputs": {"equiv": {**old, "result": self.PROVEN,
+                                                                     "base": {"result": "equal"}}}}, checks, [], [])
+        self.assertEqual(checks["equivalence"]["status"], "passed")
+
+    def test_base_script_and_register_ties(self):
+        """Paired register outputs share a power-up value; logic, init values and second matches do not."""
+        from sipath import synth
+        s = synth.base_sat_script("/w/b.il", [("q_gate", "q_gold"), ("v_gate[3]", "v_3__gold")], ("rst_n", 0), 9)
+        self.assertIn("sat -verify -prove-asserts -set-at 1 rst_n 0 -set-at 1 q_gate q_gold "
+                      "-set-at 1 v_gate[3] v_3__gold -seq 2 -timeout 9 base", s)
+        self.assertNotIn("-prove-skip", s)  # checked from the first cycle, the reset cycle included
+        self.assertNotIn("-set-at", synth.base_sat_script("/w/b.il", [], None, 9))
+        flop = lambda q: {"type": "$_DFF_P_", "connections": {"C": [2], "D": [3], "Q": q}}
+        module = {"cells": {
+            "g1": {"type": "$dff", "connections": {"CLK": [2], "D": [3], "Q": [10]}},  # RTL register q
+            "n1": flop([11]),                                                          # netlist register q
+            "n2": flop([12]),                                                          # netlist register q2
+            "g2": {"type": "$sdff", "connections": {"CLK": [2], "D": [3], "Q": [20]}},  # RTL v[3], init value
+            "n3": flop([21]),
+            "n4": flop([31]),                                                          # netlist register c
+            "n5": flop([40, 41]),                                                      # netlist bus w[5:4]
+            "g3": {"type": "$dff", "connections": {"CLK": [2], "D": [3], "Q": [42]}},
+            "e1": {"type": "$eqx", "connections": {"A": [10], "B": [11]}},
+            "e2": {"type": "$eqx", "connections": {"A": [10], "B": [12]}},  # same RTL register again
+            "e3": {"type": "$eqx", "connections": {"A": [20], "B": [21]}},
+            "e4": {"type": "$eqx", "connections": {"A": [30], "B": [31]}},  # RTL logic, netlist register
+            "e5": {"type": "$eqx", "connections": {"A": [42], "B": [41]}}},
+            "netnames": {"q_gold": {"bits": [10]}, "q_gate": {"bits": [11]}, "q2_gate": {"bits": [12]},
+                         "v_3__gold": {"bits": [20], "attributes": {"init": "0"}}, "v_gate": {"bits": [21]},
+                         "c_gold": {"bits": [30]}, "c_gate": {"bits": [31]}, "w_gate": {"bits": [40, 41], "offset": 4},
+                         "w_5__gold": {"bits": [42], "offset": 5}, "$auto$x": {"bits": [11]}}}
+        self.assertEqual(synth.register_ties(module), [("q_gate", "q_gold"), ("w_gate[1]", "w_5__gold")])
 
     def test_auto_unproven_pairs_go_to_the_bounded_check(self):
         """Unproven pairs are not a counterexample: the bounded check decides (pass, mismatch or timeout)."""
@@ -1788,14 +1861,14 @@ class RtlEquivalence(unittest.TestCase):
 
     def test_bounded_timeout_falls_back_to_induction(self):
         r, ran = self._equivalence({"equiv": "bounded", "equiv_timeout": 5}, self.INDUCT_PROVEN, False)
-        self.assertEqual(ran, ["equiv.ys", "equiv_induct.ys"])
-        self.assertEqual(r["result"], "equivalent by register correspondence (3 signal pairs, induction)")
+        self.assertEqual(ran, ["equiv.ys", *self.BASE])
+        self.assertEqual(r["result"], self.PROVEN)
         self.assertEqual(r["bounded"]["result"], "inconclusive (timeout)")
         self.assertNotIn("on_timeout", r)
 
     def test_induct_alone(self):
         r, ran = self._equivalence({"equiv": "induct"}, self.INDUCT_PROVEN, False)
-        self.assertEqual(ran, ["equiv_induct.ys"])
+        self.assertEqual(ran, self.BASE)
         self.assertNotIn("bounded", r)
 
     def test_unproven_pairs_follow_the_policy(self):

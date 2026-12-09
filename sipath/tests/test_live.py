@@ -75,6 +75,63 @@ class LiveRtl(unittest.TestCase):
         self.assertEqual(v["checks"]["equivalence"]["status"], "passed")
         _check_limits(self, wd, "gcd8")
 
+    BASE_RTL = """module check_base(input clk, rst_n, data, en, output reg echo, output reg hold, output alarm);
+  always @(posedge clk or negedge rst_n)
+    if (!rst_n) echo <= 1'b0; else echo <= data;
+  always @(posedge clk) if (en) hold <= data;  // never reset: powers up in any state
+  assign alarm = 1'b0;
+endmodule
+"""
+    BASE_GATE = """module check_base(clk, rst_n, data, en, echo, hold, alarm);
+  input clk, rst_n, data, en;
+  output echo, hold, alarm;
+  sky130_fd_sc_hd__dfrtp_1 echo_reg (.CLK(clk), .RESET_B(rst_n), .D(data), .Q(echo));
+  sky130_fd_sc_hd__edfxtp_1 hold_reg (.CLK(clk), .DE(en), .D(data), .Q(hold));
+  %s
+endmodule
+"""
+
+    def test_induction_needs_its_base_from_reset(self):
+        """#124 with real Yosys: an unreset netlist flop holding the RTL's constant 0 is inductive (equal
+        stays equal) but powers up as 1, so the base check refuses it and the bounded check finds the
+        difference. Tie-low passes by induction from reset, the unreset ``hold`` register matched to its RTL
+        register's power-up value; tie-high fails."""
+        from sipath import synth
+        pdk = load_pdk("sky130A")
+        if pdk is None:
+            self.skipTest("no sky130A")
+        wd = _workdir("equiv_base")
+        if not KEEP:
+            self.addCleanup(_rmtree, wd)
+        os.makedirs(wd, exist_ok=True)
+        RUNNER.mount(wd, *pdk.files())
+        alarms = {"lo": "sky130_fd_sc_hd__conb_1 tie (.LO(alarm));",
+                  "ff": "sky130_fd_sc_hd__dfxtp_1 spurious_reg (.CLK(clk), .D(alarm), .Q(alarm));",
+                  "hi": "sky130_fd_sc_hd__conb_1 tie (.HI(alarm));"}
+
+        def check(name, params):
+            run = os.path.join(wd, f"{name}_{params.get('equiv', 'auto')}")
+            os.makedirs(run, exist_ok=True)
+            rtl, net = os.path.join(run, "rtl.v"), os.path.join(run, "check_base.v")  # inside the run directory
+            with open(rtl, "w") as fh:
+                fh.write(self.BASE_RTL)
+            with open(net, "w") as fh:
+                fh.write(self.BASE_GATE % alarms[name])
+            ctx = types.SimpleNamespace(design=Design("check_base", "check_base", None, "s.sdc", "macro", rtl=[rtl]),
+                                        pdk=pdk, params=params, outputs={}, dir=run, runner=RUNNER, config=None,
+                                        path=lambda n: os.path.join(run, n))
+            return synth.equivalence(ctx, net)
+
+        r = check("lo", {})
+        self.assertEqual(r["result"], "equivalent by register correspondence (3 signal pairs, induction from reset)")
+        self.assertEqual((r["base"]["result"], r["base"]["ties"]), ("equal", 1))  # hold: one shared power-up
+        for name in ("ff", "hi"):
+            with self.assertRaisesRegex(RuntimeError, "differs from the RTL within 10 cycles"):
+                check(name, {})
+        r = check("ff", {"equiv": "induct"})  # the step alone holds; without its base it is no proof
+        self.assertEqual(r["result"], "inconclusive (all 3 signal pairs inductive, but not all equal after reset)")
+        self.assertEqual(r["base"]["result"], "differs")
+
     def test_systemverilog_through_slang(self):
         """P2.7: an SV design (package, enum, packed struct, function) read by
         slang, Verilator-linted, synthesized and proven against its RTL."""
