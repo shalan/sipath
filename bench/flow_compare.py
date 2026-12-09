@@ -98,6 +98,33 @@ def with_clock_period(text: str, period: float, source: str) -> str:
     return text
 
 
+CLOCK_TOLERANCE_NS = 1e-4
+
+
+def clock_check(clocks, port: str, period_ns: float) -> dict:
+    """The workload's primary clock as the judge's signoff evaluated the SDC (``signoff.json`` timing.sdc.clocks):
+    exactly one clock sourced on the workload's clock port, at its period. Rewriting ``set clk_period`` proves
+    nothing by itself: an SDC can set the variable and declare its clock with a literal period (#125). Virtual
+    clocks (the I/O clock of ORFS's aes SDC) and clocks on other pins are recorded, not judged."""
+    res = {"port": port, "target_period_ns": period_ns}
+    if not clocks:
+        return {**res, "problem": "the signoff recorded no evaluated clocks"}
+    on = [c for c in clocks if any(src.get("port") and src.get("name") == port for src in c.get("sources", []))]
+    res["clocks"] = [{"name": c["name"], "period_ns": c["period_ns"]} for c in on]
+    res["others"] = [{"name": c["name"], "period_ns": c["period_ns"],
+                      "sources": [src["name"] for src in c.get("sources", [])]} for c in clocks if c not in on]
+    if not on:
+        res["problem"] = f"no clock on port {port}"
+    elif len(on) > 1:
+        res["problem"] = f"{len(on)} clocks on port {port}: " + ", ".join(f"{c['name']} {c['period_ns']:g} ns" for c in on)
+    elif abs(on[0]["period_ns"] - period_ns) > CLOCK_TOLERANCE_NS:
+        res["problem"] = (f"clock {on[0]['name']} on port {port} has a period of {on[0]['period_ns']:g} ns; "
+                          f"the workload's is {period_ns:g} ns")
+    else:
+        res["effective"] = {"name": on[0]["name"], "period_ns": on[0]["period_ns"]}
+    return res
+
+
 def common_sdc(w: dict, out: str) -> str:
     """The SDC every flow and the judge read: the workload's, plus the design-rule limits of the PDK's reference
     configuration (open_pdks libs.tech/openlane/<scl>/config.tcl: MAX_TRANSITION_CONSTRAINT 0.75 ns,
@@ -313,15 +340,20 @@ def judge(w: dict, r: dict, d: str, budget: dict, plat: str) -> dict:
         s = json.load(f)
     m = ok["extract"]["metrics"]
     corners = (s.get("timing") or {}).get("corners") or {}
+    clock = clock_check(((s.get("timing") or {}).get("sdc") or {}).get("clocks"), w["clock_port"],
+                        w["clock_period_ns"])
     lvs_k, lvs_n = (s.get("lvs") or {}).get("match"), (s.get("lvs_netgen") or {}).get("match")
     # the judge's verdict: every required check but LVS, which passes when either engine matches
     other = [f for f in s["failures"] if f.split(":")[0] not in ("lvs", "lvs_netgen")]
     required = set(s.get("required") or [])
     blocking = [f for f in other if f.split(":")[0] in required]
+    if clock.get("problem"):  # slack against another clock than the row's says nothing about the row
+        blocking.append(f"clock: {clock['problem']}")
     lvs_ok = bool(lvs_k or lvs_n)
     from orfs_compare import def_wirelength  # the same wirelength measure as the ORFS benchmark
     final_def = os.path.join(ok["signoff"]["dir"], f"{w['top']}.def")
     return {**out, "pass": not blocking and lvs_ok, "failures": s["failures"], "blocking": blocking,
+            "clock": clock, "inputs": {"sdc": w["sdc"], "sdc_sha256": sha256(w["sdc"])},
             "drc": (s.get("drc") or {}).get("count"), "density": (s.get("density") or {}).get("count"),
             "lvs_klayout": lvs_k, "lvs_netgen": lvs_n, "antenna": (s.get("antenna") or {}).get("violations"),
             "setup_wns_ns": min((c["wns"] for c in corners.values() if c.get("wns") is not None), default=None),

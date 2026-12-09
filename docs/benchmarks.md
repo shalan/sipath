@@ -135,7 +135,18 @@ extraction and signoff. A run passes when every required check passes:
 - setup and hold on all nine corners;
 - slew, capacitance and fanout limits;
 - parasitic annotation;
-- constrained endpoints.
+- constrained endpoints;
+- the clock: after the SDC is evaluated, exactly one clock on the workload's
+  clock port, at the workload's period.
+
+A workload can reuse another's SDC at its own period (`aes_8ns` reuses ORFS's
+aes SDC at 8 ns): its `set clk_period` line is rewritten. That proves nothing
+by itself, since an SDC can set the variable and declare its clock with a
+literal period. The judge therefore compares the clock OpenSTA applied, and
+records it (`judge.clock`; virtual clocks such as aes's I/O clock are listed,
+not judged). On gcd8, a 4 ns row whose SDC kept a literal 10 ns clock had
+passed with +4.02 ns of setup slack, where the same layout at 4 ns has
+−1.98 ns ([#125](https://github.com/shalan/sipath/issues/125)).
 
 The limits are the PDK reference configuration's (0.75 ns transition, fanout
 10). They are added to the SDC that every flow and the judge read, so no flow
@@ -149,7 +160,7 @@ Each record (`record.json`) holds:
 - the SiPath commit;
 - the machine and its load;
 - the hashes of the inputs, outputs and generated configuration;
-- the judge's verdict;
+- the judge's verdict, with the SDC it read (`judge.inputs`: its hash when judged, so a rejudged row shows an amended SDC);
 - each flow's own timing report.
 
 A timeout or a missing final GDS or database is a failed run.

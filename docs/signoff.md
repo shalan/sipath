@@ -52,7 +52,8 @@ check can also run as a step of its own.
     `sta/implementation/applied.sdc` keeps the implementation probe's constraints.
     The constraints as applied, PDK rules then the SDC, are written
     to `sta/applied.sdc`, and `timing.sdc` records the file, its role, its
-    digest and the applied copy. A resume hashes both SDC files and the
+    digest, the applied copy and the clocks as evaluated (`clocks`: name, period
+    in ns, source pins and ports; none for a virtual clock). A resume hashes both SDC files and the
     files they `source` or `read_sdc`, transitively: literal absolute paths,
     or paths built from variables set to literals (`set dir /x`, `source $dir/clock.sdc`).
     Variables, `expr`, loops, conditions and design queries need nothing

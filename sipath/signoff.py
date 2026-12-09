@@ -828,7 +828,7 @@ def timing(ctx, verilog: str, spef_corners: dict | None) -> dict:
     # None is an explicitly parasitic-free clock probe. The signoff step always supplies a map.
     spefs = {} if spef_corners is None else _signoff_spefs(corners, spef_corners)
     res = {"corners": {}, "expected_corners": corners, "spef_corners": spefs}
-    from .tools.openroad.ops.report import clock_source_ports
+    from .tools.openroad.ops.report import clock_source_ports, evaluated_clocks
     from .fingerprint import file_hash
     timeout = getattr(ctx.session, "timeout", 3600)
     out = [tcl.HELPERS]
@@ -856,7 +856,8 @@ def timing(ctx, verilog: str, spef_corners: dict | None) -> dict:
         applied = os.path.join(wd, "applied.sdc")
         s.run(f"write_sdc -no_timestamp {q(applied)}")
         res["sdc"] = {"file": sdc, "role": "signoff" if d.signoff_sdc else "implementation",
-                      "digest": file_hash(sdc), "applied": applied, "library_slew": library_slew}
+                      "digest": file_hash(sdc), "applied": applied, "library_slew": library_slew,
+                      "clocks": evaluated_clocks(s)}  # as evaluated: what a judge compares to its target
         if impl_ports is not None:
             sign_ports = clock_source_ports(s)
             res["sdc"]["clock_ports"] = {"implementation": impl_ports, "signoff": sign_ports}

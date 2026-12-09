@@ -278,6 +278,49 @@ def tcl_words_nested(text):
 class OpenRoad(unittest.TestCase):
     """A live process: reads a LEF, answers Tcl, raises on Tcl errors."""
 
+    def test_judged_clock_is_the_evaluated_one(self):
+        """#125 with real OpenSTA: the benchmark's common SDC as each flow and the judge read it. A 4 ns row whose
+        SDC rewrites ``set clk_period`` but declares its clock with a literal 10 ns is judged at 10 ns and
+        refused; a literal 4 ns clock and ORFS's aes SDC (variable period, virtual I/O clock) pass."""
+        import sys
+        from sipath.tools.openroad.ops.report import evaluated_clocks
+        sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "bench"))
+        import flow_compare as fc
+        wd = _workdir("judged_clock")
+        if not KEEP:
+            self.addCleanup(_rmtree, wd)
+        os.makedirs(wd, exist_ok=True)
+        pdk = load_pdk("sky130A") if SKY130A else sky130hd(RUNNER.platform_root())
+        netlist = os.path.join(wd, "top.v")
+        with open(netlist, "w") as fh:
+            fh.write("module top(input clk, input d, output q); "
+                     "sky130_fd_sc_hd__dfxtp_1 r (.CLK(clk), .D(d), .Q(q)); endmodule\n")
+        with open(fc.load_workload("aes")["sdc_source"]) as fh:
+            aes = fh.read().replace("current_design aes_cipher_top", "current_design top")
+        stock = "create_clock -name clk -period 10.0 [get_ports clk]\nset_input_delay 1.0 -clock clk [get_ports d]\n"
+        cases = {"unused_variable": (stock.replace("create_clock", "set clk_period 10.0\ncreate_clock"), 4.0),
+                 "literal": (stock.replace("10.0 [get_ports", "4.0 [get_ports"), 4.0),
+                 "aes": (aes, 8.0)}
+        RUNNER.mount(wd, *pdk.files())
+        found = {}
+        for name, (text, period) in cases.items():
+            sdc = os.path.join(wd, f"{name}.sdc")
+            with open(sdc, "w") as fh:
+                fh.write(fc.with_clock_period(text, period, sdc))  # as common_sdc writes it
+            with OpenRoadSession(wd, RUNNER, timeout=120) as s:
+                s.run("\n".join([tcl.HELPERS, f"read_lef {tcl.q(pdk.tech_lef)}",
+                                 *[f"read_lef {tcl.q(f)}" for f in pdk.cell_lefs],
+                                 *tcl._read_libs(pdk, Design("top", "top", netlist, sdc, "macro")),
+                                 f"read_verilog {tcl.q(netlist)}", "link_design top", f"read_sdc {tcl.q(sdc)}"]))
+                found[name] = fc.clock_check(evaluated_clocks(s), "clk", period)
+        with open(os.path.join(wd, "unused_variable.sdc")) as fh:
+            self.assertIn("set clk_period 4\n", fh.read())
+        self.assertEqual(found["unused_variable"]["problem"],
+                         "clock clk on port clk has a period of 10 ns; the workload's is 4 ns")
+        self.assertEqual(found["literal"]["effective"], {"name": "clk", "period_ns": 4.0})
+        self.assertEqual(found["aes"]["effective"], {"name": "clk", "period_ns": 8.0})
+        self.assertEqual(found["aes"]["others"], [{"name": "vclk_clk", "period_ns": 8.0, "sources": []}])
+
     def test_drv_reporting_preserves_evaluated_sdc_limits(self):
         from sipath.eco import drv_margins
         from sipath.tools.openroad.ops import eco as ops

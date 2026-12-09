@@ -43,6 +43,30 @@ def ppa_values(s):
     return tcl_parse(s.value(PPA_TCL))
 
 
+def evaluated_clocks(s) -> list[dict]:
+    """Every clock as the evaluated SDC left it: ``{name, period_ns, sources: [{name, port}]}`` (no sources: a
+    virtual clock). The period is OpenSTA's own, in seconds, so it does not depend on the Liberty's time unit;
+    a Tcl variable the SDC sets but no ``create_clock`` uses changes nothing here. (Runs at global level: its
+    variables keep clear of the session's own ``::__src``.)"""
+    from ..tcl import tcl_words
+    w = tcl_words(s.value("""
+set __ck_o {}
+foreach __ck [all_clocks] {
+  set __ck_pins [get_property $__ck sources]
+  lappend __ck_o [get_name $__ck] [$__ck period] [llength $__ck_pins]
+  foreach __ck_pin $__ck_pins { lappend __ck_o [get_full_name $__ck_pin] [get_property $__ck_pin is_port] }
+}
+set __ck_o
+"""))
+    clocks, i = [], 0
+    while i + 3 <= len(w):
+        name, period, n = w[i], float(w[i + 1]), int(w[i + 2])
+        src = [{"name": w[i + 3 + 2 * k], "port": w[i + 4 + 2 * k] in ("1", "true")} for k in range(n)]
+        clocks.append({"name": name, "period_ns": round(period * 1e9, 6), "sources": src})
+        i += 3 + 2 * n
+    return clocks
+
+
 def clock_source_ports(s) -> list[str]:
     """Top-level source ports of the evaluated clocks, excluding virtual clocks
     and clocks sourced on internal pins. Names and periods may differ between
