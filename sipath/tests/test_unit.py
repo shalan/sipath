@@ -1708,7 +1708,7 @@ class RtlEquivalence(unittest.TestCase):
             self.skipTest("no sky130A")
         d = Design("t", "t", None, "s.sdc", "macro", rtl=["/r/t.v"])
         s = synth.equiv_script(pdk, d, "/n/t.v", 7, ("rst_n", 0), 99)
-        self.assertLess(s.index("rename t gold"), s.index("read_verilog /n/t.v"))
+        self.assertLess(s.index("rename t gold"), s.index("read_verilog -icells /n/t.v"))  # ICG enable cells
         self.assertIn("miter -equiv -flatten -make_assert -ignore_gold_x gold gate miter", s)
         self.assertIn("-set-at 1 in_rst_n 0 -seq 7 -prove-skip 1 -timeout 99 miter", s)
         self.assertNotIn("-set-at", synth.equiv_script(pdk, d, "/n/t.v", 7, None, 99))
@@ -1761,7 +1761,9 @@ class RtlEquivalence(unittest.TestCase):
         with mock.patch.object(synth.yosys, "script", fake_yosys), \
                 mock.patch.object(synth, "equiv_script", lambda *a, **k: ""), \
                 mock.patch.object(synth, "base_script", lambda *a, **k: ""), \
-                mock.patch.object(synth, "induct_script", lambda *a, **k: ""):
+                mock.patch.object(synth, "induct_script", lambda *a, **k: ""), \
+                mock.patch.object(synth, "_libs", lambda *a: ("", [])), \
+                mock.patch.object(synth, "ungate_for_equivalence", lambda n, libs, out: (n, 0)):  # no ICGs
             return synth.equivalence(ctx, net), ran
 
     PROVEN = "equivalent by register correspondence (3 signal pairs, induction from reset)"
@@ -1887,6 +1889,148 @@ class RtlEquivalence(unittest.TestCase):
         self.assertEqual((r["result"], r["on_timeout"]), ("inconclusive (timeout)", "warn"))
         with self.assertRaisesRegex(RuntimeError, "did not run to a result"):  # no status, no timeout
             self._equivalence({"equiv": "induct"}, "", "yosys exited 1")
+
+
+class ClockGating(unittest.TestCase):
+    """clock_gating: the Yosys lines, the version it needs and the ICG-as-enable model the equivalence check
+    reads (no tools run; Yosys's clockgate and the check on a gated netlist are in the live RTL test)."""
+
+    LIB = """library (t) {
+  cell ("icg") {
+    clock_gating_integrated_cell : "%s";
+    area : 17.5;
+    pin ("CLK") { direction : "input"; clock_gate_clock_pin : "true"; clock : "true"; }
+    pin ("GATE") { direction : "input"; clock_gate_enable_pin : "true"; }
+    pin ("GCLK") { direction : "output"; clock_gate_out_pin : "true"; state_function : "(CLK*M0)"; }
+    statetable ("CLK GATE", "M0") { table : "L L : - : L"; }
+  }
+  cell ("dff") {
+    ff ("IQ", "IQ_N") { clocked_on : "CLK"; next_state : "D"; clear : "(!RESET_B)"; }
+    pin ("CLK") { direction : "input"; clock : "true"; }
+    pin ("D") { direction : "input"; }
+    pin ("RESET_B") { direction : "input"; }
+    pin ("Q") { direction : "output"; function : "IQ"; }
+  }
+  cell ("dffn") {
+    ff ("IQ", "IQ_N") { clocked_on : "CLK"; next_state : "D"; }
+    pin ("CLK") { direction : "input"; clock : "true"; }
+    pin ("D") { direction : "input"; }
+    pin ("Q_N") { direction : "output"; function : "IQ_N"; }
+  }
+  cell ("buf") {
+    pin ("A") { direction : "input"; }
+    pin ("X") { direction : "output"; function : "A"; }
+  }
+}
+"""
+    NET = """module t(clk, rst_n, en, d, q, qn, r);
+  input clk, rst_n, en;
+  input [1:0] d;
+  output q, qn, r;
+  wire gclk;
+  icg g (.CLK(clk), .GATE(en), .GCLK(gclk));
+  dff \\q_reg[0]  (.CLK(gclk), .D(d[0]), .RESET_B(rst_n), .Q(q));
+  dffn qn_reg (.CLK(gclk), .D(\\d[1] ), .Q_N(qn));
+  dff r_reg (.CLK(clk), .D(en), .RESET_B(rst_n), .Q(r));
+  %s
+endmodule
+"""
+
+    def _files(self, kind="latch_posedge", extra=""):
+        td = tempfile.mkdtemp()
+        self.addCleanup(_rmtree, td)
+        lib, net = os.path.join(td, "t.lib"), os.path.join(td, "t.v")
+        with open(lib, "w") as fh:
+            fh.write(self.LIB % kind)
+        with open(net, "w") as fh:
+            fh.write(self.NET % extra)
+        return td, lib, net
+
+    def test_script_lines(self):
+        from sipath import synth
+        d, _ = SynthUnits().gcd8()
+        pdk = sky130hd("/p")
+        d.resolve(pdk)
+        off = synth.synth_script(pdk, d, "/o/gcd8.synth.v", "/o/r.abc")
+        self.assertNotIn("clockgate", off)  # off by default
+        self.assertNotIn("dfflegalize", off)
+        on = synth.synth_script(pdk, d, "/o/gcd8.synth.v", "/o/r.abc", clock_gating=3).splitlines()
+        at = {k: next(i for i, ln in enumerate(on) if ln.startswith(k)) for k in
+              ("synth ", "dfflegalize ", "clockgate ", "dfflibmap ")}
+        self.assertLess(at["synth "], at["dfflegalize "])  # after generic synthesis, before the flops are mapped
+        self.assertEqual(on[at["dfflegalize "] + 1:at["clockgate "] + 2], [
+            "opt_merge", "opt_clean", on[at["clockgate "]], "opt_clean"])
+        self.assertLess(at["clockgate "], at["dfflibmap "])
+        legal = on[at["dfflegalize "]]
+        for cell in synth.CLOCK_GATE_LEGAL:
+            self.assertIn(f"-cell {cell} 01", legal)
+        self.assertNotIn("$_SDFFE_", legal)  # every flop type but reset-over-enable
+        self.assertEqual(len(synth.CLOCK_GATE_LEGAL), 14)
+        std, _ = synth._libs(pdk, d)
+        gate = on[at["clockgate "]]
+        self.assertTrue(gate.startswith(f"clockgate -liberty {std} -min_net_size 3"))  # the mapping Liberty
+        for pat in synth.dont_use(pdk, d):  # the flow's dont-use list applies to the ICG choice too
+            self.assertIn(f"-dont_use {pat}", gate)
+        self.assertIn("-min_net_size 5", synth.clock_gating_lines("/l.lib", 5)[3])
+
+    def test_yosys_version_gate(self):
+        from types import SimpleNamespace
+        from unittest import mock
+        from sipath import synth
+        self.assertEqual(synth.yosys_version("Yosys 0.68+ (git sha1 a5af9d690, Release)"), (0, 68))
+        self.assertEqual(synth.yosys_version("Yosys 0.9 (git sha1 1979e0b)"), (0, 9))
+        self.assertIsNone(synth.yosys_version("command not found"))
+        td = tempfile.mkdtemp()
+        self.addCleanup(_rmtree, td)
+        ctx = SimpleNamespace(outputs={}, path=lambda n: os.path.join(td, n))
+        for text, ok in (("Yosys 0.45 (git sha1 9ed031d)", False), ("Yosys 0.46 (git sha1 e97731b)", True),
+                         ("Yosys 0.68+ (git sha1 a5af9d690)", True), ("", False)):
+            with self.subTest(text=text), mock.patch.object(synth.yosys, "command", lambda *a, **k: text):
+                if ok:
+                    synth._require_clockgate(ctx)
+                    self.assertEqual(ctx.outputs["clock_gating"]["yosys"], text)
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "clock_gating needs Yosys 0.46 or later"):
+                        synth._require_clockgate(ctx)
+
+    def test_icg_is_checked_as_an_enable(self):
+        from sipath import synth
+        td, lib, net = self._files()
+        self.assertEqual(synth.clock_gate_cells([lib]), {"icg": "latch_posedge"})
+        out, n = synth.ungate_for_equivalence(net, [lib], os.path.join(td, "e.v"))
+        self.assertEqual(n, 1)
+        with open(out) as fh:
+            text = fh.read()
+        self.assertNotIn("icg g (", text)  # the ICG goes; its flops load GATE ? D : Q on the ICG's clock
+        self.assertNotIn(".CLK(gclk", text)
+        self.assertIn("\\q_reg[0]  (.CLK(clk ), .D(cg_d_0), .RESET_B(rst_n), .Q(q));", text)
+        self.assertIn("\\$_MUX_ cg_mux_0 (.A(q ), .B(d[0] ), .S(en ), .Y(cg_d_0));", text)
+        # only the inverted state comes out: the mux holds its inverse
+        self.assertIn("\\$_NOT_ cg_not_1 (.A(qn ), .Y(cg_q_1));", text)
+        self.assertIn("\\$_MUX_ cg_mux_1 (.A(cg_q_1 ), .B(\\d[1] ), .S(en ), .Y(cg_d_1));", text)
+        self.assertIn("qn_reg (.CLK(clk ), .D(cg_d_1), .Q_N(qn));", text)
+        self.assertIn("r_reg (.CLK(clk), .D(en)", text)  # an ungated flop is untouched
+        self.assertLess(text.index("wire cg_d_0;"), text.index("icg g:"))  # declared before the instances
+        from sipath.netlist import read_verilog
+        self.assertEqual({i.cell for i in read_verilog(out, "t").instances},
+                         {"dff", "dffn", "$_MUX_", "$_NOT_"})
+
+    def test_what_the_enable_model_does_not_cover_is_refused(self):
+        from sipath import synth
+        td, lib, net = self._files(extra="")
+        with open(net) as fh:
+            plain = fh.read().replace("icg g (.CLK(clk), .GATE(en), .GCLK(gclk));", "")
+        with open(net, "w") as fh:
+            fh.write(plain)
+        self.assertEqual(synth.ungate_for_equivalence(net, [lib], os.path.join(td, "e.v")), (net, 0))  # none
+        for kind, extra, why in (
+                ("latch_posedge_precontrol", "", "not a latch-based ICG"),  # a scan-enable ICG
+                ("latch_posedge", "buf b (.A(gclk), .X(r2));", "reaches b \\(buf\\) pin A"),
+                ("latch_posedge", "icg g2 (.CLK(gclk), .GATE(en), .GCLK(g2clk));", "clocked by another")):
+            with self.subTest(kind=kind, extra=extra):
+                td, lib, net = self._files(kind, extra)
+                with self.assertRaisesRegex(RuntimeError, why):
+                    synth.ungate_for_equivalence(net, [lib], os.path.join(td, "e.v"))
 
 
 class BlackboxModels(unittest.TestCase):

@@ -21,7 +21,8 @@ at the slow corner with the Liberty wire-load model).
    (`synth_opts`: `booth`, `adder=kogge-stone|han-carlson|sklansky`, `noshare`,
    `nofsm`, `noalumacc`, `opt_dff_sat`, `opt_full`), optional retiming
    (`retime`), registers named after the wire they drive (`acc[3]_reg`,
-   `keep_names`).
+   `keep_names`). With `clock_gating: true` (off by default), integrated
+   clock-gating cells next ([clock gating](#clock-gating)).
 4. **Mapping at the slow corner** (`map_corner`, default the timing corner):
    flops by `dfflibmap`, logic by ABC with a recipe and the boundary model, the
    SDC's driving cell and output load (else the PDK's defaults for a macro),
@@ -63,6 +64,16 @@ at the slow corner with the Liberty wire-load model).
      through logic: on aes, Yosys registers each S-box's output where the
      RTL registers its input, and those 160 netlist registers have no RTL
      register to share a power-up value with.
+   - **clock gates as enables**: Yosys has no function for an integrated
+     clock-gating cell (its Liberty gives a state table), so the check reads
+     a copy of the netlist in which each ICG is what it does each cycle, an
+     enable: every flop it gates is clocked by the ICG's clock and loads
+     `GATE ? D : Q`. That holds when the gate's setup and hold to its clock
+     are met, which static timing checks. The result records
+     `clock_gates_as_enables`. An ICG kind other than a plain latch-based one
+     (`latch_posedge`, `latch_negedge`), an ICG clocked by another, or a gated
+     clock reaching anything but a single-bit flop's clock pin fails the
+     step.
    - **bounded**, when pairs stay unproven, the base does not hold or either
      times out (or first, with `equiv: bounded`, then induction on its
      timeout): a miter, equal outputs for every input sequence for
@@ -135,6 +146,58 @@ instance with it and OpenROAD links against it; paths through the macro are
 not timed, and the run's provenance lists each model and any pin whose
 direction had to be assumed. It is off by default: without it, synthesis
 fails and the message names the macros and the ways out.
+
+## Clock gating
+
+`clock_gating: true` (off by default) puts an integrated clock-gating cell
+(ICG) in front of each set of flops that share a clock and an enable, using
+Yosys's `clockgate` pass. It needs Yosys 0.46 or later: the step checks
+`yosys -V` first and stops on an older one. The image has 0.68. After generic
+synthesis and before `dfflibmap`:
+
+```
+dfflegalize -cell $_DFF_?_ 01 -cell $_DFFE_??_ 01 ... (every flop type but $_SDFFE_)
+opt_merge
+opt_clean
+clockgate -liberty <mapping Liberty> -min_net_size <clock_gating_min_flops> -dont_use ...
+opt_clean
+```
+
+- **`dfflegalize`** turns reset-over-enable flops (`$_SDFFE_`) into
+  enable-over-reset ones, which `clockgate` can take. `opt_merge` and
+  `opt_clean` then merge the enable logic it duplicates; without them those
+  flops end up in groups of one.
+- **`clockgate`** takes the smallest ICG in the Liberty that the flow's
+  dont-use list allows (sky130 HD: `dlclkp_1`). It gates sets of at least
+  `clock_gating_min_flops` flops (3 by default). The Liberty is read as a
+  black box first, as every synthesis run does.
+- **After synthesis:**
+  - `synth_clock_gates` counts the ICGs in the netlist.
+  - The equivalence check reads each one as an enable.
+  - OpenROAD's CTS treats ICGs as part of the clock network: it splits each
+    one per sink cluster and sizes the copies to drive like a clock buffer
+    (`CTS-0233`, `CTS-0232` in its log). On gcd8 no max-capacitance, slew or
+    fanout violation was left after CTS or at signoff.
+  - Static timing checks each ICG's enable against its clock (a
+    clock-gating setup and hold check).
+
+gcd8 at 10 ns (sky130A, same run otherwise, measured 2026-12-09):
+
+| | off | on |
+|---|---|---|
+| ICGs (synthesis; after CTS) | 0 | 3 `dlclkp_1`, each gating one 8-bit register (`x`, `y`, `result`); 7 after CTS split them (2 `dlclkp_2`, 5 `dlclkp_4`) |
+| Synthesized cells; area | 177; 1,435 µm² | 149; 1,299 µm² (−9.5%) |
+| Synthesis setup slack (ss) | 4.806 ns | 4.786 ns |
+| Instances after CTS; at signoff | 296; 565 | 256; 493 |
+| Signoff setup / hold slack | 4.219 / 0.175 ns | 4.366 / 0.142 ns |
+| Worst ICG enable check, setup / hold (ss) | — | 5.38 / 1.11 ns |
+| Equivalence | 10 cycles from reset | 10 cycles from reset (ICGs as enables) |
+| DRC, LVS, antenna, max cap/slew/fanout | clean | clean |
+| gcd8 testbench, synthesized and signoff netlists | pass | pass |
+
+The power the flow reports drops from 0.418 to 0.200 mW, but that figure comes
+from OpenSTA's default switching activity, not from simulation. It is not a
+measured saving.
 
 ## The fallback when nothing meets timing
 
