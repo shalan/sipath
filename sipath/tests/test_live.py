@@ -36,6 +36,8 @@ class LiveRtl(unittest.TestCase):
         self.assertGreater(sy.metrics["synth_cells"], 50)
         self.assertGreater(sy.metrics["synth_flops"], 20)
         self.assertEqual(sy.metrics["equiv"], "equivalent for 10 cycles from reset")  # P0.3
+        # equiv auto: induction first; the FSM's re-encoded state has no partner, so the bounded check decides
+        self.assertIn("state[0]", sy.outputs["equiv"]["induction"]["unproven"])
         # a netlist with one gate changed is refused
         from sipath import synth
         from sipath.signoff import run_tool

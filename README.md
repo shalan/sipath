@@ -108,7 +108,7 @@ Other commands:
 | area | what SiPath does |
 |---|---|
 | **Inputs** | Design files checked against a schema before anything runs; typed step parameters (variant > design > PDK > default); PDKs as data; images locked by digest and the open_pdks release by commit; plugins, and steps named by import path ([design files](docs/design-files.md)) |
-| **Synthesis** | Verilog or SystemVerilog (slang), linted by Yosys and Verilator; ABC with 20 measured recipes at the slow corner, the netlist picked by least area meeting timing; Booth and prefix-adder variants; RTL-to-netlist equivalence, bounded then by induction ([synthesis](docs/synthesis.md)) |
+| **Synthesis** | Verilog or SystemVerilog (slang), linted by Yosys and Verilator; ABC with 20 measured recipes at the slow corner, the netlist picked by least area meeting timing; Booth and prefix-adder variants; RTL-to-netlist equivalence, by induction then bounded ([synthesis](docs/synthesis.md)) |
 | **Floorplan and chip** | Soft macro (from a DEF, a die box or a utilization) or full die with a pad ring generated from rules; the OpenFrame harness with the wrapper checked pin by pin, assembled into the frame's chip (optional seal ring); Caravel's wrapper checks only (experimental: no chip assembly, its power stripes not verified) |
 | **Hard macros** | Fixed, or placed by a random search with orientation search, OpenROAD's mpl, or the CD-LNS placer from the Macro Placement Challenge 2026; halo, channel, pin-clearance and analog-guard rules; scored by a quick place and route |
 | **Power** | Power grid (rings, straps scaled to the design), straps to supply pins the grid cannot reach, 3.3 V analog supplies routed with a wide rule; grid and IR checks |
@@ -156,7 +156,7 @@ host's architecture by digest, so Apple silicon runs natively
 | tool | version | what SiPath uses it for |
 |---|---|---|
 | [OpenROAD](https://github.com/The-OpenROAD-Project/OpenROAD) (OpenSTA, OpenRCX, PDNSim, RePlAce, TritonCTS, FastRoute, TritonRoute, Resizer, ICeWall) | 26Q4-2853-g93e80ffb10 | floorplan to extraction in live sessions; timing at synthesis and nine-corner signoff STA; antenna checks; heatmaps; layout pictures |
-| [Yosys](https://github.com/YosysHQ/yosys) with ABC and slang | 0.68+ | synthesis and the ABC recipe sweep, SystemVerilog through slang, lint, equivalence (bounded, induction) |
+| [Yosys](https://github.com/YosysHQ/yosys) with ABC and slang | 0.68+ | synthesis and the ABC recipe sweep, SystemVerilog through slang, lint, equivalence (induction, bounded) |
 | [Verilator](https://github.com/verilator/verilator), [Icarus Verilog](https://github.com/steveicarus/iverilog) | 5.032, 12.0 | RTL lint (`--lint-only -Wall`); simulation in tests |
 | [KLayout](https://github.com/KLayout/klayout) | 0.30.13 | GDS stream-out, DRC, density, standard-cell and full-device LVS, XOR, seal ring, chip check |
 | [Magic](https://github.com/RTimothyEdwards/magic) | 8.3.685 | chip assembly into a frame (`integrate`); optional Magic DRC and XOR |
@@ -201,7 +201,7 @@ the last column). The table is written from the records in `bench/results/`
 
 | benchmark | result |
 |---|---|
-| Three flows, one judge: SiPath, ORFS, LibreLane (gcd8, aes) | gcd8: only SiPath passes all-corner signoff, the others fail slew at the slow corner. aes at ORFS's 3.6 ns: none passes; SiPath meets the typical and fast corners with 35% more cell area and 6.5× the wall time. aes at 8 ns: none passes; SiPath meets timing on every corner with the least area, wire and power, and fails only slew at the slow corner |
+| Three flows, one judge: SiPath, ORFS, LibreLane (gcd8, aes) | gcd8: only SiPath passes all-corner signoff, the others fail slew at the slow corner. aes at ORFS's 3.6 ns: none passes; SiPath meets the typical and fast corners with 17% more cell area and 3× the wall time. aes at 8 ns: none passes; SiPath meets timing on every corner with the least area, wire and power, and fails only slew at the slow corner |
 | SiPath's designs through ORFS (gcd8, dp8, dp8_hs, ihp_add8) | timing met in both flows; SiPath 2–18% less cell area |
 | Synthesis, shalan/synth_flow's 16 designs | 12 meet timing with the defaults, 13 with the front-end sweep (synth_flow before repair: 6) |
 | Analog coupling, mcu8 `vref_lo` | 31.2 fF from a digital net → 0.09 fF with the guard and shields; signoff clean |

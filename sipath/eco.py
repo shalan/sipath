@@ -350,7 +350,8 @@ def _drv_buffer(pdk, cells: list[str], excluded) -> str | None:
     return upsize(base, cells, excluded) or base
 
 
-def post_route_repair(ctx, max_iter: int = 2, max_patch: int | None = None, drv_sizing: bool = False) -> dict:
+def post_route_repair(ctx, max_iter: int = 2, max_patch: int | None = None, drv_sizing: bool = False,
+                      setup_repair: bool = True) -> dict:
     """Timing repair on extracted parasitics after detailed routing.
 
     While setup or hold fails (all corners): repair_timing (resize/buffer only:
@@ -370,13 +371,21 @@ def post_route_repair(ctx, max_iter: int = 2, max_patch: int | None = None, drv_
     parasitics source (placement, detailed_routing, guides cleared) keeps the
     resizer from it. The attempt then ends with RetryWith and a fresh one runs
     without post-route timing repair (``rounds: 0``): the step completes and
-    signoff judges the timing."""
+    signoff judges the timing.
+
+    A setup repair that leaves the worst slack (setup or hold) worse after the
+    re-route and extraction than it found it (by more than 1 ps) also ends
+    with RetryWith: a fresh attempt runs without setup repair
+    (``setup_repair: false``; hold repair and driver sizing still run). The
+    sizing's gain on the old routes can be smaller than what re-routing the
+    changed nets costs (aes at 3.6 ns: 3,280 cells sized, 10,669 nets
+    re-routed, cell area +15%, worst slack -2.32 to -2.67 ns)."""
     s, d, pdk = ctx.session, ctx.design, ctx.pdk
     history = []
     if max_iter < 1:
         wns, whs = _slacks(s)
         return {"rounds": [{"wns": wns, "whs": whs, "note": "post-route timing repair off (rounds 0)"}]}
-    rerouted = False
+    rerouted = setup_ran = False
     max_patch = patch_limit(s, max_patch)
     for it in range(1, max_iter + 1):
         wns, whs = _slacks(s)
@@ -409,7 +418,8 @@ def post_route_repair(ctx, max_iter: int = 2, max_patch: int | None = None, drv_
             # setup: sizing only (post-route setup buffering crashes this OpenROAD build,
             # and perturbs routes most); hold: buffering allowed (hold needs delay cells)
             try:
-                eco_ops.repair_timing_routed(s, pdk)
+                eco_ops.repair_timing_routed(s, pdk, setup=setup_repair)
+                setup_ran = setup_ran or (setup_repair and wns is not None and wns < 0)
             except TclError as e:
                 if "GRT-" in str(e):  # the resizer's incremental global router failed
                     from .scheduler import RetryWith
@@ -448,4 +458,21 @@ def post_route_repair(ctx, max_iter: int = 2, max_patch: int | None = None, drv_
     else:
         wns, whs = _slacks(s)
         history.append({"wns": wns, "whs": whs})
+    if setup_ran and rerouted:
+        before, after = worst_slack(history[0]), worst_slack(history[-1])
+        if before is not None and after is not None and after < before - SLACK_TOLERANCE_NS:
+            from .scheduler import RetryWith
+            raise RetryWith({"setup_repair": False}, f"post-route setup repair left the worst slack worse: "
+                            f"{before:.3f} ns before, {after:.3f} ns after the re-route "
+                            f"({history[0].get('resized_or_added', 0)} cells sized or added, "
+                            f"{history[0].get('touched_nets', 0)} nets re-routed)")
     return {"rounds": history}
+
+
+SLACK_TOLERANCE_NS = 0.001  # a post-route repair round may not leave the worst slack worse than this
+
+
+def worst_slack(r: dict) -> float | None:
+    """The worse of a repair round's setup and hold slack (None when neither is known)."""
+    v = [x for x in (r.get("wns"), r.get("whs")) if x is not None]
+    return min(v) if v else None

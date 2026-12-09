@@ -88,7 +88,7 @@ def route_repair(ctx):
     process: patch routes after many incremental global routes in one process
     can hang this OpenROAD build. Then fillers. params: rounds (2),
     max_patch_nets (a quarter of the signal nets, at least 40), drv_sizing,
-    fail_on_violation."""
+    setup_repair, fail_on_violation."""
     s, p = ctx.session, ctx.params
     for k in ("drc", "wirelength_um", "vias"):  # unchanged unless a patch route runs
         if k in (ctx.parent.metrics if ctx.parent else {}):
@@ -97,8 +97,9 @@ def route_repair(ctx):
     run_rcx(ctx, ctx.path("route_rcx.spef"), tag="repair_rcx")
     from ..eco import post_route_repair
     ctx.outputs["post_route_repair"] = post_route_repair(ctx, p.get("rounds", 2), p.get("max_patch_nets"),
-                                                         p.get("drv_sizing", True))
-    if ctx.attempt.retry_reason and p.get("rounds", 2) == 0:  # a retry without repair says why
+                                                         p.get("drv_sizing", True), p.get("setup_repair", True))
+    if ctx.attempt.retry_reason and (p.get("rounds", 2) == 0 or p.get("setup_repair", True) is False):
+        # a retry without (setup) repair says why
         ctx.outputs["post_route_repair"]["skipped_because"] = f"{ctx.attempt.retry_of}: {ctx.attempt.retry_reason}"
     _check_unrouted(ctx)
     ctx.metrics["antenna_violations"] = check_antennas(ctx)

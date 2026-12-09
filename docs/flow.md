@@ -345,7 +345,20 @@ capabilities in `graph.json`.
   router failure inside the patch (aes: `DRT-0206 checkConnectivity`). A
   global-router failure inside `repair_timing` itself retries without
   post-route timing repair (`rounds: 0`), recorded in the retry's
-  `retry_reason` and outputs ([workarounds](workarounds.md)).
+  `retry_reason` and outputs ([workarounds](workarounds.md)). A setup
+  repair that leaves the worst slack (setup or hold) worse after its
+  re-route and extraction than before it, by more than 1 ps, retries the
+  same way without setup repair (`setup_repair: false`; hold repair and
+  driver sizing still run). Sizing gains on the old routes, and re-routing
+  the changed nets can cost more. On aes at 3.6 ns, setup repair sized
+  3,280 cells and re-routed 10,669 nets: cell area went up 15% and the worst
+  slack went from −2.32 to −2.67 ns. Rerun from the same routed checkpoint
+  with the retry, the attempt that repaired setup (2,189 cells, −2.32 to
+  −2.35 ns) was retried without it, and signoff ended at −2.32 ns at the slow
+  corner (tt +0.29, ff +0.96; were +0.19, +0.90), no slew violation (were
+  109; the driver sizing the first run did not have), and 136,157 µm² of
+  cells where it had been 157,077. The failed
+  attempt cost 12 minutes, and the retry 4.5.
 - `fill`: OpenROAD `density_fill` with the PDK's fill rules, up to the
   design's top routing layer (an embedded macro leaves the layers above to its
   parent), streamed to the PDK's fill datatypes.

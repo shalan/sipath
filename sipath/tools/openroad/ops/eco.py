@@ -198,9 +198,11 @@ def replace_with_lib_cell(s, inst: str, cell: str):
     s.run(f"replace_cell {q(inst)} [lindex [get_lib_cells */{cell}] 0]")
 
 
-def repair_timing_routed(s, pdk):
-    """Setup repair by sizing only (post-route setup buffering crashes this build), then hold repair."""
-    s.run("repair_timing -setup -repair_tns 100 -skip_pin_swap -skip_gate_cloning -skip_buffer_removal "
-          "-skip_buffering" + tcl.margins(pdk))
+def repair_timing_routed(s, pdk, setup: bool = True):
+    """Setup repair by sizing only (post-route setup buffering crashes this build; ``setup`` false: none),
+    then hold repair."""
+    if setup:
+        s.run("repair_timing -setup -repair_tns 100 -skip_pin_swap -skip_gate_cloning -skip_buffer_removal "
+              "-skip_buffering" + tcl.margins(pdk))
     s.run("repair_timing -hold -skip_pin_swap -skip_gate_cloning -skip_buffer_removal"
           + tcl.margins(pdk, "hold_route"))

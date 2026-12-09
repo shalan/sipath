@@ -327,8 +327,10 @@ def equiv_script(pdk, d, netlist: str, depth: int, reset: tuple[str, int] | None
 def induct_script(pdk, d, netlist: str, fe: str = "yosys") -> str:
     """Yosys script: the RTL against the gate-level netlist by register correspondence. Signals of the same
     name are paired (``equiv_make``; the RTL split to single-bit wires first, as the netlist names a register
-    bit's output ``name[i]``), each pair's cone proven up to the paired signals (``equiv_simple``), the rest by
-    induction, every pair assumed equal in the previous cycle (``equiv_induct``). Proven: from equal paired
+    bit's output ``name[i]``) and proven by induction, every pair assumed equal in the previous cycle
+    (``equiv_induct``); pairs it leaves get each one's cone proven up to the paired signals (``equiv_simple``)
+    and induction again. Induction first: aes, 562 pairs, 60 s, where ``equiv_simple`` first took 256 s in all
+    on the same netlist and load. Proven: from equal paired
     registers the outputs and registers stay equal in every cycle, for every input sequence; no depth bound.
     A pair left unproven (a register synthesis merged, duplicated or retimed has no partner) is not a
     counterexample: ``equiv_status -assert`` lists it."""
@@ -340,7 +342,7 @@ def induct_script(pdk, d, netlist: str, fe: str = "yosys") -> str:
         "proc", "flatten", "opt_clean", f"rename {d.top} gate", "design -stash gate",
         "design -copy-from gold -as gold gold", "design -copy-from gate -as gate gate",
         "equiv_make gold gate equiv", "hierarchy -top equiv", "async2sync",
-        "equiv_simple -seq 2", "equiv_induct -seq 2", "equiv_status -assert", ""])
+        "equiv_induct -seq 2", "equiv_simple -seq 2", "equiv_induct -seq 2", "equiv_status -assert", ""])
 
 
 def induct_result(text: str) -> dict:
@@ -384,11 +386,14 @@ def _induct(ctx, netlist: str, timeout: int) -> dict:
 
 
 def equivalence(ctx, netlist: str) -> dict:
-    """The synthesized netlist against the RTL. ``equiv: bounded`` (default): a miter from reset for
-    ``equiv_depth`` cycles; a counterexample fails the step, a timeout falls back to register correspondence
-    by induction (``induct_script``; aes at 10 ns: the bounded check timed out at 600 s, induction proved 562
-    pairs in 395 s, and a netlist with one NAND made an AND left exactly one pair unproven). ``equiv: induct``:
-    induction only. Inconclusive (timeout, unproven pairs): reported, ``equiv_on_timeout`` decides."""
+    """The synthesized netlist against the RTL. ``equiv: auto`` (default): register correspondence by induction
+    first (``induct_script``: every pair proven is a proof for every input sequence, no depth bound); when
+    pairs stay unproven or it times out, the bounded miter from reset for ``equiv_depth`` cycles decides (a
+    counterexample fails the step). aes at 3.6 ns: induction proved 562 pairs in about a minute, where the
+    bounded check ran out its 600 s first. ``equiv: bounded``: the miter first, induction on its timeout.
+    ``equiv: induct``: induction only. A netlist with one NAND made a NOR leaves pairs unproven and the
+    bounded check finds the difference. Inconclusive (timeout, unproven pairs): reported,
+    ``equiv_on_timeout`` decides."""
     d, pdk, p = ctx.design, ctx.pdk, ctx.params
     if d.macros:
         return {"result": "skipped", "reason": "macros are black boxes to the check"}
@@ -403,8 +408,30 @@ def equivalence(ctx, netlist: str) -> dict:
     else:
         reset = find_reset(ports)
     depth, timeout = int(p.get("equiv_depth", 10)), int(p.get("equiv_timeout", 600))
-    if p.get("equiv") == "induct":
+    mode = p.get("equiv") or "auto"
+    if mode == "induct":
         return _on_inconclusive(_induct(ctx, netlist, timeout), p, timeout)
+    if mode == "auto":
+        ind = _induct(ctx, netlist, timeout)
+        if not ind["result"].startswith("inconclusive"):
+            return ind
+        res = _bounded(ctx, netlist, depth, reset, timeout)  # a counterexample raises
+        res["induction"] = {k: ind[k] for k in ("result", "total", "proven", "unproven", "log") if k in ind}
+        if res["result"].startswith("inconclusive"):
+            res["result"] = f"inconclusive (induction: {ind['result'][len('inconclusive ('):-1]}; bounded: timeout)"
+        return _on_inconclusive(res, p, timeout)
+    res = _bounded(ctx, netlist, depth, reset, timeout)
+    if res["result"].startswith("inconclusive"):  # no counterexample within the time: prove it another way
+        ind = _induct(ctx, netlist, timeout)
+        res = {**ind, "bounded": {"result": res["result"], "depth": depth, "log": res["log"]}, "depth": depth,
+               "reset": res["reset"]}
+        return _on_inconclusive(res, p, timeout)
+    return res
+
+
+def _bounded(ctx, netlist: str, depth: int, reset: tuple[str, int] | None, timeout: int) -> dict:
+    """The miter from reset for ``depth`` cycles: equivalent, or inconclusive (timeout); a counterexample raises."""
+    d, pdk = ctx.design, ctx.pdk
     script = ctx.path("equiv.ys")
     with open(script, "w") as f:
         f.write(equiv_script(pdk, d, netlist, depth, reset, timeout, ctx.outputs.get("frontend", "yosys")))
@@ -421,17 +448,13 @@ def equivalence(ctx, netlist: str) -> dict:
     if "SAT proof finished - no model found: SUCCESS" in text:
         res["result"] = f"equivalent for {depth} cycles from reset"
     elif "FAIL" in text and "model found" in text:
-        res["result"] = "mismatch"
         tail = text[text.rfind("Time Signal Name"):][:3000] if "Time Signal Name" in text else text[-3000:]
         hint = "" if reset else (" (no reset port recognised, so the registers start undefined; name it with "
                                  "equiv_reset, e.g. PRESETn:0)")
         raise RuntimeError(f"synth: the netlist differs from the RTL within {depth} cycles from reset{hint} "
                            f"(log {log}):\n{tail}")
     elif "timeout" in text.lower() or "Interrupted" in text:
-        ind = _induct(ctx, netlist, timeout)  # no counterexample within the time: prove it another way
-        res = {**ind, "bounded": {"result": "inconclusive (timeout)", "depth": depth, "log": log}, "depth": depth,
-               "reset": res["reset"]}
-        return _on_inconclusive(res, p, timeout)
+        res["result"] = "inconclusive (timeout)"
     else:
         raise RuntimeError(f"synth: equivalence check did not run to a result (log {log})")
     return res
@@ -754,7 +777,7 @@ def synth(ctx):
                                                  **{k: r.metrics.get(k) for k in ("synth_wns_ns", "synth_tns_ns",
                                                                                   "synth_area_um2", "synth_cells")}}
                                                 for r in results]}
-    if p.get("equiv", "bounded") != "off":
+    if p.get("equiv", "auto") != "off":
         eq = equivalence(ctx, out)
         ctx.outputs["equiv"] = eq
         ctx.metrics["equiv"] = eq["result"]

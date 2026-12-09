@@ -173,7 +173,7 @@ cores, so wall times are indicative only.
 | gcd8 | SiPath | yes | 70 | 0 | ✓ / ✓ | 0 | +6.92 / +4.02 / +8.04 | +6.92 / +4.02 / +8.04 | +0.176 | 0/0/0 | 1,667 | 3,390 | 0.418 |
 | gcd8 | ORFS | no | 39 | 0 | ✓ / ✓ | 0 | +7.27 / +4.59 / +8.08 | +7.30 / – / – | +0.100 | 38/0/0 | 1,897 | 4,292 | 0.323 |
 | gcd8 | LibreLane | no | 78 | 0 | ✗ / ✓ | 0 | +6.61 / +3.37 / +7.78 | +6.61 / +3.37 / +7.78 | +0.181 | 33/0/0 | 2,308 | 4,098 | 0.439 |
-| aes | SiPath | no | 4,377 | 0 | ✓ / ✓ | 0 | +0.19 / −2.67 / +0.90 | +0.19 / −2.67 / +0.90 | +0.071 | 109/0/0 | 157,077 | 616,953 | 72.3 |
+| aes | SiPath | no | 2,045 | 0 | ✓ / ✓ | 0 | +0.29 / −2.32 / +0.96 | +0.29 / −2.32 / +0.96 | +0.104 | 0/0/0 | 136,157 | 581,826 | 63.6 |
 | aes | ORFS | no | 672 | 0 | ✗ / ✓ | 0 | −0.31 / −4.01 / +0.77 | −0.17 / – / – | +0.282 | 1,449/1/0 | 116,652 | 577,164 | 65.7 |
 | aes | LibreLane | no | 962 | 0 | ✗ / ✓ | 0 | −2.01 / −6.31 / −0.44 | −1.98 / −6.31 / −0.42 | +0.282 | 3,580/0/12 | 115,501 | 595,245 | 65.4 |
 
@@ -181,9 +181,10 @@ How to read the table:
 
 - **The judge agrees with each flow's own timing** wherever both analyse the same corner. SiPath's own signoff and the judge's, which reloads SiPath's routed database, give the same slack to the last digit, so starting from a database loses nothing. ORFS reports only the typical corner: on aes it reports −0.167 ns where the judge measures −0.153 at nominal RC (−0.31 is the worst RC corner). LibreLane reports nine corners, all within 30 ps of the judge. The differences in the table are therefore the layouts', not the measurement's.
 - **On `gcd8`, ORFS and LibreLane fail only on slew at the slow corner.** Checked per corner with OpenSTA: ORFS has 38 violations at ss and none at tt or ff; LibreLane has 33 at ss and none at tt or ff. Both repair design rules at the typical corner, and the judge checks all nine. Before the limits were added to the common SDC, ORFS also had 8 fanout violations and LibreLane 5; with the limits, both have none.
-- **On `aes`, no flow meets the slow corner at ORFS's 3.6 ns clock.** SiPath meets the typical and fast corners, and is 2.67 ns short at ss. ORFS misses typical by 0.17 ns by its own report, and LibreLane by 1.98 ns. SiPath got there with 35% more cell area and 6.5 times the wall time:
-  - 18 of its 73 minutes are a formal equivalence check of synthesis that the other flows do not run (the SAT proof timed out after 11 minutes, then induction proved equivalence in 8);
-  - 27 minutes are routing and 18 post-route repair.
+- **On `aes`, no flow meets the slow corner at ORFS's 3.6 ns clock.** SiPath meets the typical and fast corners, and is 2.32 ns short at ss. ORFS misses typical by 0.17 ns by its own report, and LibreLane by 1.98 ns. SiPath got there with 17% more cell area and 3 times the wall time (its row was rerun on 2026-12-09 with the two changes below, at a load of 4 to 10):
+  - Most of the extra area buys slow-corner slack: SiPath repairs timing at all corners, ORFS at the typical corner only, and ends 1.7 ns further from the slow corner.
+  - Its formal equivalence check of synthesis, which the other flows do not run, takes 72 s: induction now runs first and proves all 562 register and output pairs. Before, a bounded SAT proof ran out its 10 minutes first, and the check took 18 of 73 minutes.
+  - Routing takes 13.5 minutes and post-route repair 16. Of those 16, 11 went to a setup repair that left the worst slack worse after its re-route (−2.32 to −2.35 ns). That attempt was retried without setup repair (see [flow](flow.md)). The first run kept such a repair: 3,280 cells upsized, 21,000 µm² more cell area, −2.67 ns at ss, and 109 slew violations, with driver sizing not yet on by default.
 - **KLayout LVS fails on cells, not wiring.** On the ORFS and LibreLane aes layouts (and LibreLane's gcd8), KLayout's deck cannot compare some PDK-excluded cells those flows map to (`a2111oi_2`, `a21oi_2`, and others). Netgen, the open sky130 sign-off LVS, matches all six layouts. The judge's LVS passes when either engine matches, and a layout with one rewired pin fails Netgen (see [signoff](signoff.md)).
 - **LibreLane's aes fails metal density.** Its li1 covers 61.8% of the die, where the density deck allows at most 60%; LibreLane fills the empty rows with decaps. SiPath caps li1 at 58% when it places fill.
 - **Power is vectorless:** OpenSTA's default switching activity at the typical corner, not a workload trace.

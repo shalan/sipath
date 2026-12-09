@@ -154,10 +154,10 @@ STEP_PARAMS: dict[str, list[Param]] = {
         Param("lint", "bool", True, "lint the RTL first (implicit nets, hierarchy, undriven / multiply driven "
               "nets, combinational loops are errors)"),
         Param("lint_strict", "bool", False, "fail on any lint warning (Yosys or Verilator)"),
-        Param("equiv", "str", "bounded", "check the netlist against the RTL: bounded (equal outputs for "
-              "equiv_depth cycles from reset, every input sequence; on a timeout, induction), induct (registers "
-              "paired by name, every pair proven by induction: no depth bound) or off",
-              choices=("bounded", "induct", "off")),
+        Param("equiv", "str", "auto", "check the netlist against the RTL: auto (registers paired by name, "
+              "every pair proven by induction: no depth bound; pairs left unproven or a timeout: bounded), "
+              "bounded (equal outputs for equiv_depth cycles from reset, every input sequence; on a timeout, "
+              "induction), induct (induction only) or off", choices=("auto", "bounded", "induct", "off")),
         Param("equiv_depth", "int", 10, "cycles from reset the equivalence covers", min=1),
         Param("equiv_reset", "str", None, "reset port and active level, e.g. rst_n:0 (default: found, in any case, "
               "among rst_n, resetn, reset_n, rstn, nrst, rst_ni, presetn, hresetn, aresetn, arst_n (active 0), "
@@ -269,6 +269,10 @@ STEP_PARAMS: dict[str, list[Param]] = {
               "driver already at its largest size, when any pin is over a limit (estimates miss some: wires "
               "doubled by detours; aes at 8 ns: 499 slow-corner slew violations after routing, none on the "
               "estimates); false: timing repair only"),
+        Param("setup_repair", "bool", True, "repair setup by sizing on extracted parasitics; a pass whose "
+              "re-route leaves the worst slack worse than it found it (by more than 1 ps) is retried without "
+              "it (aes at 3.6 ns: 3,280 cells sized, cell area +15%, worst slack -2.32 to -2.67 ns after "
+              "the re-route); hold repair and driver sizing run either way"),
         Param("drv_passes", "int", 3, "with drv_sizing: route_repair passes in all, each a fresh process from the "
               "previous one (<step>_2, <step>_3), while slew or capacitance violations remain: legalizing the "
               "sized drivers moves neighbours, and their re-routed nets can cross the limit", min=1),
