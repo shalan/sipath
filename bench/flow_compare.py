@@ -85,6 +85,19 @@ def load_workload(arg: str) -> dict:
     return w
 
 
+def with_clock_period(text: str, period: float, source: str) -> str:
+    """The SDC at the workload's clock period: its ``set clk_period`` line rewritten (a workload such as aes_8ns
+    reuses ORFS's SDC at a looser clock). An SDC without that line must already declare the period."""
+    line = re.compile(r"^(\s*set\s+clk_period\s+)(\S+)", re.M)
+    if line.search(text):
+        return line.sub(lambda m: f"{m.group(1)}{period:g}", text, count=1)
+    found = [float(x) for x in re.findall(r"-period\s+([0-9.]+)", text)]
+    if not found or any(abs(x - period) > 1e-9 for x in found):
+        raise SystemExit(f"{source}: no 'set clk_period' line and its -period {found} is not the workload's "
+                         f"{period} ns")
+    return text
+
+
 def common_sdc(w: dict, out: str) -> str:
     """The SDC every flow and the judge read: the workload's, plus the design-rule limits of the PDK's reference
     configuration (open_pdks libs.tech/openlane/<scl>/config.tcl: MAX_TRANSITION_CONSTRAINT 0.75 ns,
@@ -95,6 +108,7 @@ def common_sdc(w: dict, out: str) -> str:
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(w["sdc_source"]) as f:
         text = f.read().rstrip() + "\n"
+    text = with_clock_period(text, w["clock_period_ns"], w["sdc_source"])
     text += "# design-rule limits of the PDK's reference configuration, added for every flow (bench/flow_compare.py)\n"
     if limits.get("max_transition_ns") is not None:
         text += f"set_max_transition {limits['max_transition_ns']} [current_design]\n"
@@ -314,12 +328,18 @@ def judge(w: dict, r: dict, d: str, budget: dict, plat: str) -> dict:
             "setup_tns_ns": min((c["tns"] for c in corners.values() if c.get("tns") is not None), default=None),
             "hold_whs_ns": min((c["whs"] for c in corners.values() if c.get("whs") is not None), default=None),
             "setup_wns_by_process": _by_process(corners, "wns"), "hold_whs_by_process": _by_process(corners, "whs"),
-            "corners": sorted(corners), "drv_slew": m.get("drv_slew"), "drv_cap": m.get("drv_cap"),
-            "drv_fanout": m.get("drv_fanout"), "cell_area_um2": m.get("cell_area_um2"),
+            "corners": sorted(corners), **signoff_drv(s, m), "cell_area_um2": m.get("cell_area_um2"),
             "logic_insts": m.get("logic_insts"), "std_util": m.get("std_util"),
             "wirelength_um": def_wirelength(final_def), "power_total_w": m.get("power_total_w"),
             "power_note": "vectorless default activity at the typical corner (OpenSTA), not a workload trace",
             "judge_dir": run}
+
+
+def signoff_drv(s: dict, m: dict | None = None) -> dict:
+    """Slew, capacitance and fanout violation counts as the signoff verdict counts them (its timing section),
+    else the extraction step's metrics."""
+    t, m = s.get("timing") or {}, m or {}
+    return {k: t[k] if t.get(k) is not None else m.get(k) for k in ("drv_slew", "drv_cap", "drv_fanout")}
 
 
 def _by_process(corners: dict, key: str) -> dict:
