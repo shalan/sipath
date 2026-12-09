@@ -2253,7 +2253,7 @@ class Harnesses(unittest.TestCase):
     def test_short_end_jogs_are_dropped(self):
         from sipath.signoff import fix_short_end_jogs
         path = os.path.join(self.tmp, "j.def")
-        nets = ("NETS 4 ;\n"  # the OpenFrame UART's RESET_B jog (5 nm, extension 0): dropped
+        nets = ("NETS 6 ;\n"  # the OpenFrame UART's RESET_B jog (5 nm, extension 0): dropped
                 "    - a ( u1 RESET_B ) ( u2 X ) + USE SIGNAL\n"
                 "      + ROUTED li1 ( 3075330 521050 ) L1M1_PR_MR ( 3078090 * ) M1M2_PR ( * 535670 ) M1M2_PR ( 3078555 * )\n"
                 "     ( * 535330 ) ( * 534820 ) ( 3078550 * 0 )\n"
@@ -2267,18 +2267,26 @@ class Harnesses(unittest.TestCase):
                 "      + ROUTED met1 ( 400 100 ) ( * 500 ) ( 405 * ) ;\n"  # default extension (70): kept
                 "    - d ( u7 A ) ( u8 Y ) + USE SIGNAL\n"
                 "      + ROUTED met1 ( 500 100 0 ) ( 505 * ) ( * 105 0 ) ;\n"  # the segment before is too short: kept
+                "    - e ( u9 A ) ( u10 Y ) + USE SIGNAL\n"  # met3 (0.3 um): 80 nm before the corner with extension
+                "      + ROUTED met3 ( 600 0 0 ) ( * 80 ) ( 630 * 0 ) ;\n"  # 0 does not cover its square: kept
+                "    - f ( u11 A ) ( u12 Y ) + USE SIGNAL\n"
+                "      + ROUTED met1 ( 700 100 ) ( * 500 ) ( 705 * 0 )\n"  # wider by its rule: kept
+                "      NEW met1 TAPER ( 800 100 ) ( * 500 ) ( 805 * 0 ) + NONDEFAULTRULE wide2x ;\n"  # TAPER: dropped
                 "END NETS\n")
         with open(path, "w") as f:
             f.write("VERSION 5.8 ;\nUNITS DISTANCE MICRONS 1000 ;\n" + nets + "END DESIGN\n")
-        self.assertEqual(fix_short_end_jogs(path, 0.14), [{"net": "a", "at": (3078550, 534820)},
-                                                          {"net": "a", "at": (3088215, 538220)}])
+        widths = {"li1": 0.17, "met1": 0.14, "met2": 0.14, "met3": 0.3}
+        self.assertEqual(fix_short_end_jogs(path, widths), [{"net": "a", "at": (3078550, 534820)},
+                                                            {"net": "a", "at": (3088215, 538220)},
+                                                            {"net": "f", "at": (805, 500)}])
         with open(path) as f:
             text = f.read()
         self.assertIn("     ( * 535330 ) ( * 534820 )\n      NEW met1 ( 3088210 538220 ) ( * 538050 )", text)
         for kept in ("( 105 * ) M1M2_PR", "( * 1300 0 ) ( 105 * 0 )", "( * 505 0 )", "( 380 * 0 )", "( 405 * )",
-                     "( 500 100 0 ) ( 505 * ) ( * 105 0 )"):
+                     "( 500 100 0 ) ( 505 * ) ( * 105 0 )", "( 600 0 0 ) ( * 80 ) ( 630 * 0 )", "( 705 * 0 )"):
             self.assertIn(kept, text)
-        self.assertEqual(fix_short_end_jogs(path, 0.14), [])  # idempotent
+        self.assertIn("TAPER ( 800 100 ) ( * 500 ) + NONDEFAULTRULE", text)
+        self.assertEqual(fix_short_end_jogs(path, widths), [])  # idempotent
 
     def test_frame_integration_inputs(self):
         copied = self.h.prepare_frame(self.tmp)

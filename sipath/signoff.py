@@ -150,9 +150,10 @@ _DEF_TOKEN = re.compile(r"\(\s*(-?\d+|\*)\s+(-?\d+|\*)(?:\s+(-?\d+))?\s*\)|NEW\b
 
 
 def _rewrite_paths(def_path: str, visit) -> list[dict]:
-    """Walk every routing path of the DEF's NETS and apply the edits ``visit(net, path, body)``
+    """Walk every routing path of the DEF's NETS and apply the edits ``visit(net, path, body, where)``
     returns: ([(start, end, replacement)] spans of ``body``, [records]). ``path`` holds
-    ("pt", x, y, match) and ("via",) items since the last ROUTED/NEW (``*`` resolved).
+    ("pt", x, y, match) and ("via",) items since the last ROUTED/NEW (``*`` resolved); ``where`` gives
+    the path's ``layer`` and ``rule`` (the net's NONDEFAULTRULE or the path's TAPERRULE, else None).
     Rewrites the DEF in place when there are edits; returns the records."""
     with open(def_path) as f:
         text = f.read()
@@ -163,11 +164,14 @@ def _rewrite_paths(def_path: str, visit) -> list[dict]:
     body = text[start:end]
     fixed, edits = [], []
     net, path = None, []
+    where = {"layer": None, "rule": None}
+    # nets with a NONDEFAULTRULE (DEF allows it before or after the wiring)
+    ndrs = {m.group(1): m.group(2) for m in re.finditer(r"^\s*-\s+(\S+)[^;]*?\+\s*NONDEFAULTRULE\s+(\S+)", body, re.M)}
     starts = {"ROUTED", "FIXED", "COVER", "NEW", "SHIELD", "NOSHIELD"}
     words = [m for m in _DEF_TOKEN.finditer(body)]
 
     def close():
-        e, r = visit(net, path, body)
+        e, r = visit(net, path, body, dict(where))
         edits.extend(e)
         fixed.extend(r)
         path.clear()
@@ -189,15 +193,26 @@ def _rewrite_paths(def_path: str, visit) -> list[dict]:
             continue
         if tok == "-" or (tok.startswith("-") and len(tok) == 1):
             continue
+        if tok == "+":  # a net property (+ ROUTED starts a path below): what follows is not this path's
+            close()
+            continue
         if net is None and i > 0 and words[i - 1].group(0) == "-":
             net = tok
             continue
         if tok in starts:
             close()
             expect_layer = True
+            where = {"layer": None, "rule": ndrs.get(net)}
             continue
         if expect_layer:  # the layer name after ROUTED/NEW
             expect_layer = False
+            where["layer"] = tok
+            continue
+        if tok == "TAPER":  # this path in the default rule
+            where["rule"] = None
+            continue
+        if tok == "TAPERRULE" and i + 1 < len(words):
+            where["rule"] = words[i + 1].group(0)
             continue
         if path and tok not in ("+", "TAPER", "TAPERRULE", "STYLE", "MASK", "RECT", "VIRTUAL", "USE", "SIGNAL"):
             path.append(("via",))
@@ -230,7 +245,7 @@ def fix_zero_ext_corners(def_path: str) -> list[dict]:
     With the default extension the corner is the usual square one. Path ends
     and points where the path changes layer keep what the router wrote.
     Rewrites the DEF in place; returns the corners changed."""
-    def visit(net, path, body):
+    def visit(net, path, body, where):
         edits, fixed = [], []
         for k, item in enumerate(path):
             if item[0] != "pt" or item[3].group(3) != "0" or k == 0 or k + 1 >= len(path):
@@ -251,9 +266,10 @@ def fix_zero_ext_corners(def_path: str) -> list[dict]:
     return _rewrite_paths(def_path, visit)
 
 
-def fix_short_end_jogs(def_path: str, min_width_um: float) -> list[dict]:
-    """Drop the end point of every path that ends in a jog shorter than half the
-    narrowest routing width, perpendicular to the segment before it: the router
+def fix_short_end_jogs(def_path: str, widths_um: dict) -> list[dict]:
+    """Drop the end point of every path that ends in a jog shorter than half its
+    layer's width (``widths_um``: routing layer -> default width), perpendicular
+    to the segment before it: the router
     writes such a jog onto a pin's access point (``( x y ) ( x' * 0 )``, a
     5 nm step). OpenROAD draws each segment as a rectangle extended by half
     its width at both points, so the segment before the corner already covers
@@ -266,12 +282,17 @@ def fix_short_end_jogs(def_path: str, min_width_um: float) -> list[dict]:
     square around it, i.e. be at least half a width long with its start's
     extension). Only path ends are touched (the corner with the default
     extension, no via at either point); a jog at a path start is dropped the
-    same way, its corner then written with both coordinates. Rewrites the DEF
-    in place; returns the jogs dropped."""
+    same way, its corner then written with both coordinates. The square is
+    the path's own layer width: a narrower one would let a short segment
+    before the corner pass on a wide layer and drop metal it does not cover.
+    Paths on a layer not in ``widths_um``, or under a non-default rule (whose
+    width the DEF does not say), are left as they are. Rewrites the DEF in
+    place; returns the jogs dropped."""
     with open(def_path) as f:
         head = f.read(4096)
     mm = re.search(r"UNITS\s+DISTANCE\s+MICRONS\s+(\d+)", head)
-    half = (int(mm.group(1)) if mm else 1000) * min_width_um / 2
+    dbu = int(mm.group(1)) if mm else 1000
+    half = 0
 
     def short(c, e, prev):
         """c -> e is a jog (perpendicular to prev -> c) inside the square prev -> c covers around c."""
@@ -284,8 +305,13 @@ def fix_short_end_jogs(def_path: str, min_width_um: float) -> list[dict]:
         return (abs(ex - cx) + abs(ey - cy) + ext(em) <= half  # the jog's rectangle lies in the square ...
                 and abs(px - cx) + abs(py - cy) + ext(pm) >= half)  # ... which prev -> c covers end to end
 
-    def visit(net, path, body):
+    def visit(net, path, body, where):
+        nonlocal half
         edits, fixed = [], []
+        w = widths_um.get(where["layer"])
+        if not w or where["rule"]:
+            return edits, fixed
+        half = dbu * w / 2
         n = len(path)
         if n >= 3 and all(q[0] == "pt" for q in path[-2:]) and not body[path[-2][3].end():path[-1][3].start()].strip():
             prev = _prev_point(path, n - 2)
@@ -1067,11 +1093,11 @@ def density_without_deck(top_level: bool) -> tuple[dict, str | None]:
             "skipped": "the PDK gives no signoff.density_deck"}, None
 
 
-def _min_route_width(ctx) -> float:
-    """The narrowest routing layer width of the loaded technology (um)."""
+def _route_widths(ctx) -> dict:
+    """Default width of each routing layer of the loaded technology (um)."""
     from .tools.openroad.ops import db as db_ops, minarea as ops
     dbu = db_ops.dbu(ctx.session)
-    return min((int(w) for _, w, *_ in ops.tech_db(ctx.session)[0] if int(w) > 0), default=0) / dbu
+    return {name: int(w) / dbu for name, w, *_ in ops.tech_db(ctx.session)[0] if int(w) > 0}
 
 
 def run(ctx) -> dict:
@@ -1093,7 +1119,7 @@ def run(ctx) -> dict:
     s.run(f"write_def {q(final_def)}\nwrite_verilog {q(final_v)}\nwrite_verilog -include_pwr_gnd {q(final_pwr_v)}")
     corners = fix_zero_ext_corners(final_def)  # the outputs (DEF, GDS) get square corners
     ctx.metrics["corners_squared"] = len(corners)
-    jogs = fix_short_end_jogs(final_def, _min_route_width(ctx))  # and square ends where a pin jog was
+    jogs = fix_short_end_jogs(final_def, _route_widths(ctx))  # and square ends where a pin jog was
     ctx.metrics["end_jogs_dropped"] = len(jogs)
     summary, failures, t0 = {"checks": checks, "required": required}, [], time.time()
     if corners:
