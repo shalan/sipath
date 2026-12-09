@@ -303,15 +303,25 @@ capabilities in `graph.json`.
   (`eco.patch_route`, a full re-route past a quarter of the nets); RCX again,
   at most two rounds; fillers, decaps swapped for fill cells past the PDK's
   layer cap (`cell_density_<layer>`, [PDKs](pdks-and-runtimes.md#pdks)).
-  `drv_sizing: true` (off by default; on in the
-  OpenFrame example and template) also sizes up, on extracted parasitics, the
+  `drv_sizing` (on by default; `false` repairs timing only), when any
+  standard-cell pin is over a slew or capacitance limit, also sizes up, on extracted parasitics, the
   drivers of nets whose standard cells see slew or capacitance within the PDK's
   repair margins of the limits (sky130: 15% and 10%, as `repair_design`
   keeps), then legalizes, patch-routes and extracts: placement estimates miss
   some local nets (a gcd packed at a strip's edge got wires twice their
   estimate), and a pin just under the limit before the patch is often over it
   after (aes at 10 ns sized only violators, 430 pins to 17, all 17 at
-  0.75-0.78 ns at signoff and none in the report it sized from). Margins apply only when the evaluated global limit equals the PDK
+  0.75-0.78 ns at signoff and none in the report it sized from). A driver
+  already at its largest size gets a buffer on its violating net instead
+  (`drv_buffered`). On aes at 8 ns, estimates after global routing showed no
+  slew violation and extraction after detailed routing showed 499 at the slow
+  corner. With timing repair only, 494 remained at signoff. Sizing alone
+  took three passes to 83, then 3 on one net driven by the only size of
+  enable flip-flop. With sizing and buffers (the default), two passes took it
+  to 79, then 0: 8 drivers buffered, 6 of them enable flip-flops. The run
+  then signed off with 2.4% more cell area, 13 more minutes of post-route
+  repair, and slow-corner setup slack of +0.33 ns where it had been +0.16.
+  Margins apply only when the evaluated global limit equals the PDK
   default; custom limits are used as they are, including limits in sourced
   SDC files or Tcl conditionals. The captured effective limits are restored
   after reporting, including on failure. It sizes only when some pin is over a
