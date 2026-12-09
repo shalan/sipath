@@ -194,16 +194,17 @@ clock period set to 8 ns, measured 2026-12-09, one run each). At 3.6 ns
 every flow's typical-corner critical path was 4 to 5.6 ns, and the slow
 corner is about twice as slow, so 8 ns is a clock the slow corner can meet.
 Load from other jobs was 3 to 25 (one-minute average) at the start and end
-of the runs.
+of the runs. SiPath's row is a rerun of the same day with post-route driver
+sizing and buffering on by default, at a load of 2 to 5.
 
 | workload | flow | passed | wall (s) | DRC | LVS KLayout / Netgen | antenna | setup WNS tt / ss / ff (ns) | flow's own report, tt / ss / ff | worst hold (ns) | DRV slew/cap/fanout | cell area (µm²) | wirelength (µm) | power (mW, vectorless) |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| aes_8ns | SiPath | no | 2,424 | 0 | ✓ / ✓ | 0 | +3.06 / +0.16 / +4.02 | +3.06 / +0.16 / +4.02 | +0.308 | 494/0/0 | 89,417 | 516,885 | 21.1 |
+| aes_8ns | SiPath | yes | 2,134 | 0 | ✓ / ✓ | 0 | +3.07 / +0.33 / +4.03 | +3.07 / +0.33 / +4.03 | +0.309 | 0/0/0 | 91,530 | 518,673 | 21.4 |
 | aes_8ns | ORFS | no | 842 | 0 | ✗ / ✓ | 0 | +2.51 / −1.67 / +3.75 | +2.60 / – / – | +0.284 | 3,712/1/0 | 97,826 | 531,380 | 25.8 |
 | aes_8ns | LibreLane | no | 4,984 | 0 | ✗ / ✓ | 0 | +1.82 / −1.81 / +3.29 | +1.83 / −1.82 / +3.29 | +0.282 | 3,508/0/11 | 115,696 | 596,690 | 29.5 |
 
-- **SiPath meets setup and hold on all nine corners** and has the smallest cell area (9% below ORFS, 23% below LibreLane), wirelength and power. It fails only on slew: 494 pins at the slow corner.
-- **SiPath's slew violations appear at detailed routing.** After clock-tree synthesis it had none, and design-rule repair on the global routes found none left. Extraction after detailed routing found 499 at the slow corner, the worst 0.23 ns over the 0.75 ns limit. Post-route repair, which then repaired timing only, left them. `route_repair`'s `drv_sizing`, then off by default, sizes up their drivers, and now buffers a driver already at its largest size. With both as the default, a rerun signed off: no slew violation after two passes, setup slack +0.33 ns at the slow corner, and 91,530 µm² of cells, 2.4% more ([flow](flow.md)).
+- **Only SiPath passes.** It meets setup and hold on all nine corners with no design-rule violation, and has the smallest cell area (6% below ORFS, 21% below LibreLane), wirelength and power.
+- **SiPath's slew violations appear at detailed routing.** After clock-tree synthesis it had none, and design-rule repair on the global routes found none left. Extraction after detailed routing found 499 at the slow corner, the worst 0.23 ns over the 0.75 ns limit. The first run repaired timing only after routing and failed signoff on 494 of them, with 89,417 µm² of cells and +0.16 ns at the slow corner. Post-route repair now also sizes up their drivers, and buffers a driver already at its largest size (`route_repair` `drv_sizing`, on by default). In the rerun two passes took them to none, with 2.4% more cell area and +0.33 ns at the slow corner ([flow](flow.md)). Its equivalence check took 73 s (induction).
 - **ORFS and LibreLane miss the slow corner by 1.7 and 1.8 ns.** ORFS reports the typical corner only, and LibreLane's own nine-corner report gives the judge's numbers. LibreLane's 83 minutes are mostly its post-CTS timing repair (71 minutes), which ended 0.43 ns short on its own analysis.
 - **The 3.6 ns findings hold:** KLayout LVS fails ORFS's and LibreLane's layouts on PDK-excluded cells while Netgen matches all three, and LibreLane's li1 density is 61.8% against the 60% limit.
 
