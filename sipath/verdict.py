@@ -87,10 +87,14 @@ def _equivalence(a: dict, checks: dict, notes: list, omitted: list):
             omitted.append("equivalence (equiv: off)")
         return
     r = str(eq.get("result", ""))
-    if r.startswith("equivalent by register correspondence"):  # induction: no depth bound
+    if r.startswith("equivalent by register correspondence") and (eq.get("base") or {}).get("result") != "equal":
+        # recorded before the base check from reset existed (#124): the induction step alone is no proof
+        checks["equivalence"] = {"status": "inconclusive", "required": True, "attempt": a["id"],
+                                 "detail": f"{r}, without the base check from reset (synthesize again)"}
+    elif r.startswith("equivalent by register correspondence"):  # induction from reset: no depth bound
         how = " after the bounded check timed out" if eq.get("bounded") else ""
         checks["equivalence"] = {"status": "passed", "required": True, "attempt": a["id"],
-                                 "detail": f"{r}{how} (equal from equal paired registers, every input sequence)"}
+                                 "detail": f"{r}{how} (equal after reset, then for every input sequence)"}
     elif r.startswith("equivalent"):
         ind = eq.get("induction") or {}
         how = f" after induction: {ind['result']}" if ind.get("result") else ""

@@ -41,38 +41,52 @@ at the slow corner with the Liberty wire-load model).
    (`abc_target: none|period|<ps>`).
 6. **Checks and proof.** An unmapped cell (e.g. a latch) or an excluded cell
    fails the step. The selected netlist is then checked against the RTL
-   (Yosys, cell functions from the Liberty file), in two ways:
+   (Yosys, cell functions from the Liberty file):
    - **induction** (first, with `equiv: auto`, the default; alone with
      `equiv: induct`): signals of the same name are paired (the netlist
      names a register bit's output `name[i]`, and the RTL is split to
      single-bit wires to match) and proven by induction, every pair assumed
-     equal a cycle before; pairs it leaves get each one's logic proven up to
-     the paired signals, and induction again. A proof has no depth bound:
-     from equal paired registers the outputs stay equal for every input
-     sequence. A pair left unproven (a register synthesis merged,
-     duplicated, retimed or re-encoded has no partner) is not a
-     counterexample.
-   - **bounded**, when pairs stay unproven or induction times out (or first,
-     with `equiv: bounded`, then induction on its timeout): a miter, equal
-     outputs for every input sequence for `equiv_depth` (10) cycles from
-     reset, within `equiv_timeout` (600 s). A counterexample fails the step.
+     equal in the two cycles before; pairs it leaves get each one's logic
+     proven up to the paired signals, and induction again. That is the
+     induction step: once every pair is equal for two cycles, they stay
+     equal for every input sequence. A pair left unproven (a register
+     synthesis merged, duplicated, retimed or re-encoded has no partner) is
+     not a counterexample.
+   - **base from reset**, when every pair is proven: every pair equal in
+     the first two cycles, reset held in the first, for every input
+     sequence and every power-up state. A register the RTL never resets
+     may power up in any state, so each paired register starts with the
+     netlist register's power-up value; every other register on either
+     side starts free. Only the step and its base together are a proof. A
+     netlist flop that holds a value the RTL has as a constant (#124) passes
+     the step and fails the base. So does a register synthesis moved
+     through logic: on aes, Yosys registers each S-box's output where the
+     RTL registers its input, and those 160 netlist registers have no RTL
+     register to share a power-up value with.
+   - **bounded**, when pairs stay unproven, the base does not hold or either
+     times out (or first, with `equiv: bounded`, then induction on its
+     timeout): a miter, equal outputs for every input sequence for
+     `equiv_depth` (10) cycles from reset, within `equiv_timeout` (600 s). A
+     counterexample fails the step.
 
-   aes at 3.6 ns: induction proved all 562 pairs (434 register bits and the
-   outputs) in 60 s. Before, the bounded check ran out its 600 s, and
-   induction with the per-pair proofs first took 256 s on the same netlist
-   and load (the synth step took 19 minutes, most of it the check). The same
-   netlist with one NAND made a NOR left 16 pairs unproven, and the bounded
-   check found the difference (331 s). gcd8: Yosys re-encodes its state
-   machine, so induction leaves the 3 state and done pairs (of 27) in about
+   aes at 3.6 ns: induction proves the step for all 562 pairs (434 register
+   bits and the outputs) in 67 s, and the base check fails in 8 s on the 160
+   S-box registers synthesis moved. The bounded check then runs out its
+   600 s, so aes is inconclusive (711 s in all). Before #124 the step alone
+   was reported as a proof. The same netlist with one NAND made a NOR left
+   16 pairs unproven, and the bounded check found the difference (331 s).
+   gcd8: Yosys re-encodes its state machine, so induction leaves the 3 state
+   and done pairs (of 27) in about
    a second and the bounded check decides. The outcome is in the attempt's
    `equiv` metric and output:
 
    | `equiv` | meaning | the step |
    |---|---|---|
-   | `equivalent by register correspondence (N signal pairs, induction)` | every pair proven (`bounded` in the output when `equiv: bounded` timed out first) | succeeds |
-   | `equivalent for N cycles from reset` | bounded: no difference within N cycles (`induction` in the output: what induction left) | succeeds |
+   | `equivalent by register correspondence (N signal pairs, induction from reset)` | every pair proven, and equal after reset (`bounded` in the output when `equiv: bounded` timed out first) | succeeds |
+   | `equivalent for N cycles from reset` | bounded: no difference within N cycles (`induction` in the output: what induction left, or its base that did not hold) | succeeds |
    | `mismatch` | bounded: a counterexample (in the error, and `equiv.log`) | fails |
    | `inconclusive (induction: N of M signal pairs unproven; bounded: timeout)` | `auto`: neither decided (`induction.unproven` lists the pairs) | succeeds (`equiv_on_timeout: fail`: fails) |
+   | `inconclusive (all N signal pairs inductive, but not all equal after reset)` | `induct` alone, or `bounded` timed out first: the step holds, its base does not (`base` in the output) | succeeds (`equiv_on_timeout: fail`: fails) |
    | `inconclusive (N of M signal pairs unproven)` | `bounded` timed out, then induction proved some pairs, not all, or `induct` alone (`unproven` lists them) | succeeds (`equiv_on_timeout: fail`: fails) |
    | `inconclusive (timeout)` | induction ran out of time (after `bounded` timed out, or alone) | succeeds (`equiv_on_timeout: fail`: fails) |
    | `skipped` | the design has macros, which are black boxes to the check | succeeds |

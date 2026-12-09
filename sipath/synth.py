@@ -324,25 +324,94 @@ def equiv_script(pdk, d, netlist: str, depth: int, reset: tuple[str, int] | None
         f"-timeout {timeout} miter", ""])
 
 
-def induct_script(pdk, d, netlist: str, fe: str = "yosys") -> str:
-    """Yosys script: the RTL against the gate-level netlist by register correspondence. Signals of the same
-    name are paired (``equiv_make``; the RTL split to single-bit wires first, as the netlist names a register
-    bit's output ``name[i]``) and proven by induction, every pair assumed equal in the previous cycle
-    (``equiv_induct``); pairs it leaves get each one's cone proven up to the paired signals (``equiv_simple``)
-    and induction again. Induction first: aes, 562 pairs, 60 s, where ``equiv_simple`` first took 256 s in all
-    on the same netlist and load. Proven: from equal paired
-    registers the outputs and registers stay equal in every cycle, for every input sequence; no depth bound.
-    A pair left unproven (a register synthesis merged, duplicated or retimed has no partner) is not a
-    counterexample: ``equiv_status -assert`` lists it."""
+# equiv_induct and equiv_simple look back this many cycles; the base check from reset covers as many
+INDUCT_SEQ = 2
+
+
+def _paired_designs(pdk, d, netlist: str, fe: str) -> list[str]:
+    """Script lines that leave the RTL (``gold``, split to single-bit wires, as the netlist names a register
+    bit's output ``name[i]``) and the netlist (``gate``) side by side, for ``equiv_make``."""
     std, _ = _libs(pdk, d)
-    return "\n".join([
+    return [
         *_read_rtl(d, True, fe), f"hierarchy -check -top {d.top}", "proc", "memory", "flatten", "opt_clean",
         "splitnets", f"rename {d.top} gold", "design -stash gold",
         f"read_liberty -ignore_miss_func {std}", f"read_verilog {netlist}", f"hierarchy -check -top {d.top}",
         "proc", "flatten", "opt_clean", f"rename {d.top} gate", "design -stash gate",
-        "design -copy-from gold -as gold gold", "design -copy-from gate -as gate gate",
-        "equiv_make gold gate equiv", "hierarchy -top equiv", "async2sync",
-        "equiv_induct -seq 2", "equiv_simple -seq 2", "equiv_induct -seq 2", "equiv_status -assert", ""])
+        "design -copy-from gold -as gold gold", "design -copy-from gate -as gate gate"]
+
+
+def induct_script(pdk, d, netlist: str, fe: str = "yosys") -> str:
+    """Yosys script: the RTL against the gate-level netlist by register correspondence. Signals of the same
+    name are paired (``equiv_make``) and proven by induction, every pair assumed equal in the previous
+    cycles (``equiv_induct``); pairs it leaves get each one's cone proven up to the paired signals
+    (``equiv_simple``) and induction again. Induction first: aes, 562 pairs, 60 s, where ``equiv_simple``
+    first took 256 s in all on the same netlist and load. Proven, this is the induction step only: once
+    every pair is equal for ``INDUCT_SEQ`` cycles, they stay equal for every input sequence. That they
+    start out equal after reset is ``base_script``'s check. A pair left unproven (a register synthesis
+    merged, duplicated or retimed has no partner) is not a counterexample: ``equiv_status -assert`` lists
+    it."""
+    return "\n".join([
+        *_paired_designs(pdk, d, netlist, fe), "equiv_make gold gate equiv", "hierarchy -top equiv", "async2sync",
+        f"equiv_induct -seq {INDUCT_SEQ}", f"equiv_simple -seq {INDUCT_SEQ}", f"equiv_induct -seq {INDUCT_SEQ}",
+        "equiv_status -assert", ""])
+
+
+def base_script(pdk, d, netlist: str, rtlil: str, json_path: str, fe: str = "yosys") -> str:
+    """Yosys script: the induction's pairs as assertions (``equiv_make -make_assert``: one per paired signal),
+    written as RTLIL for the base check (``base_sat_script``) and as JSON for ``register_ties``. Names are
+    made plain (``rename -unescape``) so the SAT command can name each bit."""
+    return "\n".join([
+        *_paired_designs(pdk, d, netlist, fe), "equiv_make -make_assert gold gate base", "hierarchy -top base",
+        "async2sync", "rename -unescape", f"write_rtlil {rtlil}", f"write_json {json_path}", ""])
+
+
+def _is_flop(cell_type: str) -> bool:
+    t = cell_type.lower()
+    return "dff" in t and "latch" not in t
+
+
+def register_ties(module: dict) -> list[tuple[str, str]]:
+    """(netlist bit, RTL bit) of each pair whose two signals are both register outputs, from the base
+    module's JSON. The base check starts such a pair with one shared power-up value: an RTL register may
+    power up in any state, so for every power-up state of the netlist the RTL is given the matching one.
+    Every other register on either side stays free. An RTL register is matched to one netlist register at
+    most (a second match would restrict the netlist's own power-up states), and a register with an ``init``
+    value is never matched (the netlist cannot promise it)."""
+    q, init = set(), set()
+    for c in module.get("cells", {}).values():
+        if _is_flop(c.get("type", "")):
+            q.update(b for b in c.get("connections", {}).get("Q", []) if isinstance(b, int))
+    name = {}
+    for n, w in module.get("netnames", {}).items():
+        bits = w.get("bits", [])
+        if "init" in (w.get("attributes") or {}):
+            init.update(b for b in bits if isinstance(b, int))
+        if n.startswith("$"):
+            continue
+        for i, b in enumerate(bits):  # the SAT command counts a wire's bits from 0, whatever its offset
+            if isinstance(b, int):
+                name.setdefault(b, f"{n}[{i}]" if len(bits) > 1 else n)
+    ties, used = [], set()
+    for c in module.get("cells", {}).values():
+        if c.get("type") not in ("$eqx", "$eq"):
+            continue
+        for gold, gate in zip(c["connections"].get("A", []), c["connections"].get("B", [])):
+            if (gold in q and gate in q and gold != gate and gold not in used and gold not in init
+                    and gate not in init and gold in name and gate in name):
+                used.add(gold)
+                ties.append((name[gate], name[gold]))
+    return ties
+
+
+def base_sat_script(rtlil: str, ties, reset: tuple[str, int] | None, timeout: int) -> str:
+    """Yosys script: every pair equal in each of the first ``INDUCT_SEQ`` cycles, reset held in the first, for
+    every input sequence and every power-up state (paired registers tied by ``register_ties``). Checked from
+    the first cycle: ``equiv_make`` feeds the netlist's logic the RTL's value of each paired signal, which
+    stands for the netlist's own only while every pair is equal."""
+    rst = f" -set-at 1 {reset[0]} {reset[1]}" if reset else ""
+    tie = "".join(f" -set-at 1 {gate} {gold}" for gate, gold in ties)
+    return (f"read_rtlil {rtlil}\nhierarchy -top base\n"
+            f"sat -verify -prove-asserts{rst}{tie} -seq {INDUCT_SEQ} -timeout {timeout} base\n")
 
 
 def induct_result(text: str) -> dict:
@@ -357,7 +426,7 @@ def induct_result(text: str) -> dict:
     return {"total": int(totals[-1]), "proven": int(totals[-1]) - len(names), "unproven": names}
 
 
-def _induct(ctx, netlist: str, timeout: int) -> dict:
+def _induct(ctx, netlist: str, timeout: int, reset: tuple[str, int] | None = None) -> dict:
     d, pdk = ctx.design, ctx.pdk
     script, log = ctx.path("equiv_induct.ys"), ctx.path("equiv_induct.log")
     with open(script, "w") as f:
@@ -374,7 +443,15 @@ def _induct(ctx, netlist: str, timeout: int) -> dict:
     r = induct_result(text)
     res = {"method": "induction", "log": log, **{k: r[k] for k in ("total", "proven") if k in r}}
     if ok and r and not r["unproven"]:
-        res["result"] = f"equivalent by register correspondence ({r['total']} signal pairs, induction)"
+        base = _base(ctx, netlist, reset, timeout)
+        res["base"] = base
+        if base["result"] == "equal":
+            res["result"] = f"equivalent by register correspondence ({r['total']} signal pairs, induction from reset)"
+        elif base["result"] == "timeout":
+            res["result"] = (f"inconclusive (all {r['total']} signal pairs inductive; the check that they start "
+                             f"equal after reset timed out)")
+        else:
+            res["result"] = f"inconclusive (all {r['total']} signal pairs inductive, but not all equal after reset)"
     elif timed_out:
         res["result"] = "inconclusive (timeout)"
     elif r and r["unproven"]:
@@ -385,15 +462,67 @@ def _induct(ctx, netlist: str, timeout: int) -> dict:
     return res
 
 
+def _base(ctx, netlist: str, reset: tuple[str, int] | None, timeout: int) -> dict:
+    """The induction's base: every pair equal in the first ``INDUCT_SEQ`` cycles from reset, for every input
+    sequence and power-up state. {result: equal | differs | timeout, ties, log}."""
+    import json
+    d, pdk = ctx.design, ctx.pdk
+    rtlil, js = ctx.path("equiv_base.il"), ctx.path("equiv_base.json")
+    script, log = ctx.path("equiv_base.ys"), ctx.path("equiv_base.log")
+    with open(script, "w") as f:
+        f.write(base_script(pdk, d, netlist, rtlil, js, ctx.outputs.get("frontend", "yosys")))
+    try:
+        yosys.script(ctx, script, log, ctx.path("equiv_base.out"), timeout=timeout)
+        with open(js) as fh:
+            module = json.load(fh)["modules"]["base"]
+    except Exception as e:
+        if "timed out" in str(e):
+            return {"result": "timeout", "log": log}
+        raise RuntimeError(f"synth: the equivalence base check did not run (log {log}): {e}") from e
+    ties = register_ties(module)
+    del module
+    sat, sat_log = ctx.path("equiv_base_sat.ys"), ctx.path("equiv_base_sat.log")
+    with open(sat, "w") as f:
+        f.write(base_sat_script(rtlil, ties, reset, timeout))
+    try:
+        yosys.script(ctx, sat, sat_log, ctx.path("equiv_base_sat.out"))
+    except Exception:
+        pass  # the log tells: a model (FAIL) or a timeout
+    text = ""
+    if os.path.isfile(sat_log):
+        with open(sat_log, errors="replace") as fh:
+            text = fh.read()
+    res = {"ties": len(ties), "depth": INDUCT_SEQ, "reset": f"{reset[0]}={reset[1]}" if reset else None,
+           "log": sat_log}
+    if "SAT proof finished - no model found: SUCCESS" in text:
+        res["result"] = "equal"
+    elif "FAIL" in text and "model found" in text:
+        res["result"] = "differs"
+    elif "timeout" in text.lower() or "Interrupted" in text:
+        res["result"] = "timeout"
+    else:
+        raise RuntimeError(f"synth: the equivalence base check did not run to a result (log {sat_log})")
+    for f in (rtlil, js):  # large for a big design; the scripts and logs stay
+        try:
+            os.remove(f)
+        except OSError:
+            pass
+    return res
+
+
 def equivalence(ctx, netlist: str) -> dict:
-    """The synthesized netlist against the RTL. ``equiv: auto`` (default): register correspondence by induction
-    first (``induct_script``: every pair proven is a proof for every input sequence, no depth bound); when
-    pairs stay unproven or it times out, the bounded miter from reset for ``equiv_depth`` cycles decides (a
-    counterexample fails the step). aes at 3.6 ns: induction proved 562 pairs in about a minute, where the
-    bounded check ran out its 600 s first. ``equiv: bounded``: the miter first, induction on its timeout.
-    ``equiv: induct``: induction only. A netlist with one NAND made a NOR leaves pairs unproven and the
-    bounded check finds the difference. Inconclusive (timeout, unproven pairs): reported,
-    ``equiv_on_timeout`` decides."""
+    """The synthesized netlist against the RTL. ``equiv: auto`` (default): register correspondence by
+    induction first, and a full proof only with its base: the induction step (``induct_script``: once every
+    pair is equal for ``INDUCT_SEQ`` cycles, they stay equal for every input sequence) and the base from reset
+    (``_base``: every pair equal in those first cycles, for every input sequence and power-up state). When
+    pairs stay unproven, the base does not hold or either times out, the bounded miter from reset for
+    ``equiv_depth`` cycles decides (a counterexample fails the step). A netlist register that powers up in
+    a state the RTL cannot be in (#124: an unreset flop where the RTL has a constant) passes the step but
+    fails the base, and the bounded check finds the difference. A register synthesis moved through
+    logic (aes: the S-box output registered instead of its input) has no RTL register to share its power-up
+    value, so the base does not hold there either and the bounded check decides. ``equiv: bounded``: the
+    miter first, induction on its timeout. ``equiv: induct``: induction only. Inconclusive (timeout,
+    unproven pairs, no base): reported, ``equiv_on_timeout`` decides."""
     d, pdk, p = ctx.design, ctx.pdk, ctx.params
     if d.macros:
         return {"result": "skipped", "reason": "macros are black boxes to the check"}
@@ -410,19 +539,20 @@ def equivalence(ctx, netlist: str) -> dict:
     depth, timeout = int(p.get("equiv_depth", 10)), int(p.get("equiv_timeout", 600))
     mode = p.get("equiv") or "auto"
     if mode == "induct":
-        return _on_inconclusive(_induct(ctx, netlist, timeout), p, timeout)
+        return _on_inconclusive(_induct(ctx, netlist, timeout, reset), p, timeout)
     if mode == "auto":
-        ind = _induct(ctx, netlist, timeout)
+        ind = _induct(ctx, netlist, timeout, reset)
         if not ind["result"].startswith("inconclusive"):
             return ind
         res = _bounded(ctx, netlist, depth, reset, timeout)  # a counterexample raises
-        res["induction"] = {k: ind[k] for k in ("result", "total", "proven", "unproven", "log") if k in ind}
+        res["induction"] = {k: ind[k] for k in ("result", "total", "proven", "unproven", "base", "log")
+                            if k in ind}
         if res["result"].startswith("inconclusive"):
             res["result"] = f"inconclusive (induction: {ind['result'][len('inconclusive ('):-1]}; bounded: timeout)"
         return _on_inconclusive(res, p, timeout)
     res = _bounded(ctx, netlist, depth, reset, timeout)
     if res["result"].startswith("inconclusive"):  # no counterexample within the time: prove it another way
-        ind = _induct(ctx, netlist, timeout)
+        ind = _induct(ctx, netlist, timeout, reset)
         res = {**ind, "bounded": {"result": res["result"], "depth": depth, "log": res["log"]}, "depth": depth,
                "reset": res["reset"]}
         return _on_inconclusive(res, p, timeout)
