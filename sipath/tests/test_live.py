@@ -444,6 +444,12 @@ class OpenRoad(unittest.TestCase):
             self.assertIn(["result\\[0\\]_reg", "sky130_fd_sc_hd__dfxtp_1"], tcl_words_nested(drivers[0]))
             s.run(signoff.NET_KIND)
             self.assertEqual(s.value("::flow_pin_net_kind result\\[0\\]_reg/Q"), "1 0")
+            # a driver at its largest size: a buffer on its violating net, found by the escaped name
+            added = eco.buffer_driver_nets(s, "result\\[0\\]_reg", "sky130_fd_sc_hd__buf_4", ["u_buf/A"])
+            self.assertEqual([n for n, _ in added], ["n1"])
+            self.assertEqual(s.value("get_name [get_lib_cells -of_objects [get_cells -of_objects [get_pins -of_objects "
+                                     "[get_nets -of_objects [get_pins result\\[0\\]_reg/Q]] -filter direction==input]]]"),
+                             "sky130_fd_sc_hd__buf_4")
 
 
 @LIVE

@@ -97,7 +97,7 @@ def route_repair(ctx):
     run_rcx(ctx, ctx.path("route_rcx.spef"), tag="repair_rcx")
     from ..eco import post_route_repair
     ctx.outputs["post_route_repair"] = post_route_repair(ctx, p.get("rounds", 2), p.get("max_patch_nets"),
-                                                         p.get("drv_sizing", False))
+                                                         p.get("drv_sizing", True))
     if ctx.attempt.retry_reason and p.get("rounds", 2) == 0:  # a retry without repair says why
         ctx.outputs["post_route_repair"]["skipped_because"] = f"{ctx.attempt.retry_of}: {ctx.attempt.retry_reason}"
     _check_unrouted(ctx)

@@ -176,6 +176,24 @@ def report_slew_cap_violators(s, report: str, tighten: dict | None = None):
             s.run("\n".join(f"{cmd} {lim} [current_design]" for cmd, (_, lim) in tighten.items()))
 
 
+def buffer_driver_nets(s, inst: str, cell: str, pins) -> list:
+    """A ``cell`` buffer after ``inst`` on each of its output nets that holds one of ``pins`` (the buffer drives
+    the net's loads, ``inst`` the buffer): [net, buffer instance] each."""
+    return [tcl_words(w) for w in tcl_words(s.value(f"""set __o {{}}; set __nets {{}}
+foreach __p {qlist(sorted(set(pins)))} {{
+  set __pin [get_pins -quiet $__p]
+  if {{[llength $__pin]}} {{ lappend __nets [get_full_name [get_nets -of_objects $__pin]] }}
+}}
+foreach __op [get_pins -of_objects [get_cells {q(inst)}] -filter "direction==output"] {{
+  set __n [get_nets -quiet -of_objects $__op]
+  if {{![llength $__n] || [lsearch -exact $__nets [get_full_name $__n]] < 0}} continue
+  set __name [get_full_name $__n]
+  set __b [insert_buffer -buffer_cell [lindex [get_lib_cells */{cell}] 0] -net $__n]
+  lappend __o [list $__name [get_full_name [get_cells -of_objects [get_pins -of_objects [get_nets -of_objects $__op] -filter "direction==input"]]]]
+}}
+set __o"""))]
+
+
 def replace_with_lib_cell(s, inst: str, cell: str):
     s.run(f"replace_cell {q(inst)} [lindex [get_lib_cells */{cell}] 0]")
 

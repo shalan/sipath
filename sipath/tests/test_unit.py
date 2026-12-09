@@ -5682,6 +5682,33 @@ class DontTouch(unittest.TestCase):
             self.assertEqual(eco.drv_upsize(ctx, "r.rpt"), [["u_x", "buf_1", "buf_2"]])
         self.assertEqual(ctx.outputs["drv_frozen"], [["u_dl_0", "buf_1"]])
 
+    def test_drv_upsize_buffers_a_driver_at_its_largest_size(self):
+        """A driver with no larger size (one size of enable flip-flop: aes at 8 ns kept one violating net
+        through three passes) gets a buffer on its violating net; a CTS clock buffer is listed, not buffered."""
+        from unittest import mock
+        from sipath import eco
+        from sipath.liberty import CellLibrary
+        buf = {"A": {"direction": "input", "function": ""}, "X": {"direction": "output", "function": "A"}}
+        lib = CellLibrary.from_dict({f"buf_{k}": {"pins": buf} for k in (1, 2, 4)})
+        cells = ["buf_1", "buf_2", "buf_4", "edff_1", "clkbuf_16"]
+        drivers = [("u_ff", "edff_1", cells), ("u_clk", "clkbuf_16", cells), ("u_b", "buf_1", cells)]
+        ctx = types.SimpleNamespace(session=None, outputs={}, design=types.SimpleNamespace(dont_use=[]),
+                                    pdk=types.SimpleNamespace(dont_use=[], excluded=lambda c, pats: False,
+                                                              synth_buffer=["buf_2", "A", "X"],
+                                                              cts_buffers=["clkbuf_4"], cts_root_buffer="clkbuf_16"))
+        with mock.patch.object(eco.eco_ops, "report_slew_cap_violators"), \
+                mock.patch.object(eco, "drv_drivers", return_value=drivers), \
+                mock.patch.object(eco, "drv_margins", return_value={}), \
+                mock.patch.object(eco, "violating_pins", return_value=["u_x/A"]), \
+                mock.patch.object(eco.liberty, "query", return_value=lib), \
+                mock.patch.object(eco.eco_ops, "replace_with_lib_cell"), \
+                mock.patch.object(eco.eco_ops, "buffer_driver_nets", return_value=[["q92", "buf9"]]) as bufd:
+            self.assertEqual(eco.drv_upsize(ctx, "r.rpt"), [["u_b", "buf_1", "buf_2"], ["u_ff", "edff_1", "buf_4"]])
+        bufd.assert_called_once_with(None, "u_ff", "buf_4", ["u_x/A"])
+        self.assertEqual(ctx.outputs["drv_buffered"], [["u_ff", "edff_1", "q92", "buf_4"]])
+        self.assertEqual(ctx.outputs["drv_unsized"], [["u_clk", "clkbuf_16", None]])
+        self.assertIsNone(eco._drv_buffer(types.SimpleNamespace(synth_buffer=None), cells, lambda c: False))
+
 
 class SignoffJudgment(unittest.TestCase):
     """Project review, batch 1: a check with nothing to judge is not a pass."""

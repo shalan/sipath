@@ -210,10 +210,8 @@ def patch_limit(session, max_patch: int | None) -> int:
     return max(40, n // 4)
 
 
-def drv_drivers(session, report: str) -> list[tuple[str, str, list[str]]]:
-    """(instance, master, liberty cell names) of the drivers of the
-    standard-cell pins in ``report_check_types -violators`` output (slew and
-    capacitance sections); each driver once."""
+def violating_pins(report: str) -> list[str]:
+    """The standard-cell pins in ``report_check_types -violators`` output (slew and capacitance sections)."""
     pins, kind = [], None
     with open(report) as f:
         for line in f:
@@ -222,6 +220,14 @@ def drv_drivers(session, report: str) -> list[tuple[str, str, list[str]]]:
                 kind = s_
             elif kind in ("max slew", "max capacitance") and s_.endswith("(VIOLATED)") and "/" in s_.split()[0]:
                 pins.append(s_.split()[0])
+    return pins
+
+
+def drv_drivers(session, report: str) -> list[tuple[str, str, list[str]]]:
+    """(instance, master, liberty cell names) of the drivers of the
+    standard-cell pins in ``report_check_types -violators`` output (slew and
+    capacitance sections); each driver once."""
+    pins = violating_pins(report)
     if not pins:
         return []
     drivers, cells = eco_ops.drv_driver_list(session, pins)
@@ -273,7 +279,14 @@ def drv_upsize(ctx, report: str) -> list[list[str]]:
     class (or whose function is unknown) is left as it is and listed in
     ``drv_unsized``: the equivalence check would reject that resize. A
     driver the design keeps (``dont_touch``) is listed in ``drv_frozen``.
-    Returns [instance, from, to] per change."""
+    A driver already at its largest size (a library with one size of enable
+    flip-flop: aes at 8 ns kept one violating net through three passes)
+    gets a buffer on its violating output nets instead (``insert_buffer``, the
+    next size up from the PDK's ``synth_buffer``), listed in ``drv_buffered``
+    as [instance, master, net, buffer cell]; a clock buffer of the PDK's CTS
+    list, or a PDK without that buffer, is listed in ``drv_unsized`` with no
+    target.
+    Returns [instance, from, to] per change (to: the buffer cell for a buffer)."""
     import fnmatch
     s, pdk, d = ctx.session, ctx.pdk, ctx.design
     eco_ops.report_slew_cap_violators(s, report)
@@ -286,7 +299,9 @@ def drv_upsize(ctx, report: str) -> list[list[str]]:
 
     def excluded(c):
         return pdk.excluded(c, pats) or any(fnmatch.fnmatchcase(c, p) for p in pats)
-    picks = [(inst, master, upsize(master, cells, excluded)) for inst, master, cells in drv_drivers(s, report)]
+    drivers = drv_drivers(s, report)
+    picks = [(inst, master, upsize(master, cells, excluded)) for inst, master, cells in drivers]
+    largest = [(i, m, cells) for (i, m, n), (_, _, cells) in zip(picks, drivers) if not n]
     picks = [p for p in picks if p[2]]
     frozen = db_ops.dont_touch_insts(s, [i for i, _, _ in picks]) if picks and getattr(d, "dont_touch", None) else set()
     if frozen:  # the design's dont_touch cells keep their size
@@ -302,9 +317,37 @@ def drv_upsize(ctx, report: str) -> list[list[str]]:
             continue
         eco_ops.replace_with_lib_cell(s, inst, new)
         out.append([inst, master, new])
+    if largest:
+        frozen_l = (db_ops.dont_touch_insts(s, [i for i, _, _ in largest])
+                    if getattr(d, "dont_touch", None) else set())
+        buf = _drv_buffer(pdk, largest[0][2], excluded)
+        clock = set(getattr(pdk, "cts_buffers", None) or []) | {getattr(pdk, "cts_root_buffer", None)}
+        pins = violating_pins(report)
+        for inst, master, _ in largest:
+            if inst in frozen_l:
+                listed = ctx.outputs.setdefault("drv_frozen", [])
+                if [inst, master] not in listed:
+                    listed.append([inst, master])
+                continue
+            if not buf or master in clock:
+                unsized.append([inst, master, None])
+                continue
+            for net, _added in eco_ops.buffer_driver_nets(s, inst, buf, pins):
+                ctx.outputs.setdefault("drv_buffered", []).append([inst, master, net, buf])
+                out.append([inst, master, buf])
     listed = ctx.outputs.setdefault("drv_unsized", []) if unsized else []
     listed += [u for u in unsized if u not in listed]
     return out
+
+
+def _drv_buffer(pdk, cells: list[str], excluded) -> str | None:
+    """The buffer for a driver at its largest size: the next size up from the PDK's synthesis buffer
+    (``buf_2`` -> ``buf_4``), else that buffer; None without one."""
+    sb = getattr(pdk, "synth_buffer", None)
+    base = sb[0] if isinstance(sb, (list, tuple)) and sb else None
+    if not base or base not in cells or excluded(base):
+        return None
+    return upsize(base, cells, excluded) or base
 
 
 def post_route_repair(ctx, max_iter: int = 2, max_patch: int | None = None, drv_sizing: bool = False) -> dict:

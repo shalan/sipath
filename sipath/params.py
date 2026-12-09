@@ -264,9 +264,11 @@ STEP_PARAMS: dict[str, list[Param]] = {
               "OpenROAD's incremental global router inside repair retries the attempt with 0)", min=0),
         Param("max_patch_nets", "int", None, "nets changed by repair above which the design is routed again "
               "instead of patched (default: a quarter of the signal nets, at least 40)", min=0),
-        Param("drv_sizing", "bool", False, "also size up the drivers of nets whose standard cells see slew or "
-              "capacitance within the PDK's repair margins of the limits on extracted parasitics (estimates "
-              "miss some: wires doubled by detours)"),
+        Param("drv_sizing", "bool", True, "also size up the drivers of nets whose standard cells see slew or "
+              "capacitance within the PDK's repair margins of the limits on extracted parasitics, and buffer a "
+              "driver already at its largest size, when any pin is over a limit (estimates miss some: wires "
+              "doubled by detours; aes at 8 ns: 499 slow-corner slew violations after routing, none on the "
+              "estimates); false: timing repair only"),
         Param("drv_passes", "int", 3, "with drv_sizing: route_repair passes in all, each a fresh process from the "
               "previous one (<step>_2, <step>_3), while slew or capacitance violations remain: legalizing the "
               "sized drivers moves neighbours, and their re-routed nets can cross the limit", min=1),
