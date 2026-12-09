@@ -1,0 +1,33 @@
+# AES-128 at a looser clock: aes with ORFS's SDC at 8 ns. At 3.6 ns no flow met the slow corner; 8 ns is about twice
+# the typical-corner critical path the flows reached there.
+name: aes_8ns
+top: aes_cipher_top
+rtl: [../aes/rtl/aes_cipher_top.v, ../aes/rtl/aes_inv_cipher_top.v, ../aes/rtl/aes_inv_sbox.v, ../aes/rtl/aes_key_expand_128.v,
+      ../aes/rtl/aes_rcon.v, ../aes/rtl/aes_sbox.v, ../aes/rtl/timescale.v]
+sdc: ../aes/orfs/constraint.sdc
+clock_port: clk
+clock_period_ns: 8.0
+core_utilization: 0.35
+aspect_ratio: 1.0
+core_margin_um: 2.0
+max_route_layer: met5
+# design-rule limits of the PDK's reference configuration, added to the SDC of every flow
+limits: {max_transition_ns: 0.75, max_fanout: 10}
+is_core: true
+timeout_s: 10800
+# what each flow takes beyond the common settings in its tuned configuration
+tuned:
+  orfs:   # ORFS's own aes configuration (orfs/config.mk), less what the common settings already give
+    PLACE_PINS_ARGS: -min_distance 4 -min_distance_in_tracks
+    PLACE_DENSITY_LB_ADDON: 0.2
+    TNS_END_PERCENT: 100
+    FASTROUTE_TCL: ../aes/orfs/fastroute.tcl
+    REMOVE_ABC_BUFFERS: 1
+    CTS_CLUSTER_SIZE: 20
+    CTS_CLUSTER_DIAMETER: 50
+    SWAP_ARITH_OPERATORS: 1
+    OPENROAD_HIERARCHICAL: 1
+  sipath:  # the same 30% global-routing adjustment ORFS's fastroute.tcl applies
+    layer_adjustments: {met1: 0.3, met2: 0.3, met3: 0.3, met4: 0.3, met5: 0.3}
+  librelane:
+    GRT_ADJUSTMENT: 0.3
