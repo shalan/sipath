@@ -92,14 +92,17 @@ def _equivalence(a: dict, checks: dict, notes: list, omitted: list):
         checks["equivalence"] = {"status": "passed", "required": True, "attempt": a["id"],
                                  "detail": f"{r}{how} (equal from equal paired registers, every input sequence)"}
     elif r.startswith("equivalent"):
+        ind = eq.get("induction") or {}
+        how = f" after induction: {ind['result']}" if ind.get("result") else ""
         checks["equivalence"] = {"status": "passed", "required": True, "attempt": a["id"],
-                                 "detail": f"{r} (bounded, not a full proof)"}
+                                 "detail": f"{r}{how} (bounded, not a full proof)"}
     elif r == "mismatch":
         checks["equivalence"] = {"status": "failed", "required": True, "attempt": a["id"], "detail": r}
     elif r.startswith("inconclusive"):
         accepted = eq.get("on_timeout") == "pass"
         detail = (f"{r} by induction" + (" after the bounded check timed out" if eq.get("bounded") else "")
-                  if eq.get("method") == "induction" else f"{r} after {eq.get('depth')} cycles' worth of search")
+                  if eq.get("method") == "induction" else r if eq.get("induction")
+                  else f"{r} after {eq.get('depth')} cycles' worth of search")
         checks["equivalence"] = {"status": "passed" if accepted else "inconclusive", "required": True,
                                  "attempt": a["id"], "detail": detail}
         if accepted:

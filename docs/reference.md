@@ -263,7 +263,7 @@ Set per attempt in `variants` (design file `flow:` or MCP `run_step`), or as def
 | `timing_corner` | str | – |  | corner of the estimate (default: the worst-setup corner of the PDK's optimize_corners, e.g. ss_max) |
 | `lint` | bool | true |  | lint the RTL first (implicit nets, hierarchy, undriven / multiply driven nets, combinational loops are errors) |
 | `lint_strict` | bool | false |  | fail on any lint warning (Yosys or Verilator) |
-| `equiv` | str | bounded | bounded, induct, off | check the netlist against the RTL: bounded (equal outputs for equiv_depth cycles from reset, every input sequence; on a timeout, induction), induct (registers paired by name, every pair proven by induction: no depth bound) or off |
+| `equiv` | str | auto | auto, bounded, induct, off | check the netlist against the RTL: auto (registers paired by name, every pair proven by induction: no depth bound; pairs left unproven or a timeout: bounded), bounded (equal outputs for equiv_depth cycles from reset, every input sequence; on a timeout, induction), induct (induction only) or off |
 | `equiv_depth` | int | 10 | 1.. | cycles from reset the equivalence covers |
 | `equiv_reset` | str | – |  | reset port and active level, e.g. rst_n:0 (default: found, in any case, among rst_n, resetn, reset_n, rstn, nrst, rst_ni, presetn, hresetn, aresetn, arst_n (active 0), rst, reset, arst (active 1)) |
 | `equiv_timeout` | int | 600 | 1.. | time limit of each method (bounded SAT, induction); reached: inconclusive (reported, not passed) [s] |
@@ -365,6 +365,7 @@ Set per attempt in `variants` (design file `flow:` or MCP `run_step`), or as def
 | `rounds` | int | 2 | 0.. | post-route timing repair rounds on extracted parasitics (a failure of OpenROAD's incremental global router inside repair retries the attempt with 0) |
 | `max_patch_nets` | int | – | 0.. | nets changed by repair above which the design is routed again instead of patched (default: a quarter of the signal nets, at least 40) |
 | `drv_sizing` | bool | true |  | also size up the drivers of nets whose standard cells see slew or capacitance within the PDK's repair margins of the limits on extracted parasitics, and buffer a driver already at its largest size, when any pin is over a limit (estimates miss some: wires doubled by detours; aes at 8 ns: 499 slow-corner slew violations after routing, none on the estimates); false: timing repair only |
+| `setup_repair` | bool | true |  | repair setup by sizing on extracted parasitics; a pass whose re-route leaves the worst slack worse than it found it (by more than 1 ps) is retried without it (aes at 3.6 ns: 3,280 cells sized, cell area +15%, worst slack -2.32 to -2.67 ns after the re-route); hold repair and driver sizing run either way |
 | `drv_passes` | int | 3 | 1.. | with drv_sizing: route_repair passes in all, each a fresh process from the previous one (<step>_2, <step>_3), while slew or capacitance violations remain: legalizing the sized drivers moves neighbours, and their re-routed nets can cross the limit |
 | `antenna_rounds` | int | 3 | 0.. | antenna repair rounds |
 | `max_antenna` | int | 0 | 0.. | antenna violations allowed |

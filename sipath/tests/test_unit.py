@@ -1726,9 +1726,14 @@ class RtlEquivalence(unittest.TestCase):
                        "  Unproven $equiv $auto$equiv_make.cc:258:find_same_wires$7: \\y_gold [1] \\y_gate [1]\n"
                        "ERROR: Found 2 unproven $equiv cells in 'equiv_status -assert'.\n")
 
-    def _equivalence(self, params, induct_log, induct_fails):
-        """synth.equivalence with Yosys faked: the bounded SAT run hits its limit, the induction writes
-        ``induct_log`` (and exits non-zero when ``induct_fails``). Returns (result, scripts run)."""
+    BOUNDED_TIMEOUT = "Solving problem with 1234 variables...\nSAT solving timeout reached.\n"
+    BOUNDED_PASS = "SAT proof finished - no model found: SUCCESS!\n"
+    BOUNDED_FAIL = "SAT proof finished - model found: FAIL!\n Time Signal Name  Dec Hex Bin\n"
+
+    def _equivalence(self, params, induct_log, induct_fails, bounded_log=BOUNDED_TIMEOUT):
+        """synth.equivalence with Yosys faked: the bounded SAT run writes ``bounded_log`` (default: it hits its
+        limit), the induction writes ``induct_log`` (and exits non-zero when ``induct_fails``). Returns
+        (result, scripts run)."""
         from types import SimpleNamespace
         from unittest import mock
         from sipath import synth
@@ -1743,8 +1748,8 @@ class RtlEquivalence(unittest.TestCase):
             with open(log, "w") as fh:
                 if script.endswith("equiv_induct.ys"):
                     fh.write(induct_log)
-                else:  # what Yosys writes when the SAT run hits its limit
-                    fh.write("Solving problem with 1234 variables...\nSAT solving timeout reached.\n")
+                else:
+                    fh.write(bounded_log)
             if script.endswith("equiv_induct.ys") and induct_fails:
                 raise RuntimeError(induct_fails if isinstance(induct_fails, str) else "yosys exited 1")
         ctx = SimpleNamespace(design=Design("t", "t", None, "s.sdc", "macro", rtl=["/r/t.v"]), pdk=None,
@@ -1754,8 +1759,35 @@ class RtlEquivalence(unittest.TestCase):
                 mock.patch.object(synth, "induct_script", lambda *a, **k: ""):
             return synth.equivalence(ctx, net), ran
 
+    def test_auto_proves_by_induction_first(self):
+        r, ran = self._equivalence({}, self.INDUCT_PROVEN, False)  # the default
+        self.assertEqual(ran, ["equiv_induct.ys"])
+        self.assertEqual(r["result"], "equivalent by register correspondence (3 signal pairs, induction)")
+        self.assertNotIn("bounded", r)
+
+    def test_auto_unproven_pairs_go_to_the_bounded_check(self):
+        """Unproven pairs are not a counterexample: the bounded check decides (pass, mismatch or timeout)."""
+        from sipath import verdict
+        r, ran = self._equivalence({}, self.INDUCT_UNPROVEN, True, self.BOUNDED_PASS)
+        self.assertEqual(ran, ["equiv_induct.ys", "equiv.ys"])
+        self.assertEqual(r["result"], "equivalent for 10 cycles from reset")
+        self.assertEqual(r["induction"]["unproven"], ["q[2]", "y[1]"])
+        checks = {}
+        verdict._equivalence({"id": "synth.0", "outputs": {"equiv": r}}, checks, [], [])
+        self.assertEqual(checks["equivalence"]["detail"], "equivalent for 10 cycles from reset after induction: "
+                         "inconclusive (2 of 3 signal pairs unproven) (bounded, not a full proof)")
+        with self.assertRaisesRegex(RuntimeError, "differs from the RTL within 10 cycles"):
+            self._equivalence({}, self.INDUCT_UNPROVEN, True, self.BOUNDED_FAIL)
+        r, _ = self._equivalence({"equiv_timeout": 5}, self.INDUCT_UNPROVEN, True)
+        self.assertEqual((r["result"], r["on_timeout"]),
+                         ("inconclusive (induction: 2 of 3 signal pairs unproven; bounded: timeout)", "warn"))
+        checks = {}
+        verdict._equivalence({"id": "synth.0", "outputs": {"equiv": r}}, checks, [], [])
+        self.assertEqual((checks["equivalence"]["status"], checks["equivalence"]["detail"]),
+                         ("inconclusive", r["result"]))
+
     def test_bounded_timeout_falls_back_to_induction(self):
-        r, ran = self._equivalence({"equiv_timeout": 5}, self.INDUCT_PROVEN, False)
+        r, ran = self._equivalence({"equiv": "bounded", "equiv_timeout": 5}, self.INDUCT_PROVEN, False)
         self.assertEqual(ran, ["equiv.ys", "equiv_induct.ys"])
         self.assertEqual(r["result"], "equivalent by register correspondence (3 signal pairs, induction)")
         self.assertEqual(r["bounded"]["result"], "inconclusive (timeout)")
@@ -1769,11 +1801,13 @@ class RtlEquivalence(unittest.TestCase):
     def test_unproven_pairs_follow_the_policy(self):
         """Unproven pairs are inconclusive, never a mismatch: warn reports, pass accepts, fail fails the step."""
         for policy in ("warn", "pass"):
-            r, _ = self._equivalence({"equiv_on_timeout": policy, "equiv_timeout": 5}, self.INDUCT_UNPROVEN, True)
+            r, _ = self._equivalence({"equiv": "bounded", "equiv_on_timeout": policy, "equiv_timeout": 5},
+                                     self.INDUCT_UNPROVEN, True)
             self.assertEqual((r["result"], r["on_timeout"], r["unproven"]),
                              ("inconclusive (2 of 3 signal pairs unproven)", policy, ["q[2]", "y[1]"]))
         with self.assertRaisesRegex(RuntimeError, r"inconclusive \(2 of 3 signal pairs unproven\).*fail"):
-            self._equivalence({"equiv_on_timeout": "fail", "equiv_timeout": 5}, self.INDUCT_UNPROVEN, True)
+            self._equivalence({"equiv": "bounded", "equiv_on_timeout": "fail", "equiv_timeout": 5},
+                              self.INDUCT_UNPROVEN, True)
 
     def test_induction_timeout_is_inconclusive(self):
         r, _ = self._equivalence({"equiv": "induct"}, "", "yosys timed out after 5 s and was stopped")
@@ -6623,6 +6657,56 @@ class Scheduler(unittest.TestCase):
                 out = eco.post_route_repair(ctx, max_iter=0)
                 self.assertFalse(any(x.startswith("repair_timing") for x in ctx.session.scripts))
                 self.assertEqual(out["rounds"][0]["note"], "post-route timing repair off (rounds 0)")
+
+    def test_setup_repair_that_leaves_slack_worse_retries_without_it(self):
+        import contextlib
+        from sipath import eco
+        from sipath.scheduler import RetryWith
+
+        class Session:
+            def __init__(self):
+                self.scripts = []
+
+            def run(self, script, check=True, timeout=None):
+                self.scripts.append(script)
+
+        def run(after, setup_repair=True):
+            slacks = iter([(-2.32, 0.10), after])
+            moved = iter([{"a": (0, 0)}, {"a": (1, 0)}])
+            ctx = types.SimpleNamespace(design=types.SimpleNamespace(analog_nets=[], analog_supplies=[], groups=[]),
+                                        pdk=None, path=lambda n: os.path.join(td, n), session=Session())
+            patches = {"_slacks": lambda s: next(slacks), "_locations": lambda s: next(moved),
+                       "_masters": lambda s: {"a": "x"}, "_wire_signature": lambda s, p: "",
+                       "patch_limit": lambda s, m: 40, "_equivalent": lambda s, a, b: None,
+                       "_inst_nets": lambda s, i: {"n1"},
+                       "patch_route": lambda *a, **k: {"route_mode": "patch"}}
+            with contextlib.ExitStack() as st:
+                for k, v in patches.items():
+                    st.enter_context(unittest.mock.patch.object(eco, k, v))
+                for k in ("reabut_all", "enforce_fences", "check_placement", "datapath_check", "run_rcx"):
+                    st.enter_context(unittest.mock.patch.object(eco.steps, k, lambda *a, **kw: None))
+                st.enter_context(unittest.mock.patch.object(eco.steps, "fence_violations", lambda *a: []))
+                st.enter_context(unittest.mock.patch.object(eco.wires, "normalize", lambda s, p: None))
+                st.enter_context(unittest.mock.patch.object(eco.place_ops, "detailed_placement", lambda s: None))
+                st.enter_context(unittest.mock.patch.object(eco.eco_ops, "write_verilog", lambda s, p: None))
+                st.enter_context(unittest.mock.patch.object(eco.eco_ops, "remove_fillers", lambda s: None))
+                st.enter_context(unittest.mock.patch.object(eco.eco_ops.tcl, "margins", lambda *a: ""))
+                return ctx.session, eco.post_route_repair(ctx, max_iter=2, setup_repair=setup_repair)
+        with tempfile.TemporaryDirectory() as td:
+            with self.assertRaises(RetryWith) as r:  # aes at 3.6 ns: -2.32 before, -2.67 after the re-route
+                run((-2.67, 0.07))
+            self.assertEqual(r.exception.params, {"setup_repair": False})
+            self.assertIn("-2.320 ns before, -2.670 ns after", r.exception.reason)
+            s, out = run((-2.32 - 0.0005, 0.07))  # within 1 ps: kept
+            self.assertEqual(out["rounds"][-1]["wns"], -2.3205)
+            s, out = run((-2.10, 0.07))  # better: kept
+            self.assertTrue(any(x.startswith("repair_timing -setup") for x in s.scripts))
+            s, out = run((-2.67, 0.07), setup_repair=False)  # the retry: hold repair only, never retried again
+            self.assertFalse(any(x.startswith("repair_timing -setup") for x in s.scripts))
+            self.assertTrue(any(x.startswith("repair_timing -hold") for x in s.scripts))
+        self.assertEqual(eco.worst_slack({"wns": -1.0, "whs": -2.0}), -2.0)
+        self.assertEqual(eco.worst_slack({"wns": None, "whs": 0.1}), 0.1)
+        self.assertIsNone(eco.worst_slack({"wns": None, "whs": None}))
 
     def test_every_step_leaves_a_run_report(self):
         with tempfile.TemporaryDirectory() as td:
