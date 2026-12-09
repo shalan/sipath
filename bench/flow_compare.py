@@ -328,12 +328,18 @@ def judge(w: dict, r: dict, d: str, budget: dict, plat: str) -> dict:
             "setup_tns_ns": min((c["tns"] for c in corners.values() if c.get("tns") is not None), default=None),
             "hold_whs_ns": min((c["whs"] for c in corners.values() if c.get("whs") is not None), default=None),
             "setup_wns_by_process": _by_process(corners, "wns"), "hold_whs_by_process": _by_process(corners, "whs"),
-            "corners": sorted(corners), "drv_slew": m.get("drv_slew"), "drv_cap": m.get("drv_cap"),
-            "drv_fanout": m.get("drv_fanout"), "cell_area_um2": m.get("cell_area_um2"),
+            "corners": sorted(corners), **signoff_drv(s, m), "cell_area_um2": m.get("cell_area_um2"),
             "logic_insts": m.get("logic_insts"), "std_util": m.get("std_util"),
             "wirelength_um": def_wirelength(final_def), "power_total_w": m.get("power_total_w"),
             "power_note": "vectorless default activity at the typical corner (OpenSTA), not a workload trace",
             "judge_dir": run}
+
+
+def signoff_drv(s: dict, m: dict | None = None) -> dict:
+    """Slew, capacitance and fanout violation counts as the signoff verdict counts them (its timing section),
+    else the extraction step's metrics."""
+    t, m = s.get("timing") or {}, m or {}
+    return {k: t[k] if t.get(k) is not None else m.get(k) for k in ("drv_slew", "drv_cap", "drv_fanout")}
 
 
 def _by_process(corners: dict, key: str) -> dict:

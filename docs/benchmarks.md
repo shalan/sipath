@@ -188,6 +188,24 @@ How to read the table:
 - **LibreLane's aes fails metal density.** Its li1 covers 61.8% of the die, where the density deck allows at most 60%; LibreLane fills the empty rows with decaps. SiPath caps li1 at 58% when it places fill.
 - **Power is vectorless:** OpenSTA's default switching activity at the typical corner, not a workload trace.
 
+**aes at 8 ns** (workload `aes_8ns`: the same RTL and ORFS SDC with the
+clock period set to 8 ns, measured 2026-12-09, one run each). At 3.6 ns
+every flow's typical-corner critical path was 4 to 5.6 ns, and the slow
+corner is about twice as slow, so 8 ns is a clock the slow corner can meet.
+Load from other jobs was 3 to 25 (one-minute average) at the start and end
+of the runs.
+
+| workload | flow | passed | wall (s) | DRC | LVS KLayout / Netgen | antenna | setup WNS tt / ss / ff (ns) | flow's own report, tt / ss / ff | worst hold (ns) | DRV slew/cap/fanout | cell area (µm²) | wirelength (µm) | power (mW, vectorless) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| aes_8ns | SiPath | no | 2,424 | 0 | ✓ / ✓ | 0 | +3.06 / +0.16 / +4.02 | +3.06 / +0.16 / +4.02 | +0.308 | 494/0/0 | 89,417 | 516,885 | 21.1 |
+| aes_8ns | ORFS | no | 842 | 0 | ✗ / ✓ | 0 | +2.51 / −1.67 / +3.75 | +2.60 / – / – | +0.284 | 3,712/1/0 | 97,826 | 531,380 | 25.8 |
+| aes_8ns | LibreLane | no | 4,984 | 0 | ✗ / ✓ | 0 | +1.82 / −1.81 / +3.29 | +1.83 / −1.82 / +3.29 | +0.282 | 3,508/0/11 | 115,696 | 596,690 | 29.5 |
+
+- **SiPath meets setup and hold on all nine corners** and has the smallest cell area (9% below ORFS, 23% below LibreLane), wirelength and power. It fails only on slew: 494 pins at the slow corner.
+- **SiPath's slew violations appear at detailed routing.** After clock-tree synthesis it had none, and design-rule repair on the global routes found none left. Extraction after detailed routing found 499 at the slow corner, the worst 0.23 ns over the 0.75 ns limit. Post-route repair, which then repaired timing only, left them. `route_repair`'s `drv_sizing`, then off by default, sizes up their drivers. On a rerun with it on, three passes left 83, then 3 on one net driven by the only size of enable flip-flop, for 2.3% more cell area.
+- **ORFS and LibreLane miss the slow corner by 1.7 and 1.8 ns.** ORFS reports the typical corner only, and LibreLane's own nine-corner report gives the judge's numbers. LibreLane's 83 minutes are mostly its post-CTS timing repair (71 minutes), which ended 0.43 ns short on its own analysis.
+- **The 3.6 ns findings hold:** KLayout LVS fails ORFS's and LibreLane's layouts on PDK-excluded cells while Netgen matches all three, and LibreLane's li1 density is 61.8% against the 60% limit.
+
 Wall time is each flow's whole run. SiPath's includes its own signoff and
 LibreLane's its own checks. ORFS runs no signoff, and the judge's time is
 not counted for any flow.

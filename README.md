@@ -201,7 +201,7 @@ the last column). The table is written from the records in `bench/results/`
 
 | benchmark | result |
 |---|---|
-| Three flows, one judge: SiPath, ORFS, LibreLane (gcd8, aes) | gcd8: only SiPath passes all-corner signoff, the others fail slew at the slow corner. aes at ORFS's 3.6 ns: none passes; SiPath meets the typical and fast corners with 35% more cell area and 6.5× the wall time |
+| Three flows, one judge: SiPath, ORFS, LibreLane (gcd8, aes) | gcd8: only SiPath passes all-corner signoff, the others fail slew at the slow corner. aes at ORFS's 3.6 ns: none passes; SiPath meets the typical and fast corners with 35% more cell area and 6.5× the wall time. aes at 8 ns: none passes; SiPath meets timing on every corner with the least area, wire and power, and fails only slew at the slow corner |
 | SiPath's designs through ORFS (gcd8, dp8, dp8_hs, ihp_add8) | timing met in both flows; SiPath 2–18% less cell area |
 | Synthesis, shalan/synth_flow's 16 designs | 12 meet timing with the defaults, 13 with the front-end sweep (synth_flow before repair: 6) |
 | Analog coupling, mcu8 `vref_lo` | 31.2 fF from a digital net → 0.09 fF with the guard and shields; signoff clean |

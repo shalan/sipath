@@ -8408,6 +8408,13 @@ class FlowComparison(unittest.TestCase):
         row = [r for r in fc.summary(d).splitlines() if "| orfs |" in r][0].split("|")
         self.assertEqual([c.strip() for c in row[4:9]], ["3", "1", "120", "40", "0.40"])  # timeout: no wall
 
+    def test_the_scorecard_counts_violations_as_the_verdict_does(self):
+        import flow_compare as fc
+        m = {"drv_slew": 491, "drv_cap": 0, "drv_fanout": 0}  # the extraction step's count
+        self.assertEqual(fc.signoff_drv({"timing": {"drv_slew": 494, "drv_cap": 0, "drv_fanout": 0}}, m),
+                         {"drv_slew": 494, "drv_cap": 0, "drv_fanout": 0})
+        self.assertEqual(fc.signoff_drv({}, m), m)
+
     def test_a_workload_sets_the_clock_period_of_the_sdc_it_reuses(self):
         import flow_compare as fc
         self.assertIn("set clk_period 8\n", fc.with_clock_period("set clk_period 3.6\ncreate_clock -period $clk_period", 8.0, "x"))
