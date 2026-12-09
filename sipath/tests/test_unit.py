@@ -8669,6 +8669,31 @@ class FlowComparison(unittest.TestCase):
         self.assertEqual((w["clock_period_ns"], os.path.basename(w["sdc_source"])), (8.0, "constraint.sdc"))
         self.assertTrue(all(os.path.isfile(p) for p in w["rtl"] + [w["tuned"]["orfs"]["FASTROUTE_TCL"]]))
 
+    def test_the_judge_checks_the_clock_the_sdc_actually_declares(self):
+        """#125: the period a row advertises must be the period of the clock on its clock port, after the SDC is
+        evaluated. A rewritten but unused ``set clk_period`` with a literal 10 ns clock fails a 4 ns row."""
+        import flow_compare as fc
+        port = lambda n: [{"name": n, "port": True}]
+        unused_variable = [{"name": "clk", "period_ns": 10.0, "sources": port("clk")}]
+        r = fc.clock_check(unused_variable, "clk", 4.0)
+        self.assertEqual(r["problem"], "clock clk on port clk has a period of 10 ns; the workload's is 4 ns")
+        self.assertNotIn("effective", r)
+        literal = [{"name": "clk", "period_ns": 4.0, "sources": port("clk")}]
+        self.assertEqual(fc.clock_check(literal, "clk", 4.0)["effective"], {"name": "clk", "period_ns": 4.0})
+        aes = [{"name": "clk", "period_ns": 8.0, "sources": port("clk")},
+               {"name": "vclk_clk", "period_ns": 8.0, "sources": []}]  # ORFS's virtual I/O clock
+        r = fc.clock_check(aes, "clk", 8.0)
+        self.assertEqual((r["effective"]["name"], r["others"]),
+                         ("clk", [{"name": "vclk_clk", "period_ns": 8.0, "sources": []}]))
+        self.assertIn("problem", fc.clock_check(aes, "clk", 3.6))
+        self.assertEqual(fc.clock_check([], "clk", 4.0)["problem"], "the signoff recorded no evaluated clocks")
+        self.assertEqual(fc.clock_check(None, "clk", 4.0)["problem"], "the signoff recorded no evaluated clocks")
+        other = [{"name": "c2", "period_ns": 4.0, "sources": port("clk2")},
+                 {"name": "cpin", "period_ns": 4.0, "sources": [{"name": "u1/Q", "port": False}]}]
+        self.assertEqual(fc.clock_check(other, "clk", 4.0)["problem"], "no clock on port clk")
+        two = literal + [{"name": "clk_fast", "period_ns": 2.0, "sources": port("clk")}]
+        self.assertEqual(fc.clock_check(two, "clk", 4.0)["problem"], "2 clocks on port clk: clk 4 ns, clk_fast 2 ns")
+
     def test_each_flow_s_own_timing_is_read_beside_the_judge_s(self):
         import flow_compare as fc
         self.assertEqual(fc._by_process({"tt_nom": {"wns": 0.2}, "tt_max": {"wns": 0.1}, "ss_max": {"wns": -2.0},
