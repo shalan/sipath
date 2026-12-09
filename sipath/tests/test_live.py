@@ -132,6 +132,54 @@ endmodule
         self.assertEqual(r["result"], "inconclusive (all 3 signal pairs inductive, but not all equal after reset)")
         self.assertEqual(r["base"]["result"], "differs")
 
+    def test_clock_gating(self):
+        """clock_gating on gcd8: Yosys's clockgate puts the smallest sky130 ICG in front of each 8-flop register
+        that loads under an enable (x, y, result), and the check proves the gated netlist against the RTL with
+        each ICG read as an enable. A netlist with two ICGs' enables swapped is refused; with a threshold above
+        8 flops nothing is gated."""
+        import types
+        from sipath import designfile, synth
+        pdk = load_pdk("sky130A")
+        if pdk is None:
+            self.skipTest("no sky130A")
+        wd = _workdir("clock_gating")
+        if not KEEP:
+            self.addCleanup(_rmtree, wd)
+        d, _ = designfile.load(os.path.join(os.path.dirname(__file__), "..", "examples", "gcd8.yaml"))
+        f = designfile.run(d, os.path.join(wd, "on"), RUNNER, flow_steps=[
+            {"step": "synth", "variants": [{"abc": "area_map", "clock_gating": True}]}])
+        sy = f.steps["synth"].selected
+        self.assertEqual(sy.metrics["synth_clock_gates"], 3)
+        self.assertTrue(sy.outputs["clock_gating"]["yosys"].startswith("Yosys "))
+        with open(sy.outputs["netlist"]) as fh:
+            good = fh.read()
+        icgs = re.findall(r"(sky130_fd_sc_hd__\w*clkp\w*) (\S+) \(\s*\.CLK\(clk\),\s*\.GATE\((\S+?)\),\s*"
+                          r"\.GCLK\((\S+?)\)", good)
+        self.assertEqual([c for c, *_ in icgs], ["sky130_fd_sc_hd__dlclkp_1"] * 3)  # the smallest ICG
+        for *_, gclk in icgs:
+            self.assertEqual(len(re.findall(rf"\.CLK\({re.escape(gclk)}\)", good)), 8)  # one 8-bit register each
+        self.assertEqual(sy.metrics["equiv"], "equivalent for 10 cycles from reset")
+        self.assertEqual(sy.outputs["equiv"]["clock_gates_as_enables"]["gates"], 3)
+        # two ICGs' enables swapped: the registers load at the wrong time, and the check finds it
+        (_, _, en0, _), (_, _, en1, _) = icgs[:2]
+        bad = good.replace(f".GATE({en0})", ".GATE(@@)").replace(f".GATE({en1})", f".GATE({en0})") \
+            .replace(".GATE(@@)", f".GATE({en1})")
+        self.assertNotEqual(bad, good)
+        run = os.path.join(wd, "swapped")
+        os.makedirs(run, exist_ok=True)
+        bad_v = os.path.join(run, "gcd8.v")
+        with open(bad_v, "w") as fh:
+            fh.write(bad)
+        RUNNER.mount(run, *pdk.files())
+        ctx = types.SimpleNamespace(design=d, pdk=pdk, params={"equiv": "bounded"}, outputs={}, dir=run,
+                                    runner=RUNNER, config=None, path=lambda n: os.path.join(run, n))
+        with self.assertRaisesRegex(RuntimeError, "differs from the RTL within 10 cycles"):
+            synth.equivalence(ctx, bad_v)
+        f = designfile.run(d, os.path.join(wd, "min9"), RUNNER, flow_steps=[
+            {"step": "synth", "variants": [{"abc": "area_map", "clock_gating": True, "clock_gating_min_flops": 9,
+                                            "equiv": "off"}]}])
+        self.assertEqual(f.steps["synth"].selected.metrics["synth_clock_gates"], 0)
+
     def test_systemverilog_through_slang(self):
         """P2.7: an SV design (package, enum, packed struct, function) read by
         slang, Verilator-linted, synthesized and proven against its RTL."""

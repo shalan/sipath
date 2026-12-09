@@ -258,6 +258,8 @@ Set per attempt in `variants` (design file `flow:` or MCP `run_step`), or as def
 | `keep_names` | bool | true |  | name registers after the wire they drive (acc[3]_reg) through flattening |
 | `frontend` | str | auto | auto, yosys, slang | RTL reader: yosys (read_verilog -sv), slang (read_slang: full SystemVerilog; the image's Yosys must have it), auto (slang for .sv sources when available) |
 | `retime` | bool | false |  | retime registers in generic synthesis (abc -dff, what synth -retime ran); flops with asynchronous set/reset are not moved |
+| `clock_gating` | bool | false |  | insert integrated clock-gating cells (Yosys clockgate, Yosys 0.46 or later): each set of at least clock_gating_min_flops flops sharing a clock and an enable gets one ICG from the mapping Liberty (the smallest; the dont-use list applies) and loses its enables |
+| `clock_gating_min_flops` | int | 3 | 1.. | fewest flops sharing a clock and an enable that get a clock gate (clockgate -min_net_size) |
 | `verilator` | str | auto | auto, on, off | Verilator lint (--lint-only -Wall): auto (when Verilator is found: host, native tool or image), on (required), off; errors fail, warnings counted by code |
 | `timing` | bool | true |  | estimate the netlist's setup slack (OpenSTA at timing_corner with the SDC and the Liberty's wire-load model): synth_wns_ns, synth_tns_ns, for scoring synthesis variants |
 | `timing_corner` | str | – |  | corner of the estimate (default: the worst-setup corner of the PDK's optimize_corners, e.g. ss_max) |

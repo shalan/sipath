@@ -144,6 +144,11 @@ STEP_PARAMS: dict[str, list[Param]] = {
               choices=("auto", "yosys", "slang")),
         Param("retime", "bool", False, "retime registers in generic synthesis (abc -dff, what synth -retime "
               "ran); flops with asynchronous set/reset are not moved"),
+        Param("clock_gating", "bool", False, "insert integrated clock-gating cells (Yosys clockgate, Yosys 0.46 or "
+              "later): each set of at least clock_gating_min_flops flops sharing a clock and an enable gets one ICG "
+              "from the mapping Liberty (the smallest; the dont-use list applies) and loses its enables"),
+        Param("clock_gating_min_flops", "int", 3, "fewest flops sharing a clock and an enable that get a clock gate "
+              "(clockgate -min_net_size)", min=1),
         Param("verilator", "str", "auto", "Verilator lint (--lint-only -Wall): auto (when Verilator is found: "
               "host, native tool or image), on (required), off; errors fail, warnings counted by code",
               choices=("auto", "on", "off")),

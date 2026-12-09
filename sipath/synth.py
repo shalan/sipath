@@ -163,6 +163,12 @@ def lint_script(pdk, d, fe: str = "yosys") -> str:
 # Yosys flop and latch cell types after `synth`, before dfflibmap (keep_names)
 FF_TYPES = ("$_DFF*", "$_DFFE*", "$_SDFF*", "$_SDFFE*", "$_DFFSR*", "$_DFFSRE*", "$_ALDFF*", "$_ALDFFE*",
             "$_DLATCH*", "$_DLATCHSR*")
+# every flop type but $_SDFFE_ (reset over enable), each legal with any polarity: dfflegalize turns those into
+# enable-over-reset flops ($_SDFFCE_), which clockgate can take
+CLOCK_GATE_LEGAL = ("$_DFF_?_", "$_DFFE_??_", "$_DFF_???_", "$_DFFE_????_", "$_SDFF_???_", "$_SDFFCE_????_",
+                    "$_DFFSR_???_", "$_DFFSRE_????_", "$_ALDFF_??_", "$_ALDFFE_???_", "$_DLATCH_?_", "$_DLATCH_???_",
+                    "$_DLATCHSR_???_", "$_SR_??_")
+YOSYS_CLOCKGATE = (0, 46)  # the first Yosys with the clockgate pass
 ADDERS = ("kogge-stone", "han-carlson", "sklansky")
 POST_SYNTH = {"opt_dff_sat": "opt_dff -sat", "opt_full": "opt -full"}
 
@@ -253,13 +259,32 @@ def abc_boundary(pdk, d, std: str) -> tuple[str, float] | None:
     return cell, round(ff, 4)
 
 
+def clock_gating_lines(liberty: str, min_flops: int, dont_use_patterns=()) -> list[str]:
+    """Yosys lines that put an integrated clock-gating cell in front of each set of at least ``min_flops`` flops
+    sharing a clock and an enable (``clockgate``, the smallest ICG of ``liberty`` not on the dont-use list).
+    ``dfflegalize`` first makes reset-over-enable flops enable-over-reset ones, and ``opt_merge`` /
+    ``opt_clean`` merge the enables it duplicates, so those flops do not end up in sets of one."""
+    legal = " ".join(f"-cell {c} 01" for c in CLOCK_GATE_LEGAL)
+    du = "".join(f" -dont_use {p}" for p in dont_use_patterns)
+    return [f"dfflegalize {legal}", "opt_merge", "opt_clean",
+            f"clockgate -liberty {liberty} -min_net_size {int(min_flops)}{du}", "opt_clean"]
+
+
+def yosys_version(text: str) -> tuple[int, int] | None:
+    """(major, minor) of a ``yosys -V`` line, e.g. ``Yosys 0.68+ (git sha1 ...)``."""
+    m = re.search(r"Yosys\s+(\d+)\.(\d+)", text or "")
+    return (int(m.group(1)), int(m.group(2))) if m else None
+
+
 def synth_script(pdk, d, out: str, abc_script: str, port_buffers: bool = True, fe: str = "yosys",
                  retime: bool = False, opts=(), keep_names: bool = True, constr: str | None = None,
-                 synth_abc: bool = False, corner=None) -> str:
+                 synth_abc: bool = False, corner=None, clock_gating: int | None = None) -> str:
     """Generic synthesis (``synth -noabc``, front-end options), register names
     kept, flops mapped (dfflibmap), logic mapped by ABC with ``abc_script`` (a
     file with the recipe, {D} resolved) and the boundary model ``constr``, on
-    the Liberty of ``corner`` (None: the typical one)."""
+    the Liberty of ``corner`` (None: the typical one). ``clock_gating``: the
+    fewest flops that get a clock gate (``clock_gating_lines``, after generic
+    synthesis and before the flops are mapped); None: none."""
     std, others = _corner_libs(pdk, d, corner) if corner is not None else _libs(pdk, d)
     du = " ".join(f"-dont_use {p}" for p in dont_use(pdk, d))
     flags, post = front_end_options(opts)
@@ -269,6 +294,7 @@ def synth_script(pdk, d, out: str, abc_script: str, port_buffers: bool = True, f
               " ".join([f"synth -top {d.top} -flatten" + ("" if synth_abc else " -noabc"), *flags]),
               *post,
               *(["abc -dff -D 1"] if retime else []),  # retiming (what synth -retime ran); async-reset flops stay
+              *(clock_gating_lines(std, clock_gating, dont_use(pdk, d)) if clock_gating else []),
               *([f"rename -wire -suffix _reg {' '.join('t:' + x for x in FF_TYPES)}"] if keep_names else []),
               "opt -purge",
               f"dfflibmap -liberty {std} {du}",
@@ -315,7 +341,7 @@ def equiv_script(pdk, d, netlist: str, depth: int, reset: tuple[str, int] | None
         *_read_rtl(d, True, fe), f"hierarchy -check -top {d.top}", "proc",
         "memory",  # RTL memories (e.g. lookup tables) to logic: SAT has no model for memory cells
         "flatten", "opt_clean", f"rename {d.top} gold", "design -stash gold",
-        f"read_liberty -ignore_miss_func {std}", f"read_verilog {netlist}", f"hierarchy -check -top {d.top}",
+        f"read_liberty -ignore_miss_func {std}", f"read_verilog -icells {netlist}", f"hierarchy -check -top {d.top}",
         "proc", "flatten", "opt_clean", f"rename {d.top} gate", "design -stash gate",
         "design -copy-from gold -as gold gold", "design -copy-from gate -as gate gate",
         "miter -equiv -flatten -make_assert -ignore_gold_x gold gate miter", "hierarchy -top miter",
@@ -335,7 +361,7 @@ def _paired_designs(pdk, d, netlist: str, fe: str) -> list[str]:
     return [
         *_read_rtl(d, True, fe), f"hierarchy -check -top {d.top}", "proc", "memory", "flatten", "opt_clean",
         "splitnets", f"rename {d.top} gold", "design -stash gold",
-        f"read_liberty -ignore_miss_func {std}", f"read_verilog {netlist}", f"hierarchy -check -top {d.top}",
+        f"read_liberty -ignore_miss_func {std}", f"read_verilog -icells {netlist}", f"hierarchy -check -top {d.top}",
         "proc", "flatten", "opt_clean", f"rename {d.top} gate", "design -stash gate",
         "design -copy-from gold -as gold gold", "design -copy-from gate -as gate gate"]
 
@@ -511,6 +537,22 @@ def _base(ctx, netlist: str, reset: tuple[str, int] | None, timeout: int) -> dic
 
 
 def equivalence(ctx, netlist: str) -> dict:
+    """The synthesized netlist against the RTL (``_equivalence``). Integrated clock-gating cells
+    (``clock_gating``) are checked as what they do each cycle, an enable on the flops they gate
+    (``ungate_for_equivalence``): Yosys has no function for them. The result then records
+    ``clock_gates_as_enables`` (the ICG count and the netlist checked)."""
+    d, pdk = ctx.design, ctx.pdk
+    if not d.macros:
+        std, others = _libs(pdk, d)
+        checked, gates = ungate_for_equivalence(netlist, [std, *others], ctx.path(f"{d.top}.equiv.v"))
+        if gates:
+            res = _equivalence(ctx, checked)
+            res["clock_gates_as_enables"] = {"gates": gates, "netlist": checked}
+            return res
+    return _equivalence(ctx, netlist)
+
+
+def _equivalence(ctx, netlist: str) -> dict:
     """The synthesized netlist against the RTL. ``equiv: auto`` (default): register correspondence by
     induction first, and a full proof only with its base: the induction step (``induct_script``: once every
     pair is equal for ``INDUCT_SEQ`` cycles, they stay equal for every input sequence) and the base from reset
@@ -812,6 +854,140 @@ def _liberty_cells(paths) -> dict[str, bool]:
     return cells
 
 
+def clock_gate_cells(paths) -> dict[str, str]:
+    """{cell: clock_gating_integrated_cell kind} of the Liberty files' integrated clock-gating cells."""
+    cells = {}
+    head = re.compile(r'^\s*cell\s*\(\s*"?([^")\s]+)"?\s*\)', re.M)
+    for p in paths:
+        with open(p, errors="replace") as f:
+            text = f.read()
+        marks = list(head.finditer(text))
+        for k, m in enumerate(marks):
+            body = text[m.end():marks[k + 1].start() if k + 1 < len(marks) else len(text)]
+            kind = re.search(r'clock_gating_integrated_cell\s*:\s*"?([^";\s]+)', body)
+            if kind:
+                cells[m.group(1)] = kind.group(1)
+    return cells
+
+
+def _cell_bodies(paths, names) -> dict[str, str]:
+    """{cell: its Liberty group text} for the cells of ``names`` found in the Liberty files."""
+    out, head = {}, re.compile(r'^\s*cell\s*\(\s*"?([^")\s]+)"?\s*\)', re.M)
+    for p in paths:
+        with open(p, errors="replace") as f:
+            text = f.read()
+        marks = list(head.finditer(text))
+        for k, m in enumerate(marks):
+            if m.group(1) in names and m.group(1) not in out:
+                out[m.group(1)] = text[m.end():marks[k + 1].start() if k + 1 < len(marks) else len(text)]
+    return out
+
+
+def _flop_pins(body: str) -> dict | None:
+    """{clock, edge, d, q, inverted} of a single-bit flop's Liberty text (its ff group: clock pin and edge, the
+    data pin when next_state is one pin, the output that is the state or its inverse); None for anything else."""
+    ff = re.search(r'\bff\s*\(\s*"?(\w+)"?\s*,\s*"?(\w+)"?\s*\)\s*\{(.*?)\}', body, re.S)
+    if not ff:
+        return None
+    state, nstate, group = ff.groups()
+    clk = re.search(r'clocked_on\s*:\s*"\s*(!?)\s*\(?\s*(\w+)\s*\)?\s*"', group)
+    nxt = re.search(r'next_state\s*:\s*"\s*\(?\s*(\w+)\s*\)?\s*"', group)
+    if not clk or not nxt:
+        return None
+    outs = dict(re.findall(r'pin\s*\(\s*"?(\w+)"?\s*\)\s*\{[^{}]*?direction\s*:\s*"?output"?;[^{}]*?'
+                           r'function\s*:\s*"\s*\(?\s*(\w+)\s*\)?\s*"', body, re.S))
+    q = next((pin for pin, fn in outs.items() if fn == state), None)
+    qn = next((pin for pin, fn in outs.items() if fn == nstate), None)
+    if not (q or qn):
+        return None
+    return {"clock": clk.group(2), "edge": "fall" if clk.group(1) else "rise", "d": nxt.group(1),
+            "q": q or qn, "inverted": q is None}
+
+
+ICG_EDGE = {"latch_posedge": "rise", "latch_negedge": "fall"}  # the latch-based ICG kinds the model covers
+_NOT_INSTANCES = ("module", "input", "output", "inout", "wire", "assign", "reg", "endmodule")
+
+
+def _icg_pins(body: str) -> dict:
+    """{clock, enable, out}: the pins of a Liberty ICG marked clock_gate_clock_pin / _enable_pin / _out_pin."""
+    pins = {}
+    for role in ("clock", "enable", "out"):
+        m = re.search(rf'pin\s*\(\s*"?(\w+)"?\s*\)\s*\{{[^{{}}]*?clock_gate_{role}_pin\s*:\s*"?true', body, re.S)
+        if m:
+            pins[role] = m.group(1)
+    return pins
+
+
+def ungate_for_equivalence(netlist: str, liberty_paths, out: str) -> tuple[str, int]:
+    """A copy of ``netlist`` for the equivalence check with each integrated clock-gating cell written as what it
+    does each cycle: an enable on the flops it gates. Each such flop is clocked by the ICG's own clock and loads
+    ``GATE ? D : Q`` (Yosys's ``$_MUX_``, so the copy stays structural; read it with ``read_verilog -icells``).
+    That is the cycle behaviour of a latch-based ICG whose clock-gating setup and hold (checked by static timing)
+    are met: an edge passes when GATE was high before it. Yosys has no function for the ICG (a state table), so
+    the check could not read it otherwise. Returns (path, ICGs rewritten); the netlist itself when it has none.
+    Raises for anything the model does not cover: an ICG kind other than latch_posedge/negedge, an ICG clocked
+    by another one's output, or a gated clock reaching anything but the clock pin of a single-bit flop of the
+    ICG's edge whose next state is one pin."""
+    with open(netlist) as f:
+        text = f.read()
+    icgs = clock_gate_cells(liberty_paths)
+    inst_re = re.compile(r"^(\s*)(\S+)\s+(\S+)\s*\((.*?)\);", re.M | re.S)
+    pin_re = re.compile(r"\.(\w+)\s*\(([^()]*)\)")
+    insts = [(m, m.group(2), {k: v.strip() for k, v in pin_re.findall(m.group(4))})
+             for m in inst_re.finditer(text) if m.group(2) not in _NOT_INSTANCES]
+    gates = [(m, cell, pins) for m, cell, pins in insts if cell in icgs]
+    if not gates:
+        return netlist, 0
+    bodies = _cell_bodies(liberty_paths, {cell for _, cell, _ in insts})
+    gated = {}  # gated clock net -> (ICG clock net, enable net, edge, ICG instance)
+    for m, cell, pins in gates:
+        roles, edge = _icg_pins(bodies.get(cell, "")), ICG_EDGE.get(icgs[cell])
+        if edge is None or len(roles) != 3:
+            raise RuntimeError(f"synth: equivalence: clock gate {m.group(3)} ({cell}, {icgs[cell]}) is not a "
+                               "latch-based ICG with clock, enable and output pins")
+        clk, en, gclk = (pins.get(roles[r]) for r in ("clock", "enable", "out"))
+        if not (clk and en and gclk):
+            raise RuntimeError(f"synth: equivalence: clock gate {m.group(3)} ({cell}) has an open pin")
+        gated[gclk] = (clk, en, edge, m.group(3))
+    for m, cell, pins in gates:
+        if pins[_icg_pins(bodies[cell])["clock"]] in gated:
+            raise RuntimeError(f"synth: equivalence: clock gate {m.group(3)} is clocked by another clock gate")
+    edits, decls = [], []
+    for m, cell, pins in insts:
+        hits = [(pin, net) for pin, net in pins.items() if net in gated]
+        if cell in icgs or not hits:
+            continue
+        fp = _flop_pins(bodies.get(cell, ""))
+        pin, gclk = hits[0]
+        clk, en, edge, icg = gated[gclk]
+        if len(hits) > 1 or fp is None or pin != fp["clock"] or fp["edge"] != edge or \
+                fp["d"] not in pins or fp["q"] not in pins:
+            raise RuntimeError(f"synth: equivalence: the gated clock of {icg} reaches {m.group(3)} ({cell}) "
+                               f"pin {', '.join(h[0] for h in hits)}: not the clock pin of a single-bit {edge}-edge "
+                               "flop the enable model covers")
+        k = len(edits)
+        d, q = pins[fp["d"]], pins[fp["q"]]
+        hold = q
+        if fp["inverted"]:  # the flop's only output is the inverted state: hold its inverse
+            hold = f"cg_q_{k}"
+            decls.append(f"  wire {hold};\n  \\$_NOT_ cg_not_{k} (.A({q} ), .Y({hold}));\n")
+        decls.append(f"  wire cg_d_{k};\n  \\$_MUX_ cg_mux_{k} (.A({hold} ), .B({d} ), .S({en} ), .Y(cg_d_{k}));\n")
+        block = re.sub(rf"\.{pin}\s*\(\s*{re.escape(gclk)}\s*\)", lambda _: f".{pin}({clk} )", m.group(0),
+                       count=1)  # (a function: an escaped net name keeps its backslash)
+        block = re.sub(rf"\.{fp['d']}\s*\(\s*{re.escape(d)}\s*\)", lambda _: f".{fp['d']}(cg_d_{k})", block,
+                       count=1)
+        edits.append((m.start(), m.end(), block))
+    for m, cell, _ in gates:
+        edits.append((m.start(), m.end(), f"{m.group(1)}// {cell} {m.group(3)}: an enable on the flops it gates"))
+    first = insts[0][0].start()  # the new nets are declared before the first instance
+    edits.append((first, first, "".join(decls)))
+    for start, end, repl in sorted(edits, key=lambda e: (e[0], e[1]), reverse=True):
+        text = text[:start] + repl + text[end:]
+    with open(out, "w") as f:
+        f.write(text)
+    return out, len(gates)
+
+
 def _recipe_sweep(ctx, names, run):
     """Keep internal recipe parallelism within this attempt's allocation."""
     from concurrent.futures import ThreadPoolExecutor
@@ -839,6 +1015,8 @@ def synth(ctx):
     fe = frontend(ctx)
     ctx.outputs["frontend"] = fe
     ctx.metrics["frontend"] = fe.split("-")[0]
+    if p.get("clock_gating"):
+        _require_clockgate(ctx)
     if p.get("lint", True):
         script = ctx.path("lint.ys")
         with open(script, "w") as f:
@@ -916,6 +1094,16 @@ def synth(ctx):
 synth.tool = True  # the scheduler runs it without an OpenROAD process
 
 
+def _require_clockgate(ctx) -> None:
+    """clock_gating needs Yosys's clockgate pass (Yosys 0.46 or later): stop before synthesis on an older one."""
+    text = yosys.command(ctx, ["-V"], ctx.path("yosys_version.out"))
+    v = yosys_version(text)
+    ctx.outputs["clock_gating"] = {"yosys": (text or "").strip().splitlines()[-1][:120] if text else None}
+    if v is None or v < YOSYS_CLOCKGATE:
+        raise RuntimeError(f"synth: clock_gating needs Yosys {YOSYS_CLOCKGATE[0]}.{YOSYS_CLOCKGATE[1]} or later "
+                           f"(the clockgate pass); this one reports {text.strip()[:80] if text else 'no version'}")
+
+
 def sweep_recipes(p) -> list[str]:
     """The ABC recipes one synth attempt maps with: ``abc`` alone when given,
     else ``abc_sweep``: auto (synth_flow's five delay recipes plus area_map, so a
@@ -979,7 +1167,8 @@ def _synth_one(ctx, recipe: str, wdir: str, fe: str, target, constr, period):
         with open(script, "w") as f:
             f.write(synth_script(pdk, d, out, abc_file, p.get("port_buffers", True), fe, bool(p.get("retime", False)),
                                  p.get("synth_opts") or (), bool(p.get("keep_names", True)), constr_file,
-                                 bool(p.get("synth_abc", False)), map_corner(pdk, p.get("map_corner"))))
+                                 bool(p.get("synth_abc", False)), map_corner(pdk, p.get("map_corner")),
+                                 int(p.get("clock_gating_min_flops", 3)) if p.get("clock_gating") else None))
         yosys.script(view, script, log, view.path("synth.out"))
         if not os.path.isfile(out) or os.path.getsize(out) == 0:
             raise RuntimeError(f"Yosys wrote no netlist at {out}")
@@ -999,6 +1188,9 @@ def _synth_one(ctx, recipe: str, wdir: str, fe: str, target, constr, period):
         cand.metrics.update(synth_cells=len(insts), synth_area_um2=float(area[-1]) if area else None,
                             synth_flops=sum(1 for i in insts if lib_cells.get(i.cell)), abc_recipe=recipe,
                             abc_target_ps=target, synth_period_ns=(period / 1000) if period else None)
+        if p.get("clock_gating"):
+            icgs = clock_gate_cells([std, *others])
+            cand.metrics["synth_clock_gates"] = sum(1 for i in insts if i.cell in icgs)
         if p.get("timing", True):
             cand.timing = synth_timing(view, out)
             cand.metrics.update(synth_wns_ns=cand.timing["wns_ns"], synth_tns_ns=cand.timing["tns_ns"],
