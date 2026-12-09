@@ -149,14 +149,11 @@ def stream_gds(ctx, def_path: str, out: str, abstract: tuple[str, ...] = ()) -> 
 _DEF_TOKEN = re.compile(r"\(\s*(-?\d+|\*)\s+(-?\d+|\*)(?:\s+(-?\d+))?\s*\)|NEW\b|;|[^\s()]+")
 
 
-def fix_zero_ext_corners(def_path: str) -> list[dict]:
-    """Give the normal half-width extension to every same-layer corner the
-    router wrote with extension 0 (``( x y 0 )`` between two perpendicular
-    segments): both segments then stop flush at the corner and leave a
-    diagonal pinch narrower than the layer's minimum width (a DRC width error).
-    With the default extension the corner is the usual square one. Path ends
-    and points where the path changes layer keep what the router wrote.
-    Rewrites the DEF in place; returns the corners changed."""
+def _rewrite_paths(def_path: str, visit) -> list[dict]:
+    """Walk every routing path of the DEF's NETS and apply the edits ``visit(net, path, body)``
+    returns: ([(start, end, replacement)] spans of ``body``, [records]). ``path`` holds
+    ("pt", x, y, match) and ("via",) items since the last ROUTED/NEW (``*`` resolved).
+    Rewrites the DEF in place when there are edits; returns the records."""
     with open(def_path) as f:
         text = f.read()
     start = text.find("\nNETS ")
@@ -165,28 +162,14 @@ def fix_zero_ext_corners(def_path: str) -> list[dict]:
     end = text.index("\nEND NETS", start)
     body = text[start:end]
     fixed, edits = [], []
-    net, path = None, []  # path: [("pt", x, y, match) | ("via",)] since the last ROUTED/NEW
+    net, path = None, []
     starts = {"ROUTED", "FIXED", "COVER", "NEW", "SHIELD", "NOSHIELD"}
     words = [m for m in _DEF_TOKEN.finditer(body)]
 
     def close():
-        for k, item in enumerate(path):
-            if item[0] != "pt" or item[3].group(3) != "0" or k == 0 or k + 1 >= len(path):
-                continue
-            if path[k + 1][0] != "pt":
-                continue  # the path changes layer here
-            j = k - 1
-            while j >= 0 and path[j][0] == "via":
-                j -= 1
-            if j < 0:
-                continue
-            (_, px, py, _), (_, cx, cy, m), (_, nx, ny, _) = path[j], item, path[k + 1]
-            if (px, py) == (cx, cy):
-                continue  # a repeated point, not a corner: squaring it would draw a zero-length path
-            if (px == cx) == (nx == cx):
-                continue  # straight on: the extension does not matter
-            edits.append(m)
-            fixed.append({"net": net, "at": (cx, cy)})
+        e, r = visit(net, path, body)
+        edits.extend(e)
+        fixed.extend(r)
         path.clear()
 
     expect_layer = False
@@ -222,13 +205,100 @@ def fix_zero_ext_corners(def_path: str) -> list[dict]:
     if not edits:
         return []
     out, last = [], 0
-    for m in edits:
-        out.append(body[last:m.start()] + f"( {m.group(1)} {m.group(2)} )")
-        last = m.end()
+    for a, b, rep in sorted(edits):
+        out.append(body[last:a] + rep)
+        last = b
     out.append(body[last:])
     with open(def_path, "w") as f:
         f.write(text[:start] + "".join(out) + text[end:])
     return fixed
+
+
+def _prev_point(path, k):
+    """The point the segment ending at path[k] starts from (a via sits on its point), or None."""
+    j = k - 1
+    while j >= 0 and path[j][0] == "via":
+        j -= 1
+    return path[j] if j >= 0 else None
+
+
+def fix_zero_ext_corners(def_path: str) -> list[dict]:
+    """Give the normal half-width extension to every same-layer corner the
+    router wrote with extension 0 (``( x y 0 )`` between two perpendicular
+    segments): both segments then stop flush at the corner and leave a
+    diagonal pinch narrower than the layer's minimum width (a DRC width error).
+    With the default extension the corner is the usual square one. Path ends
+    and points where the path changes layer keep what the router wrote.
+    Rewrites the DEF in place; returns the corners changed."""
+    def visit(net, path, body):
+        edits, fixed = [], []
+        for k, item in enumerate(path):
+            if item[0] != "pt" or item[3].group(3) != "0" or k == 0 or k + 1 >= len(path):
+                continue
+            if path[k + 1][0] != "pt":
+                continue  # the path changes layer here
+            prev = _prev_point(path, k)
+            if prev is None:
+                continue
+            (_, px, py, _), (_, cx, cy, m), (_, nx, ny, _) = prev, item, path[k + 1]
+            if (px, py) == (cx, cy):
+                continue  # a repeated point, not a corner: squaring it would draw a zero-length path
+            if (px == cx) == (nx == cx):
+                continue  # straight on: the extension does not matter
+            edits.append((m.start(), m.end(), f"( {m.group(1)} {m.group(2)} )"))
+            fixed.append({"net": net, "at": (cx, cy)})
+        return edits, fixed
+    return _rewrite_paths(def_path, visit)
+
+
+def fix_short_end_jogs(def_path: str, min_width_um: float) -> list[dict]:
+    """Drop the end point of every path that ends in a jog shorter than half the
+    narrowest routing width, perpendicular to the segment before it: the router
+    writes such a jog onto a pin's access point (``( x y ) ( x' * 0 )``, a
+    5 nm step). OpenROAD draws each segment as a rectangle extended by half
+    its width at both points, so the segment before the corner already covers
+    the jog and the router sees one square end. KLayout draws the path as one
+    mitred polyline: the corner's inner miter stops the segment short, the jog
+    is too short to fill it, and the GDS gets a slot a few nm high beside the
+    pin (a width and a spacing error). Without the jog the path ends at the
+    corner with the default extension: the same metal for OpenROAD, a square
+    end for KLayout (the segment before the corner must cover the whole
+    square around it, i.e. be at least half a width long with its start's
+    extension). Only path ends are touched (the corner with the default
+    extension, no via at either point); a jog at a path start is dropped the
+    same way, its corner then written with both coordinates. Rewrites the DEF
+    in place; returns the jogs dropped."""
+    with open(def_path) as f:
+        head = f.read(4096)
+    mm = re.search(r"UNITS\s+DISTANCE\s+MICRONS\s+(\d+)", head)
+    half = (int(mm.group(1)) if mm else 1000) * min_width_um / 2
+
+    def short(c, e, prev):
+        """c -> e is a jog (perpendicular to prev -> c) inside the square prev -> c covers around c."""
+        (_, px, py, pm), (_, cx, cy, cm), (_, ex, ey, em) = prev, c, e
+        if cm.group(3) is not None or (px, py) == (cx, cy) or (cx, cy) == (ex, ey):
+            return False  # the corner's own extension is not the default; or no corner at all
+        if (px == cx) == (ex == cx):
+            return False  # straight on, not a jog
+        ext = lambda m: int(m.group(3)) if m.group(3) is not None else half  # noqa: E731
+        return (abs(ex - cx) + abs(ey - cy) + ext(em) <= half  # the jog's rectangle lies in the square ...
+                and abs(px - cx) + abs(py - cy) + ext(pm) >= half)  # ... which prev -> c covers end to end
+
+    def visit(net, path, body):
+        edits, fixed = [], []
+        n = len(path)
+        if n >= 3 and all(q[0] == "pt" for q in path[-2:]) and not body[path[-2][3].end():path[-1][3].start()].strip():
+            prev = _prev_point(path, n - 2)
+            if prev is not None and short(path[-2], path[-1], prev):
+                edits.append((path[-2][3].end(), path[-1][3].end(), ""))
+                fixed.append({"net": net, "at": path[-1][1:3]})
+        if n >= 3 + len(edits) and all(q[0] == "pt" for q in path[:3]) and not body[path[0][3].end():path[1][3].start()].strip():
+            (_, cx, cy, cm) = path[1]
+            if short(path[1], path[0], path[2]):
+                edits.append((path[0][3].start(), cm.end(), f"( {cx} {cy} )"))
+                fixed.append({"net": net, "at": path[0][1:3]})
+        return edits, fixed
+    return _rewrite_paths(def_path, visit)
 
 
 def parse_lyrdb(path: str, owners: dict | None = None, top: str | None = None) -> dict:
@@ -997,6 +1067,13 @@ def density_without_deck(top_level: bool) -> tuple[dict, str | None]:
             "skipped": "the PDK gives no signoff.density_deck"}, None
 
 
+def _min_route_width(ctx) -> float:
+    """The narrowest routing layer width of the loaded technology (um)."""
+    from .tools.openroad.ops import db as db_ops, minarea as ops
+    dbu = db_ops.dbu(ctx.session)
+    return min((int(w) for _, w, *_ in ops.tech_db(ctx.session)[0] if int(w) > 0), default=0) / dbu
+
+
 def run(ctx) -> dict:
     """All signoff checks on the parent's final database; returns the summary."""
     d, s, p = ctx.design, ctx.session, ctx.params
@@ -1016,9 +1093,13 @@ def run(ctx) -> dict:
     s.run(f"write_def {q(final_def)}\nwrite_verilog {q(final_v)}\nwrite_verilog -include_pwr_gnd {q(final_pwr_v)}")
     corners = fix_zero_ext_corners(final_def)  # the outputs (DEF, GDS) get square corners
     ctx.metrics["corners_squared"] = len(corners)
+    jogs = fix_short_end_jogs(final_def, _min_route_width(ctx))  # and square ends where a pin jog was
+    ctx.metrics["end_jogs_dropped"] = len(jogs)
     summary, failures, t0 = {"checks": checks, "required": required}, [], time.time()
     if corners:
         summary["corners_squared"] = corners[:20]
+    if jogs:
+        summary["end_jogs_dropped"] = jogs[:20]
     timings = {}
     phys = [c for c in ("drc", "lvs") if c in checks]
     if phys or any(c in checks for c in ("density", "magic_drc", "xor", "lvs_netgen")):  # every check on the GDS streams it

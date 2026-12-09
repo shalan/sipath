@@ -38,6 +38,13 @@ Found by running it:
 - The detailed router can end a segment with extension 0 at a same-layer
   corner (a diagonal pinch under the minimum width); signoff squares such
   corners (`corners_squared`).
+- The detailed router (26Q4) can end a path on a pin's access point with a
+  jog a few nm long and extension 0, perpendicular to the segment before.
+  OpenROAD counts that segment's half-width extension as covering the corner,
+  but KLayout draws the path as one mitred polyline and leaves a slot a few nm
+  high beside the pin (m1.1 and m1.2 at signoff on the OpenFrame UART). Signoff
+  drops such a jog when the segment before covers it, so the path ends square
+  at the corner (`end_jogs_dropped`); OpenROAD's metal is unchanged.
 - The global router places pins outside the die off its grid (harness pins
   are clipped for routing); the detailed router takes one pin per signal port
   (duplicate template pins keep one copy).

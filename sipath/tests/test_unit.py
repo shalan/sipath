@@ -2250,6 +2250,36 @@ class Harnesses(unittest.TestCase):
         self.assertIn("M1M2_PR ( * * 0 ) ( 60 * )", text)  # squaring it would draw a zero-length path
         self.assertEqual(fix_zero_ext_corners(path), [])  # idempotent
 
+    def test_short_end_jogs_are_dropped(self):
+        from sipath.signoff import fix_short_end_jogs
+        path = os.path.join(self.tmp, "j.def")
+        nets = ("NETS 4 ;\n"  # the OpenFrame UART's RESET_B jog (5 nm, extension 0): dropped
+                "    - a ( u1 RESET_B ) ( u2 X ) + USE SIGNAL\n"
+                "      + ROUTED li1 ( 3075330 521050 ) L1M1_PR_MR ( 3078090 * ) M1M2_PR ( * 535670 ) M1M2_PR ( 3078555 * )\n"
+                "     ( * 535330 ) ( * 534820 ) ( 3078550 * 0 )\n"
+                "      NEW met1 ( 3088215 538220 0 ) ( 3088210 * ) ( * 538050 ) ( 3087750 * ) M1M2_PR ;\n"  # start jog
+                "    - b ( u3 A ) ( u4 Y ) + USE SIGNAL\n"
+                "      + ROUTED met1 ( 100 100 ) ( * 500 ) ( 105 * ) M1M2_PR\n"  # a via on the jog: kept
+                "      NEW met1 ( 100 900 ) ( * 1300 0 ) ( 105 * 0 )\n"  # the corner's extension is 0: kept
+                "      NEW met1 ( 200 100 ) ( * 500 ) ( * 505 0 )\n"  # straight on: kept
+                "      NEW met1 ( 300 100 ) ( * 500 ) ( 380 * 0 ) ;\n"  # longer than half the width: kept
+                "    - c ( u5 A ) ( u6 Y ) + USE SIGNAL\n"
+                "      + ROUTED met1 ( 400 100 ) ( * 500 ) ( 405 * ) ;\n"  # default extension (70): kept
+                "    - d ( u7 A ) ( u8 Y ) + USE SIGNAL\n"
+                "      + ROUTED met1 ( 500 100 0 ) ( 505 * ) ( * 105 0 ) ;\n"  # the segment before is too short: kept
+                "END NETS\n")
+        with open(path, "w") as f:
+            f.write("VERSION 5.8 ;\nUNITS DISTANCE MICRONS 1000 ;\n" + nets + "END DESIGN\n")
+        self.assertEqual(fix_short_end_jogs(path, 0.14), [{"net": "a", "at": (3078550, 534820)},
+                                                          {"net": "a", "at": (3088215, 538220)}])
+        with open(path) as f:
+            text = f.read()
+        self.assertIn("     ( * 535330 ) ( * 534820 )\n      NEW met1 ( 3088210 538220 ) ( * 538050 )", text)
+        for kept in ("( 105 * ) M1M2_PR", "( * 1300 0 ) ( 105 * 0 )", "( * 505 0 )", "( 380 * 0 )", "( 405 * )",
+                     "( 500 100 0 ) ( 505 * ) ( * 105 0 )"):
+            self.assertIn(kept, text)
+        self.assertEqual(fix_short_end_jogs(path, 0.14), [])  # idempotent
+
     def test_frame_integration_inputs(self):
         copied = self.h.prepare_frame(self.tmp)
         self.assertEqual(copied, ["caravel_openframe.mag", "chip_io_openframe.mag", "frame/"])
