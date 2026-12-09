@@ -434,8 +434,9 @@ class Flow:
         self.stale: list[dict] = []  # steps a resume ran again, and why
         self._unfingerprinted = False  # a graph recorded before fingerprints: steps reused unchecked
         # what the design itself gives the first step: its netlist, when it has one instead of RTL
-        self.root_capabilities = {"netlist"} if (getattr(self.design, "netlist", None)
-                                                  and not getattr(self.design, "rtl", None)) else set()
+        caps = getattr(self.design, "root_capabilities", None)
+        self.root_capabilities = caps() if callable(caps) else (
+            {"netlist"} if (getattr(self.design, "netlist", None) and not getattr(self.design, "rtl", None)) else set())
         self._unchecked: set = set()  # steps that declare no prerequisites, warned about once
         if resume:
             self._load_graph()

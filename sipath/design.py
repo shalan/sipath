@@ -172,6 +172,9 @@ class Design:
     extensions: dict = field(default_factory=dict)  # plugin namespace -> its settings (checked by the plugin's schema)
     # RTL input (instead of netlist): the synth step writes the netlist
     rtl: list = field(default_factory=list)  # Verilog / SystemVerilog files
+    # a routed OpenROAD database from another flow (ORFS, LibreLane): the run starts from it instead of the
+    # netlist, so extract and signoff judge that flow's layout (netlist: its final netlist)
+    layout: str | None = None
     rtl_defines: dict = field(default_factory=dict)  # name -> value ("" for a bare define)
     rtl_includes: list = field(default_factory=list)  # include directories
     rtl_parameters: dict = field(default_factory=dict)  # top-level parameter -> numeric literal (synthesis and lint)
@@ -231,8 +234,17 @@ class Design:
                     self.extra_lefs.append(lef)
         return self
 
+    def root_capabilities(self) -> set:
+        """What the design itself gives the first step: its netlist (instead of RTL), and with a ``layout`` (a
+        routed database from another flow) everything up to routing."""
+        if self.layout:
+            return {"netlist", "floorplan", "power_grid", "placed", "clock_tree", "routed"}
+        return {"netlist"} if (self.netlist and not self.rtl) else set()
+
     def input_files(self) -> list[str]:
         files = [self.sdc, *self.extra_lefs, *self.extra_libs, *self.rtl, *self.rtl_verilog, *self.rtl_blackboxes]
+        if self.layout:
+            files.append(self.layout)
         if self.signoff_sdc:
             files.append(self.signoff_sdc)
         if self.netlist or not self.rtl:
@@ -284,6 +296,8 @@ class Design:
             problems.append("macro mode needs floorplan_def, die or core_utilization")
         if not self.netlist and not self.rtl:
             problems.append("needs netlist (gate level) or rtl (synthesized by the synth step)")
+        if self.layout and self.rtl:
+            problems.append("layout starts from a routed database: give its netlist, not rtl")
         if self.core_utilization is not None and not 0 < self.core_utilization < 1:
             problems.append(f"core_utilization must be in (0, 1), not {self.core_utilization}")
         for inc in self.rtl_includes:

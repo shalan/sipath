@@ -51,7 +51,9 @@ class OpenRoadCheckpoints:
 
     def load(self, session, pdk, design, parent):
         """The design's inputs (no parent), a tool step's output as the netlist, or the parent's database."""
-        if parent is None:
+        if parent is None and getattr(design, "layout", None):  # another flow's routed database
+            session.run(tcl.load_layout(pdk, design))
+        elif parent is None:
             session.run(tcl.load_root(pdk, design))
         elif parent.kind == "tool":  # e.g. after synthesis: its netlist is the design
             session.run(tcl.load_root(pdk, design, netlist=parent.checkpoint))

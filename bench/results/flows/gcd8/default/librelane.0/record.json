@@ -1,0 +1,132 @@
+{
+ "workload": "gcd8",
+ "workload_file": "/private/tmp/claude-501/s/882774526231/scratchpad/wt113/bench/workloads/gcd8/workload.yaml",
+ "flow": "librelane",
+ "config": "default",
+ "repeat": 0,
+ "budget": {
+  "cpus": 12,
+  "memory": "24g",
+  "timeout": 1800
+ },
+ "platform": "linux/arm64",
+ "host": "Darwin arm64",
+ "cpus_host": 18,
+ "started": "2026-12-08T22:05:44+0200",
+ "load_avg_start": null,
+ "sipath_commit": "2af748ef76dc-dirty",
+ "tools": {
+  "openroad": "dcf36133a369abc8f3c5e5738cd4d82e4903c0e0",
+  "yosys": "0.62",
+  "klayout": "0.30.7",
+  "magic": "8.3.623"
+ },
+ "pdk": {
+  "version": "8afc8346a57fe1ab7934ba5a6056ea8b43078e71",
+  "locked": "8afc8346a57fe1ab7934ba5a6056ea8b43078e71",
+  "match": true
+ },
+ "inputs": {
+  "/private/tmp/claude-501/s/882774526231/scratchpad/wt113/sipath/examples/rtl/gcd8.v": "90f3152c1285920e4b4111226eb52f732bd1c9c09e415dbf4fa6affeb31c5c1f",
+  "/private/tmp/claude-501/s/882774526231/scratchpad/wt113/sipath/examples/rtl/gcd8.sdc": "9632479ac45b94ab552fffa6ffa666cd3fb9fdbbe0ba1234ad0c649f8d52ff4c",
+  "/private/tmp/claude-501/s/882774526231/scratchpad/b113/flows/gcd8/constraints.sdc": "d4dcc33e8031881a2c792c688ce64faa0c1ed5459f106be9a6c0f0b613062c7e"
+ },
+ "limits": {
+  "max_transition_ns": 0.75,
+  "max_fanout": 10
+ },
+ "config_sha256": "fad6f23b3162910bbc44e676f43c633573e804cd2b246837376df8c2cb791f8a",
+ "flow_result": {
+  "exit": 0,
+  "wall_s": 77.7,
+  "timed_out": false,
+  "image": "ghcr.io/librelane/librelane@sha256:02d50f259d483979e126ef188a50f5b61e1d285b9d538312f280b087439b0302",
+  "gds": "/private/tmp/claude-501/s/882774526231/scratchpad/b113/flows/gcd8/default/librelane.0/runs/bench/final/gds/gcd8.gds",
+  "odb": "/private/tmp/claude-501/s/882774526231/scratchpad/b113/flows/gcd8/default/librelane.0/runs/bench/final/odb/gcd8.odb",
+  "netlist": "/private/tmp/claude-501/s/882774526231/scratchpad/b113/flows/gcd8/default/librelane.0/runs/bench/final/nl/gcd8.nl.v",
+  "config_file": "/private/tmp/claude-501/s/882774526231/scratchpad/b113/flows/gcd8/default/librelane.0/config.json",
+  "supply_names": {
+   "VDD": "VPWR",
+   "VSS": "VGND"
+  }
+ },
+ "load_avg_end": [
+  25.1,
+  25.7,
+  30.7
+ ],
+ "outputs": {
+  "gds": "548976868c1d9d9e2e74a3d9bcb980b160bd3e7161b72dae42de2934efacb9c3",
+  "odb": "baa4bba5c3df7c342310e924bb2f110a9b4a6494f45690ff573530af78b7a779",
+  "netlist": "8165f9fe7b8236c11ffaca02b78f07a3e96d9af36df9ca5c8e68358eebb693ab"
+ },
+ "judge": {
+  "exit": 1,
+  "wall_s": 7.6,
+  "excluded_cells_waived": [
+   "sky130_fd_sc_hd__a21oi_2"
+  ],
+  "pass": false,
+  "failures": [
+   "lvs: netlists do not match (12 errors, e.g. ['Circuits gcd8 and GCD8 could not be compared because the following subcircuits failed to compare:\\\\n  A: sky130_fd_sc_hd__a21oi_2\\\\n  B: SKY130_FD_SC_HD__A21OI_2', 'Net $10 is not matching any net from reference netlist', 'Net $11 is not matching any net from reference netlist'])",
+   "drv: slew 33, cap 0, fanout 0 on standard cells"
+  ],
+  "blocking": [
+   "drv: slew 33, cap 0, fanout 0 on standard cells"
+  ],
+  "drc": 0,
+  "density": 0,
+  "lvs_klayout": false,
+  "lvs_netgen": true,
+  "antenna": 0,
+  "setup_wns_ns": 3.3695869270791063,
+  "setup_tns_ns": 0.0,
+  "hold_whs_ns": 0.1808366285678822,
+  "setup_wns_by_process": {
+   "tt": 6.614438961546203,
+   "ss": 3.3695869270791063,
+   "ff": 7.782763098716926
+  },
+  "hold_whs_by_process": {
+   "tt": 0.349474736818849,
+   "ss": 0.8018164692486532,
+   "ff": 0.1808366285678822
+  },
+  "corners": [
+   "ff_max",
+   "ff_min",
+   "ff_nom",
+   "ss_max",
+   "ss_min",
+   "ss_nom",
+   "tt_max",
+   "tt_min",
+   "tt_nom"
+  ],
+  "drv_slew": 33,
+  "drv_cap": 0,
+  "drv_fanout": 0,
+  "cell_area_um2": 2308.464,
+  "logic_insts": 184.0,
+  "std_util": 0.45781637717121587,
+  "wirelength_um": 4098,
+  "power_total_w": 0.000439,
+  "power_note": "vectorless default activity at the typical corner (OpenSTA), not a workload trace",
+  "judge_dir": "/private/tmp/claude-501/s/882774526231/scratchpad/b113/flows/gcd8/default/librelane.0/judge"
+ },
+ "pass": false,
+ "own_report": {
+  "source": "/private/tmp/claude-501/s/882774526231/scratchpad/b113/flows/gcd8/default/librelane.0/runs/bench/final/metrics.json",
+  "setup_wns_by_process": {
+   "tt": 6.612537815585067,
+   "ss": 3.367101803790501,
+   "ff": 7.78060393691757
+  },
+  "hold_whs_by_process": {
+   "tt": 0.3493880006425971,
+   "ss": 0.8017327029190762,
+   "ff": 0.18075583208498003
+  }
+ },
+ "started_note": "recorded before the start-time fix: started is the flow's end less its wall time, and the only load recorded is load_avg_end, taken as the flow finished"
+}

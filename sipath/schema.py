@@ -176,6 +176,7 @@ DESIGN = {
     "pdk": F("str", "PDK description name (sipath/pdks) or path", required=True),
     "description": F("str", "free text"),
     "netlist": F("path", "flattened gate-level Verilog (or give rtl)"),
+    "layout": F("path", "a routed OpenROAD database from another flow (ORFS, LibreLane): the run starts from it instead of the netlist (default flow: extract, signoff), so SiPath's checks judge that layout; netlist: its final netlist"),
     "rtl": F("list[path]", "RTL (Verilog/SystemVerilog) files; the synth step writes the netlist"),
     "rtl_defines": F("dict", "RTL defines: name -> value (\"\" for a bare define)"),
     "rtl_includes": F("list[path]", "RTL include directories"),

@@ -1,0 +1,513 @@
+"""SiPath, ORFS and LibreLane Classic on one workload, judged by the same checks (#113).
+
+    python3 bench/flow_compare.py WORKLOAD [--flows sipath,orfs,librelane] [--config default|tuned]
+        [--repeat N] [--cpus 12] [--memory 24g] [--timeout S] [--out DIR] [--judge-only]
+
+WORKLOAD is a name under bench/workloads (gcd8, aes) or a workload.yaml. Every
+flow gets the same inputs and settings (RTL, SDC, core utilization, aspect,
+core margin, top routing layer, chip core or embedded macro); ``--config tuned``
+adds what the workload lists for each flow under ``tuned``. Each run is one
+container (SiPath: its attempts' containers) on the same native platform, with
+the same CPU and memory limits and wall-time budget:
+
+* SiPath: ``sipath run`` on a generated design file (the reference flow with
+  signoff) in the locked SiPath tools image;
+* ORFS: ``make`` with a generated config.mk in the same image (its
+  OpenROAD-flow-scripts tree and tools at the same commit), natively;
+* LibreLane Classic: ``librelane`` in the locked LibreLane image
+  (``images.librelane_arm64``) with a generated config, on the same PDK tree.
+
+Each flow's final layout (its routed OpenROAD database and final netlist) is
+then judged by one SiPath run starting from it (design ``layout``; steps
+``extract`` and ``signoff``, not failing the run): OpenRCX extraction at every
+corner, the PDK's KLayout DRC, KLayout LVS and Magic/Netgen LVS, antennas,
+setup, hold and DRV on all nine corners, annotation. A run passes when the
+judge's required checks pass with either LVS engine matching (the KLayout deck
+cannot pair a few cells, sipath/pdks/sky130/lvs_exclude_*.cells; Netgen can);
+a flow finishing is not a pass. Excluded cells a layout uses are waived in the
+judge and recorded.
+
+Each run writes ``<out>/<workload>/<config>/<flow>.<n>/record.json``: the
+workload, flow, configuration and budget; images, tool versions and the PDK
+release; the SHA-256 of every input and of the final GDS, database and
+netlist; the flow's wall time and exit status (a timeout or a missing layout
+is a failed run); and the judge's verdict with DRC, both LVS results,
+antennas, worst setup and hold over the corners, DRV counts, cell area,
+routed wirelength and the vectorless power estimate. ``bench/flow_compare.py
+--summary`` prints the scorecard from the records.
+"""
+from __future__ import annotations
+
+import glob
+import hashlib
+import json
+import os
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+from sipath.toolchain import image as _locked, lock  # noqa: E402
+
+FLOWS = ("sipath", "orfs", "librelane")
+WORKLOADS = os.path.join(ROOT, "bench", "workloads")
+ORFS_FLOW = "/OpenROAD-flow-scripts/flow"
+# the judge's checks: everything SiPath signs off, with both LVS engines; none fails the judge's own run
+JUDGE_CHECKS = ["drc", "density", "lvs", "lvs_netgen", "antenna", "setup", "hold", "drv", "annotation", "unconstrained"]
+
+
+def sha256(path: str | None) -> str | None:
+    if not path or not os.path.isfile(path):
+        return None
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def load_workload(arg: str) -> dict:
+    import yaml
+    path = arg if arg.endswith((".yaml", ".yml")) else os.path.join(WORKLOADS, arg, "workload.yaml")
+    with open(path) as f:
+        w = yaml.safe_load(f)
+    here = os.path.dirname(os.path.abspath(path))
+    w["path"] = os.path.abspath(path)
+    w["rtl"] = [os.path.normpath(os.path.join(here, p)) for p in w["rtl"]]
+    w["sdc_source"] = w["sdc"] = os.path.normpath(os.path.join(here, w["sdc"]))
+    tuned = w.setdefault("tuned", {})
+    if "FASTROUTE_TCL" in tuned.get("orfs", {}):
+        tuned["orfs"]["FASTROUTE_TCL"] = os.path.normpath(os.path.join(here, tuned["orfs"]["FASTROUTE_TCL"]))
+    return w
+
+
+def common_sdc(w: dict, out: str) -> str:
+    """The SDC every flow and the judge read: the workload's, plus the design-rule limits of the PDK's reference
+    configuration (open_pdks libs.tech/openlane/<scl>/config.tcl: MAX_TRANSITION_CONSTRAINT 0.75 ns,
+    MAX_FANOUT_CONSTRAINT 10), which SiPath and LibreLane apply on their own and ORFS's platform does not; with
+    them in the SDC every flow repairs toward the limits the judge checks."""
+    limits = w.get("limits") or {}
+    path = os.path.join(out, w["name"], "constraints.sdc")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(w["sdc_source"]) as f:
+        text = f.read().rstrip() + "\n"
+    text += "# design-rule limits of the PDK's reference configuration, added for every flow (bench/flow_compare.py)\n"
+    if limits.get("max_transition_ns") is not None:
+        text += f"set_max_transition {limits['max_transition_ns']} [current_design]\n"
+    if limits.get("max_fanout") is not None:
+        text += f"set_max_fanout {limits['max_fanout']} [current_design]\n"
+    with open(path, "w") as f:
+        f.write(text)
+    return path
+
+
+def tools_image(plat: str) -> str:
+    """The locked SiPath tools image's child for ``plat`` (the one every SiPath run uses by default)."""
+    from sipath.toolchain import qualified_record
+    rec = qualified_record(lock()["images"]["sipath"], plat)
+    if not rec:
+        raise SystemExit(f"no qualified SiPath tools image for {plat} in sipath/toolchain.json")
+    return rec["image"]
+
+
+def pdk_root() -> str:
+    """The directory holding the real sky130A tree (a ciel version directory): LibreLane's --pdk-root."""
+    from sipath.pdk import load
+    tree = os.path.realpath(os.path.dirname(load("sky130A").tech_lef))
+    while os.path.basename(tree) != "sky130A":
+        tree = os.path.dirname(tree)
+    return os.path.dirname(tree)
+
+
+def docker_run(image: str, plat: str, args: list[str], mounts: list[str], log: str, budget: dict,
+               env: dict | None = None) -> tuple[int, float, bool]:
+    """One container with the run's CPU and memory limits; (exit status, wall seconds, timed out)."""
+    name = f"sipath-bench-{os.getpid()}-{int(time.time() * 1000)}"
+    cmd = ["docker", "run", "--rm", "--name", name, "--pull", "never", "--platform", plat,
+           "--cpus", str(budget["cpus"]), "--memory", budget["memory"], "-e", "HOME=/tmp"]
+    if sys.platform.startswith("linux"):
+        cmd += ["--user", f"{os.getuid()}:{os.getgid()}"]
+    for k, v in (env or {}).items():
+        cmd += ["-e", f"{k}={v}"]
+    for m in sorted(set(mounts)):
+        cmd += ["-v", f"{m}:{m}" + (":ro" if m.startswith(os.path.expanduser("~/.ciel")) else "")]
+    cmd += [image, *args]
+    t0 = time.time()
+    with open(log, "w") as f:
+        p = subprocess.Popen(cmd, stdout=f, stderr=subprocess.STDOUT)
+        try:
+            rc = p.wait(timeout=budget["timeout"])
+            return rc, round(time.time() - t0, 1), False
+        except subprocess.TimeoutExpired:
+            subprocess.run(["docker", "kill", name], capture_output=True)
+            p.wait()
+            return -1, round(time.time() - t0, 1), True
+
+
+# ------------------------------------------------------------------- flows
+def lib_margins(margin_um: float) -> dict:
+    """LibreLane's core margins are multiples of the row height (2.72 um) and the site width (0.46 um)."""
+    return {"TOP_MARGIN_MULT": max(1, round(margin_um / 2.72)), "BOTTOM_MARGIN_MULT": max(1, round(margin_um / 2.72)),
+            "LEFT_MARGIN_MULT": max(1, round(margin_um / 0.46)), "RIGHT_MARGIN_MULT": max(1, round(margin_um / 0.46))}
+
+
+def run_sipath(w: dict, cfg: str, d: str, budget: dict, plat: str) -> dict:
+    import yaml
+    design = {"name": w["name"], "top": w["top"], "mode": "macro", "pdk": "sky130A", "rtl": w["rtl"], "sdc": w["sdc"],
+              "core_utilization": w["core_utilization"], "aspect_ratio": w.get("aspect_ratio", 1.0),
+              "core_margin": w["core_margin_um"], "is_core": w["is_core"], "max_route_layer": w["max_route_layer"]}
+    # the reference flow; its signoff reports without failing the run, so a failed signoff still leaves the
+    # layout for the judge (SiPath's own verdict is recorded beside the judge's)
+    design["step_defaults"] = {"signoff": {"fail_on_violation": False}}
+    if cfg == "tuned":
+        design.update(w["tuned"].get("sipath", {}))
+    path = os.path.join(d, "design.yaml")
+    with open(path, "w") as f:
+        yaml.safe_dump(design, f, sort_keys=False)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("SIPATH_")}
+    env.update(SIPATH_RUNTIME="docker", SIPATH_PLATFORM=plat, SIPATH_THREADS=str(budget["cpus"]),
+               SIPATH_CPUS=str(budget["cpus"]), SIPATH_MEMORY=budget["memory"], SIPATH_BUDGET=str(budget["timeout"]))
+    run = os.path.join(d, "run")
+    t0 = time.time()
+    with open(os.path.join(d, "flow.log"), "w") as f:
+        p = subprocess.Popen([sys.executable, "-m", "sipath", "run", path, run], cwd=ROOT, env=env, stdout=f,
+                             stderr=subprocess.STDOUT)
+        try:
+            rc, timed_out = p.wait(timeout=budget["timeout"] + 300), False  # its own budget stops it first
+        except subprocess.TimeoutExpired:
+            p.kill()
+            rc, timed_out = -1, True
+    wall = round(time.time() - t0, 1)
+    sd, odb, verdict = None, None, None
+    try:
+        with open(os.path.join(run, "graph.json")) as f:
+            g = json.load(f)
+        verdict = g.get("verification")
+        att = g["attempts"] if isinstance(g["attempts"], list) else list(g["attempts"].values())
+        signed = [a for a in att if a["step"] == "signoff" and a["status"] in ("ok", "selected")]
+        if signed:
+            sd, odb = signed[-1]["dir"], signed[-1]["checkpoint"]
+    except (OSError, ValueError, KeyError):
+        pass
+    return {"exit": rc, "wall_s": wall, "timed_out": timed_out, "image": tools_image(plat),
+            "gds": os.path.join(sd, f"{w['top']}.gds") if sd else None, "odb": odb,
+            "netlist": os.path.join(sd, f"{w['top']}.v") if sd else None, "config_file": path,
+            "own_verdict": verdict}
+
+
+def run_orfs(w: dict, cfg: str, d: str, budget: dict, plat: str) -> dict:
+    keys = {"DESIGN_NAME": w["top"], "DESIGN_NICKNAME": w["name"], "PLATFORM": "sky130hd",
+            "VERILOG_FILES": " ".join(w["rtl"]), "SDC_FILE": w["sdc"],
+            "CORE_UTILIZATION": round(w["core_utilization"] * 100), "CORE_ASPECT_RATIO": w.get("aspect_ratio", 1.0),
+            "CORE_MARGIN": w["core_margin_um"], "MAX_ROUTING_LAYER": w["max_route_layer"],
+            "NUM_CORES": budget["cpus"]}
+    if cfg == "tuned":
+        keys.update(w["tuned"].get("orfs", {}))
+    path = os.path.join(d, "config.mk")
+    with open(path, "w") as f:
+        f.write("".join(f"export {k} = {v}\n" for k, v in keys.items()))
+    image = tools_image(plat)
+    work = os.path.join(d, "orfs")
+    mounts = [d, *{os.path.dirname(p) for p in w["rtl"] + [w["sdc"]]}]
+    if keys.get("FASTROUTE_TCL"):
+        mounts.append(os.path.dirname(keys["FASTROUTE_TCL"]))
+    rc, wall, to = docker_run(image, plat, ["bash", "-c", f"cd {ORFS_FLOW} && make DESIGN_CONFIG={path} "
+                                                           f"WORK_HOME={work}"], mounts, os.path.join(d, "flow.log"),
+                              budget)
+    res = os.path.join(work, "results", "sky130hd", w["name"], "base")
+    return {"exit": rc, "wall_s": wall, "timed_out": to, "image": image, "gds": os.path.join(res, "6_final.gds"),
+            "odb": os.path.join(res, "6_final.odb"), "netlist": os.path.join(res, "6_final.v"), "config_file": path}
+
+
+def run_librelane(w: dict, cfg: str, d: str, budget: dict, plat: str) -> dict:
+    root = pdk_root()
+    conf = {"DESIGN_NAME": w["top"], "VERILOG_FILES": w["rtl"], "CLOCK_PORT": w["clock_port"],
+            "CLOCK_PERIOD": w["clock_period_ns"], "PNR_SDC_FILE": w["sdc"], "SIGNOFF_SDC_FILE": w["sdc"],
+            "FP_SIZING": "relative", "FP_CORE_UTIL": round(w["core_utilization"] * 100),
+            "FP_ASPECT_RATIO": w.get("aspect_ratio", 1.0), "RT_MAX_LAYER": w["max_route_layer"],
+            "FP_PDN_MULTILAYER": bool(w["is_core"]), "ROUTING_CORES": budget["cpus"], **lib_margins(w["core_margin_um"])}
+    if cfg == "tuned":
+        conf.update(w["tuned"].get("librelane", {}))
+    path = os.path.join(d, "config.json")
+    with open(path, "w") as f:
+        json.dump(conf, f, indent=1)
+    image = _locked("librelane_arm64") if plat == "linux/arm64" else None
+    if not image:
+        raise SystemExit("LibreLane: only the locked arm64 image (images.librelane_arm64) is set up here")
+    mounts = [d, root, *{os.path.dirname(p) for p in w["rtl"] + [w["sdc"]]}]
+    rc, wall, to = docker_run(image, plat, ["librelane", "--manual-pdk", "--pdk-root", root, "--pdk", "sky130A",
+                                            "--scl", "sky130_fd_sc_hd", "--run-tag", "bench", "--overwrite", path],
+                              mounts, os.path.join(d, "flow.log"), budget)
+    final = os.path.join(d, "runs", "bench", "final")
+    return {"exit": rc, "wall_s": wall, "timed_out": to, "image": image,
+            "gds": os.path.join(final, "gds", f"{w['top']}.gds"), "odb": os.path.join(final, "odb", f"{w['top']}.odb"),
+            "netlist": os.path.join(final, "nl", f"{w['top']}.nl.v"), "config_file": path,
+            "supply_names": {"VDD": "VPWR", "VSS": "VGND"}}
+
+
+RUNNERS = {"sipath": run_sipath, "orfs": run_orfs, "librelane": run_librelane}
+
+
+# ------------------------------------------------------------------- judge
+def judge(w: dict, r: dict, d: str, budget: dict, plat: str) -> dict:
+    """SiPath's extraction and signoff on the flow's routed database: the same checks for every flow."""
+    import yaml
+    from sipath.design import Design
+    from sipath.pdk import load
+    if not (r.get("odb") and os.path.isfile(r["odb"]) and r.get("netlist") and os.path.isfile(r["netlist"])):
+        return {"pass": False, "reason": "no final database and netlist"}
+    pdk = load("sky130A")
+    probe = Design(name=w["name"], top=w["top"], netlist=r["netlist"], sdc=w["sdc"], mode="macro")
+    excluded = probe.excluded_in(r["netlist"], pdk)
+    design = {"name": w["name"], "top": w["top"], "mode": "macro", "pdk": "sky130A", "netlist": r["netlist"],
+              "layout": r["odb"], "sdc": w["sdc"], "core_utilization": w["core_utilization"],
+              "is_core": w["is_core"], "max_route_layer": w["max_route_layer"],
+              "flow": [{"step": "extract"},
+                       {"step": "signoff", "variants": [{"checks": JUDGE_CHECKS, "fail_on_violation": False}]}]}
+    if excluded:
+        design["allow_excluded"] = excluded
+    if r.get("supply_names"):
+        design["supply_names"] = r["supply_names"]
+    path = os.path.join(d, "judge.yaml")
+    with open(path, "w") as f:
+        yaml.safe_dump(design, f, sort_keys=False)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("SIPATH_")}
+    env.update(SIPATH_RUNTIME="docker", SIPATH_PLATFORM=plat, SIPATH_THREADS=str(budget["cpus"]))
+    run = os.path.join(d, "judge")
+    shutil.rmtree(run, ignore_errors=True)
+    t0 = time.time()
+    with open(os.path.join(d, "judge.log"), "w") as f:
+        rc = subprocess.run([sys.executable, "-m", "sipath", "run", path, run], cwd=ROOT, env=env, stdout=f,
+                            stderr=subprocess.STDOUT).returncode
+    out = {"exit": rc, "wall_s": round(time.time() - t0, 1), "excluded_cells_waived": excluded}
+    try:
+        with open(os.path.join(run, "graph.json")) as f:
+            g = json.load(f)
+    except (OSError, ValueError):
+        return {**out, "pass": False, "reason": "the judge wrote no graph"}
+    att = g["attempts"] if isinstance(g["attempts"], list) else list(g["attempts"].values())
+    ok = {a["step"]: a for a in att if a["status"] in ("ok", "selected")}
+    if "signoff" not in ok:
+        failed = [a for a in att if a["status"] == "failed"]
+        return {**out, "pass": False, "reason": (failed[-1].get("error") or "judge failed")[:400] if failed else
+                "the judge did not reach signoff"}
+    with open(os.path.join(ok["signoff"]["dir"], "signoff.json")) as f:
+        s = json.load(f)
+    m = ok["extract"]["metrics"]
+    corners = (s.get("timing") or {}).get("corners") or {}
+    lvs_k, lvs_n = (s.get("lvs") or {}).get("match"), (s.get("lvs_netgen") or {}).get("match")
+    # the judge's verdict: every required check but LVS, which passes when either engine matches
+    other = [f for f in s["failures"] if f.split(":")[0] not in ("lvs", "lvs_netgen")]
+    required = set(s.get("required") or [])
+    blocking = [f for f in other if f.split(":")[0] in required]
+    lvs_ok = bool(lvs_k or lvs_n)
+    from orfs_compare import def_wirelength  # the same wirelength measure as the ORFS benchmark
+    final_def = os.path.join(ok["signoff"]["dir"], f"{w['top']}.def")
+    return {**out, "pass": not blocking and lvs_ok, "failures": s["failures"], "blocking": blocking,
+            "drc": (s.get("drc") or {}).get("count"), "density": (s.get("density") or {}).get("count"),
+            "lvs_klayout": lvs_k, "lvs_netgen": lvs_n, "antenna": (s.get("antenna") or {}).get("violations"),
+            "setup_wns_ns": min((c["wns"] for c in corners.values() if c.get("wns") is not None), default=None),
+            "setup_tns_ns": min((c["tns"] for c in corners.values() if c.get("tns") is not None), default=None),
+            "hold_whs_ns": min((c["whs"] for c in corners.values() if c.get("whs") is not None), default=None),
+            "setup_wns_by_process": _by_process(corners, "wns"), "hold_whs_by_process": _by_process(corners, "whs"),
+            "corners": sorted(corners), "drv_slew": m.get("drv_slew"), "drv_cap": m.get("drv_cap"),
+            "drv_fanout": m.get("drv_fanout"), "cell_area_um2": m.get("cell_area_um2"),
+            "logic_insts": m.get("logic_insts"), "std_util": m.get("std_util"),
+            "wirelength_um": def_wirelength(final_def), "power_total_w": m.get("power_total_w"),
+            "power_note": "vectorless default activity at the typical corner (OpenSTA), not a workload trace",
+            "judge_dir": run}
+
+
+def _by_process(corners: dict, key: str) -> dict:
+    """The worst value per process corner (tt, ss, ff) over its RC corners."""
+    out: dict = {}
+    for name, c in corners.items():
+        if c.get(key) is not None:
+            p = name.split("_")[0]
+            out[p] = min(out.get(p, c[key]), c[key])
+    return out
+
+
+def own_report(flow: str, r: dict, d: str) -> dict:
+    """The flow's own timing report, beside the judge's: the setup and hold slack each flow says it reached,
+    for the corners it analyses (ORFS: the typical corner; LibreLane: its nine corners; SiPath: its own
+    signoff, on its own database before the judge reloads it)."""
+    def proc(name: str) -> str:
+        m = re.search(r"_(tt|ss|ff)_", name + "_")
+        return m.group(1) if m else name
+    try:
+        if flow == "sipath":
+            path = os.path.join(os.path.dirname(r["odb"]), "signoff.json")
+            with open(path) as f:
+                corners = (json.load(f).get("timing") or {}).get("corners") or {}
+            return {"source": path, "setup_wns_by_process": _by_process(corners, "wns"),
+                    "hold_whs_by_process": _by_process(corners, "whs")}
+        if flow == "orfs":
+            rep = glob.glob(os.path.join(d, "orfs", "logs", "*", "*", "base", "6_report.json"))
+            with open(rep[0]) as f:
+                m = json.load(f)
+            return {"source": rep[0], "setup_wns_by_process": {"tt": m.get("finish__timing__setup__ws")},
+                    "hold_whs_by_process": {"tt": m.get("finish__timing__hold__ws")}}
+        if flow == "librelane":
+            path = os.path.join(d, "runs", "bench", "final", "metrics.json")
+            with open(path) as f:
+                m = json.load(f)
+            out: dict = {"source": path, "setup_wns_by_process": {}, "hold_whs_by_process": {}}
+            for k, v in m.items():
+                for pre, key in (("timing__setup__ws__corner:", "setup_wns_by_process"),
+                                 ("timing__hold__ws__corner:", "hold_whs_by_process")):
+                    if k.startswith(pre) and isinstance(v, (int, float)):
+                        p = proc(k[len(pre):])
+                        out[key][p] = min(out[key].get(p, v), v)
+            return out
+    except (OSError, ValueError, IndexError, TypeError):
+        return {"source": None}
+    return {}
+
+
+# ------------------------------------------------------------------- record
+def tool_versions(flow: str) -> dict:
+    images = lock()["images"]
+    return dict((images["librelane_arm64"] if flow == "librelane" else images["sipath"]).get("tools", {}))
+
+
+def one(w: dict, flow: str, cfg: str, n: int, out: str, budget: dict, plat: str, judge_only: bool) -> dict:
+    d = os.path.join(out, w["name"], cfg, f"{flow}.{n}")
+    rec_path = os.path.join(d, "record.json")
+    if judge_only:
+        with open(rec_path) as f:
+            rec = json.load(f)
+        r = rec["flow_result"]
+    else:
+        shutil.rmtree(d, ignore_errors=True)
+        os.makedirs(d)
+        print(f"{w['name']} {cfg} {flow}.{n}: running ({budget['cpus']} CPUs, {budget['memory']}, "
+              f"{budget['timeout']} s)", flush=True)
+        started, load0 = time.strftime("%Y-%m-%dT%H:%M:%S%z"), [round(x, 1) for x in os.getloadavg()]
+        r = RUNNERS[flow](w, cfg, d, budget, plat)
+        rec = {"workload": w["name"], "workload_file": w["path"], "flow": flow, "config": cfg, "repeat": n,
+               "budget": budget, "platform": plat, "host": f"{platform.system()} {platform.machine()}",
+               "cpus_host": os.cpu_count(), "started": started,
+               "load_avg_start": load0,
+               "sipath_commit": _commit(), "tools": tool_versions(flow), "pdk": _pdk_release(),
+               "inputs": {p: sha256(p) for p in w["rtl"] + [w["sdc_source"], w["sdc"]]},
+               "limits": w.get("limits"), "config_sha256": sha256(r.get("config_file")),
+               "flow_result": r}
+    layout_ok = bool(r.get("odb") and os.path.isfile(r["odb"]) and r.get("gds") and os.path.isfile(r["gds"]))
+    rec.setdefault("load_avg_end", [round(x, 1) for x in os.getloadavg()])
+    rec["outputs"] = {k: sha256(r.get(k)) for k in ("gds", "odb", "netlist")}
+    if r.get("timed_out"):
+        rec["judge"] = {"pass": False, "reason": f"timed out after {r['wall_s']} s"}
+    elif not layout_ok:
+        rec["judge"] = {"pass": False, "reason": "no final GDS and database (a missing file is a failed run)"}
+    else:
+        print(f"{w['name']} {cfg} {flow}.{n}: flow exit {r['exit']} in {r['wall_s']} s; judging", flush=True)
+        rec["judge"] = judge(w, r, d, budget, plat)
+    rec["own_report"] = own_report(flow, r, d)
+    rec["pass"] = bool(rec["judge"].get("pass"))
+    with open(rec_path, "w") as f:
+        json.dump(rec, f, indent=1)
+    j = rec["judge"]
+    print(f"{w['name']} {cfg} {flow}.{n}: {'PASS' if rec['pass'] else 'FAIL'}"
+          + (f" ({'; '.join(j.get('blocking') or [])[:200] or j.get('reason', '')})" if not rec["pass"] else ""),
+          flush=True)
+    return rec
+
+
+def _commit():
+    r = subprocess.run(["git", "-C", ROOT, "describe", "--always", "--dirty", "--abbrev=12"], capture_output=True,
+                       text=True)
+    return r.stdout.strip() or None
+
+
+def _pdk_release():
+    from sipath.pdk import load
+    from sipath.toolchain import pdk_status
+    st = pdk_status(load("sky130A")) or {}
+    return {k: st.get(k) for k in ("version", "locked", "match")}
+
+
+# ------------------------------------------------------------------- scorecard
+def summary(out: str, workload: str | None = None) -> str:
+    import statistics
+    recs = []
+    for p in sorted(glob.glob(os.path.join(out, workload or "*", "*", "*", "record.json"))):
+        with open(p) as f:
+            recs.append(json.load(f))
+    rows = ["| workload | config | flow | runs | passed | median wall (s) | wall spread (s) | core-h (median) | "
+            "DRC | LVS KLayout / Netgen | antenna | setup WNS tt / ss / ff (ns) | flow's own setup WNS tt / ss / ff | "
+            "worst hold (ns) | DRV slew/cap/fanout | cell area (µm²) | wirelength (µm) | power (mW, vectorless) |",
+            "|" + "---|" * 18]
+    groups: dict = {}
+    for r in recs:
+        groups.setdefault((r["workload"], r["config"], r["flow"]), []).append(r)
+    for (wl, cfg, flow), rs in sorted(groups.items()):
+        walls = [r["flow_result"]["wall_s"] for r in rs if not r["flow_result"].get("timed_out")]
+        passed = [r for r in rs if r["pass"]]
+        med = statistics.median(walls) if walls else None
+        last = (passed or rs)[-1]["judge"]
+
+        def f(v, fmt="{:,.0f}"):
+            return "–" if v is None else fmt.format(v)
+        drv = "/".join(f(last.get(k), "{}") for k in ("drv_slew", "drv_cap", "drv_fanout"))
+        lvs = f"{f(last.get('lvs_klayout'), '{}')} / {f(last.get('lvs_netgen'), '{}')}"
+        power = last.get("power_total_w")
+
+        def tsf(by):
+            return " / ".join(f((by or {}).get(p), "{:+.2f}") for p in ("tt", "ss", "ff"))
+        own = (passed or rs)[-1].get("own_report") or {}
+        own_setup = tsf(own.get("setup_wns_by_process"))
+        rows.append(f"| {wl} | {cfg} | {flow} | {len(rs)} | {len(passed)} | {f(med)} | "
+                    f"{f(max(walls) - min(walls) if walls else None)} | "
+                    f"{f(med * rs[0]['budget']['cpus'] / 3600 if med else None, '{:.2f}')} | {f(last.get('drc'), '{}')} | "
+                    f"{lvs} | {f(last.get('antenna'), '{}')} | {tsf(last.get('setup_wns_by_process'))} | {own_setup} | "
+                    f"{f(last.get('hold_whs_ns'), '{:+.3f}')} | {drv} | {f(last.get('cell_area_um2'))} | "
+                    f"{f(last.get('wirelength_um'))} | {f(power * 1e3 if power is not None else None, '{:.3f}')} |")
+    return "\n".join(rows)
+
+
+def main(argv) -> int:
+    args = list(argv)
+
+    def opt(name, default=None):
+        if name in args:
+            i = args.index(name)
+            v = args[i + 1]
+            del args[i:i + 2]
+            return v
+        return default
+    if not args or "-h" in args or "--help" in args:
+        print(__doc__)
+        return 0
+    out = os.path.abspath(opt("--out", os.path.join(ROOT, "runs", "bench", "flows")))
+    if "--summary" in args:
+        args.remove("--summary")
+        print(summary(out, args[0] if args else None))
+        return 0
+    flows = opt("--flows", ",".join(FLOWS)).split(",")
+    cfg = opt("--config", "default")
+    repeat = int(opt("--repeat", "1"))
+    plat = opt("--platform", "linux/arm64")
+    judge_only = "--judge-only" in args
+    if judge_only:
+        args.remove("--judge-only")
+    w = load_workload(args[0])
+    w["sdc"] = common_sdc(w, out)
+    budget = {"cpus": int(opt("--cpus", "12")), "memory": opt("--memory", "24g"),
+              "timeout": int(opt("--timeout", str(w.get("timeout_s", 7200))))}
+    bad = [f for f in flows if f not in FLOWS]
+    if bad or cfg not in ("default", "tuned"):
+        print(f"--flows from {FLOWS}; --config default or tuned")
+        return 2
+    sys.path.insert(0, os.path.join(ROOT, "bench"))
+    recs = [one(w, f, cfg, n, out, budget, plat, judge_only) for n in range(repeat) for f in flows]
+    print(summary(out, w["name"]))
+    return 0 if all(r["pass"] for r in recs) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

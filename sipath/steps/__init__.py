@@ -121,7 +121,7 @@ CAPS = {
     "ppa": (("placed",), ()),
 }
 for _name, _checks in params.CHECK_STEPS.items():  # a check step streams the GDS when one of its checks reads it
-    _gds = bool({"drc", "density", "lvs", "lvs_full", "magic_drc", "xor"} & set(_checks))
+    _gds = bool({"drc", "density", "lvs", "lvs_full", "magic_drc", "xor", "lvs_netgen"} & set(_checks))
     CAPS[_name] = (_signoff_needs(_checks), ("powered_netlist",) + (("gds",) if _gds else ()))
 for _name, (_req, _prov) in CAPS.items():
     STEPS[_name].requires = _req if callable(_req) else frozenset(_req)

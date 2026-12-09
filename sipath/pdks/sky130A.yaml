@@ -237,6 +237,9 @@ signoff:
     sky130_fd_pr__cap_mim_m3_1: sky130_fd_pr__model__cap_mim
     sky130_fd_pr__cap_mim_m3_2: sky130_fd_pr__model__cap_mim_m4
   lvs_threads: 8
+  # second LVS engine (signoff check lvs_netgen): Magic's extraction (magic_rc) compared by Netgen with the
+  # PDK's setup, over the cells' full SPICE (lvs_full_cell_spice)
+  netgen_setup: ${pdk_root}/${variant}/libs.tech/netgen/${variant}_setup.tcl
   # drawing layer -> text layer, low to high: supply nets get one label on the highest
   label_layers: {met1: [68, 20, 68, 5], met2: [69, 20, 69, 5], met3: [70, 20, 70, 5], met4: [71, 20, 71, 5],
                  met5: [72, 20, 72, 5]}

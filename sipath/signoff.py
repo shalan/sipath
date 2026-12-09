@@ -685,6 +685,15 @@ def lvs_full(ctx, gds: str) -> dict:
     return {**res, "schematic": sch, **info}
 
 
+def lvs_netgen(ctx, gds: str, verilog: str) -> dict:
+    """The second LVS engine: Magic's extraction of ``gds`` compared by Netgen with the powered netlist
+    (``verilog``) over the PDK's full cell SPICE (sipath.tools.netgen)."""
+    from .tools import netgen
+    so = _cfg(ctx)
+    return netgen.lvs(ctx, gds, ctx.design.top, verilog, list(so["lvs_full_cell_spice"]), so["netgen_setup"],
+                      so["magic_rc"], error=SignoffError)
+
+
 # -------------------------------------------------------------------- timing
 class _View:
     """Minimal context for helpers that take ``ctx`` (session + outputs)."""
@@ -1012,7 +1021,7 @@ def run(ctx) -> dict:
         summary["corners_squared"] = corners[:20]
     timings = {}
     phys = [c for c in ("drc", "lvs") if c in checks]
-    if phys or any(c in checks for c in ("density", "magic_drc", "xor")):  # every check on the GDS streams it
+    if phys or any(c in checks for c in ("density", "magic_drc", "xor", "lvs_netgen")):  # every check on the GDS streams it
         t = time.time()
         g = stream_gds(ctx, final_def, ctx.path(f"{d.top}.gds"))
         summary["gds"] = {"file": ctx.path(f"{d.top}.gds"), **{k: g[k] for k in ("cells", "empty", "orphan",
@@ -1086,6 +1095,15 @@ def run(ctx) -> dict:
                             "device netlist (full-device LVS needs every cell's devices)")
         else:
             jobs["lvs_full"] = lambda: lvs_full(ctx, summary["gds"]["file"])
+    if "lvs_netgen" in checks:
+        so = _cfg(ctx)
+        missing = [k for k in ("magic_rc", "netgen_setup", "lvs_full_cell_spice") if not so.get(k)]
+        if "gds" not in summary:
+            failures.append("lvs_netgen: no GDS")
+        elif missing:
+            failures.append(f"lvs_netgen: the PDK gives no signoff.{', signoff.'.join(missing)}")
+        else:
+            jobs["lvs_netgen"] = lambda: lvs_netgen(ctx, summary["gds"]["file"], final_pwr_v)
     tchecks = [c for c in ("setup", "hold", "drv", "annotation", "unconstrained") if c in checks]
     if tchecks:
         spefs = ctx.ancestor_output("spef_corners") or {}
@@ -1131,6 +1149,10 @@ def run(ctx) -> dict:
         if not summary["lvs_full"]["match"]:
             failures.append(f"lvs_full: {summary['lvs_full'].get('reason') or 'netlists do not match'} "
                             f"({summary['lvs_full']['errors']} mismatches, report {summary['lvs_full']['report']})")
+    if "lvs_netgen" in results:
+        summary["lvs_netgen"] = results["lvs_netgen"]
+        if not summary["lvs_netgen"]["match"]:
+            failures.append(f"lvs_netgen: {summary['lvs_netgen']['reason']} (report {summary['lvs_netgen']['report']})")
     if "xor" in results:
         summary["xor"] = results["xor"]
         if summary["xor"]["count"]:
@@ -1188,6 +1210,8 @@ def run(ctx) -> dict:
         m["lvs_match"] = summary["lvs"].get("match", False)
     if "lvs_full" in summary:
         m["lvs_full_match"] = summary["lvs_full"].get("match", False)
+    if "lvs_netgen" in summary:
+        m["lvs_netgen_match"] = summary["lvs_netgen"].get("match", False)
     for k in ("magic_drc", "xor"):
         if summary.get(k, {}).get("count") is not None:
             m[f"{k}_violations"] = summary[k]["count"]
