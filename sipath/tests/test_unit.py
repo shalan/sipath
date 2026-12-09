@@ -2284,6 +2284,44 @@ class Harnesses(unittest.TestCase):
         self.assertIn("M1M2_PR ( * * 0 ) ( 60 * )", text)  # squaring it would draw a zero-length path
         self.assertEqual(fix_zero_ext_corners(path), [])  # idempotent
 
+    def test_short_end_jogs_are_dropped(self):
+        from sipath.signoff import fix_short_end_jogs
+        path = os.path.join(self.tmp, "j.def")
+        nets = ("NETS 6 ;\n"  # the OpenFrame UART's RESET_B jog (5 nm, extension 0): dropped
+                "    - a ( u1 RESET_B ) ( u2 X ) + USE SIGNAL\n"
+                "      + ROUTED li1 ( 3075330 521050 ) L1M1_PR_MR ( 3078090 * ) M1M2_PR ( * 535670 ) M1M2_PR ( 3078555 * )\n"
+                "     ( * 535330 ) ( * 534820 ) ( 3078550 * 0 )\n"
+                "      NEW met1 ( 3088215 538220 0 ) ( 3088210 * ) ( * 538050 ) ( 3087750 * ) M1M2_PR ;\n"  # start jog
+                "    - b ( u3 A ) ( u4 Y ) + USE SIGNAL\n"
+                "      + ROUTED met1 ( 100 100 ) ( * 500 ) ( 105 * ) M1M2_PR\n"  # a via on the jog: kept
+                "      NEW met1 ( 100 900 ) ( * 1300 0 ) ( 105 * 0 )\n"  # the corner's extension is 0: kept
+                "      NEW met1 ( 200 100 ) ( * 500 ) ( * 505 0 )\n"  # straight on: kept
+                "      NEW met1 ( 300 100 ) ( * 500 ) ( 380 * 0 ) ;\n"  # longer than half the width: kept
+                "    - c ( u5 A ) ( u6 Y ) + USE SIGNAL\n"
+                "      + ROUTED met1 ( 400 100 ) ( * 500 ) ( 405 * ) ;\n"  # default extension (70): kept
+                "    - d ( u7 A ) ( u8 Y ) + USE SIGNAL\n"
+                "      + ROUTED met1 ( 500 100 0 ) ( 505 * ) ( * 105 0 ) ;\n"  # the segment before is too short: kept
+                "    - e ( u9 A ) ( u10 Y ) + USE SIGNAL\n"  # met3 (0.3 um): 80 nm before the corner with extension
+                "      + ROUTED met3 ( 600 0 0 ) ( * 80 ) ( 630 * 0 ) ;\n"  # 0 does not cover its square: kept
+                "    - f ( u11 A ) ( u12 Y ) + USE SIGNAL\n"
+                "      + ROUTED met1 ( 700 100 ) ( * 500 ) ( 705 * 0 )\n"  # wider by its rule: kept
+                "      NEW met1 TAPER ( 800 100 ) ( * 500 ) ( 805 * 0 ) + NONDEFAULTRULE wide2x ;\n"  # TAPER: dropped
+                "END NETS\n")
+        with open(path, "w") as f:
+            f.write("VERSION 5.8 ;\nUNITS DISTANCE MICRONS 1000 ;\n" + nets + "END DESIGN\n")
+        widths = {"li1": 0.17, "met1": 0.14, "met2": 0.14, "met3": 0.3}
+        self.assertEqual(fix_short_end_jogs(path, widths), [{"net": "a", "at": (3078550, 534820)},
+                                                            {"net": "a", "at": (3088215, 538220)},
+                                                            {"net": "f", "at": (805, 500)}])
+        with open(path) as f:
+            text = f.read()
+        self.assertIn("     ( * 535330 ) ( * 534820 )\n      NEW met1 ( 3088210 538220 ) ( * 538050 )", text)
+        for kept in ("( 105 * ) M1M2_PR", "( * 1300 0 ) ( 105 * 0 )", "( * 505 0 )", "( 380 * 0 )", "( 405 * )",
+                     "( 500 100 0 ) ( 505 * ) ( * 105 0 )", "( 600 0 0 ) ( * 80 ) ( 630 * 0 )", "( 705 * 0 )"):
+            self.assertIn(kept, text)
+        self.assertIn("TAPER ( 800 100 ) ( * 500 ) + NONDEFAULTRULE", text)
+        self.assertEqual(fix_short_end_jogs(path, widths), [])  # idempotent
+
     def test_frame_integration_inputs(self):
         copied = self.h.prepare_frame(self.tmp)
         self.assertEqual(copied, ["caravel_openframe.mag", "chip_io_openframe.mag", "frame/"])
@@ -6162,6 +6200,15 @@ class Adaptive(unittest.TestCase):
         self.assertEqual(glob_[0], {"density": 0.75})
         a.metrics = {"std_util": 0.754}  # global placement cannot go below the cells' utilization
         self.assertEqual(len(adapt_place(f, a, {})), 1)
+        # 600 um2 of cells in an 800 um2 core: the first blockage (256 um2 at 70%) leaves them 0.83 of the rest,
+        # the second (100 um2 more) would leave 0.87, over max_fill 0.85: skipped, as GPL-0301 would refuse it
+        a.metrics = {"std_util": 0.75, "cell_area_um2": 600.0}
+        (blk, why), = adapt_place(f, a, {})
+        self.assertEqual([b["box"] for b in blk["blockages"]], [[12, 2, 28, 18]])
+        self.assertNotIn("placement 91", why)
+        self.assertEqual(len(adapt_place(f, a, {"max_fill": 0.9})[0][0]["blockages"]), 2)
+        a.metrics = {"std_util": 0.84, "cell_area_um2": 672.0}  # no room for any: no blockage proposal
+        self.assertEqual(adapt_place(f, a, {}), [])
         a.outputs = {"heatmaps": {"placement": {"hotspots": []}}}
         self.assertEqual(adapt_place(f, a, {}), [])
 
@@ -6357,6 +6404,18 @@ class PadPlan(unittest.TestCase):
                 if kind:
                     kinds[name] = kind
         return out, kinds
+
+    def test_bond_pin_is_told_by_its_area_not_its_direction(self):
+        """IHP's newer sg13g2_io.lef declares IOPadIn's bond pin `pad` INPUT (it was INOUT): counted as a
+        core-side pin, it turned the IHP pad rows around (R180/R90, the bond pads facing the core)."""
+        from sipath.chip import _bond_pin
+        pad = [[5000, 0, 75000, 3000]] * 6  # 70 x 3 um on six layers, on the die edge
+        p2c = [[39830, 157810, 40120, 180000], [39725, 179710, 40225, 180000]]
+        for io in ("INOUT", "INPUT"):
+            pins = [("iovdd", "POWER", "INOUT", [[0, 93500, 80000, 119000]]), ("p2c", "SIGNAL", "OUTPUT", p2c),
+                    ("pad", "SIGNAL", io, pad)]
+            self.assertEqual(_bond_pin(pins), "pad", io)
+        self.assertIsNone(_bond_pin([("vdd", "POWER", "INOUT", [[0, 0, 10, 10]])]))  # a supply pad: none
 
     def test_mcu8_pad_list_passes(self):
         from sipath import padplan

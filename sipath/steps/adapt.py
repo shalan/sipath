@@ -2,7 +2,8 @@
 
 ``adapt_place`` reads the selected placement's heatmaps (placement density and
 RUDY by default) and proposes two attempts: the same parameters with partial
-placement blockages over the hotspot boxes (a local answer, ``max_density``),
+placement blockages over the hotspot boxes (a local answer, ``max_density``;
+only the hotspots whose blockages still leave the cells room, ``max_fill``),
 and the same parameters with a lower global ``density`` (a global answer; only
 while it stays above the cells' utilization, which global placement cannot
 spread below).
@@ -13,7 +14,10 @@ from __future__ import annotations
 from .. import heatmap, params as params_mod
 
 DEFAULTS = {"maps": ["placement", "rudy"], "max_density": 70, "density_step": 0.05, "min_density": 0.3,
-            "max_blockages": 6}
+            "max_blockages": 6, "max_fill": 0.85}
+# max_fill: the most of the core's unblocked area the cells may take once the blockages are in. Global placement
+# needs room beyond the cells' own area: OpenROAD 26Q4 adds a pin-density allowance to it (about 12% on gcd8)
+# and stops (GPL-0301) when that exceeds the free area, where older releases placed the same blockages.
 
 
 def _options(fn, opts):
@@ -25,6 +29,29 @@ def _covered(box, boxes, share: float = 0.5) -> bool:
     """``box`` mostly inside one of ``boxes`` (overlap above ``share`` of its area)."""
     area = (box[2] - box[0]) * (box[3] - box[1]) or 1.0
     return any(heatmap.overlap(box, b) / area > share for b in boxes)
+
+
+def _blocked(box, max_density) -> float:
+    """Area a partial blockage takes from placement (um2)."""
+    return (box[2] - box[0]) * (box[3] - box[1]) * (1 - max_density / 100)
+
+
+def _fitting(new, have, cfg, metrics):
+    """The proposed hotspot boxes, highest peak first, whose blockages (with those already there) leave the cells
+    at most ``max_fill`` of the unblocked core; the rest are skipped. All of them when the placement did not
+    report its cell area and utilization (the core area follows from the two)."""
+    cells, util = metrics.get("cell_area_um2"), metrics.get("std_util")
+    if not cells or not util:
+        return new
+    core = cells / util
+    blocked = sum(_blocked(b["box"], b.get("max_density", cfg["max_density"])) for b in have)
+    out = []
+    for box, why in new:
+        more = _blocked(box, cfg["max_density"])
+        if core - blocked - more > 0 and cells / (core - blocked - more) <= cfg["max_fill"]:
+            out.append((box, why))
+            blocked += more
+    return out
 
 
 def adapt_place(flow, attempt, cfg: dict) -> list[tuple[dict, str]]:
@@ -41,6 +68,7 @@ def adapt_place(flow, attempt, cfg: dict) -> list[tuple[dict, str]]:
         if not _covered(h["box"], have + [b for b, _ in new]):
             new.append((h["box"], f"{m} {h['peak']:.3g} at {h['box']}"))
     room = max(0, cfg["max_blockages"] - len(have))
+    new = _fitting(new, p.get("blockages") or [], cfg, attempt.metrics or {})
     if new and room:
         new = new[:room]
         blk = list(p.get("blockages") or []) + [{"box": b, "max_density": cfg["max_density"]} for b, _ in new]

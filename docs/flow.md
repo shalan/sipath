@@ -436,15 +436,21 @@ for all, `box` for those in a box).
   again. MCP's `adapt_step` runs more rounds on a step an agent ran.
 - `place` (the built-in adapter, options `maps` [placement, rudy],
   `max_density` 70, `density_step` 0.05, `min_density` 0.3, `max_blockages`
-  6) proposes two attempts:
+  6, `max_fill` 0.85) proposes two attempts:
   - **Local:** the same parameters plus partial placement blockages
     (`place` `blockages`: `create_blockage -max_density`) over the hotspot
-    boxes not covered yet. They guide global placement only. The step removes
+    boxes not covered yet, highest peak first, skipping any whose blockage
+    would leave the cells more than `max_fill` of the unblocked core.
+    OpenROAD 26Q4's global placement adds a pin-density allowance to the
+    cells' area (about 12% on gcd8) and stops (GPL-0301) when that exceeds
+    the free area. They guide global placement only. The step removes
     exactly the blockages it created before legalization (fixed taps inside
     one fail `check_placement`), so the checkpoint carries none.
   - **Global:** a lower `density`, only while it stays above the cells'
     utilization, which global placement cannot spread below.
-- Measured on gcd8 at 65% core utilization and density 0.8 (two rounds):
+- Measured on gcd8 at 65% core utilization and density 0.8 (two rounds,
+  OpenROAD before 26Q4; on 26Q4 `max_fill` keeps two of the three hotspots,
+  and the hot share goes from 35.9% to 34.4%):
   - **Round 1:** blockages over three density hotspots took the hot share of
     the placement map from 20% to 8%, with setup slack 4.614 → 4.572 ns.
   - **Round 2:** no proposal scored better, so the rounds stopped.

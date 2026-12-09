@@ -1581,7 +1581,7 @@ class LiveBudget(unittest.TestCase):
                  {"step": "place", "variants": [{"density": 0.5}, {"density": 0.6}, {"density": 0.7}],
                   "parallel": 3, "score": "routability_then_wns"}]
         f = designfile.run(dp8.make_design(), os.path.join(wd, "sweep"), RUNNER, flow_steps=sweep,
-                           config=Config(threads=6))
+                           config=Config.load(threads=6))
         self.assertEqual((f.allocation["place"]["at_once"], f.allocation["place"]["threads_each"]), (3, 2))
         for a in f.steps["place"].attempts:  # its share, not the machine's cores: the process's own count (started
             # with 2, or set to 2), not a set_thread_count line a process already at 2 does not need
@@ -1590,7 +1590,9 @@ class LiveBudget(unittest.TestCase):
                                        "route_repair", "extract")]
         run = os.path.join(wd, "wall")
         with self.assertRaises(BudgetExceeded):
-            designfile.run(dp8.make_design(), run, RUNNER, flow_steps=steps, config=Config(budget_s=15))
+            # Config.load, as the resume below gets: a bare Config() skips SIPATH_* (e.g. SIPATH_RUNTIME=docker),
+            # and the resume would see the run's configuration changed and run every step again
+            designfile.run(dp8.make_design(), run, RUNNER, flow_steps=steps, config=Config.load(budget_s=15))
         g = _read_json(os.path.join(run, "graph.json"))
         self.assertEqual(g["verification"]["execution"], "budget")
         self.assertIn("budget", {a["status"] for a in g["attempts"]})
