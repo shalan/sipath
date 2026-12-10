@@ -43,6 +43,26 @@ at the slow corner with the Liberty wire-load model).
 6. **Checks and proof.** An unmapped cell (e.g. a latch) or an excluded cell
    fails the step. The selected netlist is then checked against the RTL
    (Yosys, cell functions from the Liberty file):
+   - **clocks first**: the SAT checks below step every flop at once,
+     whatever clocks it, so they cannot see a flop on the wrong clock or
+     edge. Each flop's clock is followed back through buffers and inverters
+     to an input port (an inverter flips the edge), in the RTL and in the
+     netlist. A netlist flop clocked from a port or edge no RTL flop uses,
+     or other than the RTL register of its name, fails the step
+     ([#137](https://github.com/shalan/sipath/issues/137)); the result
+     records the `clocks` it found. A clock made by logic (an AND clock gate
+     in the RTL) cannot be followed: the result is inconclusive, not a proof.
+   - **macros**: a design with hard macros (or `rtl_blackboxes`) is checked
+     at their boundary ([#14](https://github.com/shalan/sipath/issues/14)).
+     Both sides read the macros' Liberty as black boxes and are cut at the
+     same macro instances: each instance's outputs become inputs shared by
+     the RTL and the netlist, and its inputs become outputs compared every
+     cycle. A wrong address, data, chip-select or clock connection of a
+     macro is found (sram8: one SRAM's `csb0`, `addr0`, `din0` or `dout1`
+     rewired, each refused); what the macro does inside is not checked, and
+     the result records `macro_boundary` (instances, pins). An instance in
+     only one side, or of another type, fails the step; a pin that is
+     neither input nor output (an `inout`) makes the result inconclusive.
    - **induction** (first, with `equiv: auto`, the default; alone with
      `equiv: induct`): signals of the same name are paired (the netlist
      names a register bit's output `name[i]`, and the RTL is split to
@@ -102,7 +122,7 @@ at the slow corner with the Liberty wire-load model).
    | `inconclusive (all N signal pairs inductive, but not all equal after reset)` | `induct` alone, or `bounded` timed out first: the step holds, its base does not (`base` in the output) | succeeds (`equiv_on_timeout: fail`: fails) |
    | `inconclusive (N of M signal pairs unproven)` | `bounded` timed out, then induction proved some pairs, not all, or `induct` alone (`unproven` lists them) | succeeds (`equiv_on_timeout: fail`: fails) |
    | `inconclusive (timeout)` | induction ran out of time (after `bounded` timed out, or alone) | succeeds (`equiv_on_timeout: fail`: fails) |
-   | `skipped` | the design has macros, which are black boxes to the check | succeeds |
+   | `skipped` | recorded before the check took macros (#14): synthesize again | succeeds |
    | (none) | `equiv: off` | succeeds |
 
    The reset comes from `equiv_reset`, or else from the port names
