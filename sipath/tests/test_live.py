@@ -113,7 +113,12 @@ endmodule
                                     path=lambda n: os.path.join(wd, n))
         result = synth.equivalence(ctx, str(mapped))
         self.assertEqual((result["base"]["ties"], result["base"]["result"]), (0, "differs"))
-        self.assertTrue(result["result"].startswith("inconclusive"))
+        self.assertEqual(result["undef_induction"]["result"], "equal")
+        # Once initialized, a and b differ until the first enabled write.
+        rtl.write_text(rtl.read_text().replace("a,b;", "a = 0, b = 1;"))
+        ctx.params["equiv"] = "auto"
+        with self.assertRaisesRegex(RuntimeError, "differs from the RTL"):
+            synth.equivalence(ctx, str(mapped))
 
     def test_induction_needs_its_base_from_reset(self):
         """#124 with real Yosys: an unreset netlist flop holding the RTL's constant 0 is inductive (equal
@@ -400,6 +405,20 @@ class LiveEquivalence(unittest.TestCase):
                                  "clocked by clk fall")):
             with self.subTest(clk=clk), self.assertRaisesRegex(RuntimeError, why):
                 self.check("t1", self.T1 % (clk, extra), {})
+
+    def test_declared_power_up_is_observable_after_reset_release(self):
+        rtl = ("module initq(clk,rst_n,d,q); input clk,rst_n,d; output reg q = 1'b1;\n"
+               "always @(posedge clk) if (rst_n && d) q <= 1'b0; endmodule\n")
+        mapped = ("module initq(clk,rst_n,d,q);\ninput clk,rst_n,d;\noutput q;\nwire hold_value,nextq;\n"
+                  "sky130_fd_sc_hd__nand2_1 en (.A(rst_n),.B(d),.Y(hold_value));\n"
+                  "sky130_fd_sc_hd__and2_1 nxt (.A(hold_value),.B(q),.X(nextq));\n"
+                  "sky130_fd_sc_hd__dfxtp_1 r (.CLK(clk),.D(nextq),.Q(q));\nendmodule\n")
+        with unittest.mock.patch.dict(self.RTL, initq=rtl):
+            for mode in ("auto", "bounded"):
+                with self.subTest(mode=mode), self.assertRaisesRegex(RuntimeError, "differs from the RTL"):
+                    self.check("initq", mapped, {"equiv": mode})
+        with unittest.mock.patch.dict(self.RTL, initq=rtl.replace(" = 1'b1", "")):
+            self.assertTrue(self.check("initq", mapped, {})["result"].startswith("equivalent"))
 
     def test_a_wrong_reset_value_is_found(self):
         gate = ("module t3(clk, rst_n, d, q);\n  input clk;\n  input rst_n;\n  input d;\n  output q;\n"

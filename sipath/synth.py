@@ -531,7 +531,7 @@ def undef_induct_script(pdk, d, netlist: str, rtlil: str, json_path: str, fe: st
 
 def flop_bits(module: dict) -> dict:
     """{"gold": [bit], "gate": [bit]}: a name the SAT command takes (``wire[i]``, or ``wire`` for one bit) for
-    each flop output bit of the RTL and of the netlist in the miter's JSON (``undef_induct_script``). A bit
+    each uninitialized RTL flop bit and each netlist flop bit in the miter's JSON (``undef_induct_script``). A bit
     with no such name is left out: an RTL flop left out starts free instead of undefined (any defined value
     too, so a stronger check), a netlist flop left out may also be undefined (more pessimistic). Neither
     can make a difference pass."""
@@ -540,6 +540,11 @@ def flop_bits(module: dict) -> dict:
         side = re.match(r"^(?:\$flatten\\)?\\?(gold|gate)\.", n)
         if side and "Q" in c.get("connections", {}):
             q[side.group(1)].update(b for b in c["connections"]["Q"] if isinstance(b, int))
+    # Yosys records init MSB first. Any alias can carry the attribute for a Q bit.
+    initialized = {bit for wire in module.get("netnames", {}).values()
+                   for bit, value in zip(wire["bits"], reversed(wire.get("attributes", {}).get("init", "")))
+                   if value in "01"}
+    q["gold"].difference_update(initialized)
     name = {}
     for n, w in module.get("netnames", {}).items():
         bits = w.get("bits", [])
@@ -584,8 +589,10 @@ def undef_induct_sat_script(rtlil: str, flops: dict, reset: tuple[str, int] | No
     rst = f" -set-at 1 in_{reset[0]} {reset[1]}" if reset else ""
     und = "".join(f" -set-all-undef-at 1 {b}" for b in flops["gold"])
     dfn = "".join(f" -set-def {b}" for b in flops["gate"])
+    assumptions = f"-enable_undef -set-def-inputs{rst}{und}{dfn}"
     return (f"read_rtlil {rtlil}\nhierarchy -top miter\n"
-            f"sat -verify -tempinduct -prove-asserts -enable_undef -set-def-inputs{rst}{und}{dfn} "
+            f"sat -seq 1 {assumptions} -timeout {timeout} miter\n"
+            f"sat -verify -tempinduct -prove-asserts {assumptions} "
             f"-maxsteps {steps} -timeout {timeout} miter\n")
 
 
@@ -596,6 +603,8 @@ def undef_induct_result(text: str) -> dict:
     lengths = re.findall(r"Trying induction with length (\d+)", text)
     length = int(lengths[-1]) if lengths else 0
     if "Induction step proven: SUCCESS" in text:
+        if "SAT solving finished - model found:" not in text:
+            return {"result": "open", "reason": "no satisfiable initial state established", "length": length}
         return {"result": "equal", "length": length}
     if "model found for base case: FAIL" in text:
         return {"result": "differs", "length": length}
@@ -748,6 +757,8 @@ def _undef_induct(ctx, netlist: str, reset: tuple[str, int] | None, timeout: int
         u = undef_induct_result(text) or ({"result": "timeout"} if killed else
                                           {"result": "error", "reason": "no result in the log"})
         res.update(u, log=sat_log)
+        if u["result"] == "equal":
+            res["initial_state_satisfiable"] = True
     for f in (rtlil, js):
         try:
             os.remove(f)
