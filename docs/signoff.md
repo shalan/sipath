@@ -180,7 +180,7 @@ counts), into MCP's `run_step` result, and as the CLI's last line.
 - **What limits the checks that ran**, listed as notes: black boxes LVS
   checked at their pins only, abstract macros whose insides DRC did not see,
   unconstrained endpoints and pad ports, density judged in the parent for an
-  embedded macro, a timeout accepted as a pass (`equiv_on_timeout: pass`), a
+  embedded macro, equivalence checked at the macros' boundary only, a timeout accepted as a pass (`equiv_on_timeout: pass`), a
   failure that did not fail its step, a check that failed but was not
   required.
 

@@ -224,6 +224,28 @@ endmodule
             ctx.params["equiv"] = mode
             self.assertEqual(synth.equivalence(ctx, bad_v)["result"], "equivalent for 10 cycles from reset")
 
+        # #137: the SAT checks step every flop at once, so a flop on another clock or edge passed them. The
+        # first ICG clocked from start or from an inverted clk, or done's flop on an inverted clk with no ICG
+        # in its path, are refused by the clock check before any proof.
+        icg0 = re.search(r"(sky130_fd_sc_hd__dlclkp_1 \S+ \(\s*\.CLK\()clk(\))", good)
+        inv = "  wire clkn;\n  sky130_fd_sc_hd__inv_1 cginv (.A(clk), .Y(clkn));\n"
+        decl = good.index(icg0.group(0))
+        done = re.search(r"(sky130_fd_sc_hd__df\w+ \S*done\S* \(\s*\.CLK\()clk(\))", good)
+        cases = {"from_start": (good.replace(icg0.group(0), icg0.group(1) + "start" + icg0.group(2), 1),
+                                "clocked by start rise, the RTL's registers by clk rise"),
+                 "inverted_icg": (good[:decl] + inv + good[decl:].replace(icg0.group(0), icg0.group(1) + "clkn" +
+                                                                          icg0.group(2), 1), "clocked by clk fall"),
+                 "inverted_flop": (good[:decl] + inv + good[decl:].replace(done.group(0), done.group(1) + "clkn" +
+                                                                           done.group(2), 1), "clocked by clk fall")}
+        ctx.params["equiv"] = "bounded"
+        for name, (text, why) in cases.items():
+            with self.subTest(name=name):
+                self.assertNotEqual(text, good)
+                with open(bad_v, "w") as fh:
+                    fh.write(text)
+                with self.assertRaisesRegex(RuntimeError, why):
+                    synth.equivalence(ctx, bad_v)
+
     def test_systemverilog_through_slang(self):
         """P2.7: an SV design (package, enum, packed struct, function) read by
         slang, Verilator-linted, synthesized and proven against its RTL."""
@@ -317,6 +339,56 @@ endmodule
         with self.assertRaises(StepFailed) as cm:
             designfile.run(d, os.path.join(wd, "run"), RUNNER, flow_steps=[{"step": "synth"}])
         self.assertIn("bb", str(cm.exception))  # the implicit net is named in the error
+
+
+@LIVE
+class LiveEquivalence(unittest.TestCase):
+    """The RTL-to-netlist check on small hand-written sky130 netlists, run by Yosys."""
+    RTL = {
+        "t1": "module t1(clk, rst, d, q, alarm);\n  input clk, rst, d;\n  output q, alarm;\n  reg q;\n"
+              "  always @(posedge clk) if (rst) q <= 1'b0; else q <= d;\n  assign alarm = 1'b0;\nendmodule\n",
+        "t3": "module t3(clk, rst_n, d, q);\n  input clk, rst_n, d;\n  output q;\n  reg q;\n"
+              "  always @(posedge clk or negedge rst_n) if (!rst_n) q <= 1'b0; else q <= d;\nendmodule\n"}
+    T1 = ("module t1(clk, rst, d, q, alarm);\n  input clk;\n  input rst;\n  input d;\n  output q;\n  output alarm;\n"
+          "  wire dq;\n  wire hi;\n  wire lo;\n  sky130_fd_sc_hd__nor2b_1 g0 (.A(rst), .B_N(d), .Y(dq));\n"
+          "  sky130_fd_sc_hd__dfxtp_1 q_reg (.CLK(%s), .D(dq), .Q(q));\n"
+          "  sky130_fd_sc_hd__conb_1 tie (.HI(hi), .LO(lo));\n  %s\nendmodule\n")
+
+    def check(self, top, gate, params):
+        import types
+        from sipath import synth
+        from sipath.design import Design
+        pdk = load_pdk("sky130A")
+        if pdk is None:
+            self.skipTest("no sky130A")
+        wd = _workdir(f"equiv_{top}")
+        if not KEEP:
+            self.addCleanup(_rmtree, wd)
+        for name, text in ((f"{top}.v", self.RTL[top]), ("gate.v", gate), ("t.sdc", "create_clock -period 10 clk\n")):
+            with open(os.path.join(wd, name), "w") as fh:
+                fh.write(text)
+        d = Design(top, top, None, os.path.join(wd, "t.sdc"), "macro", rtl=[os.path.join(wd, f"{top}.v")])
+        d.resolve(pdk)
+        RUNNER.mount(wd, *pdk.files())
+        ctx = types.SimpleNamespace(design=d, pdk=pdk, params=params, outputs={}, dir=wd, runner=RUNNER, config=None,
+                                    path=lambda n: os.path.join(wd, n))
+        return synth.equivalence(ctx, os.path.join(wd, "gate.v"))
+
+    def test_a_flop_on_another_clock_or_edge_is_refused(self):
+        """#137 without clock gating: q's flop clocked from another input, or from an inverted clk."""
+        for clk, extra, why in (("rst", "assign alarm = lo;", "clocked by rst rise"),
+                                ("clkn", "assign alarm = lo;\n  wire clkn;\n  sky130_fd_sc_hd__inv_1 i0 (.A(clk), .Y(clkn));",
+                                 "clocked by clk fall")):
+            with self.subTest(clk=clk), self.assertRaisesRegex(RuntimeError, why):
+                self.check("t1", self.T1 % (clk, extra), {})
+
+    def test_a_wrong_reset_value_is_found(self):
+        gate = ("module t3(clk, rst_n, d, q);\n  input clk;\n  input rst_n;\n  input d;\n  output q;\n"
+                "  sky130_fd_sc_hd__%s q_reg (.CLK(clk), .D(d), .%s(rst_n), .Q(q));\nendmodule\n")
+        r = self.check("t3", gate % ("dfrtp_1", "RESET_B"), {})
+        self.assertEqual(r["result"], "equivalent by register correspondence (1 signal pairs, induction from reset)")
+        with self.assertRaisesRegex(RuntimeError, "differs from the RTL within 10 cycles"):
+            self.check("t3", gate % ("dfstp_1", "SET_B"), {})  # resets to 1
 
 
 @LIVE
@@ -1545,6 +1617,57 @@ def _precheck_image():
 
 
 @LIVE
+class LiveMacroEquivalence(unittest.TestCase):
+    """#14: sram8's equivalence at the boundary of its eight OpenRAM macros. The synthesized netlist proves;
+    a wrong chip select, address, write or read data connection of one SRAM, or a missing SRAM, is refused."""
+
+    def test_sram8_boundary(self):
+        from sipath import designfile, synth
+        pdk = load_pdk("sky130A")
+        if pdk is None or not pdk.sram:
+            self.skipTest("no sky130A SRAM macros")
+        wd = _workdir("macro_equiv")
+        if not KEEP:
+            self.addCleanup(_rmtree, wd)
+        f = designfile.run(os.path.join(os.path.dirname(__file__), "..", "examples", "sram8.yaml"),
+                           os.path.join(wd, "run"), RUNNER, flow_steps=[{"step": "synth"}])
+        a = f.steps["synth"].selected
+        eq, net = a.outputs["equiv"], a.outputs["netlist"]
+        self.assertEqual(eq["result"], "equivalent by register correspondence (1035 signal pairs, induction from reset)")
+        self.assertEqual((eq["macro_boundary"]["instances"], eq["macro_boundary"]["pins"]), (8, 88))
+        d = f.design
+        f.close()
+        with open(net) as fh:
+            good = fh.read()
+        i = good.index("\\bank[0].u_ram  (")
+        j = good.index(");", i)
+        blk = good[i:j]
+        csb0 = re.search(r"\.csb0\((\S+)\)", blk).group(1)
+        csb1 = re.search(r"\.csb1\((\S+)\)", blk).group(1)
+        k = good.rindex("\n", 0, good.index("\\bank[7].u_ram  ("))
+        cases = {"control": good[:i] + blk.replace(f".csb0({csb0})", f".csb0({csb1})") + good[j:],
+                 "address": good[:i] + blk.replace(".addr0(waddr[7:0])", ".addr0({ waddr[6:0], waddr[7] })") + good[j:],
+                 "write_data": good[:i] + blk.replace(".din0(wdata)", ".din0({ wdata[30:0], wdata[31] })") + good[j:],
+                 "read_data": good[:i] + blk.replace("\\d1[0][1] , \\d1[0][0]  }", "\\d1[0][0] , \\d1[0][1]  }") + good[j:],
+                 "missing": good[:k + 1] + good[good.index(");", k) + 3:]}
+        for name, text in cases.items():
+            with self.subTest(name=name):
+                self.assertNotEqual(text, good)
+                run = os.path.join(wd, name)
+                os.makedirs(run, exist_ok=True)
+                v = os.path.join(run, "sram8.v")
+                with open(v, "w") as fh:
+                    fh.write(text)
+                RUNNER.mount(run, *pdk.files())
+                ctx = types.SimpleNamespace(design=d, pdk=pdk, params={}, outputs={}, dir=run, runner=RUNNER,
+                                            config=None, path=lambda n, run=run: os.path.join(run, n))
+                why = ("macro instance bank\\[7\\].u_ram is only in the RTL" if name == "missing"
+                       else "differs from the RTL within 10 cycles")
+                with self.assertRaisesRegex(RuntimeError, why):
+                    synth.equivalence(ctx, v)
+
+
+@LIVE
 class LiveHardenedParent(unittest.TestCase):
     """harden, then a parent built from the hardened views (gcd8_pair, recipe 9): two macro instances, the
     parent's straps on their supply pins, signoff over the macros' insides."""
@@ -1574,8 +1697,12 @@ class LiveHardenedParent(unittest.TestCase):
         self.assertTrue(s["lvs"]["match"])
         v = f.verification()
         self.assertEqual(v["execution"], "completed")
-        self.assertEqual((v["verification"], v["omitted"]),  # every check passed; equivalence cannot see inside
-                         ("omitted", ["equivalence (macros are black boxes to the check)"]))
+        # #14: equivalence is checked at the two macros' boundary (it was skipped); their insides are not
+        self.assertEqual((v["verification"], v["omitted"]), ("passed", []))
+        eq = f.result("synth").outputs["equiv"]
+        self.assertEqual(eq["macro_boundary"]["instances"], 2)
+        self.assertIn("equivalence: at the boundary of 2 macro instance(s): the logic around them is checked, "
+                      "their insides are not", v["notes"])
 
 
 def _magic_image():

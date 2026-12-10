@@ -1697,9 +1697,102 @@ class SynthUnits(unittest.TestCase):
                 f.step("synth2", broken)
 
 
+CLOCKS_OK = {"domains": ["clk rise"], "flops": 1, "by_name": 1}
+
+
 class RtlEquivalence(unittest.TestCase):
     """The synth step's RTL-vs-netlist check (script and reset choice; the SAT
     run itself is in the live RTL test)."""
+
+    def test_macros_are_cut_at_the_same_boundary(self):
+        """#14: a design with macros is checked at their boundary instead of skipped. Both sides read the
+        macros' Liberty as black boxes and cut at their instances (expose -evert); the instances must be the
+        same, by name and type; a pin the cut cannot take (an inout) gives an inconclusive result."""
+        from sipath import synth
+        td = tempfile.mkdtemp()
+        self.addCleanup(_rmtree, td)
+        lib, bb = os.path.join(td, "m.lib"), os.path.join(td, "bb.v")
+        with open(lib, "w") as fh:
+            fh.write('library (m) {\n  cell ("sram_a") {\n  }\n  cell (sram_b) {\n  }\n}\n')
+        with open(bb, "w") as fh:
+            fh.write("module dac (input [7:0] d, inout out);\nendmodule\n")
+        d = Design("t", "t", None, "s.sdc", "macro", rtl=["/r/t.v"], rtl_blackboxes=[bb])
+        self.assertEqual(synth.macro_cells(d, [lib, lib]), ["dac", "sram_a", "sram_b"])
+        self.assertEqual(synth._cut_macros(["sram_a", "dac"]), ["expose -evert -sep __ t:sram_a t:dac"])
+        self.assertEqual(synth._cut_macros([]), [])
+        self.assertEqual(synth._macro_libs([lib, lib]), [f"read_liberty -lib {lib}"])
+        pdk = load_pdk("sky130A") if SKY130A else None
+        if pdk is not None:
+            from unittest import mock
+            with mock.patch.object(synth, "_libs", lambda *a: ("/s.lib", [lib])):
+                for script in (synth.equiv_script(pdk, d, "/n/t.v", 5, None, 9), synth.induct_script(pdk, d, "/n/t.v")):
+                    lines = script.splitlines()
+                    cut = [i for i, ln in enumerate(lines) if ln.startswith("expose -evert")]
+                    self.assertEqual(len(cut), 2)  # the RTL and the netlist, each after flattening
+                    self.assertEqual(lines.count(f"read_liberty -lib {lib}"), 2)
+                    self.assertLess(lines.index("rename t gold"), lines.index("rename t gate"))
+                    self.assertLess(cut[0], lines.index("rename t gold"))
+                    self.assertLess(lines.index("rename t gold"), cut[1])
+                    self.assertLess(cut[1], lines.index("rename t gate"))
+        ram = ("sram_a", {"clk": "input", "addr": "input", "dout": "output"})
+        self.assertEqual(synth.compare_macros({}, {}), {})
+        self.assertEqual(synth.compare_macros({"u0": ram, "u1": ram}, {"u0": ram, "u1": ram}), {"instances": 2, "pins": 6})
+        with self.assertRaisesRegex(RuntimeError, "macro instance u1 is only in the RTL"):
+            synth.compare_macros({"u0": ram, "u1": ram}, {"u0": ram})
+        with self.assertRaisesRegex(RuntimeError, "u0 is a sram_a in the RTL and a sram_b in the netlist"):
+            synth.compare_macros({"u0": ram}, {"u0": ("sram_b", ram[1])})
+        dac = ("dac", {"d": "input", "out": "inout"})
+        r = synth.compare_macros({"x": dac}, {"x": dac})
+        self.assertEqual(r["result"], "inconclusive (macro boundary: 1 pin(s) neither input nor output, e.g. x.out: "
+                                      "the cut cannot compare or share them)")
+        module = {"cells": {"u0": {"type": "sram_a", "port_directions": ram[1]}, "g": {"type": "$and"}}}
+        self.assertEqual(synth.macro_instances(module, ["sram_a"]), {"u0": ram})
+
+    def test_flop_clocks_are_compared_with_the_rtls(self):
+        """#137: the SAT checks step every flop at once, so a netlist flop on another clock or edge passed them.
+        The flops' clocks are traced to input ports through buffers and inverters and compared first."""
+        from sipath import synth
+
+        def module(flops, extra=(), inputs=("clk", "start", "clk2")):
+            ports = {n: {"direction": "input", "bits": [10 + k]} for k, n in enumerate(inputs)}
+            cells, nets = {}, {n: {"bits": p["bits"]} for n, p in ports.items()}
+            for k, (reg, typ, clk) in enumerate(flops):
+                q = 100 + k
+                conn = {"Q": [q], ("CLK" if typ.startswith("$d") else "C"): [clk]}
+                cells[f"f{k}"] = {"type": typ, "parameters": {"CLK_POLARITY": "1"}, "connections": conn,
+                                  "port_directions": {"Q": "output"}}
+                nets[reg] = {"bits": [q]}
+            for k, (typ, a, y) in enumerate(extra):
+                cells[f"x{k}"] = {"type": typ, "connections": {"A": [a], "B": [a], "Y": [y]},
+                                  "port_directions": {"A": "input", "Y": "output"}}
+            return {"ports": ports, "cells": cells, "netnames": nets}
+        gold = synth.clock_domains(module([("a", "$dff", 10), ("b", "$dff", 10)]))
+        self.assertEqual(gold, ({("a", 0): ("clk", 0, "rise"), ("b", 0): ("clk", 0, "rise")}, []))
+        ok = synth.compare_clocks(gold, synth.clock_domains(module(
+            [("a", "$_DFF_P_", 10), ("b_sr", "$_DFF_N_", 50)], [("$_NOT_", 10, 50)])))  # an inverter, a falling edge
+        self.assertEqual(ok, {"domains": ["clk rise"], "flops": 2, "by_name": 1})
+        with self.assertRaisesRegex(RuntimeError, r"netlist's b\[0\] is clocked by start rise, the RTL's register "
+                                                  r"of that name by clk rise"):
+            synth.compare_clocks(gold, synth.clock_domains(module([("a", "$_DFF_P_", 10), ("b", "$_DFF_P_", 11)])))
+        with self.assertRaisesRegex(RuntimeError, "clocked by clk fall"):  # the inverted source
+            synth.compare_clocks(gold, synth.clock_domains(module([("a", "$_DFF_P_", 50)], [("$_NOT_", 10, 50)])))
+        with self.assertRaisesRegex(RuntimeError, "netlist's c_sr\\[0\\] is clocked by start rise, the RTL's "
+                                                  "registers by clk rise"):  # no RTL register of its name
+            synth.compare_clocks(gold, synth.clock_domains(module([("c_sr", "$_DFF_P_", 11)])))
+        gated = synth.clock_domains(module([("a", "$dff", 60)], [("$and", 10, 60)]))
+        self.assertEqual(gated[1], [("a[0]", "clocked by $and")])
+        r = synth.compare_clocks(gated, synth.clock_domains(module([("a", "$_DFF_P_", 10)])))
+        self.assertTrue(r["result"].startswith("inconclusive (clocks: 1 flop bit(s) clocked by logic"), r)
+        undriven = synth.clock_domains(module([("a", "$_DFF_P_", 99)]))  # an alias left on a removed gate
+        self.assertEqual(undriven[1], [("a[0]", "clocked by an undriven net")])
+        bus = {"ports": {"gpio_in": {"direction": "input", "bits": [5, 6]}}, "netnames": {"q": {"bits": [7]}},
+               "cells": {"f": {"type": "$dff", "parameters": {"CLK_POLARITY": "1"}, "connections": {"CLK": [5], "Q": [7]}}}}
+        self.assertEqual(synth.clock_domains(bus)[0], {("q", 0): ("gpio_in[0]", 0, "rise")})  # bit 0 keeps its index
+        self.assertEqual(synth.compare_clocks(synth.clock_domains(bus), synth.clock_domains(bus))["domains"],
+                         ["gpio_in[0] rise"])
+        two = synth.clock_domains(module([("a", "$dff", 10), ("b", "$dff", 12)]))  # two RTL clocks
+        with self.assertRaisesRegex(RuntimeError, "netlist's a\\[0\\] is clocked by clk2 rise"):
+            synth.compare_clocks(two, synth.clock_domains(module([("a", "$_DFF_P_", 12), ("b", "$_DFF_P_", 12)])))
 
     def test_script_and_reset(self):
         from sipath import synth
@@ -1757,7 +1850,8 @@ class RtlEquivalence(unittest.TestCase):
                 return {"result": "equivalent by register correspondence", "reset": reset}
             with mock.patch.object(synth, "_induct", induct), \
                     mock.patch.object(synth, "_libs", lambda *a: ("", [])), \
-                    mock.patch.object(synth, "ungate_for_equivalence", lambda n, libs, out: (n, 0)):
+                    mock.patch.object(synth, "ungate_for_equivalence", lambda n, libs, out: (n, 0)), \
+                    mock.patch.object(synth, "_check_clocks", lambda ctx, n: dict(CLOCKS_OK)):
                 synth.equivalence(ctx, net)
             return ctx.outputs
         out = run({}, [aes])
@@ -1814,7 +1908,8 @@ class RtlEquivalence(unittest.TestCase):
                 mock.patch.object(synth, "base_script", lambda *a, **k: ""), \
                 mock.patch.object(synth, "induct_script", lambda *a, **k: ""), \
                 mock.patch.object(synth, "_libs", lambda *a: ("", [])), \
-                mock.patch.object(synth, "ungate_for_equivalence", lambda n, libs, out: (n, 0)):  # no ICGs
+                mock.patch.object(synth, "ungate_for_equivalence", lambda n, libs, out: (n, 0)), \
+                mock.patch.object(synth, "_check_clocks", lambda ctx, n: dict(CLOCKS_OK)):  # no ICGs
             return synth.equivalence(ctx, net), ran
 
     PROVEN = "equivalent by register correspondence (3 signal pairs, induction from reset)"
@@ -3763,6 +3858,13 @@ class Verdict(unittest.TestCase):
             v = verdict.verify(self.chain(td, eq_ok, None))  # no signoff in the chain
             self.assertEqual(v["verification"], "omitted")
             self.assertIn("signoff (no signoff", v["omitted"][0])
+            mb = dict(eq_ok, macro_boundary={"instances": 8, "pins": 88})  # #14: a pass at the macros' boundary
+            v = verdict.verify(self.chain(td, mb, self.signoff(td, "mb")))
+            self.assertEqual(v["checks"]["equivalence"]["status"], "passed")
+            self.assertIn("equivalence: at the boundary of 8 macro instance(s): the logic around them is checked, "
+                          "their insides are not", v["notes"])
+            self.assertFalse(any("macro instance" in n for n in verdict.verify(self.chain(td, eq_ok, self.signoff(
+                td, "nomb")))["notes"]))
             sub = self.signoff(td, "sub", checks=["drc", "lvs"])
             v = verdict.verify(self.chain(td, eq_ok, sub))
             self.assertEqual(v["verification"], "omitted")

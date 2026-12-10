@@ -115,6 +115,10 @@ def _equivalence(a: dict, checks: dict, notes: list, omitted: list):
         checks["equivalence"] = {"status": "skipped", "required": True, "attempt": a["id"],
                                  "detail": eq.get("reason", "")}
         omitted.append(f"equivalence ({eq.get('reason', 'skipped')})")
+    mb = eq.get("macro_boundary")
+    if mb and checks.get("equivalence", {}).get("status") == "passed":  # #14: the logic around the macros only
+        notes.append(f"equivalence: at the boundary of {mb.get('instances')} macro instance(s): the logic around "
+                     "them is checked, their insides are not")
 
 
 def signoff_evidence(outputs, metrics):
