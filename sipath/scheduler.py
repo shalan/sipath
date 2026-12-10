@@ -522,6 +522,7 @@ class Flow:
             log.warning("resume: %s was written without input fingerprints; recorded steps are reused without "
                         "checking the inputs", path)
         by_id, lost = {}, []
+        recorded_digest = (g.get("inputs") or {}).get("digest")
         for j in g["attempts"]:
             a = Attempt(id=j["id"], step=j["step"], index=j["index"], params=j["params"],
                         parent=by_id.get(j["parent"]) if j["parent"] else None,
@@ -547,7 +548,7 @@ class Flow:
                 reason = None
                 if a.parent and a.parent.status == "stale":
                     reason = f"parent {a.parent.id} stale on resume"
-                elif "input_digest" in j and a.fingerprint and a.input_digest != (g.get("inputs") or {}).get("digest"):
+                elif recorded_digest and "input_digest" in j and a.fingerprint and a.input_digest != recorded_digest:
                     reason = "producer inputs differ from the recorded run or changed during execution"
                 elif not (a.checkpoint and os.path.isfile(a.checkpoint)):
                     reason = f"checkpoint {a.checkpoint} missing on resume"
