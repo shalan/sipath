@@ -1755,7 +1755,8 @@ class RtlEquivalence(unittest.TestCase):
         if pdk is not None:
             from unittest import mock
             with mock.patch.object(synth, "_libs", lambda *a: ("/s.lib", [lib])):
-                for script in (synth.equiv_script(pdk, d, "/n/t.v", 5, None, 9), synth.induct_script(pdk, d, "/n/t.v")):
+                for script in (synth.equiv_script(pdk, d, "/n/t.v", "/w/m.il", "/w/m.json"),
+                               synth.induct_script(pdk, d, "/n/t.v")):
                     lines = script.splitlines()
                     cut = [i for i, ln in enumerate(lines) if ln.startswith("expose -evert")]
                     self.assertEqual(len(cut), 2)  # the RTL and the netlist, each after flattening
@@ -1837,12 +1838,26 @@ class RtlEquivalence(unittest.TestCase):
         if pdk is None:
             self.skipTest("no sky130A")
         d = Design("t", "t", None, "s.sdc", "macro", rtl=["/r/t.v"])
-        s = synth.equiv_script(pdk, d, "/n/t.v", 7, ("rst_n", 0), 99)
+        s = synth.equiv_script(pdk, d, "/n/t.v", "/w/m.il", "/w/m.json")
         self.assertLess(s.index("rename t gold"), s.index("read_verilog -icells /n/t.v"))  # ICG enable cells
         self.assertIn("miter -equiv -flatten -make_assert -ignore_gold_x gold gate miter", s)
-        self.assertIn("-set-at 1 in_rst_n 0 -seq 7 -timeout 99 miter", s)
-        self.assertNotIn("-prove-skip", s)
-        self.assertNotIn("-set-at", synth.equiv_script(pdk, d, "/n/t.v", 7, None, 99))
+        self.assertIn("write_json -selected /w/m.json", s)
+        self.assertTrue(s.rstrip().endswith("write_rtlil /w/m.il"))
+        self.assertNotIn("expose -shared", s)  # the outputs alone are compared, as before
+        flops = {"gold": ["gold.q[0]", "gold.q[1]"], "gate": ["gate.q_reg.IQ"]}
+        sat = synth.bounded_sat_script("/w/m.il", flops, 7, ("rst_n", 0), 99)
+        # #157: the RTL's flops start undefined, the netlist's at any defined value; reset held in the first cycle
+        self.assertIn("sat -verify -prove-asserts -enable_undef -set-def-inputs -set-at 1 in_rst_n 0 "
+                      "-set-all-undef-at 1 gold.q[0] -set-all-undef-at 1 gold.q[1] -set-def-at 1 gate.q_reg.IQ "
+                      "-seq 7 -timeout 99 miter", sat)
+        # first, a power-up state under the same assumptions (#163): without one the proof holds of nothing
+        self.assertIn("\nsat -seq 1 -enable_undef -set-def-inputs -set-at 1 in_rst_n 0 -set-all-undef-at 1 gold.q[0]",
+                      sat)
+        self.assertLess(sat.index("sat -seq 1 "), sat.index("sat -verify"))
+        self.assertNotIn("-set-init-undef", sat)
+        self.assertNotIn(" -set-def gate", sat)  # in the first cycle only: a netlist x constant may spread later
+        self.assertNotIn("-prove-skip", sat)
+        self.assertNotIn("-set-at", synth.bounded_sat_script("/w/m.il", flops, 7, None, 99))
         self.assertEqual([n for n, _ in synth.RESET_NAMES][:2], ["rst_n", "resetn"])
         self.assertEqual(synth.find_reset(["PCLK", "PRESETn", "PSEL"]), ("PRESETn", 0))  # AMBA names, any case
         self.assertEqual(synth.find_reset(["clk", "rst_ni"]), ("rst_ni", 0))
@@ -1909,7 +1924,7 @@ class RtlEquivalence(unittest.TestCase):
                        "ERROR: Found 2 unproven $equiv cells in 'equiv_status -assert'.\n")
 
     BOUNDED_TIMEOUT = "Solving problem with 1234 variables...\nSAT solving timeout reached.\n"
-    BOUNDED_PASS = "SAT proof finished - no model found: SUCCESS!\n"
+    BOUNDED_PASS = "SAT solving finished - model found:\nSAT proof finished - no model found: SUCCESS!\n"
     BOUNDED_FAIL = "SAT proof finished - model found: FAIL!\n Time Signal Name  Dec Hex Bin\n"
 
     BASE_MODULE = {"modules": {"base": {"cells": {}, "netnames": {}}}}
@@ -1944,7 +1959,11 @@ class RtlEquivalence(unittest.TestCase):
             ran.append(name)
             with open(log, "w") as fh:
                 fh.write({"equiv_induct.ys": induct_log, "equiv_base.ys": "", "equiv_base_sat.ys": base_log,
-                          "equiv_undef.ys": "", "equiv_undef_sat.ys": undef_log}.get(name, bounded_log))
+                          "equiv_undef.ys": "", "equiv_undef_sat.ys": undef_log,
+                          "equiv_miter.ys": ""}.get(name, bounded_log))
+            if name == "equiv_miter.ys":  # the bounded check's miter (#157)
+                with open(os.path.join(td, "equiv_miter.json"), "w") as fh:
+                    json.dump(self.UNDEF_MITER, fh)
             if name == "equiv_base.ys":
                 with open(os.path.join(td, "equiv_base.json"), "w") as fh:
                     json.dump(self.BASE_MODULE, fh)
@@ -1970,6 +1989,83 @@ class RtlEquivalence(unittest.TestCase):
     PROVEN = "equivalent by register correspondence (3 signal pairs, induction from reset)"
     BASE = ["equiv_induct.ys", "equiv_base.ys", "equiv_base_sat.ys"]
     UNDEF = ["equiv_undef.ys", "equiv_undef_sat.ys"]
+    BOUNDED = ["equiv_miter.ys", "equiv.ys"]
+
+    def test_a_bounded_check_without_its_miter_is_no_result(self):
+        """#157: the bounded check builds its miter first; one that was not built is an error, never a pass."""
+        from types import SimpleNamespace
+        from unittest import mock
+        from sipath import synth
+        with tempfile.TemporaryDirectory() as td:
+            ran = []
+
+            def fake_yosys(ctx, script, log, out, timeout=None):
+                ran.append(os.path.basename(script))
+                with open(log, "w") as fh:
+                    fh.write("SAT proof finished - no model found: SUCCESS!\n")  # never read: no miter
+
+            ctx = SimpleNamespace(design=Design("t", "t", None, "s.sdc", "macro", rtl=["/r/t.v"]), pdk=None,
+                                  outputs={}, path=lambda n: os.path.join(td, n))
+            with mock.patch.object(synth.yosys, "script", fake_yosys), \
+                    mock.patch.object(synth, "equiv_script", lambda *a, **k: ""):
+                with self.assertRaisesRegex(RuntimeError, "did not run to a result: the miter was not built"):
+                    synth._bounded(ctx, "/n/t.v", 10, ("rst_n", 0), 60)
+            self.assertEqual(ran, ["equiv_miter.ys"])
+
+    def test_a_miter_without_flops_is_checked(self):
+        """A miter whose difference is combinational keeps no flop (picorv32-free case: a tie-high output against
+        the RTL's 0 folds the miter to a constant): its JSON has no module, which is no flops, not no miter."""
+        import json
+        from types import SimpleNamespace
+        from unittest import mock
+        from sipath import synth
+        for rtlil, ok in (("module \\miter\nend\n", True), ("", False)):
+            with self.subTest(rtlil=bool(rtlil)), tempfile.TemporaryDirectory() as td:
+                def fake_yosys(ctx, script, log, out, timeout=None):
+                    if script.endswith("equiv_miter.ys"):
+                        with open(os.path.join(td, "equiv_miter.json"), "w") as fh:
+                            json.dump({"modules": {}}, fh)
+                        with open(os.path.join(td, "equiv_miter.il"), "w") as fh:
+                            fh.write(rtlil)
+                    with open(log, "w") as fh:
+                        fh.write("SAT solving finished - model found:\nSAT proof finished - model found: FAIL!\n")
+
+                ctx = SimpleNamespace(design=Design("t", "t", None, "s.sdc", "macro", rtl=["/r/t.v"]), pdk=None,
+                                      outputs={}, path=lambda n: os.path.join(td, n))
+                with mock.patch.object(synth.yosys, "script", fake_yosys), \
+                        mock.patch.object(synth, "equiv_script", lambda *a, **k: ""):
+                    why = "differs from the RTL within 10 cycles" if ok else "the miter was not built"
+                    with self.assertRaisesRegex(RuntimeError, why):
+                        synth._bounded(ctx, "/n/t.v", 10, ("rst_n", 0), 60)
+
+    def test_a_bounded_proof_with_no_power_up_state_is_no_result(self):
+        """#163 in the bounded check: assumptions no power-up state satisfies make every proof succeed; the
+        check refuses it unless the first command found a state."""
+        import json
+        from types import SimpleNamespace
+        from unittest import mock
+        from sipath import synth
+        for witness, passes in (("SAT solving finished - model found:\n", True),
+                                ("SAT solving finished - no model found.\n", False)):
+            with self.subTest(witness=witness), tempfile.TemporaryDirectory() as td:
+                def fake_yosys(ctx, script, log, out, timeout=None):
+                    if script.endswith("equiv_miter.ys"):
+                        with open(os.path.join(td, "equiv_miter.json"), "w") as fh:
+                            json.dump(self.UNDEF_MITER, fh)
+                        open(os.path.join(td, "equiv_miter.il"), "w").close()
+                    with open(log, "w") as fh:
+                        fh.write(witness + "SAT proof finished - no model found: SUCCESS!\n")
+
+                ctx = SimpleNamespace(design=Design("t", "t", None, "s.sdc", "macro", rtl=["/r/t.v"]), pdk=None,
+                                      outputs={}, path=lambda n: os.path.join(td, n))
+                with mock.patch.object(synth.yosys, "script", fake_yosys), \
+                        mock.patch.object(synth, "equiv_script", lambda *a, **k: ""):
+                    if passes:
+                        self.assertEqual(synth._bounded(ctx, "/n/t.v", 10, ("rst_n", 0), 60)["result"],
+                                         "equivalent for 10 cycles from reset")
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, "no power-up state satisfies its assumptions"):
+                            synth._bounded(ctx, "/n/t.v", 10, ("rst_n", 0), 60)
 
     def test_auto_proves_by_induction_first(self):
         r, ran = self._equivalence({}, self.INDUCT_PROVEN, False)  # the default
@@ -1983,7 +2079,7 @@ class RtlEquivalence(unittest.TestCase):
         constant). auto hands over to the bounded check, induct alone is inconclusive."""
         from sipath import verdict
         r, ran = self._equivalence({}, self.INDUCT_PROVEN, False, self.BOUNDED_PASS, base_log=self.BOUNDED_FAIL)
-        self.assertEqual(ran, [*self.BASE, *self.UNDEF, "equiv.ys"])
+        self.assertEqual(ran, [*self.BASE, *self.UNDEF, *self.BOUNDED])
         self.assertEqual(r["induction"]["undef_induction"]["result"], "open")
         self.assertEqual(r["result"], "equivalent for 10 cycles from reset")
         self.assertEqual(r["induction"]["base"]["result"], "differs")
@@ -2035,13 +2131,13 @@ class RtlEquivalence(unittest.TestCase):
         fail = "[base case 2] Solving...\nSAT temporal induction proof finished - model found for base case: FAIL!\n"
         r, ran = self._equivalence({}, self.INDUCT_PROVEN, False, self.BOUNDED_PASS, base_log=self.BOUNDED_FAIL,
                                    undef_log=fail)
-        self.assertEqual(ran, [*self.BASE, *self.UNDEF, "equiv.ys"])
+        self.assertEqual(ran, [*self.BASE, *self.UNDEF, *self.BOUNDED])
         self.assertEqual((r["result"], r["induction"]["undef_induction"]["result"]),
                          ("equivalent for 10 cycles from reset", "differs"))
         x_il = "module \\miter\n  cell $_AND_ $flatten\\gate.$and$3\n    connect \\A 1'x\n  end\nend\n"
         r, ran = self._equivalence({}, self.INDUCT_PROVEN, False, self.BOUNDED_PASS, base_log=self.BOUNDED_FAIL,
                                    undef_log=self.UNDEF_PROVEN, undef_il=x_il)
-        self.assertEqual(ran, [*self.BASE, "equiv_undef.ys", "equiv.ys"])
+        self.assertEqual(ran, [*self.BASE, "equiv_undef.ys", *self.BOUNDED])
         self.assertEqual(r["induction"]["undef_induction"]["result"], "skipped")
         r, ran = self._equivalence({}, self.INDUCT_PROVEN, False, self.BOUNDED_PASS, base_log=self.BOUNDED_FAIL,
                                    undef_log="ERROR: something Yosys could not do\n")
@@ -2144,7 +2240,7 @@ class RtlEquivalence(unittest.TestCase):
         """Unproven pairs are not a counterexample: the bounded check decides (pass, mismatch or timeout)."""
         from sipath import verdict
         r, ran = self._equivalence({}, self.INDUCT_UNPROVEN, True, self.BOUNDED_PASS)
-        self.assertEqual(ran, ["equiv_induct.ys", "equiv.ys"])
+        self.assertEqual(ran, ["equiv_induct.ys", *self.BOUNDED])
         self.assertEqual(r["result"], "equivalent for 10 cycles from reset")
         self.assertEqual(r["induction"]["unproven"], ["q[2]", "y[1]"])
         checks = {}
@@ -2163,7 +2259,7 @@ class RtlEquivalence(unittest.TestCase):
 
     def test_bounded_timeout_falls_back_to_induction(self):
         r, ran = self._equivalence({"equiv": "bounded", "equiv_timeout": 5}, self.INDUCT_PROVEN, False)
-        self.assertEqual(ran, ["equiv.ys", *self.BASE])
+        self.assertEqual(ran, [*self.BOUNDED, *self.BASE])
         self.assertEqual(r["result"], self.PROVEN)
         self.assertEqual(r["bounded"]["result"], "inconclusive (timeout)")
         self.assertNotIn("on_timeout", r)

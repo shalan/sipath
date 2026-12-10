@@ -130,7 +130,17 @@ at the slow corner with the Liberty wire-load model).
      timeout): a miter, equal outputs for every input sequence for
      `equiv_depth` (10) samples within `equiv_timeout` (600 s). A depth of
      one checks the initial sample. A configured reset is asserted at that sample.
-     RTL outputs that are undefined then remain don't-cares. A
+     The RTL's registers start undefined, so outputs that depend on a register
+     it never set are don't-cares; the netlist's start at any defined value,
+     as hardware powers up (`flops` in the output counts both). Both used to
+     start undefined, and the netlist's gates spread an undefined value
+     further than the RTL's muxes do: picorv32, whose RTL leaves datapath
+     registers unreset and assigns `'bx`, failed with differences of X
+     against a defined value only (#157). A netlist register that should
+     have been reset still differs, from some power-up value. An RTL
+     register bit with a declared initial value starts at it (#163). A
+     first SAT run finds a power-up state these assumptions admit; without
+     one the proof would hold of nothing, and the step fails. A
      counterexample fails the step.
 
    aes at 3.6 ns (measured 2026-12-10): induction proves the step for all
