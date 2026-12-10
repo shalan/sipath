@@ -202,7 +202,8 @@ def lib_margins(margin_um: float) -> dict:
 
 def run_sipath(w: dict, cfg: str, d: str, budget: dict, plat: str) -> dict:
     import yaml
-    from sipath.scheduler import in_chain, run_chain
+    from sipath.scheduler import run_chain
+    from sipath.verdict import _modifies
     design = {"name": w["name"], "top": w["top"], "mode": "macro", "pdk": "sky130A", "rtl": w["rtl"], "sdc": w["sdc"],
               "core_utilization": w["core_utilization"], "aspect_ratio": w.get("aspect_ratio", 1.0),
               "core_margin": w["core_margin_um"], "is_core": w["is_core"], "max_route_layer": w["max_route_layer"]}
@@ -232,26 +233,30 @@ def run_sipath(w: dict, cfg: str, d: str, budget: dict, plat: str) -> dict:
             p.kill()
             rc, timed_out = -1, True
     wall = round(time.time() - t0, 1)
-    sd, odb, verdict, proof = None, None, None, None
+    gds = odb = netlist = verdict = proof = None
     try:
         with open(os.path.join(run, "graph.json")) as f:
             g = json.load(f)
         verdict = g.get("verification")
         att = g["attempts"] if isinstance(g["attempts"], list) else list(g["attempts"].values())
-        sy = in_chain(run_chain({**g, "attempts": att}), "synth")
-        eq = (sy.get("outputs") or {}).get("equiv")
-        if eq:
+        chain = list(reversed(run_chain({**g, "attempts": att})))
+        sy = next((a for a in chain if (a.get("outputs") or {}).get("equiv")), None)
+        if sy:
+            eq = sy["outputs"]["equiv"]
             method = eq.get("method") or ("bounded" if "depth" in eq else None)
             proof = {"attempt": sy["id"], "method": method, "result": eq["result"],
                      "reset": eq.get("reset", (eq.get("base") or {}).get("reset"))}
-        signed = [a for a in att if a["step"] == "signoff" and a["status"] in ("ok", "selected")]
-        if signed:
-            sd, odb = signed[-1]["dir"], signed[-1]["checkpoint"]
+        for a in chain:
+            out = a.get("outputs") or {}
+            if out.get("gds") and out.get("signoff"):
+                gds, odb, netlist = out["gds"], a.get("checkpoint"), out.get("verilog")
+                break
+            if _modifies(a):
+                break
     except (OSError, ValueError, KeyError):
         pass
     return {"exit": rc, "wall_s": wall, "timed_out": timed_out, "image": tools_image(plat),
-            "gds": os.path.join(sd, f"{w['top']}.gds") if sd else None, "odb": odb,
-            "netlist": os.path.join(sd, f"{w['top']}.v") if sd else None, "config_file": path,
+            "gds": gds, "odb": odb, "netlist": netlist, "config_file": path,
             "own_verdict": verdict, "equivalence": proof}
 
 
