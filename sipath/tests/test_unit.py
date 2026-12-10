@@ -2400,6 +2400,45 @@ class Harnesses(unittest.TestCase):
         flow = types.SimpleNamespace(_resolve=lambda fn, name, p: {"drv_sizing": False, "drv_passes": 3})
         self.assertIs(designfile.drv_passes(flow, "route_repair", None, r), r)  # drv_sizing off: one pass
 
+    def test_no_drv_pass_after_repair_that_did_nothing(self):
+        """#126: violations left by a selection that ran with rounds 0 (repair off, also when a retry chose it),
+        or whose repair changed no cell, schedule no route_repair_2: a repeat would leave the same ones. A pass
+        that changed cells still gets the next one."""
+        from sipath import designfile
+
+        def run(params, outputs, later_outputs=None):
+            calls = []
+
+            class Flow:
+                def _resolve(self, fn, name, p):
+                    return {"drv_passes": 3, "rounds": 2, **p}
+
+                def step(self, name, fn, parent, variants):
+                    calls.append(name)
+                    return types.SimpleNamespace(selected=types.SimpleNamespace(
+                        metrics={"drv_slew": 507}, params=variants[0], outputs=later_outputs or outputs))
+            r = types.SimpleNamespace(selected=types.SimpleNamespace(metrics={"drv_slew": 507},
+                                                                     params={"drv_sizing": True, **params},
+                                                                     outputs=outputs))
+            designfile.drv_passes(Flow(), "route_repair", None, r)
+            return calls
+        off = {"post_route_repair": {"rounds": [{"wns": 4.0, "whs": 0.1,
+                                                 "note": "post-route timing repair off (rounds 0)"}]}}
+        self.assertEqual(run({"rounds": 0}, off), [])
+        # a retry merged {"rounds": 0} into the selection's params (GRT failure in the resizer)
+        self.assertEqual(run({"rounds": 0, "max_patch_nets": 40}, {**off, "post_route_repair": {
+            **off["post_route_repair"], "skipped_because": "route_repair.0: GRT-0229"}}), [])
+        nothing = {"post_route_repair": {"rounds": [{"wns": 4.0, "whs": 0.1,
+                                                     "note": "repair_timing changed nothing"}]}}
+        self.assertEqual(run({}, nothing), [])
+        sized = {"post_route_repair": {"rounds": [{"wns": 4.0, "whs": 0.1, "drv_upsized": ["u1"],
+                                                   "resized_or_added": 3, "moved": 5}, {"wns": 4.0, "whs": 0.1}]}}
+        self.assertEqual(run({}, sized), ["route_repair_2", "route_repair_3"])  # changed cells: passes go on
+        self.assertEqual(run({}, sized, nothing), ["route_repair_2"])  # until a pass changes nothing
+        self.assertTrue(designfile.repair_changed_nothing(off))
+        self.assertFalse(designfile.repair_changed_nothing(sized))
+        self.assertFalse(designfile.repair_changed_nothing({}))  # no record: not judged here
+
     def test_drv_sizing_reports_within_the_repair_margins(self):
         """A pin just under the limit before the patch route is often over it after: size from the PDK's limits
         less its repair margins, restored after the report, and never in place of a custom effective limit."""
@@ -4284,6 +4323,26 @@ class BoundedSearch(unittest.TestCase):
             self.assertEqual({a["attempt"] for a in f.decisions[-1]["candidates"]},
                              {"repair_3.0", "repair@place.2_2.0", "repair@place.0.0"})
             self.assertEqual(f.steps["sign"].selected.parent.id, f.decisions[-1]["winner"])
+
+    def test_rounds_zero_runs_one_repair_attempt_with_violations_left(self):
+        """#126 through the scheduler: rounds 0 with slew violations left selects one repair attempt, no
+        repair_2 or repair_3, and keeps its metrics."""
+        from sipath import designfile
+
+        def repair_off(ctx):
+            ctx.metrics.update(wns=1.0, drv_slew=507, drv_cap=0)
+            ctx.outputs["post_route_repair"] = {"rounds": [{"wns": 1.0, "whs": 0.1,
+                                                            "note": "post-route timing repair off (rounds 0)"}]}
+        with tempfile.TemporaryDirectory() as td:
+            f = self.flow(td)
+            self.addCleanup(f.close)
+            items = self.items()
+            items[1] = ("repair", "route_repair", repair_off,
+                        {"step": "repair", "variants": [{"drv_sizing": True, "drv_passes": 3, "rounds": 0}]})
+            designfile.run_items(f, items)
+            self.assertEqual([n for n in f.steps if n == "repair" or n.startswith("repair_")], ["repair"])
+            self.assertEqual(len(f.steps["repair"].attempts), 1)
+            self.assertEqual(f.steps["repair"].selected.metrics["drv_slew"], 507)
 
     def test_search_honours_drv_pass_limit_and_disabled_sizing(self):
         from sipath import designfile
@@ -6428,6 +6487,40 @@ class Adaptive(unittest.TestCase):
         self.assertEqual(adapt_place(f, a, {}), [])
         a.outputs = {"heatmaps": {"placement": {"hotspots": []}}}
         self.assertEqual(adapt_place(f, a, {}), [])
+
+    def test_existing_blockage_density_is_what_placement_gets(self):
+        """#127: a 100 x 100 um core with 6,100 um2 of cells and an existing blockage [0, 0, 50, 100] without a
+        density. Placement gives it 50%, so a 70% blockage over the disjoint hotspot [60, 0, 80, 100] would
+        leave the cells 6100 / (10000 - 2500 - 600) = 88.4% of the rest, over max_fill 0.85: refused, as with
+        an explicit 50% (the planner had counted it at 70%: 77.2%, accepted). The proposal's own density stays
+        configurable. The planner's decision and the Tcl placement emits agree."""
+        from sipath.steps.adapt import adapt_place
+        from sipath.steps.place import placement_blockages
+        f = types.SimpleNamespace(pdk=sky130hd("/p"), design=Design("fake", "fake", "x.v", "x.sdc", "macro"))
+
+        def plan(existing, cfg=None):
+            a = Attempt("place.0", "place", 0, {"density": 0.65, "blockages": [existing]}, None, "/x",
+                        status="selected")
+            a.outputs = {"heatmaps": {"placement": {"hotspots": [{"box": [60, 0, 80, 100], "peak": 95}]}}}
+            a.metrics = {"std_util": 0.61, "cell_area_um2": 6100.0}
+            return [p for p, _ in adapt_place(f, a, cfg or {}) if p.get("blockages") != [existing]]
+
+        def tcl(blockages):
+            s = FakeSession(".")
+            placement_blockages(s, blockages)
+            return [x for x in s.scripts if x.startswith("create_blockage")]
+        omitted, explicit = {"box": [0, 0, 50, 100]}, {"box": [0, 0, 50, 100], "max_density": 50}
+        self.assertEqual(plan(omitted), [])  # refused, as with the density placement gives it
+        self.assertEqual(plan(explicit), [])
+        self.assertEqual(tcl([omitted]), tcl([explicit]))
+        self.assertEqual(tcl([omitted]), ["create_blockage -region {0 0 50 100} -max_density 50"])
+        # the proposal's own density is its own setting: at 90% it takes 200 um2 (83.6% fill) and fits
+        (blk,), = [[p for p in plan(omitted, {"max_density": 90})]]
+        self.assertEqual(blk["blockages"], [omitted, {"box": [60, 0, 80, 100], "max_density": 90}])
+        self.assertEqual(tcl(blk["blockages"]), ["create_blockage -region {0 0 50 100} -max_density 50",
+                                                 "create_blockage -region {60 0 80 100} -max_density 90"])
+        # an existing blockage that names its density keeps it
+        self.assertEqual(len(plan({"box": [0, 0, 50, 100], "max_density": 70})), 1)  # 77.2%: fits
 
     def test_place_records_the_density_global_placement_used(self):
         import types

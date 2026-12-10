@@ -379,16 +379,34 @@ def run(path_or_design, workdir: str, runner=None, overrides: dict | None = None
     return run_items(flow, items, cfg)
 
 
+def repair_changed_nothing(outputs: dict) -> bool:
+    """True when a route_repair attempt's ``post_route_repair`` record shows it sized, added or moved no cell
+    (repair off with ``rounds: 0``, nothing to size, or repair_timing changing nothing): another pass from it
+    would run the same repair on the same layout. False when it changed cells, or keeps no such record."""
+    rec = (outputs or {}).get("post_route_repair")
+    if not isinstance(rec, dict):
+        return False
+    return not any(r.get("resized_or_added") or r.get("moved") for r in rec.get("rounds") or [])
+
+
 def drv_passes(flow, name, fn, r, attempted_steps=None):
     """More route_repair passes (``<name>_2``, ``<name>_3``, ...; each a fresh process, the scheduler runs a step
     once) from the selection while it has slew or capacitance violations, up to ``drv_passes`` in all, when
     ``drv_sizing`` is on: legalizing sized drivers moves neighbours and their re-routed nets can cross the limit
-    (aes at 10 ns: 2, then 8 on one net, then 0). Each pass runs with the first one's parameters."""
+    (aes at 10 ns: 2, then 8 on one net, then 0). Each pass runs with the first one's parameters. None follows
+    a selection that ran with ``rounds: 0`` (repair off, also when a retry chose it) or whose repair changed no
+    cell (#126): its violations are what a repeat would leave too."""
     p = flow._resolve(fn, name, r.selected.params)
     passes = 1
     while p.get("drv_sizing") and passes < int(p.get("drv_passes") or 1):
         m = r.selected.metrics or {}
         if not (m.get("drv_slew") or m.get("drv_cap")):
+            break
+        if int(p.get("rounds", 2) or 0) < 1:
+            log.info("%s: post-route repair off (rounds 0): no further driver-repair pass", name)
+            break
+        if repair_changed_nothing(getattr(r.selected, "outputs", None)):
+            log.info("%s: the repair changed no cell: no further driver-repair pass", name)
             break
         passes += 1
         log.info("%s: %s slew / %s capacitance violations left: pass %d", name, m.get("drv_slew"),
@@ -397,6 +415,7 @@ def drv_passes(flow, name, fn, r, attempted_steps=None):
         if attempted_steps is not None:
             attempted_steps.add(next_name)
         r = flow.step(next_name, fn, parent=r.selected, variants=[dict(r.selected.params)])
+        p = flow._resolve(fn, next_name, r.selected.params)  # a retry inside the pass may have chosen rounds 0
     return r
 
 

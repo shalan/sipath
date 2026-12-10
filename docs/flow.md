@@ -331,7 +331,11 @@ capabilities in `graph.json`.
   process. So while violations remain, the flow runs `route_repair` again
   from its result in a fresh process (`route_repair_2`, `route_repair_3`; up
   to `drv_passes`, default 3, in all): aes at 10 ns went 443 → 2 → 8 (one
-  net) → 0 and signed off clean. A later pass removes the first one's fillers
+  net) → 0 and signed off clean. No pass follows one that ran with
+  `rounds: 0` (repair off, including when a retry chose it) or whose repair
+  changed no cell: a repeat would leave the same violations, so the attempt
+  count stays one ([#126](https://github.com/shalan/sipath/issues/126)).
+  A later pass removes the first one's fillers
   before it legalizes and fills again after. During a bounded search, every
   branch completes its own passes before comparison; extra pass names retain
   the branch suffix (for example, `route_repair@place.1_2`). A failed extra
@@ -441,6 +445,10 @@ for all, `box` for those in a box).
     (`place` `blockages`: `create_blockage -max_density`) over the hotspot
     boxes not covered yet, highest peak first, skipping any whose blockage
     would leave the cells more than `max_fill` of the unblocked core.
+    Blockages already in the attempt count at the density placement gives
+    them: their own `max_density`, else 50% (the `blockages` default), not
+    the adapter's `max_density`, which applies to its new boxes only
+    ([#127](https://github.com/shalan/sipath/issues/127)).
     OpenROAD 26Q4's global placement adds a pin-density allowance to the
     cells' area (about 12% on gcd8) and stops (GPL-0301) when that exceeds
     the free area. They guide global placement only. The step removes

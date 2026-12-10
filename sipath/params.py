@@ -208,8 +208,8 @@ STEP_PARAMS: dict[str, list[Param]] = {
     "place": [
         Param("density", "float", 0.55, "global placement target density", min=0.05, max=1.0),
         Param("blockages", "list[dict]", None, "partial placement blockages: [{box: [x0, y0, x1, y1] (um), "
-              "max_density: %}] that global placement fills to at most max_density (e.g. from a heatmap's "
-              "hotspots); removed before legalization (fixed taps inside one fail check_placement), so "
+              "max_density: % (default 50)}] that global placement fills to at most max_density (e.g. from a "
+              "heatmap's hotspots); removed before legalization (fixed taps inside one fail check_placement), so "
               "legalization and the checkpoint do not see them"),
         Param("seed", "int", None, "global placement random seed; default: the tool's"),
         Param("routability_driven", "bool", True, "routability-driven global placement (ORFS's default; off "
@@ -281,7 +281,8 @@ STEP_PARAMS: dict[str, list[Param]] = {
               "the re-route); hold repair and driver sizing run either way"),
         Param("drv_passes", "int", 3, "with drv_sizing: route_repair passes in all, each a fresh process from the "
               "previous one (<step>_2, <step>_3), while slew or capacitance violations remain: legalizing the "
-              "sized drivers moves neighbours, and their re-routed nets can cross the limit", min=1),
+              "sized drivers moves neighbours, and their re-routed nets can cross the limit; none after a pass "
+              "with rounds 0 or one that changed no cell", min=1),
         Param("antenna_rounds", "int", 3, "antenna repair rounds", min=0),
         Param("max_antenna", "int", 0, "antenna violations allowed", min=0),
         Param("fillers", "list[str]", None, "cells for the empty sites (default: the PDK's fill list, decaps "
@@ -479,3 +480,13 @@ def markdown() -> str:
             out.append(f"| `{p.name}` | {p.type} | {d} | {allowed} | {p.doc}{unit} |")
         out.append("")
     return "\n".join(out)
+
+
+BLOCKAGE_MAX_DENSITY = 50  # place.blockages: a blockage's max_density when it gives none (%)
+
+
+def blockage_density(blockage: dict) -> float:
+    """The max_density (%) a place.blockages entry gets: its own, else BLOCKAGE_MAX_DENSITY. The one rule for
+    what OpenROAD is given and what adapt_place counts as already blocked (#127)."""
+    md = blockage.get("max_density")
+    return BLOCKAGE_MAX_DENSITY if md is None else md

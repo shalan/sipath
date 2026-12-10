@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 import re
 
+from .. import params as params_mod
 from ..harness import CHANNEL_ROW
 from ..tools.openroad import heatmap as heatmaps
 from ..tools.openroad.ops import db, place as place_ops
@@ -109,7 +110,7 @@ def placement_blockages(s, blockages) -> int:
     place_ops.begin_blockages(s)
     for b in blockages or []:
         box = b.get("box")
-        md = b.get("max_density", 50)
+        md = params_mod.blockage_density(b)
         if (not isinstance(box, list) or len(box) != 4 or not all(isinstance(v, (int, float)) for v in box)
                 or box[0] >= box[2] or box[1] >= box[3]):
             raise ValueError(f"place.blockages: box must be [x0, y0, x1, y1] um with x0 < x1, y0 < y1, not {box!r}")

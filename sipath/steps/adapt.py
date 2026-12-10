@@ -44,7 +44,9 @@ def _fitting(new, have, cfg, metrics):
     if not cells or not util:
         return new
     core = cells / util
-    blocked = sum(_blocked(b["box"], b.get("max_density", cfg["max_density"])) for b in have)
+    # the blockages already there count as placement will get them (their own density, else the default),
+    # not at the proposal's max_density (#127)
+    blocked = sum(_blocked(b["box"], params_mod.blockage_density(b)) for b in have)
     out = []
     for box, why in new:
         more = _blocked(box, cfg["max_density"])
