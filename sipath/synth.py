@@ -62,23 +62,42 @@ def _libs(pdk, d) -> tuple[str, list[str]]:
     return std, others
 
 
+_QUOTED = r'"(?:\\.|[^"\\])*"'
+_COMMENTS = re.compile(_QUOTED + r'|//[^\n]*|/\*.*?\*/', re.S)
+_LIB_CELL = re.compile(_QUOTED + r'|\bcell\s*\(\s*"?([^")\s]+)"?\s*\)\s*\{')
+_STUB_MODULE = re.compile(_QUOTED + r'|\bmodule\s+\\?([\w$]+)')
+
+
+def _source_text(path):
+    with open(path, errors="replace") as stream:
+        return _COMMENTS.sub(lambda m: " " if m[0].startswith("/") else m[0], stream.read())
+
+
+def _liberty_groups(paths):
+    """Cell name and group contents, independent of whitespace, comments and quoted descriptions."""
+    for path in dict.fromkeys(paths):
+        source = _source_text(path)
+        cells = [match for match in _LIB_CELL.finditer(source) if match[1]]
+        for i, cell in enumerate(cells):
+            end = cells[i + 1].start() if i + 1 < len(cells) else len(source)
+            yield cell[1], source[cell.end():end]
+
+
 def macro_cells(d, others) -> list[str]:
-    """The black-box cell types the equivalence check cuts at (#14): every cell of the other Liberty files (the
-    macros', ``extra_libs``) and every module of ``rtl_blackboxes``."""
-    names = set()
-    # Skip comments and quoted prose. Liberty group delimiters do not depend on line breaks.
-    cell = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\bcell\s*\(\s*"?([^")\s]+)"?\s*\)\s*\{', re.S)
-    module = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\bmodule\s+\\?([\w$]+)', re.S)
-    for paths, pattern in ((others, cell), (d.rtl_blackboxes, module)):
-        for path in dict.fromkeys(paths):
-            with open(path, errors="replace") as stream:
-                names.update(match[1] for match in pattern.finditer(stream.read()) if match[1])
+    """Opaque types declared by the macro Liberty files and explicit HDL stubs."""
+    names = {name for name, _ in _liberty_groups(others)}
+    for path in d.rtl_blackboxes:
+        names.update(match[1] for match in _STUB_MODULE.finditer(_source_text(path)) if match[1])
     return sorted(names)
 
 
 def _macro_libs(others) -> list[str]:
     """Yosys lines reading the macros' Liberty files as black boxes (each once)."""
     return [f"read_liberty -lib {p}" for p in dict.fromkeys(others)]
+
+
+def _keep_macros(cells) -> list[str]:
+    return ["setattr -set keep 1 " + " ".join("t:" + cell for cell in cells)] if cells else []
 
 
 def _cut_macros(cells, sep="__") -> list[str]:
@@ -318,7 +337,7 @@ def synth_script(pdk, d, out: str, abc_script: str, port_buffers: bool = True, f
     flags, post = front_end_options(opts)
     lines = [f"read_liberty -lib -overwrite -setattr liberty_cell {f}" for f in [std, *others]]
     lines += _read_rtl(d, autowire=True, frontend=fe)
-    lines += [f"hierarchy -check -top {d.top}",
+    lines += [f"hierarchy -check -top {d.top}", *_keep_macros(macro_cells(d, others)),
               " ".join([f"synth -top {d.top} -flatten" + ("" if synth_abc else " -noabc"), *flags]),
               *post,
               *(["abc -dff -D 1"] if retime else []),  # retiming (what synth -retime ran); async-reset flops stay
@@ -383,17 +402,18 @@ def reset_level_in_rtl(paths, port: str) -> tuple[int, str] | None:
     return lvl, f"{len(uses)} use(s) in the RTL, e.g. {uses[0]!r}"
 
 
-def _proof_sides(pdk, d, netlist, fe):
+def _proof_sides(pdk, d, netlist, fe, interface_json=None):
     """Elaborate both sides, retaining opaque instances even when their outputs are unused."""
     std, others = _libs(pdk, d)
     cells = macro_cells(d, others)
     libs = _macro_libs(others)
     stubs = [f"read_verilog -lib -overwrite {path}" for path in d.rtl_blackboxes]
-    keep = ["setattr -set keep 1 " + " ".join("t:" + cell for cell in cells)] if cells else []
-    top = [f"hierarchy -check -top {d.top}", *keep, "proc"]
+    top = [f"hierarchy -check -top {d.top}", *_keep_macros(cells), "proc"]
     gold = [*libs, *_read_rtl(d, True, fe), *top, "memory", "flatten", "opt_clean"]
-    # Liberty supplies the mapped interface where present. The RTL stub covers stub-only macros.
-    gate = [*stubs, *libs, f"read_liberty -ignore_miss_func {std}", f"read_verilog -icells {netlist}",
+    # Only HDL can declare parameters. Preserve the independent Liberty interface for preflight
+    # before loading HDL declarations, which the mapped Verilog needs to elaborate explicit overrides.
+    inventory = [f"write_json {interface_json}"] if interface_json and stubs and others else []
+    gate = [*libs, *inventory, *stubs, f"read_liberty -ignore_miss_func {std}", f"read_verilog -icells {netlist}",
             *top, "flatten", "opt_clean"]
     return gold, gate, cells
 
@@ -797,7 +817,7 @@ FLOP_CLOCK = {"$dff": "CLK", "$adff": "CLK", "$sdff": "CLK", "$dffe": "CLK", "$a
 
 def clocks_script(pdk, d, netlist: str, gold_json: str, gate_json: str, fe: str = "yosys") -> str:
     """Yosys script: the RTL and the netlist each flattened and written as JSON, for ``clock_domains``."""
-    gold, gate, _ = _proof_sides(pdk, d, netlist, fe)
+    gold, gate, _ = _proof_sides(pdk, d, netlist, fe, gate_json + ".lib.json")
     return "\n".join([*gold, f"write_json {gold_json}", "design -reset", *gate, f"write_json {gate_json}", ""])
 
 
@@ -980,15 +1000,29 @@ def _check_clocks(ctx, netlist: str) -> dict:
             return clock_domains(top), macro_instances(top, cells, modules)
         gold, gold_macros = inventory(gj)
         gate, gate_macros = inventory(nj)
+        physical = dict(gate_macros)
+        if d.rtl_blackboxes and others:
+            with open(nj + ".lib.json") as fh:
+                lib_modules = json.load(fh)["modules"]
+            for name, instance in gate_macros.items():
+                model = lib_modules.get(instance["type"])
+                if model is not None:
+                    pins = {pin: (port["direction"], len(port["bits"]), instance["pins"].get(pin, (None, 0, 0))[2])
+                            for pin, port in model["ports"].items()}
+                    physical[name] = {**instance, "pins": pins}
     except Exception as e:
         raise RuntimeError(f"synth: the equivalence clock check did not run (log {log}): {e}") from e
     finally:
-        for f in (gj, nj):
+        for f in (gj, nj, nj + ".lib.json"):
             try:
                 os.remove(f)
             except OSError:
                 pass
-    macros = compare_macros(gold_macros, gate_macros)  # raises for a mismatched boundary
+    macros = compare_macros(gold_macros, physical)  # including the separately read Liberty pins
+    if physical != gate_macros:
+        hdl = compare_macros(gold_macros, gate_macros)
+        if hdl.get("result") and not macros.get("result"):
+            macros = hdl
     res = compare_clocks(gold, gate)
     if macros:
         macros["port_separator"] = _macro_separator(gold_macros, occupied)
@@ -1294,44 +1328,26 @@ def synth_timing(ctx, netlist: str) -> dict:
 
 def _liberty_cells(paths) -> dict[str, bool]:
     """{cell: sequential} of the Liberty files (sequential: has an ff or latch group)."""
-    cells = {}
-    head = re.compile(r'^\s*cell\s*\(\s*"?([^")\s]+)"?\s*\)', re.M)
-    for p in paths:
-        with open(p, errors="replace") as f:
-            text = f.read()
-        marks = list(head.finditer(text))
-        for k, m in enumerate(marks):
-            body = text[m.end():marks[k + 1].start() if k + 1 < len(marks) else len(text)]
-            cells[m.group(1)] = bool(re.search(r"^\s*(ff|latch|ff_bank|latch_bank)\s*\(", body, re.M))
-    return cells
+    return {name: bool(re.search(r"\b(?:ff|latch|ff_bank|latch_bank)\s*\(", body))
+            for name, body in _liberty_groups(paths)}
 
 
 def clock_gate_cells(paths) -> dict[str, str]:
     """{cell: clock_gating_integrated_cell kind} of the Liberty files' integrated clock-gating cells."""
     cells = {}
-    head = re.compile(r'^\s*cell\s*\(\s*"?([^")\s]+)"?\s*\)', re.M)
-    for p in paths:
-        with open(p, errors="replace") as f:
-            text = f.read()
-        marks = list(head.finditer(text))
-        for k, m in enumerate(marks):
-            body = text[m.end():marks[k + 1].start() if k + 1 < len(marks) else len(text)]
-            kind = re.search(r'clock_gating_integrated_cell\s*:\s*"?([^";\s]+)', body)
-            if kind:
-                cells[m.group(1)] = kind.group(1)
+    for name, body in _liberty_groups(paths):
+        kind = re.search(r'clock_gating_integrated_cell\s*:\s*"?([^";\s]+)', body)
+        if kind:
+            cells[name] = kind[1]
     return cells
 
 
 def _cell_bodies(paths, names) -> dict[str, str]:
-    """{cell: its Liberty group text} for the cells of ``names`` found in the Liberty files."""
-    out, head = {}, re.compile(r'^\s*cell\s*\(\s*"?([^")\s]+)"?\s*\)', re.M)
-    for p in paths:
-        with open(p, errors="replace") as f:
-            text = f.read()
-        marks = list(head.finditer(text))
-        for k, m in enumerate(marks):
-            if m.group(1) in names and m.group(1) not in out:
-                out[m.group(1)] = text[m.end():marks[k + 1].start() if k + 1 < len(marks) else len(text)]
+    """The first Liberty definition of each requested cell."""
+    out = {}
+    for name, body in _liberty_groups(paths):
+        if name in names and name not in out:
+            out[name] = body
     return out
 
 
@@ -1398,8 +1414,13 @@ def ungate_for_equivalence(netlist: str, liberty_paths, out: str) -> tuple[str, 
         raise RuntimeError("synth: gated-clock rewriting needs a flat module with explicit port declarations")
     inst_re = re.compile(r"(?:^|(?<=;))(\s*)([^\s;()]+)\s+([^\s;()]+)\s*\(([^;]*)\)\s*;", re.M)
     pin_re = re.compile(r"\.(\w+)\s*\(([^()]*)\)")
+    # Preserve parameterized macros verbatim while locating cell names and pins. Blanking bindings keeps
+    # offsets into the original text valid, including when a parameter contains nested parentheses.
+    structural = text
+    for binding in {inst.parameters for inst in mod.instances if inst.parameters}:
+        structural = structural.replace(binding, " " * len(binding))
     insts = [(m, m.group(2), {k: v.strip() for k, v in pin_re.findall(m.group(4))})
-             for m in inst_re.finditer(text) if m.group(2) not in _NOT_INSTANCES]
+             for m in inst_re.finditer(structural) if m.group(2) not in _NOT_INSTANCES]
     gates = [(m, cell, pins) for m, cell, pins in insts if cell in icgs]
 
     def identifier(name):
@@ -1483,7 +1504,7 @@ def ungate_for_equivalence(netlist: str, liberty_paths, out: str) -> tuple[str, 
             hold = f"cg_q_{k}"
             decls.append(f"  wire {hold};\n  \\$_NOT_ cg_not_{k} (.A({q} ), .Y({hold}));\n")
         decls.append(f"  wire cg_d_{k};\n  \\$_MUX_ cg_mux_{k} (.A({hold} ), .B({d} ), .S({en} ), .Y(cg_d_{k}));\n")
-        block = re.sub(rf"\.{pin}\s*\(\s*{re.escape(pins[pin])}\s*\)", lambda _: f".{pin}({clk} )", m.group(0),
+        block = re.sub(rf"\.{pin}\s*\(\s*{re.escape(pins[pin])}\s*\)", lambda _: f".{pin}({clk} )", text[m.start():m.end()],
                        count=1)  # (a function: an escaped net name keeps its backslash)
         block = re.sub(rf"\.{fp['d']}\s*\(\s*{re.escape(d)}\s*\)", lambda _: f".{fp['d']}(cg_d_{k})", block,
                        count=1)

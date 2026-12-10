@@ -1676,6 +1676,14 @@ class LiveMacroEquivalence(unittest.TestCase):
         d = Design("top", "top", None, "unused.sdc", "macro", rtl=[str(rtl)], rtl_blackboxes=[str(stub)])
         ctx = types.SimpleNamespace(design=d, pdk=pdk, params={}, outputs={}, runner=RUNNER,
                                     dir=str(root), path=lambda name: str(root / name))
+        # The mapper must retain the same unused receiver that the proof preflight protects.
+        from sipath.tools import yosys
+        script, recipe = root / "map.ys", root / "map.abc"
+        recipe.write_text("strash; map\n")
+        d.extra_libs = [str(lib)]
+        script.write_text(synth.synth_script(pdk, d, str(net), str(recipe)))
+        yosys.script(ctx, str(script), str(root / "map.log"), str(root / "map.out"))
+        self.assertEqual(synth.equivalence(ctx, str(net))["macro_boundary"]["instances"], 1)
         for mode, libs in (("auto", []), ("bounded", [str(lib)])):
             with self.subTest(mode=mode):
                 d.extra_libs = libs

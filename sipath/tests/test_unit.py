@@ -163,6 +163,14 @@ class LiveTestLauncher(unittest.TestCase):
 
 
 class Netlist(unittest.TestCase):
+    def test_instance_parameters_survive_a_structural_roundtrip(self):
+        from sipath.netlist import parse_verilog
+        binding = '#(.MODE(2), .TAG("a ) // b"), .VALUE((3 + 1)))'
+        source = f"module t(a,y); input a; output y; M {binding} u(.A(a),.Y(y)); endmodule"
+        module = parse_verilog(source)
+        self.assertEqual(module.instances[0].parameters, binding)
+        self.assertEqual(parse_verilog(module.to_verilog()).instances, module.instances)
+
     def test_roundtrip_and_function(self):
         m, meta = designs.dp8_netlist()
         m2 = parse_verilog(m.to_verilog())
@@ -1713,7 +1721,7 @@ class RtlEquivalence(unittest.TestCase):
         self.addCleanup(_rmtree, td)
         lib, bb = os.path.join(td, "m.lib"), os.path.join(td, "bb.v")
         with open(lib, "w") as fh:
-            fh.write('library (m) {\n  cell ("sram_a") {\n  }\n  /* cell(fake) { */ cell (sram_b) {} }\n')
+            fh.write('library (m) {\n  cell ("sram_a") {\n  }\n  /* cell(fake) { */ cell /* crossing tokens */ (sram_b) {} }\n')
         with open(bb, "w") as fh:
             fh.write("module dac (input [7:0] d, inout out);\nendmodule\n")
         d = Design("t", "t", None, "s.sdc", "macro", rtl=["/r/t.v"], rtl_blackboxes=[bb])
@@ -1746,7 +1754,7 @@ class RtlEquivalence(unittest.TestCase):
             synth.compare_macros({"u0": ram}, {"u0": dict(ram, type="sram_b")})
         dac = interface("dac", {"d": "input", "out": "inout"})
         r = synth.compare_macros({"x": dac}, {"x": interface("dac", {"d": "input", "out": "output"})})
-        self.assertIn("x.out", r["result"])
+        self.assertIn("x.out, RTL inout, netlist output", r["result"])
         module = {"cells": {"u0": {"type": "sram_a", "port_directions": directions,
                                    "connections": {p: [i] for i, p in enumerate(directions)}}, "g": {"type": "$and"}}}
         self.assertEqual(synth.macro_instances(module, {"sram_a"}, {}), {"u0": ram})
