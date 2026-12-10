@@ -1561,10 +1561,24 @@ class TypedConfig(unittest.TestCase):
         self.assertEqual((r["seed"], r["density"], r["congestion_check"]), (7, 0.45, True))
         self.assertEqual(params.resolve("place", {}, pdk, None)["density"], 0.5)
         self.assertEqual(params.resolve("place", {})["density"], 0.55)
-        self.assertEqual(params.resolve("signoff", {})["checks"], list(params.SIGNOFF_CHECKS))
+        # the built-in checks, then every registered one (an installed plugin's too: #160)
+        from sipath import registry
+        builtin = list(params.SIGNOFF_CHECKS)
+        self.assertEqual(params.resolve("signoff", {})["checks"], builtin + list(registry.CHECKS))
         self.assertEqual(params.resolve("custom_fn", {"x": 1}), {"x": 1})  # undeclared: passed through
         with self.assertRaisesRegex(ValueError, "design file step_defaults: place.density"):
             params.check_defaults("design file", {"place": {"density": "dense"}})
+
+    def test_a_registered_check_joins_the_signoff_defaults(self):
+        """#160: a plugin's signoff check runs by default after the built-in ones."""
+        from sipath import params, registry
+        before = dict(registry.CHECKS)
+        self.addCleanup(lambda: (registry.CHECKS.clear(), registry.CHECKS.update(before),
+                                 registry._refresh_signoff_params()))
+        registry.register_check("t160_check", lambda ctx, summary: {"pass": True}, required=True)
+        r = params.resolve("signoff", {})
+        self.assertEqual(r["checks"], list(params.SIGNOFF_CHECKS) + list(before) + ["t160_check"])
+        self.assertIn("t160_check", r["require"])
 
     def test_declarations_cover_steps_and_dataclasses(self):
         import dataclasses
@@ -2420,6 +2434,72 @@ class Plugins(unittest.TestCase):
         self.assertEqual(registry.loaded()["plugins"], ["sipath.examples.plugin_example"])
         with self.assertRaises(registry.RegistryError):  # no silent override
             registry.register_step("place", lambda ctx: None)
+
+    def test_a_plugin_step_is_selected_by_its_own_score(self):
+        """#158: auto knows only sipath's metrics; a step registered with score= is selected by it when the flow
+        names none (the flow's own score still wins), and one without it ends with "no score"."""
+        from sipath import params, registry, scores, steps
+        from sipath.scheduler import StepFailed
+
+        def done(m):
+            return m.get("t158_done")
+
+        def mine(ctx):
+            ctx.metrics["t158_done"] = 1
+
+        def unscored(ctx):
+            ctx.metrics["t158_done"] = 1
+
+        registry.register_score(done, "t158_done")
+        registry.register_step("t158_step", mine, score="t158_done")
+        registry.register_step("t158_plain", unscored)
+        for k in ("t158_step", "t158_plain"):
+            self.addCleanup(steps.STEPS.pop, k, None)
+            self.addCleanup(params.STEP_PARAMS.pop, k, None)
+            self.addCleanup(params.DECLARED.pop, k, None)
+        self.addCleanup(scores.SCORES.pop, "t158_done", None)
+        with self.assertRaisesRegex(registry.RegistryError, "score must be a score's name"):
+            registry.register_step("t158_bad", lambda ctx: None, score=3)
+        with tempfile.TemporaryDirectory() as td:
+            f = Flow(Design("fake", "fake", "x.v", "x.sdc", "macro", floorplan_def="x.def"), sky130hd("/p"), td,
+                     demo.fake_factory(), validate_inputs=False)
+            r = f.step("t158_step", steps.STEPS["t158_step"])
+            self.assertEqual((r.selected.id, r.selected.metrics["t158_done"]), ("t158_step.0", 1))
+            with self.assertRaisesRegex(StepFailed, "no score"):
+                f.step("t158_plain", steps.STEPS["t158_plain"], parent=r.selected)
+        with tempfile.TemporaryDirectory() as td:
+            f = Flow(Design("fake", "fake", "x.v", "x.sdc", "macro", floorplan_def="x.def"), sky130hd("/p"), td,
+                     demo.fake_factory(), validate_inputs=False)
+            with self.assertRaisesRegex(StepFailed, "no score"):  # the flow's score wins over the step's
+                f.step("t158_step", steps.STEPS["t158_step"], score="setup_wns")
+
+    def test_a_tool_step_mounts_what_it_reads(self):
+        """#159: sipath.tools.run.mount and run_tool(mounts=) make extra host paths visible to the step's tools."""
+        from sipath.tools import run as tr
+        seen = []
+
+        class R:
+            kind = "docker"
+            mounts = []
+
+            def mount(self, *paths):
+                self.mounts += list(paths)
+                return self
+
+            def tool_command(self, workdir, args, **kw):
+                seen.append(list(self.mounts))
+                return ["/bin/sh", "-c", "exit 0"]
+
+        with tempfile.TemporaryDirectory() as td:
+            models = os.path.join(td, "models")
+            os.makedirs(models)
+            ctx = types.SimpleNamespace(runner=R(), session=None, dir=td, config=None, processes=None)
+            tr.run_tool(ctx, ["atpg"], os.path.join(td, "a.log"), mounts=[models])
+            self.assertEqual(seen, [[models]])  # mounted before the command was built
+            self.assertIs(tr.mount(ctx, "rel/dir"), ctx.runner)
+            self.assertEqual(ctx.runner.mounts[-1], os.path.abspath("rel/dir"))
+            with self.assertRaisesRegex(tr.ToolFailed, "needs a real runner"):
+                tr.mount(types.SimpleNamespace(runner=None, session=None), td)
 
     def test_design_file_loads_plugins_and_checks_extensions(self):
         from sipath import designfile, schema

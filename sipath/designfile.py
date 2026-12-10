@@ -561,7 +561,7 @@ def run_items(flow, items, cfg=None):
             raise StepFailed(f"bounded search: every branch failed at {name}")
         branches = alive
         if name == decide[0]:
-            how = decide[1] or score or "auto"
+            how = decide[1] or score or getattr(fn, "default_score", None) or "auto"
             if decide[2]:
                 tail = items[i + 1:names.index(decide[2]) + 1]
                 parent = verify_branches(flow, tail, branches, name, how, decide[2], decide[3], failed)

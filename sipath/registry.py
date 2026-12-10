@@ -9,6 +9,12 @@ A plugin is a Python module that registers what it adds when imported::
     @registry.step("fill", params=[Param("density", "float", 0.3, "target density", min=0, max=1)])
     def fill(ctx): ...
 
+    @registry.step("my_atpg", tool=True, score="my_done")    # selected by its own score (else auto)
+    def my_atpg(ctx):
+        from sipath.tools.run import run_tool
+        run_tool(ctx, ["atpg", "-o", ctx.path("out")], ctx.path("atpg.log"),
+                 mounts=[models_dir])                       # host paths the tool reads besides the run's
+
     @registry.score
     def area_then_wns(m): ...
 
@@ -25,7 +31,12 @@ It is loaded by a design file (``plugins: [mypkg.sipath_ext]``, imported
 before the file is validated) or, for an installed package, through the
 ``sipath.plugins`` entry-point group. Registered steps get what built-in steps
 have: typed parameters, ``describe_step``, the generated reference, variants,
-scores and resume. A registered signoff check runs after the built-in checks;
+scores and resume. A step's attempts are selected by the flow item's ``score``,
+else the step's own (``score=``), else ``auto``, which knows only sipath's own
+metrics: a tool step of a plugin declares one. Its tools run in the run's
+image or natively; in a container they see the run's inputs, its work
+directory and the PDK files sipath reads, and anything else is mounted first
+(``sipath.tools.run.mount(ctx, path)`` or ``run_tool(..., mounts=[...])``). A registered signoff check runs after the built-in checks;
 it returns a dict with ``pass`` (and anything else to report) and fails
 signoff when it is required (``require``) and does not pass. A supply adapter
 connects the supply pins of the macros that name it (``supply_adapter``) which
@@ -118,16 +129,23 @@ def adapter(step: str) -> Callable | None:
 
 # ----------------------------------------------------------------------- steps
 def register_step(name: str, fn: Callable, params=(), tool: bool | None = None, replace: bool = False,
-                  requires=None, provides=None):
+                  requires=None, provides=None, score: str | None = None):
     """Make ``fn(ctx)`` a step called ``name`` (design files, MCP, the CLI).
     ``params``: its sipath.params.Param declarations; ``tool``: run without
     OpenROAD (the step writes outputs["checkpoint"]). ``requires``: the
     capabilities its parent chain must have (sipath.scheduler.CAPABILITIES;
     a set, or fn(params) -> set), ``provides``: those it adds. A step that
-    declares neither runs unchecked, with a warning."""
+    declares neither runs unchecked, with a warning. ``score``: the score its
+    attempts are selected by when the flow names none (else ``auto``, which
+    knows only sipath's own metrics); a name in sipath.scores, checked when
+    the step runs, so it may be registered after the step (#158)."""
     steps = builtin_steps()
     if name in steps and not replace:
         raise RegistryError(f"step {name!r} is already registered")
+    if score is not None:
+        if not isinstance(score, str) or not score:
+            raise RegistryError(f"step {name!r}: score must be a score's name")
+        fn.default_score = score
     if tool is not None:
         fn.tool = bool(tool)
     if requires is not None:
@@ -145,10 +163,12 @@ def register_step(name: str, fn: Callable, params=(), tool: bool | None = None, 
     return fn
 
 
-def step(name: str | None = None, params=(), tool: bool | None = None, requires=None, provides=None):
+def step(name: str | None = None, params=(), tool: bool | None = None, requires=None, provides=None,
+         score: str | None = None):
     """Decorator form of register_step (the step name defaults to the function's)."""
     def wrap(fn):
-        return register_step(name or fn.__name__, fn, params, tool, requires=requires, provides=provides)
+        return register_step(name or fn.__name__, fn, params, tool, requires=requires, provides=provides,
+                             score=score)
     return wrap
 
 
