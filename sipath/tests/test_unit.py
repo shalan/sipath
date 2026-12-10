@@ -1718,6 +1718,56 @@ class RtlEquivalence(unittest.TestCase):
         self.assertEqual(synth.find_reset(["clk", "RST"]), ("RST", 1))
         self.assertIsNone(synth.find_reset(["clk", "en"]))
 
+    def test_reset_level_comes_from_the_rtl_over_the_name(self):
+        """The AES of #113 names its active-low reset rst (if(!rst) dcnt <= 4'h0): RESET_NAMES takes rst as
+        active high, so the check held the design out of reset. How the RTL uses the port decides; a name the
+        RTL does not contradict keeps its level; equiv_reset still overrides both."""
+        from types import SimpleNamespace
+        from unittest import mock
+        from sipath import synth
+        td = tempfile.mkdtemp()
+
+        def rtl(name, text):
+            path = os.path.join(td, name)
+            with open(path, "w") as fh:
+                fh.write(text)
+            return path
+        aes = rtl("aes.v", "module t(clk, rst, y);\ninput clk, rst; output y;\nalways @(posedge clk)\n"
+                           "\tif(!rst)\tdcnt <= #1 4'h0; // if (rst) in a comment does not count\nendmodule\n")
+        self.assertEqual(synth.reset_level_in_rtl([aes], "rst"), (0, "1 use(s) in the RTL, e.g. 'aes.v: if(!rst)'"))
+        self.assertEqual(synth.reset_level_in_rtl([rtl("a.v", "always @(posedge clk or negedge rst_n)")], "rst_n")[0], 0)
+        self.assertEqual(synth.reset_level_in_rtl([rtl("b.v", "always @(posedge clk) if (reset) q <= 0;")], "reset")[0], 1)
+        self.assertEqual(synth.reset_level_in_rtl([rtl("c.v", "assign go = rst == 1'b0;")], "rst")[0], 0)
+        self.assertEqual(synth.reset_level_in_rtl([rtl("e.v", "if (~rst) a <= 0;")], "rst")[0], 0)
+        self.assertIsNone(synth.reset_level_in_rtl([rtl("m.v", "if (!rst) a <= 0; if (rst) b <= 0;")], "rst"))  # both
+        self.assertIsNone(synth.reset_level_in_rtl([rtl("n.v", "assign y = rst & en;")], "rst"))  # says nothing
+        self.assertIsNone(synth.reset_level_in_rtl([rtl("w.v", "if (!rst2) a <= 0;")], "rst"))  # another signal
+        self.assertIsNone(synth.reset_level_in_rtl(["/nonexistent.v"], "rst"))
+
+        net = rtl("net.v", "module t(clk, rst, y);\ninput clk;\ninput rst;\noutput y;\nendmodule\n")
+        used = []
+
+        def run(params, rtl_files):
+            ctx = SimpleNamespace(design=Design("t", "t", None, "s.sdc", "macro", rtl=rtl_files), pdk=None,
+                                  params=params, outputs={}, path=lambda n: os.path.join(td, n))
+
+            def induct(ctx, netlist, timeout, reset):
+                used.append(reset)
+                return {"result": "equivalent by register correspondence", "reset": reset}
+            with mock.patch.object(synth, "_induct", induct), \
+                    mock.patch.object(synth, "_libs", lambda *a: ("", [])), \
+                    mock.patch.object(synth, "ungate_for_equivalence", lambda n, libs, out: (n, 0)):
+                synth.equivalence(ctx, net)
+            return ctx.outputs
+        out = run({}, [aes])
+        self.assertEqual(used[-1], ("rst", 0))
+        self.assertEqual(out["equiv_reset"], {"port": "rst", "level": 0, "from": "the RTL, not the name: "
+                                              "1 use(s) in the RTL, e.g. 'aes.v: if(!rst)'"})
+        out = run({}, [rtl("h.v", "if (rst) a <= 0;")])  # agrees with the name: nothing to record
+        self.assertEqual((used[-1], out.get("equiv_reset")), (("rst", 1), None))
+        run({"equiv_reset": "rst:1"}, [aes])  # given: as given
+        self.assertEqual(used[-1], ("rst", 1))
+
 
     INDUCT_PROVEN = ("Found 3 $equiv cells in equiv:\n  Of those cells 3 are proven and 0 are unproven.\n"
                      "Equivalence successfully proven!\n")

@@ -167,7 +167,8 @@ STEP_PARAMS: dict[str, list[Param]] = {
         Param("equiv_depth", "int", 10, "cycles from reset the equivalence covers", min=1),
         Param("equiv_reset", "str", None, "reset port and active level, e.g. rst_n:0 (default: found, in any case, "
               "among rst_n, resetn, reset_n, rstn, nrst, rst_ni, presetn, hresetn, aresetn, arst_n (active 0), "
-              "rst, reset, arst (active 1))"),
+              "rst, reset, arst (active 1); the level as the RTL uses the port when it says only one: "
+              "negedge or if (!port) active 0, posedge or if (port) active 1)"),
         Param("equiv_timeout", "int", 600, "time limit of each method (bounded SAT, induction, its base); reached: "
               "inconclusive (reported, not passed)", unit="s", min=1),
         Param("equiv_on_timeout", "str", "warn", "when the equivalence check is inconclusive (timed out, "
