@@ -54,15 +54,19 @@ at the slow corner with the Liberty wire-load model).
      in the RTL) cannot be followed: the result is inconclusive, not a proof.
    - **macros**: a design with hard macros (or `rtl_blackboxes`) is checked
      at their boundary ([#14](https://github.com/shalan/sipath/issues/14)).
-     Both sides read the macros' Liberty as black boxes and are cut at the
-     same macro instances: each instance's outputs become inputs shared by
+     SiPath retains each opaque instance through elaboration, including one
+     with unused outputs. Liberty declares the mapped interface when
+     available. An HDL black-box declaration also supports stub-only macros.
+     Each instance's outputs become inputs shared by
      the RTL and the netlist, and its inputs become outputs compared every
      cycle. A wrong address, data, chip-select or clock connection of a
      macro is found (sram8: one SRAM's `csb0`, `addr0`, `din0` or `dout1`
      rewired, each refused); what the macro does inside is not checked, and
-     the result records `macro_boundary` (instances, pins). An instance in
-     only one side, or of another type, fails the step; a pin that is
-     neither input nor output (an `inout`) makes the result inconclusive.
+     the result records `macro_boundary` with the instance and pin counts
+     and the separator used for the generated port names. A missing instance,
+     different type, different effective parameters, or mismatched pin
+     widths or connections fails the check. A bidirectional pin on either
+     side makes the boundary inconclusive.
    - **induction** (first, with `equiv: auto`, the default; alone with
      `equiv: induct`): signals of the same name are paired (the netlist
      names a register bit's output `name[i]`, and the RTL is split to

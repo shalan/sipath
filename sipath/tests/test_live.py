@@ -1657,6 +1657,44 @@ class LiveMacroEquivalence(unittest.TestCase):
     """#14: sram8's equivalence at the boundary of its eight OpenRAM macros. The synthesized netlist proves;
     a wrong chip select, address, write or read data connection of one SRAM, or a missing SRAM, is refused."""
 
+    def test_unused_macro_inputs_and_existing_cut_port(self):
+        from pathlib import Path
+        from sipath import synth
+        pdk = load_pdk("sky130A")
+        if pdk is None:
+            self.skipTest("no sky130A")
+        root = Path(_workdir("macro_contract"))
+        if not KEEP:
+            self.addCleanup(_rmtree, str(root))
+        RUNNER.mount(str(root), *pdk.files())
+        stub, rtl, net, lib = [root / name for name in ("M.v", "top.v", "mapped.v", "M.lib")]
+        stub.write_text("module M #(parameter MODE=0)(input A, output Y); endmodule\n")
+        lib.write_text("library(m) { cell(M) { pin(A) { direction : input; } pin(Y) { direction : output; } } }\n")
+        header = "module top(a,b,u__A,q);\ninput a,b,u__A;\noutput q;\n"
+        body = "wire unused;\nM u (.A(a),.Y(unused));\nassign q=u__A;\nendmodule\n"
+        rtl.write_text(header + body.replace("M u", "M #(.MODE(0)) u"))
+        d = Design("top", "top", None, "unused.sdc", "macro", rtl=[str(rtl)], rtl_blackboxes=[str(stub)])
+        ctx = types.SimpleNamespace(design=d, pdk=pdk, params={}, outputs={}, runner=RUNNER,
+                                    dir=str(root), path=lambda name: str(root / name))
+        for mode, libs in (("auto", []), ("bounded", [str(lib)])):
+            with self.subTest(mode=mode):
+                d.extra_libs = libs
+                ctx.params["equiv"] = mode
+                net.write_text(header + body)
+                boundary = synth.equivalence(ctx, str(net))["macro_boundary"]
+                self.assertEqual(boundary["instances"], 1)
+                self.assertNotEqual(boundary["port_separator"], "__")
+                rtl.write_text(header + body.replace("M u", "M #(.MODE(1)) u"))
+                with self.assertRaisesRegex(RuntimeError, "effective parameters.*MODE"):
+                    synth.equivalence(ctx, str(net))
+                rtl.write_text(header + body.replace("M u", "M #(.MODE(0)) u"))
+                net.write_text(header + body.replace(".A(a)", ".A(b)"))
+                with self.assertRaisesRegex(RuntimeError, "differs from the RTL"):
+                    synth.equivalence(ctx, str(net))
+                net.write_text(header + "assign q=u__A; endmodule\n")
+                with self.assertRaisesRegex(RuntimeError, "macro instance u is only in the RTL"):
+                    synth.equivalence(ctx, str(net))
+
     def test_sram8_boundary(self):
         from sipath import designfile, synth
         pdk = load_pdk("sky130A")
