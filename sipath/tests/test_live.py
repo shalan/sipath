@@ -1672,6 +1672,35 @@ class LiveHardenedParent(unittest.TestCase):
     """harden, then a parent built from the hardened views (gcd8_pair, recipe 9): two macro instances, the
     parent's straps on their supply pins, signoff over the macros' insides."""
 
+    def test_checks_after_signoff_keep_the_published_views_whole(self):
+        """#104: full signoff, then a DRC-only check (it streams its own GDS) and a named timing check
+        (timing_audit, fn: timing). harden publishes (the named check is no layout change) and the views keep
+        the LVS reference of the full signoff (they lost it, and a parent then black-boxed the macro)."""
+        import yaml
+        from sipath import designfile
+        ex = os.path.join(os.path.dirname(__file__), "..", "examples")
+        wd = _workdir("harden_checks_after")
+        if not KEEP:
+            self.addCleanup(_rmtree, wd)
+        with open(os.path.join(ex, "gcd8.yaml")) as fh:
+            d = yaml.safe_load(fh)
+        d["rtl"] = [os.path.abspath(os.path.join(ex, p)) for p in d["rtl"]]
+        d["sdc"] = os.path.abspath(os.path.join(ex, d["sdc"]))
+        d["flow"] += [{"step": "drc"}, {"step": "timing_audit", "fn": "timing"}]
+        path = os.path.join(wd, "gcd8.yaml")
+        os.makedirs(wd, exist_ok=True)
+        with open(path, "w") as fh:
+            yaml.safe_dump(d, fh)
+        views = os.path.join(wd, "views")
+        designfile.harden(path, views, os.path.join(wd, "run"), runner=RUNNER)
+        with open(os.path.join(views, "macro.yaml")) as fh:
+            entry = yaml.safe_load(fh)["macros"][0]
+        self.assertEqual(entry["cdl"], "gcd8.cdl")
+        with open(os.path.join(views, "gcd8.cdl")) as fh:
+            self.assertRegex(fh.read(), r"(?im)^\.SUBCKT gcd8 ")
+        self.assertTrue(entry["signoff"]["pass"])
+        self.assertEqual(entry["signoff"]["checked_by"][-2:], ["drc.0", "timing_audit.0"])
+
     def test_harden_gcd8_then_gcd8_pair(self):
         import yaml
         from sipath import designfile

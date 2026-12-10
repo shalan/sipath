@@ -22,7 +22,9 @@ check can also run as a step of its own.
   include, a load-path or working-directory dependent `require`/`load`, or
   code that reads files (any `File` method but path arithmetic such as
   `join` and `dirname`, `IO`, `Dir`, `YAML`, `open`, the DSL's `source`,
-  `layout` or `schematic` given a literal path) or the environment cannot be
+  `layout` or `schematic` given a literal path or a variable, e.g.
+  `layout(golden_path)`, rather than SiPath's own `$input`) or the
+  environment cannot be
   fingerprinted from its text: a resume reruns the checks (and what
   continued from them) and records why; the layout they checked is reused.
   A deck that reads data files names them, one per line, relative to
@@ -147,7 +149,11 @@ A finished run is not a verified one, so every run states both
 (`sipath/verdict.py`). It reads the selected chain from the first step to the
 last, with every check any attempt in it ran: synthesis' equivalence check,
 `signoff` and the check steps (each check's own result, a later attempt
-overriding an earlier one), and cf-precheck's checks. It writes the result to
+overriding an earlier one; on the same layout, a later attempt that runs a
+check as informational does not replace a required result, and says so in
+the notes), and cf-precheck's checks. Signoff and the check steps record
+`check_only`, so a check step under another name (`- {step: timing_audit,
+fn: timing}`) is not taken for a step that changed the layout. It writes the result to
 `graph.json` (`verification`), at the top of the run report, into
 `metrics.json` (`flow__verification__status`, `flow__execution__status` and
 counts), into MCP's `run_step` result, and as the CLI's last line.

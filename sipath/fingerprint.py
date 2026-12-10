@@ -285,4 +285,79 @@ def step_code(fn) -> str | None:
         f = inspect.getsourcefile(sys.modules[mod]) or inspect.getfile(fn)
     except (KeyError, TypeError, OSError):
         f = None
-    return f"{ident}@{file_hash(f)}" if f else ident
+    if not f:
+        return ident
+    files = [f] if mod.startswith("sipath.") else local_module_files(f, mod)  # sipath's examples, tests: the file
+    if len(files) == 1:
+        return f"{ident}@{file_hash(f)}"
+    joined = hashlib.sha256("\n".join(f"{p}={file_hash(p)}" for p in files).encode()).hexdigest()[:16]
+    return f"{ident}@{joined}"  # its module and the local modules it imports (#104)
+
+
+def local_module_files(path: str, module: str = "") -> list[str]:
+    """``path`` and the source files of the modules it imports, transitively, that are the user's own: not the
+    standard library, installed packages or sipath (its code identity covers sipath, but for its examples and
+    tests). Only modules already imported are followed (the step or adapter was imported to find it), so
+    nothing is imported here. Sorted, ``path`` included."""
+    import sys
+    import sysconfig
+    skip = {os.path.realpath(sysconfig.get_paths()[k]) + os.sep for k in ("stdlib", "platstdlib", "purelib", "platlib")}
+    here = os.path.dirname(os.path.realpath(__file__))
+    own = [os.path.join(here, d) + os.sep for d in ("examples", "tests")]
+
+    def local(f):
+        r = os.path.realpath(f)
+        if any(r.startswith(x) for x in own):
+            return True
+        return not (r.startswith(here + os.sep) or any(r.startswith(x) for x in skip))
+
+    def source(name):
+        m = sys.modules.get(name)
+        f = getattr(m, "__file__", None) if m else None
+        return f if f and f.endswith(".py") and os.path.isfile(f) else None
+
+    seen, todo = {}, [(os.path.realpath(path), module)]
+    while todo:
+        f, mod = todo.pop()
+        if f in seen:
+            continue
+        seen[f] = mod
+        for name in _imports(f, mod):
+            g = source(name)
+            if g and local(g):
+                todo.append((os.path.realpath(g), name))
+    return sorted(seen)
+
+
+_IMPORTS: dict = {}  # (file, module, mtime, size): the module names it imports
+
+
+def _imports(path: str, module: str) -> list[str]:
+    """The absolute names of the modules ``path`` (the module ``module``) imports, relative imports resolved."""
+    import ast
+    try:
+        st = os.stat(path)
+    except OSError:
+        return []
+    key = (path, module, st.st_mtime_ns, st.st_size)
+    if key in _IMPORTS:
+        return _IMPORTS[key]
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            tree = ast.parse(fh.read())
+    except (OSError, SyntaxError, ValueError):
+        return []
+    pkg = module if path.endswith("__init__.py") else module.rpartition(".")[0]
+    names = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names += [a.name for a in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            base = node.module or ""
+            if node.level:
+                parts = pkg.split(".") if pkg else []
+                parts = parts[:len(parts) - node.level + 1] if node.level > 1 else parts
+                base = ".".join([*parts, *([base] if base else [])])
+            names += [n for n in (base, *(f"{base}.{a.name}" if base else a.name for a in node.names)) if n]
+    _IMPORTS[key] = names
+    return names

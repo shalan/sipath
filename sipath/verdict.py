@@ -159,7 +159,7 @@ def layout_source(attempt):
     while a is not None:
         if (a.outputs or {}).get("gds"):
             return a, passed
-        if _modifies({"step": a.step, "kind": a.kind}):
+        if _modifies({"step": a.step, "kind": a.kind, "outputs": a.outputs}):
             passed.append(a.id)
         a = a.parent
     return None, passed
@@ -168,24 +168,27 @@ def layout_source(attempt):
 def layout_verdict(attempt) -> dict:
     """The signoff verdict of the layout ``attempt`` is on, from every signoff report in its chain since that
     layout last changed: a later report's result for a check replaces an earlier one's (as ``verify``), so a
-    DRC-only pass after a full signoff keeps that signoff's failed setup (#104). {"pass", "failures",
-    "attempts"}; pass is False without any report. ValueError when a report is not intact."""
+    DRC-only pass after a full signoff keeps that signoff's failed setup (#104); a check one report required
+    stays required: a later report that runs it as informational does not replace its result. {"pass", "failures",
+    "attempts", "by_check": the attempt whose result stands for each check}; pass is False without any report. ValueError when a report is not intact."""
     reports, a = [], attempt
     while a is not None:
         s = signoff_evidence(a.outputs or {}, a.metrics or {})
         if s is not None:
             reports.append((a.id, s))
-        elif _modifies({"step": a.step, "kind": a.kind}):
+        elif _modifies({"step": a.step, "kind": a.kind, "outputs": a.outputs}):
             break
         a = a.parent
     checks = {}
-    for aid, s in reversed(reports):  # earliest first: later results win
-        failed = {f.split(":")[0]: f for f in s["failures"]}
+    for aid, s in reversed(reports):  # earliest first: later results win, but an informational one never
+        failed = {f.split(":")[0]: f for f in s["failures"]}  # replaces a required one (#104)
         for c in s["checks"]:
-            checks[c] = (c in s["required"], failed.get(c))
-    failures = [f for required, f in checks.values() if required and f]
+            if c not in s["required"] and checks.get(c, (False,))[0]:
+                continue
+            checks[c] = (c in s["required"], failed.get(c), aid)
+    failures = [f for required, f, _ in checks.values() if required and f]
     return {"pass": bool(reports) and not failures, "failures": failures,
-            "attempts": [aid for aid, _ in reversed(reports)]}
+            "attempts": [aid for aid, _ in reversed(reports)], "by_check": {c: x[2] for c, x in checks.items()}}
 
 
 def views_evidence(outputs) -> None:
@@ -203,7 +206,7 @@ def views_evidence(outputs) -> None:
         raise ValueError(f"views in {views.get('dir')} differ from what the step wrote: {bad[:8]}")
 
 
-def _signoff(a: dict, checks: dict, notes: list):
+def _signoff(a: dict, checks: dict, notes: list, changed=lambda earlier, later: True):
     s = signoff_evidence(a.get("outputs") or {}, a.get("metrics") or {})
     if s is None:
         return None
@@ -218,6 +221,11 @@ def _signoff(a: dict, checks: dict, notes: list):
             st, detail = "skipped", str(v["skipped"])
         else:
             st, detail = "passed", ""
+        prev = checks.get(c)
+        if c not in required and prev and prev["required"] and not changed(prev["attempt"], a["id"]):
+            notes.append(f"{c}: {a['id']} ran it as informational ({st}); {prev['attempt']}'s required result "
+                         "on the same layout stands")
+            continue
         checks[c] = {"status": st, "required": c in required, "attempt": a["id"], "detail": detail[:300]}
     if (a.get("params") or {}).get("fail_on_violation") is False and not s.get("pass"):
         notes.append(f"{a['id']}: failed checks did not fail the step (fail_on_violation: false)")
@@ -264,9 +272,16 @@ NON_MODIFYING = {"signoff", "views", "precheck", "ppa", "integrate"}
 
 
 def _modifies(a: dict) -> bool:
+    """Whether an attempt may have changed the layout. A check step records ``check_only`` (signoff and the
+    check steps, under any name: ``- step: timing_audit`` with ``fn: timing``, #104); otherwise by step name, and
+    any other step counts as a change."""
     from .params import CHECK_STEPS
+    if a.get("kind") == "eco":
+        return True
+    if (a.get("outputs") or {}).get("check_only"):
+        return False
     step = a.get("step", "").split("@")[0]
-    return a.get("kind") == "eco" or (a.get("kind") != "tool" and step not in NON_MODIFYING | set(CHECK_STEPS))
+    return a.get("kind") != "tool" and step not in NON_MODIFYING | set(CHECK_STEPS)
 
 
 def verify(g: dict) -> dict:
@@ -275,12 +290,16 @@ def verify(g: dict) -> dict:
     signoffs = []
     rtl = False
     position = {a["id"]: i for i, a in enumerate(chain)}
+
+    def changed(earlier: str, later: str) -> bool:  # an attempt between the two may have changed the layout
+        i, j = position.get(earlier), position.get(later)
+        return i is None or j is None or any(_modifies(x) for x in chain[i + 1:j])
     for a in chain:
         if a.get("step") == "synth" or "equiv" in (a.get("outputs") or {}):
             rtl = True
             _equivalence(a, checks, notes, omitted)
         try:
-            s = _signoff(a, checks, notes)
+            s = _signoff(a, checks, notes, changed)
         except ValueError as exc:
             checks[f"signoff evidence ({a['id']})"] = dict(status="inconclusive", required=True,
                                                             attempt=a["id"], detail=str(exc))

@@ -33,8 +33,11 @@ _FILE_PATH_ONLY = {"join", "dirname", "basename", "extname", "expand_path", "abs
 _READS = re.compile(r"""\b(?:IO|Dir|Pathname|FileUtils|FileTest|YAML|Psych|JSON|CSV|Marshal|Kernel|ARGF|STDIN|URI|"""
                     r"""Net|Zlib|GzipReader)\s*(?:\.|::|\[)|\$stdin\b|\b(?:open|gets|readlines?|binread)\b\s*[('"\s]|"""
                     r"""\.(?:read|load|read_file)\b\s*\(|"""
-                    # the DRC/LVS DSL's own readers given a literal path (SiPath passes its files as $variables)
-                    r"""\b(?:source|layout|schematic|netlist)\s*\(\s*\"\"\s*[,)]""")
+                    # the DRC/LVS DSL's own readers given a path that is not one of SiPath's $variables: a
+                    # literal, or a variable or expression (layout(golden_path), #104). Not the checked layout's
+                    # own objects (layout(source.cell_obj)) nor an interpolated name (the PDK LVS deck's fallback
+                    # "#{source.cell_name}.cdl" when no $schematic is given; SiPath always gives one)
+                    r"""\b(?:source|layout|schematic|netlist)\s*\(\s*(?:\"\"\s*[,)]|(?!\$|\)|source\.|\"))""")
 
 
 def _reads_files(code: str) -> bool:
