@@ -9392,6 +9392,20 @@ class TimingViews(unittest.TestCase):
             with open(m) as fh:
                 self.assertEqual(fh.read().count("nom_voltage"), 1)
 
+    def test_characterization_opens_feedback_before_reading_the_spef(self):
+        from sipath.tools.openroad import tcl
+        from sipath.tools.openroad.ops.finish import load_one_corner
+        for cuts in ([], ["u_mux/A"]):
+            commands = []
+            session = types.SimpleNamespace(run=commands.append)
+            with unittest.mock.patch.object(tcl, "load_checkpoint", return_value="load checkpoint"):
+                load_one_corner(session, None, types.SimpleNamespace(timing_loop_cuts=cuts),
+                                "design.odb", None, "corner.spef")
+            self.assertEqual("::flow_cut_loops" in commands, bool(cuts))
+            if cuts:
+                self.assertLess(commands.index("load checkpoint"), commands.index("::flow_cut_loops"))
+                self.assertTrue(commands[-1].startswith("::flow_read_spef"))
+
     def test_views_write_each_corner_in_its_own_session(self):
         """No -scene: a session per corner, loaded with that corner alone."""
         import inspect

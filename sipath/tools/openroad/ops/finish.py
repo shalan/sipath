@@ -40,6 +40,8 @@ def load_one_corner(s, pdk, design, odb: str, corner, spef: str, threads: int | 
     s.run(tcl.HELPERS)
     s.run(tcl.load_checkpoint(pdk, design, odb, [corner]))
     s.run("set_propagated_clock [all_clocks]")
+    if getattr(design, "timing_loop_cuts", None):
+        s.run("::flow_cut_loops")  # this characterization session is discarded after writing the model
     read_spef(s, spef)
 
 
