@@ -1876,11 +1876,22 @@ class RtlEquivalence(unittest.TestCase):
     BOUNDED_FAIL = "SAT proof finished - model found: FAIL!\n Time Signal Name  Dec Hex Bin\n"
 
     BASE_MODULE = {"modules": {"base": {"cells": {}, "netnames": {}}}}
+    UNDEF_OPEN = ("Induction step failed. Incrementing induction length.\n"
+                  "Reached maximum number of time steps -> proof failed.\n")
+    UNDEF_PROVEN = ("** Trying induction with length 1 **\nInduction step failed. Incrementing induction length.\n"
+                    "** Trying induction with length 2 **\nInduction step proven: SUCCESS!\n")
+    UNDEF_MITER = {"modules": {"miter": {
+        "cells": {"$flatten\\gold.$procdff$1": {"type": "$dff", "connections": {"CLK": [2], "D": [3], "Q": [10, 11]}},
+                  "$flatten\\gate.\\q_reg.$auto$liberty.cc:242:create_ff$5": {"type": "$_DFF_P_",
+                                                                            "connections": {"C": [2], "Q": [20]}}},
+        "netnames": {"gold.q": {"bits": [10, 11]}, "gate.q_reg.IQ": {"bits": [20]}}}}}
 
-    def _equivalence(self, params, induct_log, induct_fails, bounded_log=BOUNDED_TIMEOUT, base_log=BOUNDED_PASS):
+    def _equivalence(self, params, induct_log, induct_fails, bounded_log=BOUNDED_TIMEOUT, base_log=BOUNDED_PASS,
+                     undef_log=UNDEF_OPEN, undef_il="module \\miter\nend\n"):
         """synth.equivalence with Yosys faked: the bounded SAT run writes ``bounded_log`` (default: it hits its
         limit), the induction writes ``induct_log`` (and exits non-zero when ``induct_fails``), the base check
-        from reset ``base_log`` (default: every pair equal). Returns (result, scripts run)."""
+        from reset ``base_log`` (default: every pair equal), the induction over undefined values ``undef_log``
+        (default: not within its steps) on a miter written as ``undef_il``. Returns (result, scripts run)."""
         from types import SimpleNamespace
         from unittest import mock
         from sipath import synth
@@ -1894,11 +1905,16 @@ class RtlEquivalence(unittest.TestCase):
             name = os.path.basename(script)
             ran.append(name)
             with open(log, "w") as fh:
-                fh.write({"equiv_induct.ys": induct_log, "equiv_base.ys": "",
-                          "equiv_base_sat.ys": base_log}.get(name, bounded_log))
+                fh.write({"equiv_induct.ys": induct_log, "equiv_base.ys": "", "equiv_base_sat.ys": base_log,
+                          "equiv_undef.ys": "", "equiv_undef_sat.ys": undef_log}.get(name, bounded_log))
             if name == "equiv_base.ys":
                 with open(os.path.join(td, "equiv_base.json"), "w") as fh:
                     json.dump(self.BASE_MODULE, fh)
+            if name == "equiv_undef.ys":
+                with open(os.path.join(td, "equiv_undef.json"), "w") as fh:
+                    json.dump(self.UNDEF_MITER, fh)
+                with open(os.path.join(td, "equiv_undef.il"), "w") as fh:
+                    fh.write(undef_il)
             if name == "equiv_induct.ys" and induct_fails:
                 raise RuntimeError(induct_fails if isinstance(induct_fails, str) else "yosys exited 1")
         ctx = SimpleNamespace(design=Design("t", "t", None, "s.sdc", "macro", rtl=["/r/t.v"]), pdk=None,
@@ -1906,6 +1922,7 @@ class RtlEquivalence(unittest.TestCase):
         with mock.patch.object(synth.yosys, "script", fake_yosys), \
                 mock.patch.object(synth, "equiv_script", lambda *a, **k: ""), \
                 mock.patch.object(synth, "base_script", lambda *a, **k: ""), \
+                mock.patch.object(synth, "undef_induct_script", lambda *a, **k: ""), \
                 mock.patch.object(synth, "induct_script", lambda *a, **k: ""), \
                 mock.patch.object(synth, "_libs", lambda *a: ("", [])), \
                 mock.patch.object(synth, "ungate_for_equivalence", lambda n, libs, out: (n, 0)), \
@@ -1914,6 +1931,7 @@ class RtlEquivalence(unittest.TestCase):
 
     PROVEN = "equivalent by register correspondence (3 signal pairs, induction from reset)"
     BASE = ["equiv_induct.ys", "equiv_base.ys", "equiv_base_sat.ys"]
+    UNDEF = ["equiv_undef.ys", "equiv_undef_sat.ys"]
 
     def test_auto_proves_by_induction_first(self):
         r, ran = self._equivalence({}, self.INDUCT_PROVEN, False)  # the default
@@ -1927,7 +1945,8 @@ class RtlEquivalence(unittest.TestCase):
         constant). auto hands over to the bounded check, induct alone is inconclusive."""
         from sipath import verdict
         r, ran = self._equivalence({}, self.INDUCT_PROVEN, False, self.BOUNDED_PASS, base_log=self.BOUNDED_FAIL)
-        self.assertEqual(ran, [*self.BASE, "equiv.ys"])
+        self.assertEqual(ran, [*self.BASE, *self.UNDEF, "equiv.ys"])
+        self.assertEqual(r["induction"]["undef_induction"]["result"], "open")
         self.assertEqual(r["result"], "equivalent for 10 cycles from reset")
         self.assertEqual(r["induction"]["base"]["result"], "differs")
         checks = {}
@@ -1944,6 +1963,77 @@ class RtlEquivalence(unittest.TestCase):
         self.assertEqual((r["result"], r["on_timeout"]),
                          ("inconclusive (all 3 signal pairs inductive; the check that they start equal after "
                           "reset timed out)", "warn"))
+
+    def test_induction_over_undefined_values_proves_without_the_base(self):
+        """#135: the base from reset does not hold (a register synthesis moved through logic), but induction with
+        the RTL's registers starting undefined and the netlist's in any defined state proves it: no bounded
+        check. A difference it finds may be internal, so the bounded check decides; a netlist with an
+        undefined constant skips it (the netlist's flops are held defined)."""
+        from sipath import verdict
+        r, ran = self._equivalence({}, self.INDUCT_PROVEN, False, base_log=self.BOUNDED_FAIL,
+                                   undef_log=self.UNDEF_PROVEN)
+        self.assertEqual(ran, [*self.BASE, *self.UNDEF])
+        self.assertEqual(r["result"], "equivalent by induction from reset (3 signal pairs, induction length 2; "
+                                      "undefined RTL values as don't-cares)")
+        self.assertEqual((r["base"]["result"], r["undef_induction"]["result"], r["undef_induction"]["flops"]),
+                         ("differs", "equal", {"gold": 2, "gate": 1}))
+        with open(os.path.join(os.path.dirname(r["undef_induction"]["log"]), "equiv_undef_sat.ys")) as fh:
+            sat = fh.read()
+        self.assertIn("sat -verify -tempinduct -prove-asserts -enable_undef -set-def-inputs "
+                      "-set-all-undef-at 1 gold.q[0] -set-all-undef-at 1 gold.q[1] -set-def gate.q_reg.IQ "
+                      "-maxsteps 3 -timeout 600 miter", sat)
+        checks = {}
+        verdict._equivalence({"id": "synth.0", "outputs": {"equiv": r}}, checks, [], [])
+        self.assertEqual(checks["equivalence"]["status"], "passed")
+        self.assertIn("RTL outputs that depend on a register it never set are not compared",
+                      checks["equivalence"]["detail"])
+        # the same text without the proof behind it is not a pass
+        checks = {}
+        verdict._equivalence({"id": "synth.0", "outputs": {"equiv": {"result": r["result"]}}}, checks, [], [])
+        self.assertIn("bounded, not a full proof", checks["equivalence"]["detail"])
+        fail = "[base case 2] Solving...\nSAT temporal induction proof finished - model found for base case: FAIL!\n"
+        r, ran = self._equivalence({}, self.INDUCT_PROVEN, False, self.BOUNDED_PASS, base_log=self.BOUNDED_FAIL,
+                                   undef_log=fail)
+        self.assertEqual(ran, [*self.BASE, *self.UNDEF, "equiv.ys"])
+        self.assertEqual((r["result"], r["induction"]["undef_induction"]["result"]),
+                         ("equivalent for 10 cycles from reset", "differs"))
+        x_il = "module \\miter\n  cell $_AND_ $flatten\\gate.$and$3\n    connect \\A 1'x\n  end\nend\n"
+        r, ran = self._equivalence({}, self.INDUCT_PROVEN, False, self.BOUNDED_PASS, base_log=self.BOUNDED_FAIL,
+                                   undef_log=self.UNDEF_PROVEN, undef_il=x_il)
+        self.assertEqual(ran, [*self.BASE, "equiv_undef.ys", "equiv.ys"])
+        self.assertEqual(r["induction"]["undef_induction"]["result"], "skipped")
+        r, ran = self._equivalence({}, self.INDUCT_PROVEN, False, self.BOUNDED_PASS, base_log=self.BOUNDED_FAIL,
+                                   undef_log="ERROR: something Yosys could not do\n")
+        self.assertEqual((r["result"], r["induction"]["undef_induction"]["result"]),
+                         ("equivalent for 10 cycles from reset", "error"))  # no verdict: the bounded check decides
+        gold_x = x_il.replace("gate.", "gold.")
+        r, ran = self._equivalence({}, self.INDUCT_PROVEN, False, base_log=self.BOUNDED_FAIL,
+                                   undef_log=self.UNDEF_PROVEN, undef_il=gold_x)
+        self.assertEqual(ran, [*self.BASE, *self.UNDEF])  # the RTL may have undefined constants
+
+    def test_flop_bits_and_undef_results(self):
+        from sipath import synth
+        module = {"cells": {
+            "$flatten\\gold.$procdff$1": {"type": "$dff", "connections": {"Q": [10, 11]}},
+            "$flatten\\gold.\\u0.$procdff$2": {"type": "$dff", "connections": {"Q": [12]}},
+            "$flatten\\gate.\\a_reg.$auto$x": {"type": "$_DFF_P_", "connections": {"Q": [20]}},
+            "$flatten\\gate.\\b_reg.$auto$y": {"type": "$_DFF_P_", "connections": {"Q": [21]}},
+            "$flatten\\gate.$and$3": {"type": "$_AND_", "connections": {"A": [20], "Y": [22]}}},
+            "netnames": {"gold.q": {"bits": [10, 11]}, "$flatten\\gold.$0\\q": {"bits": [10, 11], "hide_name": 1},
+                         "gold.u0.r": {"bits": [12], "offset": 3},
+                         "gold.v": {"bits": [99, 12], "offset": 1},  # counted from 1: not a name the SAT takes
+                         "gate.a_reg.IQ": {"bits": [20]}, "gate.a": {"bits": [20]},
+                         "$flatten\\gate.$q$9": {"bits": [21], "hide_name": 1}}}
+        self.assertEqual(synth.flop_bits(module), {"gold": ["gold.q[0]", "gold.q[1]", "gold.u0.r"],
+                                                   "gate": ["gate.a", "$flatten\\gate.$q$9"]})
+        self.assertEqual(synth.undef_induct_result(self.UNDEF_PROVEN), {"result": "equal", "length": 2})
+        self.assertEqual(synth.undef_induct_result(self.UNDEF_OPEN)["result"], "open")
+        self.assertEqual(synth.undef_induct_result("Trying induction with length 3\nSAT solving timeout reached.\n"),
+                         {"result": "timeout", "length": 3})
+        self.assertEqual(synth.undef_induct_result("nothing"), {})
+        self.assertNotIn("-set-at", synth.undef_induct_sat_script("/m.il", {"gold": [], "gate": []}, None, 3, 9))
+        self.assertIn("-set-def-inputs -set-at 1 in_rst_n 0 -set-all-undef-at 1 g -set-def n -maxsteps 3 -timeout 9",
+                      synth.undef_induct_sat_script("/m.il", {"gold": ["g"], "gate": ["n"]}, ("rst_n", 0), 3, 9))
 
     def test_a_recorded_induction_without_a_base_is_inconclusive(self):
         """A result written before the base check existed is not reported as a proof."""

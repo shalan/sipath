@@ -516,6 +516,96 @@ def base_sat_script(rtlil: str, ties, reset: tuple[str, int] | None, timeout: in
             f"sat -verify -prove-asserts{rst}{tie} -seq {INDUCT_SEQ} -timeout {timeout} base\n")
 
 
+def undef_induct_script(pdk, d, netlist: str, rtlil: str, json_path: str, fe: str = "yosys") -> str:
+    """Yosys script: the miter for ``undef_induct_sat_script`` (#135). Every signal of the same name in the RTL
+    and the netlist (the induction's pairs) is made an output (``expose -shared``), so the miter compares
+    them every cycle, the RTL's undefined bits as don't-cares (``-ignore_gold_x``). Written as RTLIL, and the
+    flops with the wires on their outputs as JSON for ``flop_bits``."""
+    return "\n".join([
+        *_paired_designs(pdk, d, netlist, fe), "expose -shared gold gate",
+        "miter -equiv -flatten -make_assert -ignore_gold_x gold gate miter", "hierarchy -top miter",
+        "async2sync", "opt_clean",
+        "select -set ff miter/t:*dff* miter/t:*DFF* %u miter/t:$ff %u", "select -set ffw @ff %co:+[Q] w:* %i",
+        "select @ff @ffw %u", f"write_json -selected {json_path}", "select -clear", f"write_rtlil {rtlil}", ""])
+
+
+def flop_bits(module: dict) -> dict:
+    """{"gold": [bit], "gate": [bit]}: a name the SAT command takes (``wire[i]``, or ``wire`` for one bit) for
+    each flop output bit of the RTL and of the netlist in the miter's JSON (``undef_induct_script``). A bit
+    with no such name is left out: an RTL flop left out starts free instead of undefined (any defined value
+    too, so a stronger check), a netlist flop left out may also be undefined (more pessimistic). Neither
+    can make a difference pass."""
+    q = {"gold": set(), "gate": set()}
+    for n, c in module.get("cells", {}).items():
+        side = re.match(r"^(?:\$flatten\\)?\\?(gold|gate)\.", n)
+        if side and "Q" in c.get("connections", {}):
+            q[side.group(1)].update(b for b in c["connections"]["Q"] if isinstance(b, int))
+    name = {}
+    for n, w in module.get("netnames", {}).items():
+        bits = w.get("bits", [])
+        if len(bits) > 1 and (w.get("offset", 0) or w.get("upto")):
+            continue  # the SAT command counts a wire's bits from 0: keep to the plain ones
+        public = not w.get("hide_name")
+        for i, b in enumerate(bits):
+            if isinstance(b, int):
+                ref = n if len(bits) == 1 else f"{n}[{i}]"
+                old = name.get(b)
+                if old is None or (public, -len(ref)) > (old[0], -len(old[1])):
+                    name[b] = (public, ref)
+    return {s: [name[b][1] for b in sorted(q[s]) if b in name] for s in q}
+
+
+def gate_x_constants(rtlil: str) -> int:
+    """Netlist-side connections to a constant with undefined bits in the miter's RTLIL. The SAT check holds
+    every netlist flop defined, which such a constant would contradict, leaving runs out of the proof."""
+    n, cell = 0, None
+    with open(rtlil, errors="replace") as fh:
+        for line in fh:
+            s = line.strip()
+            if s.startswith("cell "):
+                cell = s.split()[2]
+            elif s == "end":
+                cell = None
+            elif s.startswith("connect ") and re.search(r"\b\d+'[01xzm-]*[xz]", s):
+                where = cell if cell is not None else s.split()[1]
+                n += bool(re.match(r"^(?:\$flatten\\)?\\?gate\.", where))
+    return n
+
+
+def undef_induct_sat_script(rtlil: str, flops: dict, reset: tuple[str, int] | None, steps: int,
+                            timeout: int) -> str:
+    """Yosys script: temporal induction on the miter over undefined values (#135). The RTL's flops start
+    undefined (``-set-all-undef-at 1``), as the bounded check has them; the netlist's flops are defined in
+    every cycle (``-set-def``), so every netlist power-up state is covered exactly. Base: from power-up, reset
+    held in the first cycle, every compared signal equal wherever the RTL's is defined, for ``k`` cycles.
+    Step: from any state where that held for ``k`` cycles (the RTL's state may be partly undefined), it holds
+    in the next. ``k`` grows from 1 to ``steps``. Proven, the netlist matches the RTL in every cycle of every
+    input sequence, wherever the RTL's value does not depend on a register it never set."""
+    rst = f" -set-at 1 in_{reset[0]} {reset[1]}" if reset else ""
+    und = "".join(f" -set-all-undef-at 1 {b}" for b in flops["gold"])
+    dfn = "".join(f" -set-def {b}" for b in flops["gate"])
+    return (f"read_rtlil {rtlil}\nhierarchy -top miter\n"
+            f"sat -verify -tempinduct -prove-asserts -enable_undef -set-def-inputs{rst}{und}{dfn} "
+            f"-maxsteps {steps} -timeout {timeout} miter\n")
+
+
+def undef_induct_result(text: str) -> dict:
+    """{result: equal | differs | open | timeout, length} from an undef_induct_sat_script log (None: no result).
+    ``differs``: a compared signal differs within ``length`` cycles of power-up, maybe an internal one, so no
+    counterexample at the outputs; ``open``: no difference up to ``steps`` cycles, but the step did not hold."""
+    lengths = re.findall(r"Trying induction with length (\d+)", text)
+    length = int(lengths[-1]) if lengths else 0
+    if "Induction step proven: SUCCESS" in text:
+        return {"result": "equal", "length": length}
+    if "model found for base case: FAIL" in text:
+        return {"result": "differs", "length": length}
+    if "Reached maximum number of time steps" in text:
+        return {"result": "open", "length": length}
+    if "timeout" in text.lower() or "Interrupted" in text:
+        return {"result": "timeout", "length": length}
+    return {}
+
+
 def induct_result(text: str) -> dict:
     """{proven, total, unproven: [gold signal]} from an induct_script log (None when it has no final status)."""
     totals = re.findall(r"Found (\d+) \$equiv cells in equiv:", text)
@@ -547,8 +637,14 @@ def _induct(ctx, netlist: str, timeout: int, reset: tuple[str, int] | None = Non
     if ok and r and not r["unproven"]:
         base = _base(ctx, netlist, reset, timeout)
         res["base"] = base
+        undef = None
+        if base["result"] != "equal":  # #135: the same pairs, the RTL's never-set registers undefined
+            undef = res["undef_induction"] = _undef_induct(ctx, netlist, reset, timeout)
         if base["result"] == "equal":
             res["result"] = f"equivalent by register correspondence ({r['total']} signal pairs, induction from reset)"
+        elif undef["result"] == "equal":
+            res["result"] = (f"equivalent by induction from reset ({r['total']} signal pairs, induction length "
+                             f"{undef['length']}; undefined RTL values as don't-cares)")
         elif base["result"] == "timeout":
             res["result"] = (f"inconclusive (all {r['total']} signal pairs inductive; the check that they start "
                              f"equal after reset timed out)")
@@ -605,6 +701,54 @@ def _base(ctx, netlist: str, reset: tuple[str, int] | None, timeout: int) -> dic
     else:
         raise RuntimeError(f"synth: the equivalence base check did not run to a result (log {sat_log})")
     for f in (rtlil, js):  # large for a big design; the scripts and logs stay
+        try:
+            os.remove(f)
+        except OSError:
+            pass
+    return res
+
+
+def _undef_induct(ctx, netlist: str, reset: tuple[str, int] | None, timeout: int) -> dict:
+    """Temporal induction over undefined values (#135), when the base from reset does not hold:
+    {result: equal | differs | open | timeout | skipped | error, length, log}. Not proven, the bounded check
+    decides: ``error`` (the miter could not be built, ``reason``) included."""
+    import json
+    d, pdk, p = ctx.design, ctx.pdk, ctx.params
+    steps = int(p.get("equiv_undef_steps", 3))
+    rtlil, js = ctx.path("equiv_undef.il"), ctx.path("equiv_undef.json")
+    script, log = ctx.path("equiv_undef.ys"), ctx.path("equiv_undef.log")
+    with open(script, "w") as f:
+        f.write(undef_induct_script(pdk, d, netlist, rtlil, js, ctx.outputs.get("frontend", "yosys")))
+    try:
+        yosys.script(ctx, script, log, ctx.path("equiv_undef.out"), timeout=timeout)
+        with open(js) as fh:
+            flops = flop_bits(json.load(fh)["modules"]["miter"])
+        xs = gate_x_constants(rtlil)
+    except Exception as e:  # not a verdict either way: the bounded check decides, the output says why
+        if "timed out" in str(e):
+            return {"result": "timeout", "log": log}
+        return {"result": "error", "reason": str(e).splitlines()[0][:300] if str(e) else type(e).__name__,
+                "log": log}
+    res = {"steps": steps, "flops": {s: len(v) for s, v in flops.items()}, "log": log}
+    if xs:
+        res.update(result="skipped", reason=f"{xs} netlist connection(s) to an undefined constant")
+    else:
+        sat, sat_log = ctx.path("equiv_undef_sat.ys"), ctx.path("equiv_undef_sat.log")
+        with open(sat, "w") as f:
+            f.write(undef_induct_sat_script(rtlil, flops, reset, steps, timeout))
+        killed = False
+        try:  # -timeout bounds each SAT call; the whole check gets the same time
+            yosys.script(ctx, sat, sat_log, ctx.path("equiv_undef_sat.out"), timeout=timeout)
+        except Exception as e:  # the log tells: proven, a difference, no induction within the steps, or a timeout
+            killed = "timed out" in str(e)
+        text = ""
+        if os.path.isfile(sat_log):
+            with open(sat_log, errors="replace") as fh:
+                text = fh.read()
+        u = undef_induct_result(text) or ({"result": "timeout"} if killed else
+                                          {"result": "error", "reason": "no result in the log"})
+        res.update(u, log=sat_log)
+    for f in (rtlil, js):
         try:
             os.remove(f)
         except OSError:
@@ -822,7 +966,8 @@ def _equivalence(ctx, netlist: str) -> dict:
     a state the RTL cannot be in (#124: an unreset flop where the RTL has a constant) passes the step but
     fails the base, and the bounded check finds the difference. A register synthesis moved through
     logic (aes: the S-box output registered instead of its input) has no RTL register to share its power-up
-    value, so the base does not hold there either and the bounded check decides. ``equiv: bounded``: the
+    value, so the base does not hold there either; induction over undefined values (``_undef_induct``, #135)
+    then proves it where the RTL's never-set registers are don't-cares, or else the bounded check decides. ``equiv: bounded``: the
     miter first, induction on its timeout. ``equiv: induct``: induction only. Inconclusive (timeout,
     unproven pairs, no base): reported, ``equiv_on_timeout`` decides."""
     d, pdk, p = ctx.design, ctx.pdk, ctx.params
@@ -852,8 +997,8 @@ def _equivalence(ctx, netlist: str) -> dict:
         if not ind["result"].startswith("inconclusive"):
             return ind
         res = _bounded(ctx, netlist, depth, reset, timeout)  # a counterexample raises
-        res["induction"] = {k: ind[k] for k in ("result", "total", "proven", "unproven", "base", "log")
-                            if k in ind}
+        res["induction"] = {k: ind[k] for k in ("result", "total", "proven", "unproven", "base", "undef_induction",
+                                                "log") if k in ind}
         if res["result"].startswith("inconclusive"):
             res["result"] = f"inconclusive (induction: {ind['result'][len('inconclusive ('):-1]}; bounded: timeout)"
         return _on_inconclusive(res, p, timeout)

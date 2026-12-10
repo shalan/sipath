@@ -348,7 +348,26 @@ class LiveEquivalence(unittest.TestCase):
         "t1": "module t1(clk, rst, d, q, alarm);\n  input clk, rst, d;\n  output q, alarm;\n  reg q;\n"
               "  always @(posedge clk) if (rst) q <= 1'b0; else q <= d;\n  assign alarm = 1'b0;\nendmodule\n",
         "t3": "module t3(clk, rst_n, d, q);\n  input clk, rst_n, d;\n  output q;\n  reg q;\n"
-              "  always @(posedge clk or negedge rst_n) if (!rst_n) q <= 1'b0; else q <= d;\nendmodule\n"}
+              "  always @(posedge clk or negedge rst_n) if (!rst_n) q <= 1'b0; else q <= d;\nendmodule\n",
+        "t5": "module t5(clk, ld, k, o, alarm);\n  input clk, ld;\n  input [1:0] k;\n  output [1:0] o;\n  output alarm;\n"
+              "  reg [1:0] w, outr;\n  wire [1:0] s = {w[0], w[1]};\n"
+              "  always @(posedge clk) begin w <= ld ? k : (w ^ s); outr <= s ^ w; end\n"
+              "  assign o = outr;\n  assign alarm = 1'b0;\nendmodule\n"}
+    # t5 as synthesis may move it (#135): s, a one-to-one function of w, registered from w's next value, and
+    # w kept. At power-up the netlist's s need not be that function of its w, which no RTL state matches.
+    T5 = ("module t5(clk, ld, k, o, alarm);\n  input clk;\n  input ld;\n  input [1:0] k;\n  output [1:0] o;\n"
+          "  output alarm;\n  wire \\w[0] , \\w[1] , \\s[0] , \\s[1] , wn0, wn1, x0, x1, hi, lo, f;\n"
+          "  sky130_fd_sc_hd__%s g0 (.A(\\w[0] ), .B(\\s[0] ), .%s(x0));\n"
+          "  sky130_fd_sc_hd__xor2_1 g1 (.A(\\w[1] ), .B(\\s[1] ), .X(x1));\n"
+          "  sky130_fd_sc_hd__mux2_1 m0 (.A0(x0), .A1(k[0]), .S(ld), .X(wn0));\n"
+          "  sky130_fd_sc_hd__mux2_1 m1 (.A0(x1), .A1(k[1]), .S(ld), .X(wn1));\n"
+          "  sky130_fd_sc_hd__dfxtp_1 \\w[0]_reg  (.CLK(clk), .D(wn0), .Q(\\w[0] ));\n"
+          "  sky130_fd_sc_hd__dfxtp_1 \\w[1]_reg  (.CLK(clk), .D(wn1), .Q(\\w[1] ));\n"
+          "  sky130_fd_sc_hd__dfxtp_1 \\s[0]_reg  (.CLK(clk), .D(wn1), .Q(\\s[0] ));\n"
+          "  sky130_fd_sc_hd__dfxtp_1 \\s[1]_reg  (.CLK(clk), .D(wn0), .Q(\\s[1] ));\n"
+          "  sky130_fd_sc_hd__dfxtp_1 \\o[0]_reg  (.CLK(clk), .D(x0), .Q(o[0]));\n"
+          "  sky130_fd_sc_hd__dfxtp_1 \\o[1]_reg  (.CLK(clk), .D(x1), .Q(o[1]));\n"
+          "  sky130_fd_sc_hd__conb_1 tie (.HI(hi), .LO(lo));\n  %s\nendmodule\n")
     T1 = ("module t1(clk, rst, d, q, alarm);\n  input clk;\n  input rst;\n  input d;\n  output q;\n  output alarm;\n"
           "  wire dq;\n  wire hi;\n  wire lo;\n  sky130_fd_sc_hd__nor2b_1 g0 (.A(rst), .B_N(d), .Y(dq));\n"
           "  sky130_fd_sc_hd__dfxtp_1 q_reg (.CLK(%s), .D(dq), .Q(q));\n"
@@ -389,6 +408,23 @@ class LiveEquivalence(unittest.TestCase):
         self.assertEqual(r["result"], "equivalent by register correspondence (1 signal pairs, induction from reset)")
         with self.assertRaisesRegex(RuntimeError, "differs from the RTL within 10 cycles"):
             self.check("t3", gate % ("dfstp_1", "SET_B"), {})  # resets to 1
+
+    def test_a_register_moved_through_logic_is_proven_over_undefined_values(self):
+        """#135: the pairs are inductive but not equal at power-up, so the base does not hold; the induction with
+        the RTL's registers undefined and the netlist's in any state proves it. An XOR made an XNOR, and an output
+        the RTL ties low driven by a flop that is never set (#124), are still found."""
+        good = self.T5 % ("xor2_1", "X", "assign alarm = lo;")
+        r = self.check("t5", good, {})
+        self.assertEqual(r["result"], "equivalent by induction from reset (7 signal pairs, induction length 1; "
+                                      "undefined RTL values as don't-cares)")
+        self.assertEqual((r["base"]["result"], r["undef_induction"]["result"]), ("differs", "equal"))
+        self.assertEqual(r["undef_induction"]["flops"], {"gold": 4, "gate": 6})
+        with self.assertRaisesRegex(RuntimeError, "differs from the RTL within 10 cycles"):
+            self.check("t5", self.T5 % ("xnor2_1", "Y", "assign alarm = lo;"), {})
+        stuck = self.T5 % ("xor2_1", "X", "sky130_fd_sc_hd__dfxtp_1 f_reg (.CLK(clk), .D(f), .Q(f));\n"
+                                          "  assign alarm = f;")
+        with self.assertRaisesRegex(RuntimeError, "differs from the RTL within 10 cycles"):
+            self.check("t5", stuck, {})
 
 
 @LIVE

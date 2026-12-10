@@ -84,6 +84,26 @@ at the slow corner with the Liberty wire-load model).
      through logic: on aes, Yosys registers each S-box's output where the
      RTL registers its input, and those 160 netlist registers have no RTL
      register to share a power-up value with.
+   - **induction over undefined values**, when the base does not hold
+     ([#135](https://github.com/shalan/sipath/issues/135)): the same
+     signals, compared every cycle in a miter, by temporal induction. The
+     RTL's registers start undefined, as in the bounded check; the
+     netlist's start in any defined state and stay defined, so every
+     netlist power-up state is covered. Base: from power-up, reset held in
+     the first cycle, every compared signal equal wherever the RTL's value
+     is defined, for k cycles; step: from any state where that held for k
+     cycles, it holds in the next. k grows to `equiv_undef_steps` (3).
+     Proven, the netlist matches the RTL in every cycle of every input
+     sequence, except where the RTL's value depends on a register it never
+     set: those values are don't-cares, as in the bounded check. This is
+     what covers a register moved through logic: on aes the netlist keeps
+     `w[3]` and also registers `S-box(w[3])`, two registers that disagree
+     at power-up, which no single RTL power-up state can match, but which
+     agree wherever the RTL's value is defined. A difference it finds may be
+     an internal signal, not an output, so the bounded check then decides.
+     A netlist with an undefined constant skips it: holding the netlist's
+     flops defined would contradict that constant. If the miter cannot be
+     built, the output says why (`error`) and the bounded check decides.
    - **clock gates as enables**: Yosys has no function for an integrated
      clock-gating cell (its Liberty gives a state table), so the check reads
      a copy of the netlist in which each ICG is what it does each cycle, an
@@ -94,29 +114,36 @@ at the slow corner with the Liberty wire-load model).
      (`latch_posedge`, `latch_negedge`), an ICG clocked by another, or a gated
      clock reaching anything but a single-bit flop's clock pin fails the
      step.
-   - **bounded**, when pairs stay unproven, the base does not hold or either
-     times out (or first, with `equiv: bounded`, then induction on its
+   - **bounded**, when pairs stay unproven, neither the base nor the
+     induction over undefined values holds, or they time out (or first, with `equiv: bounded`, then induction on its
      timeout): a miter, equal outputs for every input sequence for
      `equiv_depth` (10) samples within `equiv_timeout` (600 s). A depth of
      one checks the initial sample. A configured reset is asserted at that sample.
      RTL outputs that are undefined then remain don't-cares. A
      counterexample fails the step.
 
-   aes at 3.6 ns: induction proves the step for all 562 pairs (434 register
-   bits and the outputs) in 67 s, and the base check fails in 8 s on the 160
-   S-box registers synthesis moved. The bounded check then runs out its
-   600 s, so aes is inconclusive (711 s in all). Before #124 the step alone
-   was reported as a proof. The same netlist with one NAND made a NOR left
-   16 pairs unproven, and the bounded check found the difference (331 s).
-   gcd8: Yosys re-encodes its state machine, so induction leaves the 3 state
-   and done pairs (of 27) in about
-   a second and the bounded check decides. The outcome is in the attempt's
+   aes at 3.6 ns (measured 2026-12-10): induction proves the step for all
+   562 pairs (434 register bits and the outputs) in 72 s, and the base check
+   fails in 7 s on the 160 registers synthesis moved behind the S-boxes. The
+   induction over undefined values then proves it at length 2 in 305 s,
+   with all 554 RTL flop bits starting undefined and all 562 netlist flop
+   bits in any state: equivalent, 388 s in all. Before #135 the bounded
+   check ran out its 600 s there and aes was inconclusive (711 s); before
+   #124 the step alone was reported as a proof. The same netlist with one
+   NAND made a NOR left 16 pairs unproven, and the bounded check found the
+   difference (331 s). Run directly on an aes netlist (synthesized at 8 ns),
+   the induction over undefined values does not prove it with one NAND made
+   a NOR or one OR made an AND: its base finds a difference within 3 and 4
+   cycles. gcd8: Yosys re-encodes its state machine, so induction leaves the
+   3 state and done pairs (of 27) in about a second and the bounded check
+   decides. The outcome is in the attempt's
    `equiv` metric and output:
 
    | `equiv` | meaning | the step |
    |---|---|---|
    | `equivalent by register correspondence (N signal pairs, induction from reset)` | every pair proven, and equal after reset (`bounded` in the output when `equiv: bounded` timed out first) | succeeds |
-   | `equivalent for N cycles from reset` | bounded: no difference within N cycles (`induction` in the output: what induction left, or its base that did not hold) | succeeds |
+   | `equivalent by induction from reset (N signal pairs, induction length K; undefined RTL values as don't-cares)` | every pair proven, the base does not hold, and the induction over undefined values does (`undef_induction` in the output) | succeeds |
+   | `equivalent for N cycles from reset` | bounded: no difference within N cycles (`induction` in the output: what induction left, or its base and the induction over undefined values that did not hold) | succeeds |
    | `mismatch` | bounded: a counterexample (in the error, and `equiv.log`) | fails |
    | `inconclusive (induction: N of M signal pairs unproven; bounded: timeout)` | `auto`: neither decided (`induction.unproven` lists the pairs) | succeeds (`equiv_on_timeout: fail`: fails) |
    | `inconclusive (all N signal pairs inductive, but not all equal after reset)` | `induct` alone, or `bounded` timed out first: the step holds, its base does not (`base` in the output) | succeeds (`equiv_on_timeout: fail`: fails) |
@@ -132,12 +159,11 @@ at the slow corner with the Liberty wire-load model).
    or `if (rst)`: active high), and the step records that as `equiv_reset`
    in its outputs. The AES of the [benchmarks](benchmarks.md) names its
    active-low reset `rst` (`if(!rst) dcnt <= 4'h0`): it was held at 1, out
-   of reset; it is now checked with `rst=0`. Its result is the same with
-   either level, inconclusive: all 562 register pairs inductive, but the
-   state registers (`sa00`, ...) are never reset and synthesis renamed
-   them, so the base check starts them free on both sides and finds
-   `text_out` different in the second cycle, and the bounded check runs
-   out of time.
+   of reset; it is now checked with `rst=0`. All 562 register pairs are
+   inductive, but the state registers (`sa00`, ...) are never reset and
+   synthesis moved them behind the S-boxes, so the base check starts them
+   free on both sides and finds `text_out` different in the second cycle;
+   the induction over undefined values proves it.
 
    A run that ends without a result (no verdict and no timeout in the log)
    fails the step. `equiv_on_timeout` decides what an inconclusive result
@@ -244,12 +270,13 @@ Two larger designs (sky130A, measured 2026-12-10):
 | Signoff cell area | 6,387 µm² | 6,011 µm² (−5.9%) | – | – |
 | Signoff setup / hold slack | 13.24 / 0.103 ns | 13.72 / 0.101 ns | – | – |
 | DRC, LVS, max cap/slew/fanout | clean | clean | – | – |
-| Equivalence | 10 cycles from reset | 10 cycles from reset | inconclusive | inconclusive |
+| Equivalence | 10 cycles from reset | 10 cycles from reset | equivalent by induction over undefined values | equivalent by induction over undefined values (ICGs as enables) |
 
-aes's equivalence is inconclusive with clock gating off as well
-([#135](https://github.com/shalan/sipath/issues/135)), so it does not check
-the gated netlist. The uart_fifo ICG enable checks were not reported
-separately; signoff timing passed with them.
+aes's equivalence was inconclusive in these runs, gated or not. Since
+[#135](https://github.com/shalan/sipath/issues/135) both are proven
+(synthesis-only reruns at 3.6 ns, 2026-12-10: 388 s ungated, 387 s with its
+2 ICGs checked as enables). The uart_fifo ICG enable checks were not
+reported separately; signoff timing passed with them.
 
 ## The fallback when nothing meets timing
 
