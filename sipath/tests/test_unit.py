@@ -153,6 +153,14 @@ class RouteSearchPlans(unittest.TestCase):
 
 
 class LiveTestLauncher(unittest.TestCase):
+    def test_nightly_catalog_includes_every_discovered_class(self):
+        from pathlib import Path
+        import yaml
+        from sipath.tests.run_live import live_classes
+        workflow = Path(__file__).resolve().parents[2] / ".github/workflows/live.yml"
+        groups = yaml.safe_load(workflow.read_text())["jobs"]["live"]["strategy"]["matrix"]["include"]
+        self.assertCountEqual([name for group in groups for name in group["classes"].split()], live_classes())
+
     def test_subprocess_discovers_tests_on_this_python_and_counts_skips(self):
         from sipath.tests.run_live import run_class
         # An empty PATH keeps this real discovery/skip check independent of installed EDA tools.
@@ -1878,7 +1886,8 @@ class RtlEquivalence(unittest.TestCase):
     BASE_MODULE = {"modules": {"base": {"cells": {}, "netnames": {}}}}
     UNDEF_OPEN = ("Induction step failed. Incrementing induction length.\n"
                   "Reached maximum number of time steps -> proof failed.\n")
-    UNDEF_PROVEN = ("** Trying induction with length 1 **\nInduction step failed. Incrementing induction length.\n"
+    UNDEF_PROVEN = ("SAT solving finished - model found:\n"
+                    "** Trying induction with length 1 **\nInduction step failed. Incrementing induction length.\n"
                     "** Trying induction with length 2 **\nInduction step proven: SUCCESS!\n")
     UNDEF_MITER = {"modules": {"miter": {
         "cells": {"$flatten\\gold.$procdff$1": {"type": "$dff", "connections": {"CLK": [2], "D": [3], "Q": [10, 11]}},
@@ -2026,6 +2035,9 @@ class RtlEquivalence(unittest.TestCase):
                          "$flatten\\gate.$q$9": {"bits": [21], "hide_name": 1}}}
         self.assertEqual(synth.flop_bits(module), {"gold": ["gold.q[0]", "gold.q[1]", "gold.u0.r"],
                                                    "gate": ["gate.a", "$flatten\\gate.$q$9"]})
+        module["netnames"]["hidden_init"] = {"bits": [10, 11], "attributes": {"init": "1x"}, "hide_name": 1}
+        self.assertEqual(synth.flop_bits(module)["gold"], ["gold.q[0]", "gold.u0.r"])
+        self.assertEqual(synth.undef_induct_result(self.UNDEF_PROVEN.split("\n", 1)[1])["result"], "open")
         self.assertEqual(synth.undef_induct_result(self.UNDEF_PROVEN), {"result": "equal", "length": 2})
         self.assertEqual(synth.undef_induct_result(self.UNDEF_OPEN)["result"], "open")
         self.assertEqual(synth.undef_induct_result("Trying induction with length 3\nSAT solving timeout reached.\n"),

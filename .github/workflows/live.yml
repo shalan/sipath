@@ -37,7 +37,7 @@ jobs:
             classes: LiveOpenFrame LiveMagic LiveRouteSearchOpenFrame LiveOpenFrameUart
           - group: blocks
             classes: >-
-              LiveRtl LiveSoftMacro LiveHs LiveResume LiveMcp LiveIhp LiveIhpRing LiveScale OpenRoad
+              LiveRtl LiveEquivalence LiveMacroEquivalence LiveSoftMacro LiveHs LiveResume LiveMcp LiveIhp LiveIhpRing LiveScale OpenRoad
               LiveMacroPlacers LiveAdaptive LiveCancel LiveBudget LiveFork LiveDocs LiveBoundedSearch LiveHardenedParent
               LiveRouteSearchMacro LiveUart LiveClkmix LiveDanglingNets MacroPdnNames LiveCrashBundle
     env:

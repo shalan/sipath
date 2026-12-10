@@ -113,7 +113,12 @@ endmodule
                                     path=lambda n: os.path.join(wd, n))
         result = synth.equivalence(ctx, str(mapped))
         self.assertEqual((result["base"]["ties"], result["base"]["result"]), (0, "differs"))
-        self.assertTrue(result["result"].startswith("inconclusive"))
+        self.assertEqual(result["undef_induction"]["result"], "equal")
+        # Once initialized, a and b differ until the first enabled write.
+        rtl.write_text(rtl.read_text().replace("a,b;", "a = 0, b = 1;"))
+        ctx.params["equiv"] = "auto"
+        with self.assertRaisesRegex(RuntimeError, "differs from the RTL"):
+            synth.equivalence(ctx, str(mapped))
 
     def test_induction_needs_its_base_from_reset(self):
         """#124 with real Yosys: an unreset netlist flop holding the RTL's constant 0 is inductive (equal
