@@ -3110,6 +3110,20 @@ class MacroPublication(unittest.TestCase):
                     self.assertRaisesRegex(StepFailed, r"signoff of this layout failed: \['setup: -5.883 ns'\]"):
                 designfile.harden("blk.yaml", td, workdir=td, config=object())
             publish.assert_not_called()
+            # LVS comes from the earlier report even though DRC wrote the selected GDS.
+            _write_json(full_report, {"pass": True, "checks": ["lvs"], "required": ["lvs"], "failures": []})
+            full.metrics["signoff_pass"] = True
+            cdl = Path(td, "blk.cdl")
+            cdl.write_text(".SUBCKT blk A B\n.ENDS\n")
+            full.artifacts[str(cdl)] = file_hash(str(cdl))
+            cdl.write_text(".SUBCKT blk A\n.ENDS\n")
+            with unittest.mock.patch.object(designfile, "load", return_value=(
+                    types.SimpleNamespace(name="blk"), [{"step": "signoff"}, {"step": "views"}])), \
+                    unittest.mock.patch.object(designfile, "run", return_value=flow), \
+                    unittest.mock.patch.object(macro_export, "publish") as publish, \
+                    self.assertRaisesRegex(StepFailed, r"signoff.0.*blk.cdl"):
+                designfile.harden("blk.yaml", td, workdir=td, config=object())
+            publish.assert_not_called()
 
     def test_harden_makes_views_last_when_the_flow_goes_on_after_them(self):
         """#94: a flow that goes on after its views step (fill, another signoff) has it moved to its end, so
