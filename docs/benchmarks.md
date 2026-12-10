@@ -122,6 +122,12 @@ post-route repair includes 393 s of an incremental patch that failed,
 
 ## Three flows, one judge
 
+Both AES workloads declare `equiv_reset: "rst:0"` for SiPath synthesis in
+default and tuned runs. In a new record, `flow_result.equivalence` identifies
+the selected synthesis attempt, proof method, result and reset recorded by
+the checker. A missing proof or reset is stored as null. The layout judge
+scores physical signoff independently.
+
 `python3 bench/flow_compare.py WORKLOAD` runs SiPath, ORFS and LibreLane
 from the same RTL, SDC, core utilization, margin, top routing layer and power
 grid style. It then judges every final layout the same way: a SiPath run

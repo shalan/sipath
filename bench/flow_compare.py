@@ -198,14 +198,19 @@ def lib_margins(margin_um: float) -> dict:
 
 def run_sipath(w: dict, cfg: str, d: str, budget: dict, plat: str) -> dict:
     import yaml
+    from sipath.scheduler import in_chain, run_chain
     design = {"name": w["name"], "top": w["top"], "mode": "macro", "pdk": "sky130A", "rtl": w["rtl"], "sdc": w["sdc"],
               "core_utilization": w["core_utilization"], "aspect_ratio": w.get("aspect_ratio", 1.0),
               "core_margin": w["core_margin_um"], "is_core": w["is_core"], "max_route_layer": w["max_route_layer"]}
     # the reference flow; its signoff reports without failing the run, so a failed signoff still leaves the
     # layout for the judge (SiPath's own verdict is recorded beside the judge's)
-    design["step_defaults"] = {"signoff": {"fail_on_violation": False}}
     if cfg == "tuned":
         design.update(w["tuned"].get("sipath", {}))
+    defaults = dict(design.get("step_defaults") or {})
+    defaults["signoff"] = {"fail_on_violation": False, **defaults.get("signoff", {})}
+    if "equiv_reset" in w:
+        defaults["synth"] = {**defaults.get("synth", {}), "equiv_reset": w["equiv_reset"]}
+    design["step_defaults"] = defaults
     path = os.path.join(d, "design.yaml")
     with open(path, "w") as f:
         yaml.safe_dump(design, f, sort_keys=False)
@@ -223,12 +228,18 @@ def run_sipath(w: dict, cfg: str, d: str, budget: dict, plat: str) -> dict:
             p.kill()
             rc, timed_out = -1, True
     wall = round(time.time() - t0, 1)
-    sd, odb, verdict = None, None, None
+    sd, odb, verdict, proof = None, None, None, None
     try:
         with open(os.path.join(run, "graph.json")) as f:
             g = json.load(f)
         verdict = g.get("verification")
         att = g["attempts"] if isinstance(g["attempts"], list) else list(g["attempts"].values())
+        sy = in_chain(run_chain({**g, "attempts": att}), "synth")
+        eq = (sy.get("outputs") or {}).get("equiv")
+        if eq:
+            method = eq.get("method") or ("bounded" if "depth" in eq else None)
+            proof = {"attempt": sy["id"], "method": method, "result": eq["result"],
+                     "reset": eq.get("reset", (eq.get("base") or {}).get("reset"))}
         signed = [a for a in att if a["step"] == "signoff" and a["status"] in ("ok", "selected")]
         if signed:
             sd, odb = signed[-1]["dir"], signed[-1]["checkpoint"]
@@ -237,7 +248,7 @@ def run_sipath(w: dict, cfg: str, d: str, budget: dict, plat: str) -> dict:
     return {"exit": rc, "wall_s": wall, "timed_out": timed_out, "image": tools_image(plat),
             "gds": os.path.join(sd, f"{w['top']}.gds") if sd else None, "odb": odb,
             "netlist": os.path.join(sd, f"{w['top']}.v") if sd else None, "config_file": path,
-            "own_verdict": verdict}
+            "own_verdict": verdict, "equivalence": proof}
 
 
 def run_orfs(w: dict, cfg: str, d: str, budget: dict, plat: str) -> dict:
