@@ -5,6 +5,13 @@
 name: live
 
 on:
+  pull_request:
+    paths:
+      - ".github/workflows/live.yml"
+      - "sipath/tools/openroad/tcl.py"
+      - "sipath/toolchain.json"
+      - "notebooks/sipath_tutorial.ipynb"
+      - "notebooks/smoke.py"
   schedule:
     - cron: "17 2 * * *"
   workflow_dispatch:
@@ -24,6 +31,7 @@ permissions:
 
 jobs:
   live:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 240
     strategy:
@@ -172,3 +180,17 @@ jobs:
 
       - name: Tutorial, first part
         run: python notebooks/smoke.py --until 13
+
+      - name: Verify native GCD8 annotation coverage
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          signoff = json.loads(Path("runs/gcd8/signoff/0/signoff.json").read_text())
+          timing = signoff["timing"]
+          reports = timing["annotation_by_corner"]
+          assert signoff["pass"] and len(reports) > 1
+          assert set(reports) == set(timing["expected_corners"])
+          for corner, result in reports.items():
+              assert Path(result["report"]).is_file() and not result["unannotated_loaded"], corner
+          PY

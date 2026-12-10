@@ -113,13 +113,24 @@ proc ::flow_corner_args {corner} {
   if {![info exists ::flow_corners] || [llength $::flow_corners] < 2} { return {} }
   return [list [expr {[::flow_sta_scenes] ? "-scene" : "-corner"}] $corner]
 }
+# Some define_corners builds (including the tutorial) address annotation by SPEF name.
+# Use the same public name for reading and reporting, while retaining the timing corner.
+proc ::flow_named_spef_args {corner} {
+  if {![::flow_sta_scenes] && ![llength [info commands sta::cmd_corner]] &&
+      [info exists ::flow_corners] && [llength $::flow_corners] > 1} {
+    return [list -name $corner]
+  }
+  return {}
+}
 proc ::flow_read_spef {corner file} {
-  read_spef {*}[::flow_corner_args $corner] $file
+  read_spef {*}[::flow_corner_args $corner] {*}[::flow_named_spef_args $corner] $file
 }
 proc ::flow_report_annotation {corner path} {
   if {[::flow_sta_scenes]} {
     if {[llength $::flow_corners] > 1} { set_scene $corner }
     report_parasitic_annotation -report_unannotated > $path
+  } elseif {![llength [info commands sta::cmd_corner]]} {
+    report_parasitic_annotation {*}[::flow_named_spef_args $corner] -report_unannotated > $path
   } else {
     set selected [sta::cmd_corner]
     if {[llength $::flow_corners] > 1} { set selected [sta::find_corner $corner] }

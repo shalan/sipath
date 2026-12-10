@@ -1209,6 +1209,27 @@ class Validation(unittest.TestCase):
 
 class StaCornerSelector(unittest.TestCase):
     @unittest.skipUnless(shutil.which("tclsh"), "needs tclsh")
+    def test_named_spefs_use_the_selected_corner_for_the_public_report(self):
+        import subprocess
+        from sipath.tools.openroad.tcl import HELPERS
+        script = HELPERS + """
+proc define_corners args {}
+proc read_spef args {puts $args}
+proc report_parasitic_annotation args {puts $args}
+set ::flow_corners {tt ss}
+::flow_read_spef ss slow.spef
+::flow_report_annotation ss slow.rpt
+set ::flow_corners {tt}
+::flow_read_spef tt only.spef
+::flow_report_annotation tt only.rpt
+"""
+        proc = subprocess.run(["tclsh"], input=script, capture_output=True, text=True, check=True)
+        self.assertEqual(proc.stderr, "")
+        self.assertEqual(proc.stdout.splitlines(), ["-corner ss -name ss slow.spef",
+                         "-name ss -report_unannotated > slow.rpt", "only.spef", "-report_unannotated > only.rpt"])
+
+
+    @unittest.skipUnless(shutil.which("tclsh"), "needs tclsh")
     def test_legacy_scene_and_single_corner_arguments(self):
         import subprocess
         from sipath.tools.openroad.tcl import HELPERS
