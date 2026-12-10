@@ -60,11 +60,14 @@ def collect(workdir: str, g: dict | None = None) -> dict:
                       "on_chain": bool(sel and sel["id"] in on_chain)})
     signoff = None
     for a in reversed(chain):
-        p = (a.get("outputs") or {}).get("signoff")
-        if p:
-            if os.path.isfile(p):
-                with open(p) as f:
-                    signoff = {"path": p, "summary": json.load(f)}
+        outputs, metrics = a.get("outputs") or {}, a.get("metrics") or {}
+        try:
+            summary = verdict.signoff_evidence(outputs, metrics)
+        except ValueError as exc:
+            signoff = {"path": outputs.get("signoff"), "error": str(exc)}
+            break
+        if summary is not None:
+            signoff = {"path": outputs.get("signoff"), "summary": summary}
             break
     files = []
     for s in steps:
@@ -176,7 +179,9 @@ def markdown(workdir: str, r: dict) -> str:
         if pp.get("wirelength_um"):
             out.append(f"| wirelength ({pp['wirelength_kind']}) | {round(pp['wirelength_um'])} um |")
     so = r["signoff"]
-    if so:
+    if so and "error" in so:
+        out += ["", "## Signoff: INCONCLUSIVE", "", so["error"]]
+    elif so:
         s = so["summary"]
         out += ["", f"## Signoff: {'PASS' if s.get('pass') else 'FAIL'}", "",
                 "| check | result |", "|---|---|"]
