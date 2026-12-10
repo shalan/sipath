@@ -4,6 +4,7 @@ name: aes_8ns
 top: aes_cipher_top
 rtl: [../aes/rtl/aes_cipher_top.v, ../aes/rtl/aes_inv_cipher_top.v, ../aes/rtl/aes_inv_sbox.v, ../aes/rtl/aes_key_expand_128.v,
       ../aes/rtl/aes_rcon.v, ../aes/rtl/aes_sbox.v, ../aes/rtl/timescale.v]
+clock_period_variable: clk_period
 sdc: ../aes/orfs/constraint.sdc
 clock_port: clk
 equiv_reset: "rst:0"

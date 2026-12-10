@@ -9081,12 +9081,14 @@ class FlowComparison(unittest.TestCase):
 
     def test_a_workload_sets_the_clock_period_of_the_sdc_it_reuses(self):
         import flow_compare as fc
-        self.assertIn("set clk_period 8\n", fc.with_clock_period("set clk_period 3.6\ncreate_clock -period $clk_period", 8.0, "x"))
-        self.assertEqual(fc.with_clock_period("create_clock -period 10.0 [get_ports clk]", 10.0, "x"),
-                         "create_clock -period 10.0 [get_ports clk]")
-        with self.assertRaises(SystemExit):
-            fc.with_clock_period("create_clock -period 10.0 [get_ports clk]", 8.0, "x")
+        source = "set clk_period 3.6 ;# ns\ncreate_clock -period $clk_period"
+        self.assertEqual(fc.with_clock_period(source, 8.0, "x"), source)
+        self.assertEqual(fc.with_clock_period(source, 8.0, "x", "clk_period"), source.replace("3.6", "8"))
+        for invalid in ("create_clock -period 10.0 [get_ports clk]", "set clk_period [expr {4 * 2}]", source + "\n" + source):
+            with self.assertRaisesRegex(SystemExit, "exactly one standalone numeric"):
+                fc.with_clock_period(invalid, 8.0, "x", "clk_period")
         w = fc.load_workload("aes_8ns")
+        self.assertEqual(w["clock_period_variable"], "clk_period")
         self.assertEqual((w["clock_period_ns"], os.path.basename(w["sdc_source"])), (8.0, "constraint.sdc"))
         self.assertTrue(all(os.path.isfile(p) for p in w["rtl"] + [w["tuned"]["orfs"]["FASTROUTE_TCL"]]))
 

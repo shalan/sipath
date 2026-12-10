@@ -380,24 +380,33 @@ class OpenRoad(unittest.TestCase):
         stock = "create_clock -name clk -period 10.0 [get_ports clk]\nset_input_delay 1.0 -clock clk [get_ports d]\n"
         cases = {"unused_variable": (stock.replace("create_clock", "set clk_period 10.0\ncreate_clock"), 4.0),
                  "literal": (stock.replace("10.0 [get_ports", "4.0 [get_ports"), 4.0),
-                 "aes": (aes, 8.0)}
+                 "aes": (aes, 8.0),
+                 "primary_virtual": (stock + "create_clock -name independent -period 20\n", 10.0),
+                 "computed": (stock.replace("-period 10.0", "-period [expr {5.0 * 2}]"), 10.0)}
         RUNNER.mount(wd, *pdk.files())
         found = {}
         for name, (text, period) in cases.items():
-            sdc = os.path.join(wd, f"{name}.sdc")
-            with open(sdc, "w") as fh:
-                fh.write(fc.with_clock_period(text, period, sdc))  # as common_sdc writes it
+            source = os.path.join(wd, f"{name}.sdc")
+            with open(source, "w") as fh:
+                fh.write(text)
+            workload = {"name": name, "sdc_source": source, "clock_period_ns": period}
+            if name in ("aes", "unused_variable"):
+                workload["clock_period_variable"] = "clk_period"
+            sdc = fc.common_sdc(workload, wd)
             with OpenRoadSession(wd, RUNNER, timeout=120) as s:
                 s.run("\n".join([tcl.HELPERS, f"read_lef {tcl.q(pdk.tech_lef)}",
                                  *[f"read_lef {tcl.q(f)}" for f in pdk.cell_lefs],
                                  *tcl._read_libs(pdk, Design("top", "top", netlist, sdc, "macro")),
                                  f"read_verilog {tcl.q(netlist)}", "link_design top", f"read_sdc {tcl.q(sdc)}"]))
                 found[name] = fc.clock_check(evaluated_clocks(s), "clk", period)
-        with open(os.path.join(wd, "unused_variable.sdc")) as fh:
+        with open(os.path.join(wd, "unused_variable", "constraints.sdc")) as fh:
             self.assertIn("set clk_period 4\n", fh.read())
         self.assertEqual(found["unused_variable"]["problem"],
                          "clock clk on port clk has a period of 10 ns; the workload's is 4 ns")
         self.assertEqual(found["literal"]["effective"], {"name": "clk", "period_ns": 4.0})
+        for name in ("primary_virtual", "computed"):
+            self.assertEqual(found[name]["effective"], {"name": "clk", "period_ns": 10.0})
+        self.assertEqual(found["primary_virtual"]["others"], [{"name": "independent", "period_ns": 20.0, "sources": []}])
         self.assertEqual(found["aes"]["effective"], {"name": "clk", "period_ns": 8.0})
         self.assertEqual(found["aes"]["others"], [{"name": "vclk_clk", "period_ns": 8.0, "sources": []}])
 
