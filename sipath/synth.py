@@ -416,7 +416,9 @@ def base_script(pdk, d, netlist: str, rtlil: str, json_path: str, fe: str = "yos
     written as RTLIL for the base check (``base_sat_script``) and as JSON for ``register_ties``. Names are
     made plain (``rename -unescape``) so the SAT command can name each bit."""
     return "\n".join([
-        *_paired_designs(pdk, d, netlist, fe), "equiv_make -make_assert gold gate base", "hierarchy -top base",
+        *_paired_designs(pdk, d, netlist, fe),
+        'setattr -set sipath_equiv_side "gold" gold/c:*', 'setattr -set sipath_equiv_side "gate" gate/c:*',
+        "equiv_make -make_assert gold gate base", "hierarchy -top base",
         "async2sync", "rename -unescape", f"write_rtlil {rtlil}", f"write_json {json_path}", ""])
 
 
@@ -432,10 +434,18 @@ def register_ties(module: dict) -> list[tuple[str, str]]:
     Every other register on either side stays free. An RTL register is matched to one netlist register at
     most (a second match would restrict the netlist's own power-up states), and a register with an ``init``
     value is never matched (the netlist cannot promise it)."""
-    q, init = set(), set()
-    for c in module.get("cells", {}).values():
-        if _is_flop(c.get("type", "")):
-            q.update(b for b in c.get("connections", {}).get("Q", []) if isinstance(b, int))
+    cells = module.get("cells", {}).values()
+    # equiv_make copies the tagged original cells and adds its own untagged
+    # comparisons/assertions. Only those can designate a correspondence.
+    q = {"gold": set(), "gate": set()}
+    asserted, init = set(), set()
+    for c in cells:
+        side = c.get("attributes", {}).get("sipath_equiv_side")
+        pins = c.get("connections", {})
+        if side in q and _is_flop(c["type"]):
+            q[side].update(b for b in pins.get("Q", []) if isinstance(b, int))
+        elif side is None and c["type"] == "$assert" and pins.get("EN") == ["1"]:
+            asserted.update(pins["A"])
     name = {}
     for n, w in module.get("netnames", {}).items():
         bits = w.get("bits", [])
@@ -447,11 +457,13 @@ def register_ties(module: dict) -> list[tuple[str, str]]:
             if isinstance(b, int):
                 name.setdefault(b, f"{n}[{i}]" if len(bits) > 1 else n)
     ties, used = [], set()
-    for c in module.get("cells", {}).values():
-        if c.get("type") not in ("$eqx", "$eq"):
+    for c in cells:
+        pins = c["connections"]
+        if (c["type"] != "$eqx" or "sipath_equiv_side" in c.get("attributes", {})
+                or len(pins["Y"]) != 1 or pins["Y"][0] not in asserted):
             continue
-        for gold, gate in zip(c["connections"].get("A", []), c["connections"].get("B", [])):
-            if (gold in q and gate in q and gold != gate and gold not in used and gold not in init
+        for gold, gate in zip(pins["A"], pins["B"]):
+            if (gold in q["gold"] and gate in q["gate"] and gold != gate and gold not in used and gold not in init
                     and gate not in init and gold in name and gate in name):
                 used.add(gold)
                 ties.append((name[gate], name[gold]))

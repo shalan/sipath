@@ -91,6 +91,30 @@ endmodule
 endmodule
 """
 
+    def test_rtl_data_comparator_cannot_initialize_two_reference_registers(self):
+        from pathlib import Path
+        from sipath import synth
+        pdk = load_pdk("sky130A")
+        if pdk is None:
+            self.skipTest("no sky130A")
+        wd = _workdir("equiv_comparator")
+        if not KEEP:
+            self.addCleanup(_rmtree, wd)
+        os.makedirs(wd, exist_ok=True)
+        RUNNER.mount(wd, *pdk.files())
+        rtl, mapped = Path(wd, "rtl.v"), Path(wd, "gate.v")
+        rtl.write_text("module top(input clk, rst_n, en, input [1:0] d, output same);\n"
+                       "reg [1:0] a,b; always @(posedge clk) if (en) begin a<=d; b<=d; end\n"
+                       "assign same=(a==b); endmodule\n")
+        mapped.write_text("module top(clk,rst_n,en,d,same); input clk,rst_n,en; input [1:0] d; output same;\n"
+                          "sky130_fd_sc_hd__conb_1 tie (.HI(same)); endmodule\n")
+        ctx = types.SimpleNamespace(design=Design("top", "top", None, "s.sdc", "macro", rtl=[str(rtl)]),
+                                    pdk=pdk, params={"equiv": "induct"}, outputs={}, dir=wd, runner=RUNNER,
+                                    path=lambda n: os.path.join(wd, n))
+        result = synth.equivalence(ctx, str(mapped))
+        self.assertEqual((result["base"]["ties"], result["base"]["result"]), (0, "differs"))
+        self.assertTrue(result["result"].startswith("inconclusive"))
+
     def test_induction_needs_its_base_from_reset(self):
         """#124 with real Yosys: an unreset netlist flop holding the RTL's constant 0 is inductive (equal
         stays equal) but powers up as 1, so the base check refuses it and the bounded check finds the
