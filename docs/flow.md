@@ -47,6 +47,13 @@ is. A step that declares neither runs unchecked, with a warning, and the steps
 after it are not checked either. Every attempt records its chain's
 capabilities in `graph.json`.
 
+A plugin's step also names the score its attempts are selected by when the
+flow names none (`score="name"`): `auto` knows only sipath's own metrics, so
+a plugin's tool step without one ends with "no score". Its tools see the
+run's inputs, its work directory and the PDK files sipath reads; anything
+else (a PDK's Verilog models, the plugin's data) is mounted first, with
+`sipath.tools.run.mount(ctx, path)` or `run_tool(..., mounts=[...])`.
+
 ## Floorplan and pads
 - A soft macro takes its die, rows and pins from a DEF, or a die box or a
   utilization with pins placed at random, then by the cells after a first

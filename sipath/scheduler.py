@@ -840,7 +840,7 @@ class Flow:
              score: str | None = None, parallel: int = 1) -> StepRun:
         self._check_owner()
         variants = variants or [{}]
-        score = score or "auto"
+        score = score or getattr(fn, "default_score", None) or "auto"  # the flow's, the step's own (#158), auto
         score_fn = score_mod.get(score)
         if parent is not None and parent.status not in ("selected", "kept"):
             raise ValueError(f"{name}: parent {parent.id} is {parent.status}; continue only from a selected (or "

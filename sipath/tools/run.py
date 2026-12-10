@@ -17,16 +17,28 @@ def runner(ctx, error: type = ToolFailed):
     return r
 
 
+def mount(ctx, *paths, error: type = ToolFailed):
+    """Make host files or directories visible to the step's tools at the same path (a file mounts its
+    directory). The run's own inputs, its work directory and the PDK files sipath reads are mounted already;
+    a step that reads anything else (a PDK's Verilog models, a plugin's data) mounts it first (#159). A
+    native runner sees the host as it is: nothing to do. Returns the runner."""
+    r = runner(ctx, error)
+    if hasattr(r, "mount"):
+        r.mount(*[os.path.abspath(p) for p in paths])
+    return r
+
+
 def run_tool(ctx, args: list[str], log: str, timeout: float | None = None, image: str | None = None,
-             env: dict | None = None, error: type = ToolFailed) -> str:
+             env: dict | None = None, error: type = ToolFailed, mounts=()) -> str:
     """Run a tool of the installation (``image``: from another image, e.g. Magic); its
     output goes to ``log``. A non-zero exit raises ``error``; the output is returned.
-    ``timeout``: default config.tool_timeout (7200 s). The process (and its container) is
-    the attempt's: a cancel or the timeout kills its whole tree (sipath.tools.process)."""
+    ``timeout``: default config.tool_timeout (7200 s). ``mounts``: host paths the tool reads besides
+    the run's (see mount). The process (and its container) is the attempt's: a cancel or the
+    timeout kills its whole tree (sipath.tools.process)."""
     from . import process
     if timeout is None:
         timeout = float(getattr(getattr(ctx, "config", None), "tool_timeout", None) or 7200)
-    r = runner(ctx, error)
+    r = mount(ctx, *mounts, error=error) if mounts else runner(ctx, error)
     name = process.container_name() if getattr(r, "kind", "") == "docker" else None
     cmd = command(r, ctx.dir, args, image=image, env=env, name=name)
     native = name is not None and cmd[:1] != ["docker"]  # a native_tools tool: no container to stop
