@@ -9673,6 +9673,13 @@ class FlowComparison(unittest.TestCase):
                     graph = {"head": "synth.0", "attempts": [
                         {"id": "synth.0", "step": "synth", "outputs": {"equiv": eq}},
                         {"id": "synth.1", "step": "synth", "outputs": {"equiv": {"result": "other"}}}]}
+                    graph["attempts"][0].update(id="map.0", step="map")
+                    selected = {"id": "audit.0", "step": "audit", "parent": "map.0", "checkpoint": "best.odb",
+                                "outputs": {"check_only": "signoff", "gds": "best.gds", "verilog": "best.v",
+                                            "signoff": "best.json"}}
+                    graph["attempts"].extend([selected, dict(selected, id="signoff.2", step="signoff",
+                                                           parent="synth.1", checkpoint="discarded.odb")])
+                    graph["head"] = selected["id"]
                     (graph_dir / "graph.json").write_text(json.dumps(graph))
                     with patch.object(fc.subprocess, "Popen") as run, patch.object(fc, "tools_image", return_value="img"):
                         run.return_value.wait.return_value = 0
@@ -9683,7 +9690,8 @@ class FlowComparison(unittest.TestCase):
                     self.assertEqual(params.get("abc"), "area_map" if cfg == "tuned" else None)
                     self.assertFalse(defaults["signoff"]["fail_on_violation"])
                     proof = result["equivalence"]
-                    self.assertEqual((proof["attempt"], proof["result"]), ("synth.0", eq["result"]))
+                    self.assertEqual((proof["attempt"], proof["result"]), ("map.0", eq["result"]))
+                    self.assertEqual((result["gds"], result["odb"], result["netlist"]), ("best.gds", "best.odb", "best.v"))
                     self.assertEqual(proof["reset"], None if workload == "gcd8" else "rst=0")
                     self.assertEqual(proof["method"], None if workload == "gcd8" else
                                      ("bounded" if cfg == "tuned" else "induction"))
