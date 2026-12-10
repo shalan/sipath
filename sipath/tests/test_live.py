@@ -406,6 +406,20 @@ class LiveEquivalence(unittest.TestCase):
             with self.subTest(clk=clk), self.assertRaisesRegex(RuntimeError, why):
                 self.check("t1", self.T1 % (clk, extra), {})
 
+    def test_declared_power_up_is_observable_after_reset_release(self):
+        rtl = ("module initq(clk,rst_n,d,q); input clk,rst_n,d; output reg q = 1'b1;\n"
+               "always @(posedge clk) if (rst_n && d) q <= 1'b0; endmodule\n")
+        mapped = ("module initq(clk,rst_n,d,q);\ninput clk,rst_n,d;\noutput q;\nwire hold_value,nextq;\n"
+                  "sky130_fd_sc_hd__nand2_1 en (.A(rst_n),.B(d),.Y(hold_value));\n"
+                  "sky130_fd_sc_hd__and2_1 nxt (.A(hold_value),.B(q),.X(nextq));\n"
+                  "sky130_fd_sc_hd__dfxtp_1 r (.CLK(clk),.D(nextq),.Q(q));\nendmodule\n")
+        with unittest.mock.patch.dict(self.RTL, initq=rtl):
+            for mode in ("auto", "bounded"):
+                with self.subTest(mode=mode), self.assertRaisesRegex(RuntimeError, "differs from the RTL"):
+                    self.check("initq", mapped, {"equiv": mode})
+        with unittest.mock.patch.dict(self.RTL, initq=rtl.replace(" = 1'b1", "")):
+            self.assertTrue(self.check("initq", mapped, {})["result"].startswith("equivalent"))
+
     def test_a_wrong_reset_value_is_found(self):
         gate = ("module t3(clk, rst_n, d, q);\n  input clk;\n  input rst_n;\n  input d;\n  output q;\n"
                 "  sky130_fd_sc_hd__%s q_reg (.CLK(clk), .D(d), .%s(rst_n), .Q(q));\nendmodule\n")

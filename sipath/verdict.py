@@ -95,8 +95,12 @@ def _equivalence(a: dict, checks: dict, notes: list, omitted: list):
         how = " after the bounded check timed out" if eq.get("bounded") else ""
         checks["equivalence"] = {"status": "passed", "required": True, "attempt": a["id"],
                                  "detail": f"{r}{how} (equal after reset, then for every input sequence)"}
-    elif (r.startswith("equivalent by induction from reset")
-          and (eq.get("undef_induction") or {}).get("result") == "equal"):  # #135: over undefined values
+    elif r.startswith("equivalent by induction from reset"):
+        witness = eq.get("undef_induction") or {}
+        if witness.get("result") != "equal" or witness.get("initial_state_satisfiable") is not True:
+            checks["equivalence"] = {"status": "inconclusive", "required": True, "attempt": a["id"],
+                                     "detail": "induction lacks a verified initial-state witness (synthesize again)"}
+            return
         how = " after the bounded check timed out" if eq.get("bounded") else ""
         checks["equivalence"] = {"status": "passed", "required": True, "attempt": a["id"],
                                  "detail": f"{r}{how} (for every input sequence; RTL outputs that depend on a register "

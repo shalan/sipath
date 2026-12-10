@@ -1999,7 +1999,10 @@ class RtlEquivalence(unittest.TestCase):
         # the same text without the proof behind it is not a pass
         checks = {}
         verdict._equivalence({"id": "synth.0", "outputs": {"equiv": {"result": r["result"]}}}, checks, [], [])
-        self.assertIn("bounded, not a full proof", checks["equivalence"]["detail"])
+        self.assertEqual(checks["equivalence"]["status"], "inconclusive")
+        legacy = {**r, "undef_induction": {"result": "equal", "length": 2}}
+        verdict._equivalence({"id": "synth.0", "outputs": {"equiv": legacy}}, checks, [], [])
+        self.assertEqual(checks["equivalence"]["status"], "inconclusive")
         fail = "[base case 2] Solving...\nSAT temporal induction proof finished - model found for base case: FAIL!\n"
         r, ran = self._equivalence({}, self.INDUCT_PROVEN, False, self.BOUNDED_PASS, base_log=self.BOUNDED_FAIL,
                                    undef_log=fail)

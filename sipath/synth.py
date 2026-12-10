@@ -757,6 +757,8 @@ def _undef_induct(ctx, netlist: str, reset: tuple[str, int] | None, timeout: int
         u = undef_induct_result(text) or ({"result": "timeout"} if killed else
                                           {"result": "error", "reason": "no result in the log"})
         res.update(u, log=sat_log)
+        if u["result"] == "equal":
+            res["initial_state_satisfiable"] = True
     for f in (rtlil, js):
         try:
             os.remove(f)

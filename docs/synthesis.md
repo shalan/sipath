@@ -87,12 +87,19 @@ at the slow corner with the Liberty wire-load model).
    - **induction over undefined values**, when the base does not hold
      ([#135](https://github.com/shalan/sipath/issues/135)): the same
      signals, compared every cycle in a miter, by temporal induction. The
-     RTL's registers start undefined, as in the bounded check; the
-     netlist's start in any defined state and stay defined, so every
-     netlist power-up state is covered. Base: from power-up, reset held in
-     the first cycle, every compared signal equal wherever the RTL's value
-     is defined, for k cycles; step: from any state where that held for k
-     cycles, it holds in the next. k grows to `equiv_undef_steps` (3).
+     RTL keeps each declared initialization bit. Its remaining register
+     bits start undefined, as in the bounded check. The netlist registers
+     may start in any defined state and stay defined. Before accepting an
+     induction proof, SiPath checks that the reset, initialization, and
+     definedness assumptions admit a power-up trace. A saved undefined-aware
+     result without this witness requires re-verification. In the base case,
+     reset is held in the first cycle and every compared signal must agree
+     wherever the RTL is defined for k cycles. The induction step checks
+     that agreement extends to the next cycle. k grows to `equiv_undef_steps` (3).
+     For example, two uninitialized registers that always capture the same
+     data on the same enable may compare equal in the netlist from power-up.
+     Their RTL comparison is undefined until the first write. Different
+     explicit initial values make that same tie-high implementation fail.
      Proven, the netlist matches the RTL in every cycle of every input
      sequence, except where the RTL's value depends on a register it never
      set: those values are don't-cares, as in the bounded check. This is
