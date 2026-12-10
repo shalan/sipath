@@ -3809,6 +3809,11 @@ class SdcDependencies(unittest.TestCase):
                 "foreach f [glob /x/*.sdc] {\n  puts $f\n}\n": ([], True),
                 "set when [exec date]\n": ([], True),
                 "eval [list create_clock -period 1 [get_ports clk]]\n": ([], True),
+                # #161: OpenSTA's list operation on queries reads no file (picorv32's SDC)
+                "create_clock -period 10 [get_ports clk]\n"
+                "set_input_delay 2 -clock clk [delete_from_list [all_inputs] [get_ports clk]]\n": ([], False),
+                "set ins [delete_from_list [all_inputs] [get_ports {clk rst}]]\n"
+                "set_input_delay 2 -clock clk $ins\n": ([], False),
             }
             for i, (text, (want, want_opaque)) in enumerate(cases.items()):
                 with self.subTest(text=text):
@@ -3817,6 +3822,48 @@ class SdcDependencies(unittest.TestCase):
                         fh.write(text)
                     got, opaque = dependencies(p)
                     self.assertEqual((got, bool(opaque)), (want, want_opaque))
+
+    def test_an_opaque_script_names_its_statement(self):
+        """#161: the first statement whose inputs cannot be read from its text, with its line number (continuation
+        lines counted); a resume says it once."""
+        from sipath.sdc import dependencies
+        from sipath.scheduler import _unverified_sdc
+        with tempfile.TemporaryDirectory() as td:
+            p = os.path.join(td, "top.sdc")
+            with open(p, "w") as fh:
+                fh.write("# clocks\ncreate_clock -period 10 \\\n  [get_ports clk]\nset t [clock seconds]\n"
+                         "set u [exec date]\n")
+            reasons = {}
+            self.assertEqual(dependencies(p, reasons=reasons), ([], [p]))
+            self.assertEqual(reasons, {p: "line 4: set t [clock seconds]"})
+            gone = os.path.join(td, "gone.sdc")
+            dependencies(gone, reasons=reasons)
+            self.assertTrue(reasons[gone].startswith("cannot be read"))
+            d = types.SimpleNamespace(sdc=p, signoff_sdc=None)
+            self.assertEqual(_unverified_sdc(d, [p]), f"{p} (line 4: set t [clock seconds])")
+
+    def test_a_resume_says_once_why_it_reuses_nothing(self):
+        """#161: an opaque SDC makes every step run again; one warning names the statement, not one per step."""
+        from sipath import demo
+        with tempfile.TemporaryDirectory() as td:
+            sdc = os.path.join(td, "top.sdc")
+            with open(sdc, "w") as fh:
+                fh.write("create_clock -period 10 [get_ports clk]\nset t [clock seconds]\n")
+
+            def flow(resume):
+                return Flow(Design("fake", "fake", "x.v", sdc, "macro", floorplan_def="x.def"), sky130hd("/p"), td,
+                            demo.fake_factory(), validate_inputs=False, resume=resume)
+            f = flow(False)
+            r = f.step("a", demo.fake_step())
+            f.step("b", demo.fake_step(), parent=r.selected)
+            with self.assertLogs("sipath", "INFO") as logs:
+                f2 = flow(True)
+            warnings = [m for m in logs.output if m.startswith("WARNING")]
+            self.assertEqual(len(warnings), 1, logs.output)
+            self.assertIn("resume reuses nothing (2 steps run again)", warnings[0])
+            self.assertIn(f"{sdc} (line 2: set t [clock seconds])", warnings[0])
+            self.assertEqual(len([m for m in logs.output if "recorded result not reused" in m]), 2)
+            self.assertEqual(f2.steps, {})
 
     def test_every_example_sdc_can_be_fingerprinted(self):
         import glob

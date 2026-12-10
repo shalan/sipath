@@ -30,8 +30,11 @@ _LITERAL = r"[-+.\w/:*?]+"
 # Braced bus selectors are data. Other brackets are command substitutions.
 _BRACED = r"\{(?:[^{}\\$\[\]]|\[(?:\*|\d+(?::\d+)?)\])*\}"
 _WORD = rf"(?:{_LITERAL}|{_VAR}|{_BRACED})"
+# pure queries and OpenSTA's list operation on their results (delete_from_list: #161; PrimeTime's
+# remove_from_collection is not an OpenSTA command)
 _QUERY = (r"\[(?:::)?(?:get_ports|get_pins|get_cells|get_clocks|get_nets|get_name|all_inputs|"
-          rf"all_outputs|all_clocks|all_registers|current_design|lsearch|list)(?:[ \t]+{_WORD})*\]")
+          rf"all_outputs|all_clocks|all_registers|current_design|lsearch|list|delete_from_list)"
+          rf"(?:[ \t]+{_WORD})*\]")
 _VALUE = rf"(?:{_WORD}|{_QUERY})"
 _ARGS = re.compile(rf"(?:[ \t]+{_VALUE})*")
 _FOREACH = re.compile(rf"foreach\s+\w+\s+{_VALUE}\s+\{{")
@@ -68,14 +71,36 @@ def _independent(line, bindings):
     return head[0] in _CONSTRAINTS and bool(_ARGS.fullmatch(line[head.end():]))
 
 
-def dependencies(*roots, allow_missing_roots=False):
+def _statements(text):
+    """(first line number, statement) per line of ``text``, backslash continuations joined."""
+    out, start, parts = [], None, []
+    for n, raw in enumerate(text.split("\n"), 1):
+        if start is None:
+            start = n
+        if raw.endswith("\\"):
+            parts.append(raw[:-1])
+            continue
+        out.append((start, " ".join(parts + [raw])))
+        start, parts = None, []
+    if parts:
+        out.append((start, " ".join(parts)))
+    return out
+
+
+def dependencies(*roots, allow_missing_roots=False, reasons: dict | None = None):
     """The files constraints scripts source (transitively), and the scripts whose
     inputs cannot be established from their text.
 
     Literal includes and simple unconditional path bindings are followed. Common
     SDC commands, pure queries and basic Tcl control statements are recognized.
     An unrecognized statement or computed input makes the script opaque.
+    ``reasons``, when given, gets each opaque script's first such statement
+    (``line N: text``) or why it could not be read.
     """
+    def why(path, text):
+        if reasons is not None:
+            reasons.setdefault(path, text if len(text) <= 200 else text[:197] + "...")
+
     entries = {os.path.abspath(p) for p in roots if p}
     pending, visited, files, opaque = list(entries), set(), set(), set()
     while pending:
@@ -85,15 +110,16 @@ def dependencies(*roots, allow_missing_roots=False):
         visited.add(path)
         try:
             with open(path, encoding="utf-8") as stream:
-                lines = stream.read().replace("\\\n", " ").split("\n")
-        except (OSError, UnicodeError):
+                lines = _statements(stream.read())
+        except (OSError, UnicodeError) as e:
             if not (allow_missing_roots and path in entries and not os.path.exists(path)):
                 opaque.add(path)
+                why(path, f"cannot be read: {e}")
             continue
         bindings = {}
         varied = set()
         straight_line = True
-        for raw in lines:
+        for n, raw in lines:
             line = raw.strip()
             if not line or line.startswith("#"):
                 continue
@@ -106,6 +132,7 @@ def dependencies(*roots, allow_missing_roots=False):
                 child = literal if literal is not None else (word if dynamic else _subst(word, bindings))
                 if "$" in child or not os.path.isabs(child) or os.path.normpath(child) != child:
                     opaque.add(path)
+                    why(path, f"line {n}: {line} (a sourced path computed at run time)")
                 else:
                     files.add(child)
                     pending.append(child)
@@ -113,6 +140,7 @@ def dependencies(*roots, allow_missing_roots=False):
                 continue
             if not _independent(line, bindings) and not _BINDING.fullmatch(line):
                 opaque.add(path)
+                why(path, f"line {n}: {line}")
                 bindings.clear()
                 continue
             if line.removeprefix("::").startswith(("foreach ", "if ")):
