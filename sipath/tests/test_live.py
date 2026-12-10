@@ -128,6 +128,14 @@ endmodule
         for name in ("ff", "hi"):
             with self.assertRaisesRegex(RuntimeError, "differs from the RTL within 10 cycles"):
                 check(name, {})
+        # This unreset alarm can start high but clears on the first edge. The
+        # reset sample is its only difference and is observable at depth one.
+        alarms["transient"] = ("wire low; sky130_fd_sc_hd__conb_1 t (.LO(low));\n"
+                               "sky130_fd_sc_hd__dfxtp_1 alarm_reg (.CLK(clk), .D(low), .Q(alarm));")
+        self.assertEqual(check("lo", {"equiv": "bounded", "equiv_depth": 1})["depth"], 1)
+        for mode, depth in (("bounded", 1), ("auto", 10)):
+            with self.assertRaisesRegex(RuntimeError, f"differs from the RTL within {depth} cycles"):
+                check("transient", {"equiv": mode, "equiv_depth": depth})
         r = check("ff", {"equiv": "induct"})  # the step alone holds; without its base it is no proof
         self.assertEqual(r["result"], "inconclusive (all 3 signal pairs inductive, but not all equal after reset)")
         self.assertEqual(r["base"]["result"], "differs")
