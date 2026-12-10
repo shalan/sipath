@@ -285,6 +285,8 @@ def verify(g: dict) -> dict:
             if s is not None:
                 signoffs.append(s)
         _precheck(a, checks)
+        if (a.get("outputs") or {}).get("drv_passes_stopped"):  # driver repair stopped short of the core (#134)
+            notes.append(f"{a['step']}: no further driver-repair pass: {a['outputs']['drv_passes_stopped']}")
     # a check holds for the design it saw: one followed by a change (an ECO, a re-route) is stale, not passed
     changed = [(position[a["id"]], a["id"]) for a in chain if _modifies(a)]
     for name, c in checks.items():

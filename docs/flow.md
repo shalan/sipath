@@ -335,6 +335,16 @@ capabilities in `graph.json`.
   `rounds: 0` (repair off, including when a retry chose it) or whose repair
   changed no cell: a repeat would leave the same violations, so the attempt
   count stays one ([#126](https://github.com/shalan/sipath/issues/126)).
+  Nor does one follow when it would not fit: each pass sizes up about as
+  many drivers as the last, so when the cells, grown again by what the last
+  pass added, would take more than `drv_max_util` (0.9) of the core, the
+  passes stop. The run then continues from the last pass that legalized,
+  and records why as `drv_passes_stopped`, which also appears in the
+  verdict's notes. On gcd8 with a 0.15 ns transition limit, pass 1 took the
+  cells from 1,667 to 2,300 µm² and pass 2 to 3,084 µm² (81% of the core).
+  A third would have needed about 102%, so the run stops there with 437
+  violations reported, where it used to fail legalization at 110.7%
+  (DPL-0038; [#134](https://github.com/shalan/sipath/issues/134)).
   A later pass removes the first one's fillers
   before it legalizes and fills again after. During a bounded search, every
   branch completes its own passes before comparison; extra pass names retain

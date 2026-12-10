@@ -2439,6 +2439,48 @@ class Harnesses(unittest.TestCase):
         self.assertFalse(designfile.repair_changed_nothing(sized))
         self.assertFalse(designfile.repair_changed_nothing({}))  # no record: not judged here
 
+    def test_drv_passes_stop_before_the_cells_outgrow_the_core(self):
+        """#134 with the reproduction's numbers (gcd8, 0.15 ns transition limit, a 3,799 um2 core): after the
+        first pass (1,667 -> 2,300 um2) another fits (77%); after the second (2,300 -> 3,084, 81%) another would
+        take about 102%, over drv_max_util 0.9, where legalization failed at 110.7%: no third pass, and the
+        reason is recorded on the selection. A pass that adds little area does not stop the passes."""
+        from sipath import designfile
+        core = 3798.64
+
+        def att(area, parent_area, slew):
+            parent = types.SimpleNamespace(metrics={"cell_area_um2": parent_area})
+            return types.SimpleNamespace(metrics={"cell_area_um2": area, "std_util": area / core, "drv_slew": slew,
+                                                  "drv_cap": 0}, parent=parent, outputs={})
+        self.assertIsNone(designfile.drv_room(att(2299.7, 1666.6, 504), 0.9))
+        why = designfile.drv_room(att(3084.2, 2299.7, 437), 0.9)
+        self.assertIn("437 slew violations left", why)
+        self.assertIn("from 81% to about 102% of the core", why)
+        self.assertIn("not met by sizing in this core", why)
+        self.assertIsNone(designfile.drv_room(att(1700.0, 1690.0, 8), 0.9))  # aes-like: little area, passes go on
+        bare = types.SimpleNamespace(metrics={"drv_slew": 5}, parent=None, outputs={})
+        self.assertIsNone(designfile.drv_room(bare, 0.9))  # areas not recorded: not judged
+
+        calls = []
+        areas = iter([3084.2, 3868.0])
+
+        class Flow:
+            def _resolve(self, fn, name, p):
+                return {"drv_passes": 3, "rounds": 2, "drv_max_util": 0.9, **p}
+
+            def step(self, name, fn, parent, variants):
+                calls.append(name)
+                a = att(next(areas), parent.metrics["cell_area_um2"], 437)
+                a.parent = parent
+                a.params = variants[0]
+                a.outputs = {"post_route_repair": {"rounds": [{"resized_or_added": 150, "moved": 171}]}}
+                return types.SimpleNamespace(selected=a)
+        first = att(2299.7, 1666.6, 504)
+        first.params = {"drv_sizing": True}
+        first.outputs = {"post_route_repair": {"rounds": [{"resized_or_added": 151, "moved": 103}]}}
+        r = designfile.drv_passes(Flow(), "route_repair", None, types.SimpleNamespace(selected=first))
+        self.assertEqual(calls, ["route_repair_2"])  # no route_repair_3
+        self.assertIn("not met by sizing in this core", r.selected.outputs["drv_passes_stopped"])
+
     def test_drv_sizing_reports_within_the_repair_margins(self):
         """A pin just under the limit before the patch route is often over it after: size from the PDK's limits
         less its repair margins, restored after the report, and never in place of a custom effective limit."""
@@ -3573,6 +3615,18 @@ class Verdict(unittest.TestCase):
         steps = {"synth": {"selected": "synth.0"}, "floorplan": {"selected": "floorplan.0", "parent": "synth.0"},
                  "signoff": {"selected": "signoff.0" if last_selected else None, "parent": "floorplan.0"}}
         return self.graph(td, a, steps)
+
+    def test_driver_repair_stop_is_a_note(self):
+        """#134: the reason driver-repair passes stopped short of the core is in the verdict's notes."""
+        from sipath import verdict
+        why = "437 slew violations left; ... the limit is not met by sizing in this core"
+        with tempfile.TemporaryDirectory() as td:
+            g = self.chain(td, {"result": "equivalent for 10 cycles from reset", "depth": 10},
+                           self.signoff(td, "bad", failures=["drv: slew 437"]), {"fail_on_violation": False})
+            g["attempts"][1]["outputs"]["drv_passes_stopped"] = why
+            v = verdict.verify(g)
+            self.assertIn(f"floorplan: no further driver-repair pass: {why}", v["notes"])
+            self.assertEqual(v["verification"], "failed")  # the violations still fail signoff
 
     def test_statuses(self):
         from sipath import verdict

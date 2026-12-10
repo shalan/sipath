@@ -389,13 +389,36 @@ def repair_changed_nothing(outputs: dict) -> bool:
     return not any(r.get("resized_or_added") or r.get("moved") for r in rec.get("rounds") or [])
 
 
+def drv_room(attempt, ceiling: float) -> str | None:
+    """Why another driver-repair pass from ``attempt`` would not fit, or None: the cells grown again by as much as
+    this pass added (cell area against its parent's) over ``ceiling`` of the core (cell area / std_util). Each
+    pass sizes up about as many drivers as the last, and legalization fails above 100% (DPL-0038; gcd8 with a
+    0.15 ns transition limit: 1,667, 2,300, 3,084 um2 of cells in a 3,799 um2 core, then 110.7%, #134). None
+    when the areas are not recorded."""
+    m = attempt.metrics or {}
+    area, util = m.get("cell_area_um2"), m.get("std_util")
+    before = ((getattr(attempt, "parent", None) and attempt.parent.metrics) or {}).get("cell_area_um2")
+    if not area or not util or before is None:
+        return None
+    core = area / util
+    grown = max(0.0, area - before)
+    nxt = (area + grown) / core
+    if nxt <= ceiling:
+        return None
+    left = ", ".join(f"{m[k]} {w}" for k, w in (("drv_slew", "slew"), ("drv_cap", "capacitance")) if m.get(k))
+    return (f"{left} violations left; another driver-sizing pass would take the cells from {util:.0%} to about "
+            f"{nxt:.0%} of the core (it added {grown:,.0f} um2; drv_max_util {ceiling:g}): the limit is not met by "
+            "sizing in this core (a larger core, a looser limit, or buffering)")
+
+
 def drv_passes(flow, name, fn, r, attempted_steps=None):
     """More route_repair passes (``<name>_2``, ``<name>_3``, ...; each a fresh process, the scheduler runs a step
     once) from the selection while it has slew or capacitance violations, up to ``drv_passes`` in all, when
     ``drv_sizing`` is on: legalizing sized drivers moves neighbours and their re-routed nets can cross the limit
     (aes at 10 ns: 2, then 8 on one net, then 0). Each pass runs with the first one's parameters. None follows
     a selection that ran with ``rounds: 0`` (repair off, also when a retry chose it) or whose repair changed no
-    cell (#126): its violations are what a repeat would leave too."""
+    cell (#126): its violations are what a repeat would leave too. Nor one that would not fit in the core
+    (``drv_room``, ``drv_max_util``, #134): the reason is recorded as the selection's ``drv_passes_stopped``."""
     p = flow._resolve(fn, name, r.selected.params)
     passes = 1
     while p.get("drv_sizing") and passes < int(p.get("drv_passes") or 1):
@@ -407,6 +430,13 @@ def drv_passes(flow, name, fn, r, attempted_steps=None):
             break
         if repair_changed_nothing(getattr(r.selected, "outputs", None)):
             log.info("%s: the repair changed no cell: no further driver-repair pass", name)
+            break
+        why = drv_room(r.selected, float(p.get("drv_max_util") or 0.9))
+        if why:  # recorded on the attempt the flow continues from (#134)
+            log.warning("%s: no further driver-repair pass: %s", name, why)
+            r.selected.outputs["drv_passes_stopped"] = why
+            if hasattr(flow, "save_graph"):
+                flow.save_graph()
             break
         passes += 1
         log.info("%s: %s slew / %s capacitance violations left: pass %d", name, m.get("drv_slew"),

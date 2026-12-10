@@ -283,6 +283,10 @@ STEP_PARAMS: dict[str, list[Param]] = {
               "previous one (<step>_2, <step>_3), while slew or capacitance violations remain: legalizing the "
               "sized drivers moves neighbours, and their re-routed nets can cross the limit; none after a pass "
               "with rounds 0 or one that changed no cell", min=1),
+        Param("drv_max_util", "float", 0.9, "with drv_sizing: no further route_repair pass when the cells, grown "
+              "again by as much as the last pass added, would take more than this share of the core (legalization "
+              "fails above 100%, DPL-0038); the passes stop and the limit is reported as not met by sizing in this "
+              "core", min=0.1, max=1.0),
         Param("antenna_rounds", "int", 3, "antenna repair rounds", min=0),
         Param("max_antenna", "int", 0, "antenna violations allowed", min=0),
         Param("fillers", "list[str]", None, "cells for the empty sites (default: the PDK's fill list, decaps "
