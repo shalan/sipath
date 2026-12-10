@@ -976,6 +976,10 @@ def ungate_for_equivalence(netlist: str, liberty_paths, out: str) -> tuple[str, 
         return netlist, 0
     bodies = _cell_bodies(liberty_paths, {cell for _, cell, _ in insts})
     gated = {}  # gated clock net -> (ICG clock net, enable net, edge, ICG instance)
+    # Skip suffixes used by existing wires, ports or instances, including escaped
+    # spellings of simple identifiers. All four generated names share a suffix.
+    occupied = set(re.findall(r"\bcg_(?:d|mux|q|not)_([0-9]+)\b", text))
+    next_suffix = 0
     for m, cell, pins in gates:
         roles, edge = _icg_pins(bodies.get(cell, "")), ICG_EDGE.get(icgs[cell])
         if edge is None or len(roles) != 3:
@@ -1001,7 +1005,10 @@ def ungate_for_equivalence(netlist: str, liberty_paths, out: str) -> tuple[str, 
             raise RuntimeError(f"synth: equivalence: the gated clock of {icg} reaches {m.group(3)} ({cell}) "
                                f"pin {', '.join(h[0] for h in hits)}: not the clock pin of a single-bit {edge}-edge "
                                "flop the enable model covers")
-        k = len(edits)
+        while str(next_suffix) in occupied:
+            next_suffix += 1
+        k = next_suffix
+        next_suffix += 1
         d, q = pins[fp["d"]], pins[fp["q"]]
         hold = q
         if fp["inverted"]:  # the flop's only output is the inverted state: hold its inverse

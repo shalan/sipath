@@ -1996,6 +1996,24 @@ endmodule
             fh.write(self.NET % extra)
         return td, lib, net
 
+    def test_existing_clock_gate_helper_names(self):
+        from pathlib import Path
+        from sipath import synth
+        td, lib, net = self._files()
+        original = Path(net).read_text()
+        original = original.replace("qn_reg (", "cg_mux_0 (").replace("wire gclk;", "wire gclk, cg_d_1, \\cg_q_2 ;")
+        original = original.replace("r_reg (", "\\cg_not_3  (")
+        Path(net).write_text(original)
+        out = os.path.join(td, "e.v")
+        self.assertEqual(synth.ungate_for_equivalence(net, [lib], out), (out, 1))
+        rewritten = Path(out).read_text()
+        self.assertIn("dffn cg_mux_0 (", rewritten)
+        self.assertIn("dff \\cg_not_3  (.CLK(clk)", rewritten)
+        self.assertIn("\\$_MUX_ cg_mux_4 ", rewritten)
+        self.assertIn("\\$_MUX_ cg_mux_5 ", rewritten)
+        self.assertIn("\\$_NOT_ cg_not_5 ", rewritten)
+        self.assertIn(".Q_N(qn)", rewritten)
+
     def test_script_lines(self):
         from sipath import synth
         d, _ = SynthUnits().gcd8()
