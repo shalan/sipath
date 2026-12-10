@@ -123,12 +123,15 @@ _TOKEN = re.compile(
 )
 
 
-def _tokens(text: str):
+def _tokens(text: str, keep_escapes: bool = False):
     text = re.sub(r"//[^\n]*", "", text)
     text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
     for m in _TOKEN.finditer(text + " "):
         esc, ident, const, num, punct = m.groups()
         if esc is not None:
+            # An escaped scalar \bus[0] is a different object from bit 0 of bus.
+            if keep_escapes and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_$]*", esc):
+                esc = "\\" + esc + " "
             yield ("id", esc)
         elif ident is not None:
             yield ("id", ident)
@@ -140,9 +143,10 @@ def _tokens(text: str):
             yield ("p", punct)
 
 
-def parse_verilog(text: str, top: str | None = None) -> Module:
+def parse_verilog(text: str, top: str | None = None, *, keep_escapes: bool = False,
+                  assign_constants: bool = False) -> Module:
     """Parse a flat structural module (the first one, or ``top``)."""
-    toks = list(_tokens(text))
+    toks = list(_tokens(text, keep_escapes))
     pos = 0
     modules: dict[str, Module] = {}
 
@@ -259,7 +263,7 @@ def parse_verilog(text: str, top: str | None = None) -> Module:
                 take()
                 lhs = bits_of()
                 take("=")
-                rhs = bits_of()
+                rhs = bits_of(consts=assign_constants)
                 take(";")
                 if len(lhs) != len(rhs):
                     raise ValueError(f"verilog parse: assign of {len(rhs)} bits to {len(lhs)}")
