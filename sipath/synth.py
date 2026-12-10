@@ -971,8 +971,8 @@ def ungate_for_equivalence(netlist: str, liberty_paths, out: str) -> tuple[str, 
         return netlist, 0
     # Use bit-level connectivity for validation; keep the original spelling of pin
     # expressions for editing. Multiple instances can share a line in structural Verilog.
-    from .netlist import parse_verilog
-    text = re.sub(r"//[^\n]*|/\*.*?\*/", " ", text, flags=re.S)
+    from .netlist import parse_verilog, without_comments
+    text = without_comments(text)
     if len(re.findall(r"\bmodule\s+", text)) != 1:
         raise RuntimeError("synth: gated-clock rewriting needs a single flat module")
     mod = parse_verilog(text, keep_escapes=True, assign_constants=True)
@@ -985,6 +985,7 @@ def ungate_for_equivalence(netlist: str, liberty_paths, out: str) -> tuple[str, 
     insts = [(m, m.group(2), {k: v.strip() for k, v in pin_re.findall(m.group(4))})
              for m in inst_re.finditer(text) if m.group(2) not in _NOT_INSTANCES]
     gates = [(m, cell, pins) for m, cell, pins in insts if cell in icgs]
+
     def identifier(name):
         return name.lstrip("\\") if re.fullmatch(r"\\?[A-Za-z_][\w$]*", name) else name.rstrip()
 

@@ -180,6 +180,18 @@ endmodule
                                             "equiv": "off"}]}])
         self.assertEqual(f.steps["synth"].selected.metrics["synth_clock_gates"], 0)
 
+        # The first gate still drives the same 8 flops through a chain and one bit of a bus.
+        gclk = icgs[0][3]
+        aliased = good.replace(f".CLK({gclk})", ".CLK(clock_bus[1])")
+        self.assertNotEqual(aliased, good)
+        aliased = aliased.replace("endmodule", f"wire alias1; wire [1:0] clock_bus;\n"
+                                  f"assign alias1 = {gclk} ; assign clock_bus = {{alias1, clk}};\nendmodule")
+        with open(bad_v, "w") as fh:
+            fh.write(aliased)
+        for mode in ("auto", "bounded"):
+            ctx.params["equiv"] = mode
+            self.assertEqual(synth.equivalence(ctx, bad_v)["result"], "equivalent for 10 cycles from reset")
+
     def test_systemverilog_through_slang(self):
         """P2.7: an SV design (package, enum, packed struct, function) read by
         slang, Verilator-linted, synthesized and proven against its RTL."""

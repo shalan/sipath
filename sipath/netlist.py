@@ -123,9 +123,13 @@ _TOKEN = re.compile(
 )
 
 
+def without_comments(text: str) -> str:
+    """A comment is whitespace. Punctuation inside an escaped identifier is part of its name."""
+    return re.sub(r"\\\S+|//[^\n]*|/\*.*?\*/", lambda m: m[0] if m[0][0] == "\\" else " ", text, flags=re.S)
+
+
 def _tokens(text: str, keep_escapes: bool = False):
-    text = re.sub(r"//[^\n]*", "", text)
-    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    text = without_comments(text)
     for m in _TOKEN.finditer(text + " "):
         esc, ident, const, num, punct = m.groups()
         if esc is not None:
