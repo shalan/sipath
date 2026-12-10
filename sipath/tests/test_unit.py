@@ -1888,6 +1888,26 @@ class RtlEquivalence(unittest.TestCase):
                          "v_3__gold": {"bits": [20], "attributes": {"init": "0"}}, "v_gate": {"bits": [21]},
                          "c_gold": {"bits": [30]}, "c_gate": {"bits": [31]}, "w_gate": {"bits": [40, 41], "offset": 4},
                          "w_5__gold": {"bits": [42], "offset": 5}, "$auto$x": {"bits": [11]}}}
+        cells = module["cells"]
+        for cell_name, cell in list(cells.items()):
+            if cell_name.startswith(("g", "n")):
+                cell["attributes"] = {"sipath_equiv_side": "gold" if cell_name.startswith("g") else "gate"}
+            else:
+                bit = 100 + int(cell_name[1:])
+                cell["connections"]["Y"] = [bit]
+                cells[f"assert_{bit}"] = {"type": "$assert", "connections": {"A": [bit], "EN": ["1"]}}
+        # A reference-to-reference comparison, a design-authored comparison, and an
+        # unasserted comparator must never imply a shared initial state.
+        for label, a, b, side, active in (("same_side", 42, 10, None, True),
+                                         ("original", 42, 12, "gold", True),
+                                         ("unasserted", 42, 12, None, False)):
+            y = len(cells) + 200
+            c = {"type": "$eqx", "connections": {"A": [a], "B": [b], "Y": [y]}}
+            if side:
+                c["attributes"] = {"sipath_equiv_side": side}
+            cells = {label: c, **cells}  # test before genuine matches have consumed the RTL bits
+            cells[f"check_{label}"] = {"type": "$assert", "connections": {"A": [y], "EN": [str(int(active))]}}
+        module["cells"] = cells
         self.assertEqual(synth.register_ties(module), [("q_gate", "q_gold"), ("w_gate[1]", "w_5__gold")])
 
     def test_auto_unproven_pairs_go_to_the_bounded_check(self):
