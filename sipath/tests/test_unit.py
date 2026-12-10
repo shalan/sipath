@@ -2058,6 +2058,23 @@ class RtlEquivalence(unittest.TestCase):
                                  checks, [], [])
             self.assertEqual(checks["equivalence"]["status"], status)
 
+    def test_historical_clock_proof_in_report_and_metrics(self):
+        from pathlib import Path
+        from sipath import report
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            eq = {"result": "equivalent for 10 cycles from reset", "clock_gates_as_enables": {"gates": 1}}
+            attempt = {"id": "synth.0", "step": "synth", "kind": "tool", "status": "selected", "parent": None,
+                       "outputs": {"equiv": eq}, "params": {}, "metrics": {}, "seconds": 1}
+            graph = {"head": "synth.0", "attempts": [attempt], "steps": {"synth": {"selected": "synth.0"}}}
+            for clocks, status in ((None, "inconclusive"), ({"domains": ["clk rise"]}, "passed")):
+                if clocks:
+                    eq["clocks"] = clocks
+                _write_json(root / "graph.json", graph)
+                report.write(td)
+                self.assertIn("Verification: " + status.upper(), (root / "report.md").read_text())
+                self.assertEqual(_read_json(root / "metrics.json")["flow__verification__status"], status)
+
     def test_base_script_and_register_ties(self):
         """Paired register outputs share a power-up value; logic, init values and second matches do not."""
         from sipath import synth

@@ -50,8 +50,10 @@ at the slow corner with the Liberty wire-load model).
      netlist. A netlist flop clocked from a port or edge no RTL flop uses,
      or other than the RTL register of its name, fails the step
      ([#137](https://github.com/shalan/sipath/issues/137)); the result
-     records the `clocks` it found. A clock made by logic (an AND clock gate
-     in the RTL) cannot be followed: the result is inconclusive, not a proof.
+     records the `clocks` it found. A clock made by logic or multiple
+     independent clock edges gives an inconclusive result. The verifier
+     supports one root clock edge for sequential proofs. Reading a previous
+     gated-clock result also requires a recorded clock-domain check.
    - **macros**: a design with hard macros (or `rtl_blackboxes`) is checked
      at their boundary ([#14](https://github.com/shalan/sipath/issues/14)).
      Both sides read the macros' Liberty as black boxes and are cut at the
