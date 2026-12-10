@@ -4863,6 +4863,8 @@ class BoundedSearch(unittest.TestCase):
             self.assertEqual(g["decisions"][-1]["winner"], "route@place.0.0")
             self.assertEqual(g["steps"]["place"]["kept"], ["place.3", "place.2", "place.0"])
 
+    signoff_sleep = 0.0
+
     def verified_items(self, failing=(0,), raise_on_fail=True, **opts):
         """place -> route (ranked there: the baseline first, then d=2, then d=3) -> signoff, which fails for the
         placements in ``failing`` (raising, as fail_on_violation does, or with a failed report) -> views."""
@@ -4877,7 +4879,10 @@ class BoundedSearch(unittest.TestCase):
             if bad and raise_on_fail:
                 raise RuntimeError("signoff failed: setup")
             ctx.outputs["signoff"] = rpt
-            ctx.metrics.update(wns=0.0, signoff_pass=not bad)
+            ctx.metrics.update(wns=0.0, signoff_pass=not bad, cell_area_um2=100.0 + a.params.get("d", 0))
+            if self.signoff_sleep:
+                import time
+                time.sleep(self.signoff_sleep)
         from sipath import demo
         place, route, _ = self.items(keep=2, decide_at="route", **opts)
         return [place, route, ("signoff", "signoff", signoff, {"step": "signoff"}),
@@ -4932,6 +4937,50 @@ class BoundedSearch(unittest.TestCase):
             self.assertEqual([a.id for a in f.attempts if not a.resumed], ["signoff@place.0.0"])
             self.assertEqual(f.decisions[-1]["winner"], "signoff@place.2.0")
             self.assertEqual(f.head.parent.id, "signoff@place.2.0")
+
+    def test_ranked_at_its_checks_every_branch_counts(self):
+        """#107 review: decide_at and verify_at both signoff. Every branch ran its checks before the ranking: each
+        is recorded by its own verdict (none unverified), their seconds are the verification's, and a finalist
+        cap, which could not hold, is refused."""
+        from sipath import designfile
+        self.signoff_sleep = 0.06
+        with tempfile.TemporaryDirectory() as td:
+            f = self.flow(td)
+            items = self.verified_items(raise_on_fail=False, verify_at="signoff")
+            items[0][3].update(decide_at="signoff", decide_score="min_area")
+            designfile.run_items(f, items)
+            d = f.decisions[-1]
+            self.assertEqual((d["at"], d["ranked_at"], d["complete"], d["winner"]),
+                             ("signoff", "signoff", True, "signoff@place.2.0"))
+            self.assertEqual([(c["attempt"], c["outcome"]) for c in d["candidates"]],  # by area: d=0, 2, 3
+                             [("signoff@place.0.0", "failed"), ("signoff@place.2.0", "passed"),
+                              ("signoff.0", "passed")])
+            self.assertEqual(d["candidates"][2]["detail"], "a better-ranked branch passed")
+            self.assertGreaterEqual(d["spent"]["attempt_seconds"], 0.15)  # three signoffs of 0.06 s
+            self.assertEqual(f.steps["views"].selected.parent.id, "signoff@place.2.0")
+        with tempfile.TemporaryDirectory() as td:
+            items = self.verified_items(verify_at="signoff", finalists=1)
+            items[0][3].update(decide_at="signoff")
+            with self.assertRaisesRegex(ValueError, "finalists caps the branches checked after decide_at"):
+                designfile.run_items(self.flow(td), items)
+
+    def test_an_objective_not_measured_where_it_ranks_declares_no_winner(self):
+        """#107 review: min_power at route, where nothing measures power: no winner is declared on null scores, and
+        the run's execution is failed (the decision is recorded incomplete, with why)."""
+        from sipath import designfile, verdict
+        from sipath.scheduler import StepFailed
+        with tempfile.TemporaryDirectory() as td:
+            f = self.flow(td)
+            items = self.verified_items(verify_at="signoff")
+            items[0][3].update(decide_score="min_power")
+            with self.assertRaisesRegex(StepFailed, "no branch has a min_power score at route.*not measured there"):
+                designfile.run_items(f, items)
+            d = f.decisions[-1]
+            self.assertEqual((d["complete"], d["winner"], d["ranked_at"]), (False, None, "route"))
+            self.assertIn("not measured there", d["reason"])
+            self.assertEqual({c["outcome"] for c in d["candidates"]}, {"unverified"})
+            self.assertFalse([a for a in f.attempts if a.step.startswith("signoff")])  # nothing verified on nothing
+            self.assertEqual(verdict.verify(_read_json(os.path.join(td, "graph.json")))["execution"], "failed")
 
     def test_verify_at_needs_a_check_step_after_decide_at(self):
         from sipath import designfile

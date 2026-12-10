@@ -475,18 +475,29 @@ def _branch_step(flow, name, ref, fn, item, suffix, parent, score, failed):
     return br.selected
 
 
-def verify_branches(flow, tail, branches, ranked_at, score, verify_at, finalists, failed):
+def verify_branches(flow, tail, branches, ranked_at, score, verify_at, finalists, failed, checked_seconds=0.0):
     """#107: the branches, ranked at ``ranked_at`` by ``score``, run the ``tail`` steps (after ``ranked_at``, through
     the check step ``verify_at``) one at a time, best first; the first whose checks on its layout all pass wins
     (verdict.layout_verdict). At most ``finalists`` are verified; each is recorded passed, failed or unverified,
-    with the attempt seconds spent. None passing: recorded, and the run fails."""
-    from . import verdict
+    with the attempt seconds spent. None passing: recorded, and the run fails.
+
+    With ``verify_at`` at ``ranked_at`` (no tail) every branch has already run its checks: each is recorded by
+    its own verdict (none is unverified) and ``checked_seconds``, what those checks took, is counted. A value
+    score that no branch has at ``ranked_at`` is an objective not measured there: the search fails before a
+    winner is declared, rather than ranking on nothing."""
+    from . import scores as score_mod, verdict
     import time
     ranked = flow.rank([a for _, a in branches], score)
+    if not getattr(score_mod.get(score), "selector", False) and all(v is None for v, _ in ranked):
+        why = (f"no branch has a {score} score at {ranked_at}: the objective is not measured there; rank at a "
+               "step that measures it (decide_at) or choose another decide_score")
+        return flow.record_verified(verify_at, ranked_at, score, ranked,
+                                    {a.id: {"outcome": "unverified", "detail": f"no {score} score"} for _, a in ranked},
+                                    None, failed, {"attempt_seconds": 0.0, "wall_seconds": 0.0}, reason=why)
     suffix = {id(a): s for s, a in branches}
-    outcomes, winner, spent, t0 = {}, None, 0.0, time.time()
+    outcomes, winner, spent, t0 = {}, None, float(checked_seconds or 0.0), time.time()
     for n, (value, cand) in enumerate(ranked):
-        if winner is not None or (finalists and n >= finalists):
+        if tail and (winner is not None or (finalists and n >= finalists)):
             outcomes[cand.id] = {"outcome": "unverified",
                                  "detail": "a better-ranked branch passed" if winner is not None else
                                            f"beyond finalists: {finalists}"}
@@ -507,9 +518,11 @@ def verify_branches(flow, tail, branches, ranked_at, score, verify_at, finalists
         except ValueError as exc:
             outcomes[cand.id] = {"outcome": "failed", "checked_by": p.id, "detail": str(exc)[:200]}
             continue
-        if v["pass"]:
+        if v["pass"] and winner is None:
             outcomes[cand.id] = {"outcome": "passed", "checked_by": p.id}
             winner = p
+        elif v["pass"]:  # checked before the ranking (no tail): passed, and not chosen
+            outcomes[cand.id] = {"outcome": "passed", "checked_by": p.id, "detail": "a better-ranked branch passed"}
         else:
             outcomes[cand.id] = {"outcome": "failed", "checked_by": p.id,
                                  "detail": "; ".join(v["failures"])[:200] or "no signoff report"}
@@ -553,6 +566,7 @@ def run_items(flow, items, cfg=None):
                 decide = (item["decide_at"], item.get("decide_score"), item.get("verify_at"), item.get("finalists"))
             continue
         alive = []
+        before = {a.id for a in flow.attempts}
         for suffix, p in branches:  # the same step on every branch; a branch that fails ends there
             sel = _branch_step(flow, name, ref, fn, item, suffix, p, score, failed)
             if sel is not None:
@@ -564,7 +578,10 @@ def run_items(flow, items, cfg=None):
             how = decide[1] or score or getattr(fn, "default_score", None) or "auto"
             if decide[2]:
                 tail = items[i + 1:names.index(decide[2]) + 1]
-                parent = verify_branches(flow, tail, branches, name, how, decide[2], decide[3], failed)
+                # verify_at at decide_at: the checks just ran on every branch, and their cost is the verification's
+                checked = 0.0 if tail else sum(a.seconds or 0 for a in flow.attempts
+                                               if a.id not in before and not a.resumed)
+                parent = verify_branches(flow, tail, branches, name, how, decide[2], decide[3], failed, checked)
                 skip_through = decide[2] if tail else None
             else:
                 parent = flow.decide(name, [a for _, a in branches], how, failed=failed)
@@ -595,6 +612,10 @@ def check_search(items) -> None:
                                  f"decide_at {at}")
             if item.get("finalists") is not None and (v is None or int(item["finalists"]) < 1):
                 raise ValueError(f"step {name}: finalists needs verify_at and must be >= 1")
+            if item.get("finalists") is not None and v == at:  # #107
+                raise ValueError(f"step {name}: finalists caps the branches checked after decide_at; with verify_at "
+                                 f"at decide_at ({at}) every branch runs its checks before the ranking: decide at "
+                                 "an earlier step, or drop finalists")
         elif item.get("decide_at") or item.get("decide_score") or item.get("verify_at") or item.get("finalists"):
             raise ValueError(f"step {name}: decide_at/decide_score/verify_at/finalists need keep > 1")
 
