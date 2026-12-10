@@ -175,6 +175,19 @@ endmodule
                                     runner=RUNNER, config=None, path=lambda n: os.path.join(run, n))
         with self.assertRaisesRegex(RuntimeError, "differs from the RTL within 10 cycles"):
             synth.equivalence(ctx, bad_v)
+        for parent in ("start", "negclk"):
+            broken = good.replace(".CLK(clk),\n    .GATE(", f".CLK({parent}),\n    .GATE(", 1)
+            self.assertNotEqual(broken, good)
+            if parent == "negclk":
+                broken = broken.replace("endmodule", "wire negclk;\n"
+                                        "sky130_fd_sc_hd__inv_1 opposite (.A(clk), .Y(negclk));\nendmodule")
+            with open(bad_v, "w") as fh:
+                fh.write(broken)
+            for mode in ("auto", "bounded"):
+                with self.subTest(parent=parent, mode=mode):
+                    ctx.params["equiv"] = mode
+                    with self.assertRaisesRegex(RuntimeError, "common clock source and edge"):
+                        synth.equivalence(ctx, bad_v)
         f = designfile.run(d, os.path.join(wd, "min9"), RUNNER, flow_steps=[
             {"step": "synth", "variants": [{"abc": "area_map", "clock_gating": True, "clock_gating_min_flops": 9,
                                             "equiv": "off"}]}])

@@ -73,7 +73,10 @@ at the slow corner with the Liberty wire-load model).
      `clock_gates_as_enables`. An ICG kind other than a plain latch-based one
      (`latch_posedge`, `latch_negedge`), an ICG clocked by another, or a gated
      clock reaching anything but a single-bit flop's clock pin fails the
-     step.
+     step. Before either proof runs, SiPath verifies that the elaborated RTL and
+     rewritten netlist clock their flops from the same primary input bit and
+     active edge. Mixed clock domains and derived clocks require an edge-aware
+     proof and produce a diagnostic here.
    - **bounded**, when pairs stay unproven, the base does not hold or either
      times out (or first, with `equiv: bounded`, then induction on its
      timeout): a miter, equal outputs for every input sequence for

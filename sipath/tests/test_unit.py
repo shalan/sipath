@@ -2043,6 +2043,18 @@ endmodule
                     with self.assertRaisesRegex(RuntimeError, "clock_gating needs Yosys 0.46 or later"):
                         synth._require_clockgate(ctx)
 
+    def test_gated_clock_domain_includes_input_bit_and_polarity(self):
+        from sipath import synth
+        port = {"direction": "input", "bits": [3, 4]}
+        cell = {"type": "$dff", "connections": {"CLK": [4]}, "parameters": {"CLK_POLARITY": "0"}}
+        mod = {"ports": {"clks": port}, "cells": {"state": cell}}
+        self.assertEqual(synth._gated_clock_domain(mod), ("clks", 1, 0))
+        cell["parameters"]["CLK_POLARITY"] = "1"
+        self.assertEqual(synth._gated_clock_domain(mod), ("clks", 1, 1))
+        cell["connections"]["CLK"] = [9]
+        with self.assertRaisesRegex(ValueError, "derived clock"):
+            synth._gated_clock_domain(mod)
+
     def test_icg_is_checked_as_an_enable(self):
         from sipath import synth
         td, lib, net = self._files()

@@ -565,6 +565,47 @@ def _base(ctx, netlist: str, reset: tuple[str, int] | None, timeout: int) -> dic
     return res
 
 
+def _gated_clock_domain(module: dict) -> tuple:
+    """The single (input port, bit, active edge) clocking the elaborated state."""
+    inputs = {bit: (name, i) for name, port in module["ports"].items() if port["direction"] == "input"
+              for i, bit in enumerate(port["bits"]) if isinstance(bit, int)}
+    domains = set()
+    for name, cell in module["cells"].items():
+        kind = cell["type"]
+        if not _is_flop(kind):
+            if "latch" in kind.lower() or kind in ("$ff", "$_FF_", "$sr") or kind.startswith("$_SR_"):
+                raise ValueError(f"{name} has unsupported state {kind}")
+            continue
+        fine = re.fullmatch(r"\$_[A-Z]*DFF[A-Z]*_([PN])[PN01]*_", kind)
+        clk = cell["connections"].get("C" if fine else "CLK", [])
+        edge = ("1" if fine[1] == "P" else "0") if fine else cell["parameters"].get("CLK_POLARITY")
+        if len(clk) != 1 or clk[0] not in inputs or edge is None:
+            raise ValueError(f"{name} has a derived clock or an unknown active edge")
+        domains.add((*inputs[clk[0]], int(edge, 2)))
+    if len(domains) != 1:
+        raise ValueError(f"expected one primary clock and edge, found {sorted(domains)}")
+    return domains.pop()
+
+
+def _check_gated_clock(ctx, netlist: str) -> None:
+    """The cycle-based proof advances every FF together. Check that premise before either solver runs."""
+    import json
+    script, path, log = (ctx.path("equiv_clocks." + suffix) for suffix in ("ys", "json", "log"))
+    commands = _paired_designs(ctx.pdk, ctx.design, netlist, ctx.outputs.get("frontend", "yosys"))
+    with open(script, "w") as stream:
+        stream.write("\n".join([*commands, f"write_json {path}", ""]))
+    yosys.script(ctx, script, log, ctx.path("equiv_clocks.out"), timeout=int(ctx.params.get("equiv_timeout", 600)))
+    with open(path) as stream:
+        modules = json.load(stream)["modules"]
+    os.remove(path)
+    try:
+        gold, gate = (_gated_clock_domain(modules[side]) for side in ("gold", "gate"))
+        if gold != gate:
+            raise ValueError(f"RTL clock {gold} differs from mapped clock {gate}")
+    except ValueError as exc:
+        raise RuntimeError(f"synth: gated-clock equivalence requires a common clock source and edge: {exc}") from exc
+
+
 def equivalence(ctx, netlist: str) -> dict:
     """The synthesized netlist against the RTL (``_equivalence``). Integrated clock-gating cells
     (``clock_gating``) are checked as what they do each cycle, an enable on the flops they gate
@@ -575,6 +616,7 @@ def equivalence(ctx, netlist: str) -> dict:
         std, others = _libs(pdk, d)
         checked, gates = ungate_for_equivalence(netlist, [std, *others], ctx.path(f"{d.top}.equiv.v"))
         if gates:
+            _check_gated_clock(ctx, checked)
             res = _equivalence(ctx, checked)
             res["clock_gates_as_enables"] = {"gates": gates, "netlist": checked}
             return res
