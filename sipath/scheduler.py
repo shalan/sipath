@@ -152,6 +152,17 @@ def run_chain(g: dict) -> list[dict]:
     return list(reversed(chain))
 
 
+def _unverified_sdc(design, paths) -> str:
+    """The constraints scripts a resume cannot verify, each with its first statement it cannot read inputs from."""
+    from .sdc import dependencies
+    reasons = {}
+    try:
+        dependencies(getattr(design, "sdc", None), getattr(design, "signoff_sdc", None), allow_missing_roots=True,
+                     reasons=reasons)
+    except Exception:  # noqa: BLE001  (the explanation never stops a resume)
+        reasons = {}
+    return ", ".join(f"{p} ({reasons[p]})" if reasons.get(p) else p for p in paths)
+
 def in_chain(chain: list[dict], step: str) -> dict:
     """The chain's latest attempt of ``step`` (a branch's ``step@...`` too), or {}."""
     return next((a for a in reversed(chain) if a["step"] == step or a["step"].startswith(step + "@")), {})
@@ -578,11 +589,14 @@ class Flow:
         unknown_decks = self.inputs.get("unverified_decks", [])
         legacy_sources = self.inputs.get("sourced_sdc") and not (g.get("inputs") or {}).get("sourced_sdc")
         if unknown or legacy_sources:
-            reason = ("unverified Tcl dependencies in " + ", ".join(unknown) if unknown
+            reason = ("unverified Tcl dependencies in " + _unverified_sdc(self.design, unknown) if unknown
                       else "earlier graph did not fingerprint sourced constraints")
             self.input_changes.append(reason)
-            for step in dict.fromkeys(a.step for a in self.attempts if a.status != "stale"):
-                self._make_stale(step, reason)
+            stale = list(dict.fromkeys(a.step for a in self.attempts if a.status != "stale"))
+            if stale:  # said once, with the statement that caused it (#161); each step at info
+                log.warning("resume reuses nothing (%d steps run again): %s", len(stale), reason)
+            for step in stale:
+                self._make_stale(step, reason, quiet=True)
             self.decisions.clear()
         elif unknown_decks:
             # a rule deck reads what its text does not say: the checks that ran decks run again (and what continued
@@ -698,8 +712,9 @@ class Flow:
             return True
         return False
 
-    def _make_stale(self, name, why):
-        """The recorded attempts of ``name`` are kept, marked stale with ``why``, and never reused."""
+    def _make_stale(self, name, why, quiet=False):
+        """The recorded attempts of ``name`` are kept, marked stale with ``why``, and never reused (``quiet``: the
+        caller has said why once for many steps)."""
         with self._lock:
             for a in self.attempts:
                 if a.step == name and a.status != "stale":
@@ -707,7 +722,7 @@ class Flow:
             self.steps.pop(name, None)
         self.head = self._valid_tip(self.head)  # back to what is still a result
         self.stale.append({"step": name, "reason": why})
-        log.warning("step %s: recorded result not reused: %s", name, why)
+        (log.info if quiet else log.warning)("step %s: recorded result not reused: %s", name, why)
 
     def _base_index(self, name) -> int:
         """First index for new attempts of ``name``: after its stale ones (attempt ids stay unique)."""

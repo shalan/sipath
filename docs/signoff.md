@@ -58,11 +58,12 @@ check can also run as a step of its own.
     in ns, source pins and ports; none for a virtual clock). A resume hashes both SDC files and the
     files they `source` or `read_sdc`, transitively: literal absolute paths,
     or paths built from variables set to literals (`set dir /x`, `source $dir/clock.sdc`).
-    Variables, `expr`, loops, conditions and design queries need nothing
-    more. A script that reads the environment (`$::env`), files or
+    Variables, `expr`, loops, conditions, design queries and
+    `delete_from_list` on them need nothing more. A script that reads the environment (`$::env`), files or
     processes (`open`, `glob`, `exec`, `file`), evaluates built strings
     (`eval`, `subst`) or sources a relative or computed path cannot be
-    fingerprinted from its text: a resume reruns every attempt and records
+    fingerprinted from its text: a resume reruns every attempt, says so once
+    at its start with the first such statement (`line N: ...`), and records
     why in the graph. `library_slew: true` judges slew by the
     Liberty limits: the PDK's `max_transition` is not applied and any
     `set_max_transition` left in the SDC fails the check. Capacitance and
