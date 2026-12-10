@@ -161,7 +161,7 @@ def inputs(design, pdk, config=None, provenance: dict | None = None, *, allow_mi
     # Host PDK files may be project overrides at stable paths. Container-only
     # views are pinned by the runner image; file_hash returns None for those.
     so = getattr(pdk, "signoff", None) or {}
-    included, opaque_decks = decks.dependencies(*(so.get(k) for k in DECKS))
+    included, opaque_decks = decks.dependencies(*(so.get(k) for k in DECKS), full_lvs=so.get("lvs_full_deck"))
     files = [f for f in (*design.input_files(), *_rtl_include_files(design), *sourced, *pdk.files(), *included)
              if f]
     file_hashes = {os.path.abspath(f): file_hash(f) for f in dict.fromkeys(files)}
@@ -297,8 +297,8 @@ def step_code(fn) -> str | None:
 def local_module_files(path: str, module: str = "") -> list[str]:
     """``path`` and the source files of the modules it imports, transitively, that are the user's own: not the
     standard library, installed packages or sipath (its code identity covers sipath, but for its examples and
-    tests). Only modules already imported are followed (the step or adapter was imported to find it), so
-    nothing is imported here. Sorted, ``path`` included."""
+    tests). Resolve ordinary imports statically, including imports inside a callback; never execute a helper.
+    Sorted, ``path`` included."""
     import sys
     import sysconfig
     skip = {os.path.realpath(sysconfig.get_paths()[k]) + os.sep for k in ("stdlib", "platstdlib", "purelib", "platlib")}
@@ -311,21 +311,35 @@ def local_module_files(path: str, module: str = "") -> list[str]:
             return True
         return not (r.startswith(here + os.sep) or any(r.startswith(x) for x in skip))
 
-    def source(name):
-        m = sys.modules.get(name)
-        f = getattr(m, "__file__", None) if m else None
-        return f if f and f.endswith(".py") and os.path.isfile(f) else None
+    from importlib.machinery import PathFinder
+    from functools import lru_cache
 
-    seen, todo = {}, [(os.path.realpath(path), module)]
+    @lru_cache(None)
+    def sources(name):
+        locations, found, parts = None, [], []
+        for part in name.split("."):
+            parts.append(part)
+            fullname = ".".join(parts)
+            loaded = sys.modules.get(fullname)
+            spec = getattr(loaded, "__spec__", None) or PathFinder.find_spec(fullname, locations)
+            if spec is None:
+                break
+            origin = spec.origin
+            if origin and origin.endswith(".py") and local(origin):
+                found.append((os.path.realpath(origin), fullname))
+            locations = spec.submodule_search_locations
+            if locations is None:
+                break
+        return found
+
+    seen, todo = {}, [(os.path.realpath(path), module), *sources(module)] if module else [(os.path.realpath(path), "")]
     while todo:
         f, mod = todo.pop()
         if f in seen:
             continue
         seen[f] = mod
         for name in _imports(f, mod):
-            g = source(name)
-            if g and local(g):
-                todo.append((os.path.realpath(g), name))
+            todo.extend(sources(name))
     return sorted(seen)
 
 

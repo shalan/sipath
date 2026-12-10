@@ -2476,7 +2476,8 @@ class Plugins(unittest.TestCase):
             for f in ("__init__.py", "sub/__init__.py"):
                 (pkg / f).write_text("")
             (pkg / "ad.py").write_text("import json\nfrom . import helper\nfrom .sub import deep\n"
-                                       "def adapter(req):\n    return helper.width()\n")
+                                       "def adapter(req):\n    from .lazy import width\n    return width\n")
+            (pkg / "lazy.py").write_text("raise RuntimeError('fingerprinting executed a helper')\nwidth = 1\n")
             (pkg / "helper.py").write_text("def width():\n    return 0.3\n")
             (pkg / "sub" / "deep.py").write_text("X = 1\n")
             sys.path.insert(0, td)
@@ -2486,9 +2487,10 @@ class Plugins(unittest.TestCase):
             files = fingerprint.local_module_files(mod.__file__, "adapters104.ad")
             self.assertEqual([os.path.relpath(f, os.path.realpath(td)) for f in files],
                              ["adapters104/__init__.py", "adapters104/ad.py", "adapters104/helper.py",
-                              "adapters104/sub/__init__.py", "adapters104/sub/deep.py"])
+                              "adapters104/lazy.py", "adapters104/sub/__init__.py", "adapters104/sub/deep.py"])
+            self.assertNotIn("adapters104.lazy", sys.modules)
             before = fingerprint.step_code(mod.adapter)
-            for f in ("helper.py", "sub/deep.py"):
+            for f in ("helper.py", "sub/deep.py", "lazy.py"):
                 with self.subTest(f=f):
                     text = (pkg / f).read_text()
                     (pkg / f).write_text(text + "# min width 0.5\n")
@@ -8213,7 +8215,9 @@ class ResumeAndCancel(unittest.TestCase):
                     path.write_text(text)
             self.assertEqual(fingerprint.inputs(d, p, allow_missing_sdc=True)["digest"], original["digest"])
             # #104: a DSL reader given a variable or expression reads a file the text does not name
-            for text in ("ref = layout(golden_path)\n", 'ref = layout(File.join(dir, "g.gds"))\n'):
+            for text in ("ref = layout(golden_path)\n", 'ref = layout(File.join(dir, "g.gds"))\n',
+                         'ref = layout("#{folder}/gold.gds")\n', "ref = layout golden_path\n",
+                         "ref = layout($custom)\n", 'ref = layout($input + ".extra")\n'):
                 with self.subTest(text=text):
                     deck.write_text(text)
                     self.assertEqual(decks.dependencies(str(deck))[1], [str(deck)])
