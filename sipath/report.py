@@ -20,7 +20,7 @@ import html
 import json
 import os
 
-from . import heatmap, convergence
+from . import heatmap, convergence, verdict
 
 KEY_METRICS = ("synth_cells", "synth_area_um2", "equiv", "insts", "utilization", "hpwl_um", "wns", "tns", "whs",
                "drc", "wirelength_um", "vias", "antenna_violations", "fill_shapes", "drc_signoff",
@@ -41,9 +41,10 @@ def _fmt(v) -> str:
     return str(v)
 
 
-def collect(workdir: str) -> dict:
-    with open(os.path.join(workdir, "graph.json")) as f:
-        g = json.load(f)
+def collect(workdir: str, g: dict | None = None) -> dict:
+    if g is None:
+        with open(os.path.join(workdir, "graph.json")) as f:
+            g = json.load(f)
     attempts = g.get("attempts", [])
     by_step: dict[str, list] = {}
     for a in attempts:
@@ -97,7 +98,7 @@ def collect(workdir: str) -> dict:
         order.index(os.path.basename(p)[:-4]) if os.path.basename(p)[:-4] in order else len(order), p))
     return {"design": g.get("design", {}), "pdk": g.get("pdk"), "provenance": g.get("provenance", {}),
             "steps": steps, "signoff": signoff, "ppa": ppa, "files": files, "pictures": pictures,
-            "heatmaps": heatmaps, "stale": g.get("stale") or [], "verification": g.get("verification"),
+            "heatmaps": heatmaps, "stale": g.get("stale") or [], "verification": verdict.verify(g),
             "head": chain[-1]["id"] if chain else None, "decisions": g.get("decisions") or [],
             "convergence": convergence.analyze(g)}
 
@@ -294,7 +295,7 @@ NAMES = {"insts": "design__instance__count", "std_util": "design__instance__util
          "drc_signoff": "klayout__drc_error__count", "antenna_signoff": "antenna__violating__nets__signoff"}
 
 
-def metrics2(g: dict) -> dict:
+def metrics2(g: dict, verification: dict | None = None) -> dict:
     """The selected chain's metrics in METRICS2.1 names: ``<stage>__<category>__<metric>`` for every step
     (ORFS's stages; a later step of the same stage wins), then the last value of each without the stage prefix
     (LibreLane's final metrics; synthesis's estimates only with their prefix). Per-corner setup slack as ``timing__setup__ws__corner:<corner>``, runtime as
@@ -336,7 +337,7 @@ def metrics2(g: dict) -> dict:
                 if vs:
                     final[f"timing__{kind}__ws"] = min(vs)
     out.update(final)
-    v = g.get("verification")
+    v = verdict.verify(g) if verification is None else verification
     if v:  # SiPath's own: METRICS2.1 has no verdict
         out["flow__execution__status"] = v["execution"]
         out["flow__verification__status"] = v["verification"]
@@ -346,10 +347,10 @@ def metrics2(g: dict) -> dict:
     return out
 
 
-def write_metrics(workdir: str, g: dict) -> tuple[str, str]:
+def write_metrics(workdir: str, g: dict, verification: dict | None = None) -> tuple[str, str]:
     """``metrics.json`` and ``metrics.csv`` (metric,value) beside graph.json."""
     import csv
-    m = metrics2(g)
+    m = metrics2(g, verification)
     jp, cp = os.path.join(workdir, "metrics.json"), os.path.join(workdir, "metrics.csv")
     with open(jp, "w") as f:
         json.dump(m, f, indent=1, sort_keys=True)
@@ -361,7 +362,9 @@ def write_metrics(workdir: str, g: dict) -> tuple[str, str]:
 
 
 def write(workdir: str) -> tuple[str, str]:
-    r = collect(workdir)
+    with open(os.path.join(workdir, "graph.json")) as f:
+        g = json.load(f)
+    r = collect(workdir, g)
     with open(os.path.join(workdir, "convergence.json"), "w") as f:
         json.dump({"schema_version": 1, "decisions": r["convergence"]}, f, indent=2)
     md = markdown(workdir, r)
@@ -372,6 +375,5 @@ def write(workdir: str) -> tuple[str, str]:
         f.write(md)
     with open(hp, "w") as f:
         f.write(to_html(md, title))
-    with open(os.path.join(workdir, "graph.json")) as f:
-        write_metrics(workdir, json.load(f))
+    write_metrics(workdir, g, r["verification"])
     return mp, hp

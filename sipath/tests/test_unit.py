@@ -3760,6 +3760,30 @@ class Verdict(unittest.TestCase):
             self.assertEqual(v["checks"]["equivalence"]["status"], "skipped")
             self.assertEqual(v["verification"], "omitted")  # equivalence skipped: not everything was checked
 
+    def test_report_command_rechecks_saved_equivalence_and_preserves_graph(self):
+        import csv
+        import subprocess
+        from pathlib import Path
+        from sipath import report
+        for base, expected in (({}, "inconclusive"), ({"base": {"result": "equal"}}, "passed")):
+            with self.subTest(expected=expected), tempfile.TemporaryDirectory() as td:
+                eq = {"method": "induction", "result": "equivalent by register correspondence (2 signal pairs)",
+                      **base}
+                g = self.chain(td, eq, self.signoff(td, "physical"))
+                g["verification"] = {"verification": "passed" if not base else "inconclusive"}
+                graph = Path(td, "graph.json")
+                graph.write_text(json.dumps(g))
+                saved = graph.read_bytes()
+                subprocess.run([sys.executable, "-m", "sipath", "report", td], check=True, capture_output=True)
+                for name in ("report.md", "report.html"):
+                    self.assertIn(f"Verification: {expected.upper()}", Path(td, name).read_text())
+                self.assertEqual(_read_json(os.path.join(td, "metrics.json"))["flow__verification__status"], expected)
+                with open(os.path.join(td, "metrics.csv"), newline="") as stream:
+                    self.assertEqual(dict(csv.reader(stream))["flow__verification__status"], expected)
+                checks = report.collect(td)["verification"]["checks"]
+                self.assertEqual((checks["equivalence"]["status"], checks["drc"]["status"]), (expected, "passed"))
+                self.assertEqual(graph.read_bytes(), saved)
+
     def test_graph_report_and_metrics_carry_it(self):
         from sipath import report
         with tempfile.TemporaryDirectory() as td:
