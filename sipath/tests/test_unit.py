@@ -8973,6 +8973,41 @@ class FlowComparison(unittest.TestCase):
                                                "RIGHT_MARGIN_MULT": 13})
         self.assertEqual(fc.lib_margins(0.1)["TOP_MARGIN_MULT"], 1)
 
+    def test_sipath_bench_uses_and_records_the_workload_reset(self):
+        from pathlib import Path
+        from unittest.mock import patch
+        import yaml
+        import flow_compare as fc
+        for workload in ("aes", "aes_8ns", "gcd8"):
+            w = fc.load_workload(workload)
+            w["tuned"].setdefault("sipath", {})["step_defaults"] = {"synth": {"abc": "area_map"}}
+            for cfg in ("default", "tuned"):
+                with self.subTest(workload=workload, cfg=cfg), tempfile.TemporaryDirectory() as td:
+                    graph_dir = Path(td, "run")
+                    graph_dir.mkdir()
+                    eq = {"result": "equivalent", "method": "induction", "base": {"reset": "rst=0"}}
+                    if cfg == "tuned":
+                        eq = {"result": "inconclusive (timeout)", "depth": 10, "reset": "rst=0"}
+                    if workload == "gcd8":
+                        eq = {"result": "skipped"}
+                    graph = {"head": "synth.0", "attempts": [
+                        {"id": "synth.0", "step": "synth", "outputs": {"equiv": eq}},
+                        {"id": "synth.1", "step": "synth", "outputs": {"equiv": {"result": "other"}}}]}
+                    (graph_dir / "graph.json").write_text(json.dumps(graph))
+                    with patch.object(fc.subprocess, "Popen") as run, patch.object(fc, "tools_image", return_value="img"):
+                        run.return_value.wait.return_value = 0
+                        result = fc.run_sipath(w, cfg, td, {"cpus": 1, "memory": "2g", "timeout": 10}, "linux/arm64")
+                    defaults = yaml.safe_load(Path(result["config_file"]).read_text())["step_defaults"]
+                    params = defaults.get("synth", {})
+                    self.assertEqual(params.get("equiv_reset"), None if workload == "gcd8" else "rst:0")
+                    self.assertEqual(params.get("abc"), "area_map" if cfg == "tuned" else None)
+                    self.assertFalse(defaults["signoff"]["fail_on_violation"])
+                    proof = result["equivalence"]
+                    self.assertEqual((proof["attempt"], proof["result"]), ("synth.0", eq["result"]))
+                    self.assertEqual(proof["reset"], None if workload == "gcd8" else "rst=0")
+                    self.assertEqual(proof["method"], None if workload == "gcd8" else
+                                     ("bounded" if cfg == "tuned" else "induction"))
+
     def test_the_scorecard_counts_passes_and_timeouts(self):
         import flow_compare as fc
         d = tempfile.mkdtemp()
