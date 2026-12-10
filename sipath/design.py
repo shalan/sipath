@@ -9,6 +9,7 @@ is a failed run (``MissingInput``), never a skipped step.
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass, field
 
 
@@ -187,6 +188,7 @@ class Design:
     signoff_sdc: str | None = None  # independent signoff constraints (signoff / timing STA); unset: sdc
     dont_touch: dict = field(default_factory=dict)  # {instances, nets_driven_by, nets}: glob patterns frozen after physical
     timing_loops: str = "fail"  # combinational timing loops at signoff: fail, or accept (intended, e.g. a ring oscillator)
+    timing_loop_cuts: list = field(default_factory=list)  # instance pins lifted for timing analysis (#44): inst/pin
 
     def resolve(self, pdk) -> "Design":
         """Fill every field left unset from the PDK's defaults (idempotent)."""
@@ -338,6 +340,10 @@ class Design:
                              for v in (self.dont_touch or {}).values()):
             problems.append("dont_touch takes instances, nets_driven_by and nets, each a list of name patterns"
                             + (f" (unknown: {sorted(bad_dt)})" if bad_dt else ""))
+        cuts = self.timing_loop_cuts or []
+        if not isinstance(cuts, list) or not all(isinstance(c, str) and re.fullmatch(r"[^\s/][^\s]*/[^\s/]+", c)
+                                                 for c in cuts):
+            problems.append(f"timing_loop_cuts takes instance pins, inst/pin (no patterns): {cuts}")
         if missing:
             problems.append("missing input files:\n  " + "\n  ".join(str(m) for m in missing))
         if problems:

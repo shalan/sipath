@@ -2241,7 +2241,8 @@ class LiveUart(unittest.TestCase):
 @LIVE
 class LiveClkmix(unittest.TestCase):
     """Clock gates (an AND gate behind a latch) and a ring oscillator whose mux sits in a timing loop, through
-    CTS and signoff: the loop pin is kept out of the tree (lift_clock_gates) and the loop is declared intended."""
+    CTS and signoff: the loop pin is kept out of the tree (lift_clock_gates) and the loop is cut for timing at
+    the mux's feedback pin (timing_loop_cuts, #44), so signoff passes with the default timing_loops: fail."""
 
     def test_clock_gates_and_ring_through_signoff(self):
         from sipath import designfile
@@ -2253,7 +2254,37 @@ class LiveClkmix(unittest.TestCase):
         self.assertEqual(f.verification()["verification"], "passed", f.verification())
         _check_limits(self, wd, "clkmix")
         lifted = f.result("cts").outputs.get("cts_lifted_pins") or []
-        self.assertTrue(any(p.startswith("u_ring_mux/") for p in lifted), lifted)
+        self.assertTrue(any(p.startswith("u_ring_mux/") for p in lifted), lifted)  # CTS sees the loop: uncut
+        timing = _read_json(f.result("signoff").outputs["signoff"])["timing"]
+        self.assertEqual(timing["timing_loops"], [])
+        self.assertEqual(timing["loop_cuts"], ["u_ring_mux/A0"])
+        for step in ("cts", "route_repair"):  # every step's report, cut
+            with open(os.path.join(wd, step, "0", f"{'repair' if step == 'route_repair' else step}_loops.rpt")) as fh:
+                self.assertNotIn("combinational loop", fh.read(), step)
+        # the database is written connected: the loop is there in a plain session, gone while cut, back after
+        with OpenRoadSession(os.path.join(wd, "cuts"), RUNNER, timeout=600) as s:
+            s.run(tcl.HELPERS)
+            s.run(tcl.load_checkpoint(f.pdk, f.design, f.steps["route_repair"].selected.checkpoint))
+            loops = "sta::redirect_string_begin; check_setup -loops; sta::redirect_string_end"
+            fanout = "llength [[[ord::get_db_block] findNet ring_fb] getITerms]"
+            self.assertIn("combinational loop", s.value(loops))
+            before = s.value(fanout)
+            s.run("::flow_cut_loops")
+            self.assertNotIn("combinational loop", s.value(loops))
+            self.assertEqual(int(s.value(fanout)), int(before) - 1)
+            self.assertEqual(s.value("set ::flow_cut_state"), "{u_ring_mux/A0 ring_fb}")
+            with self.assertRaises(TclError):
+                s.run(tcl.loop_cuts("error boom"))  # restored after the error: still one level cut
+            self.assertNotIn("combinational loop", s.value(loops))
+            s.run("::flow_restore_loops")
+            self.assertIn("combinational loop", s.value(loops))
+            self.assertEqual(s.value(fanout), before)
+            self.assertEqual(int(s.value("set ::flow_cut_depth")), 0)
+            s.run("set ::flow_loop_cuts {u_ring_mux/A0 u_gone/A}")  # the second pin fails: the first is put back
+            with self.assertRaisesRegex(TclError, "no pin u_gone/A"):
+                s.run("::flow_cut_loops")
+            self.assertEqual(s.value(fanout), before)
+            self.assertEqual(int(s.value("set ::flow_cut_depth")), 0)
 
 
 @LIVE

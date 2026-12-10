@@ -1,6 +1,8 @@
 """Reports and summaries: report files, power, the PPA summary query."""
 from __future__ import annotations
 
+import contextlib
+
 from ..tcl import q, tcl_parse
 
 PPA_TCL = r"""
@@ -23,6 +25,20 @@ foreach __k [all_clocks] { lappend __cl [list [get_name $__k] [get_property $__k
 lappend __o clocks $__cl
 set __o
 """
+
+
+@contextlib.contextmanager
+def loop_cuts(s, design):
+    """The design's timing-loop cuts (#44) applied for the body, connected again after it, error or not (nothing
+    for a design without ``timing_loop_cuts``)."""
+    if not getattr(design, "timing_loop_cuts", None):
+        yield
+        return
+    s.run("::flow_cut_loops")
+    try:
+        yield
+    finally:
+        s.run("::flow_restore_loops")
 
 
 def to_file(s, path: str, cmd: str):

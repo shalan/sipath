@@ -6532,6 +6532,59 @@ class LoopClockGates(unittest.TestCase):
         cn.assert_not_called()  # refused before the session is touched
 
 
+class TimingLoopCuts(unittest.TestCase):
+    """#44: instance pins lifted from their nets while timing runs, connected again after it."""
+
+    def test_the_list_is_validated(self):
+        with tempfile.TemporaryDirectory() as td:
+            v = os.path.join(td, "a.v")
+            with open(v, "w") as fh:
+                fh.write("module x; endmodule\n")
+            Design("x", "x", v, v, "macro", floorplan_def=v,
+                   timing_loop_cuts=["u_ring_mux/A0", "u_a.u_b/S"]).validate(check_pdk_files=False)
+            for bad in ("u_ring_mux/A0", ["u_ring_mux"], ["u ring/A0"], ["/A0"], ["u_x/"], [""]):
+                with self.assertRaisesRegex(MissingInput, "timing_loop_cuts takes instance pins"):
+                    Design("x", "x", v, v, "macro", floorplan_def=v,
+                           timing_loop_cuts=bad).validate(check_pdk_files=False)
+
+    def test_the_design_file_takes_it_and_the_session_gets_it(self):
+        from sipath import designfile
+        from sipath.tools.openroad import tcl
+        d = designfile.design_from_dict({"name": "x", "top": "x", "mode": "macro", "netlist": "/n.v", "sdc": "/s.sdc", "pdk": "sky130A",
+                                         "timing_loop_cuts": ["u_ring_mux/A0"]}, "/")
+        self.assertEqual(d.timing_loop_cuts, ["u_ring_mux/A0"])
+        try:
+            pdk = load_pdk("sky130A")
+        except Exception as e:
+            self.skipTest(f"no sky130A: {e}")
+        self.assertIn("set ::flow_loop_cuts {u_ring_mux/A0}", tcl._timing_setup(pdk, d))
+        d.timing_loop_cuts = []
+        self.assertIn("set ::flow_loop_cuts {}", tcl._timing_setup(pdk, d))
+
+    def test_scripts_and_sessions_restore_after_an_error(self):
+        from sipath.tools.openroad import tcl
+        from sipath.tools.openroad.ops import report
+        w = tcl.loop_cuts("repair_timing")
+        self.assertTrue(w.startswith("if {[llength [info commands ::flow_cut_loops]]} { ::flow_cut_loops }\ntry {"))
+        self.assertIn("repair_timing\n} finally {\nif {[llength [info commands ::flow_cut_loops]]} "
+                      "{ ::flow_restore_loops }\n}", w)
+        self.assertEqual(tcl.repair_after_place(None, None), tcl.loop_cuts(
+            "estimate_parasitics -placement\nrepair_design\nrepair_timing -setup -repair_tns 100"))
+        for proc in ("proc ::flow_cut_loops", "proc ::flow_restore_loops", "proc ::flow_loop_pin_edit"):
+            self.assertIn(proc, tcl.HELPERS)
+        ran = []
+        s = types.SimpleNamespace(run=lambda script, **k: ran.append(script))
+        with report.loop_cuts(s, types.SimpleNamespace(timing_loop_cuts=[])):
+            pass
+        with report.loop_cuts(s, None):
+            pass
+        self.assertEqual(ran, [])  # no cuts: no round trips
+        with self.assertRaises(ValueError), report.loop_cuts(s, types.SimpleNamespace(timing_loop_cuts=["u/A"])):
+            ran.append("body")
+            raise ValueError("repair failed")
+        self.assertEqual(ran, ["::flow_cut_loops", "body", "::flow_restore_loops"])
+
+
 class DontTouch(unittest.TestCase):
     """#39: a design-file dont_touch list, applied after the supply hookup, released only for antenna diodes."""
 

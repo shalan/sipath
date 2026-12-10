@@ -871,6 +871,10 @@ def timing(ctx, verilog: str, spef_corners: dict | None) -> dict:
                 raise ValueError(f"library_slew: the SDC ({sdc}) sets transition limits {left[:3]}; remove them or "
                                  "give signoff its own signoff_sdc")
 
+        cuts = list(getattr(d, "timing_loop_cuts", None) or [])
+        if cuts:  # #44: lifted for the whole analysis (this session writes no database); the SPEF keeps their wires
+            s.run("::flow_cut_loops")
+            res["loop_cuts"] = cuts
         for c, f in spefs.items():
             s.run(f"::flow_read_spef {q(c)} {q(f)}")
         for c in corners:

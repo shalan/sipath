@@ -249,19 +249,20 @@ def reports(ctx, tag: str) -> dict:
     corners = [c.name for c in ctx.pdk.analysis_corners()]
     power = ("report_power" if len(corners) == 1 else
              "; ".join(f"puts {{== corner {c}}}; report_power -scene {c}" for c in corners))
-    for name, cmd in (("timing_setup", "report_checks -path_delay max -group_path_count 5 -format full_clock"),
-                      ("timing_hold", "report_checks -path_delay min -group_path_count 5 -format full_clock"),
-                      ("clock_skew", "report_clock_skew"),
-                      ("power", power),
-                      ("design_rules", "report_check_types -max_slew -max_capacitance -max_fanout -violators"),
-                      ("loops", "check_setup -verbose -loops")):
-        f = ctx.path(f"{tag}_{name}.rpt")
-        r = report_ops.to_file(s, f, cmd)
-        if not (r.rc == 0 and os.path.isfile(f)):
-            with open(f, "w") as fh:
-                fh.write(f"{cmd} failed: {r.value}\n")
-            failed.append(name)
-        files[name] = f
+    with report_ops.loop_cuts(s, getattr(ctx, "design", None)):  # timing_loop_cuts (#44): the reports see the loops cut there
+        for name, cmd in (("timing_setup", "report_checks -path_delay max -group_path_count 5 -format full_clock"),
+                          ("timing_hold", "report_checks -path_delay min -group_path_count 5 -format full_clock"),
+                          ("clock_skew", "report_clock_skew"),
+                          ("power", power),
+                          ("design_rules", "report_check_types -max_slew -max_capacitance -max_fanout -violators"),
+                          ("loops", "check_setup -verbose -loops")):
+            f = ctx.path(f"{tag}_{name}.rpt")
+            r = report_ops.to_file(s, f, cmd)
+            if not (r.rc == 0 and os.path.isfile(f)):
+                with open(f, "w") as fh:
+                    fh.write(f"{cmd} failed: {r.value}\n")
+                failed.append(name)
+            files[name] = f
     ctx.outputs.setdefault("reports", {}).update({f"{tag}_{k}": v for k, v in files.items()})
     if failed:
         ctx.outputs[f"{tag}_reports_failed"] = failed
