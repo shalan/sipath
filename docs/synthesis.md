@@ -77,7 +77,9 @@ at the slow corner with the Liberty wire-load model).
    - **bounded**, when pairs stay unproven, the base does not hold or either
      times out (or first, with `equiv: bounded`, then induction on its
      timeout): a miter, equal outputs for every input sequence for
-     `equiv_depth` (10) cycles from reset, within `equiv_timeout` (600 s). A
+     `equiv_depth` (10) samples within `equiv_timeout` (600 s). A depth of
+     one checks the initial sample. A configured reset is asserted at that sample.
+     RTL outputs that are undefined then remain don't-cares. A
      counterexample fails the step.
 
    aes at 3.6 ns: induction proves the step for all 562 pairs (434 register

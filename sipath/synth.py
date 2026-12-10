@@ -375,7 +375,7 @@ def equiv_script(pdk, d, netlist: str, depth: int, reset: tuple[str, int] | None
         "design -copy-from gold -as gold gold", "design -copy-from gate -as gate gate",
         "miter -equiv -flatten -make_assert -ignore_gold_x gold gate miter", "hierarchy -top miter",
         "async2sync", "opt_clean",
-        f"sat -verify -prove-asserts -set-init-undef -set-def-inputs{rst} -seq {depth} -prove-skip 1 "
+        f"sat -verify -prove-asserts -set-init-undef -set-def-inputs{rst} -seq {depth} "
         f"-timeout {timeout} miter", ""])
 
 

@@ -1710,7 +1710,8 @@ class RtlEquivalence(unittest.TestCase):
         s = synth.equiv_script(pdk, d, "/n/t.v", 7, ("rst_n", 0), 99)
         self.assertLess(s.index("rename t gold"), s.index("read_verilog -icells /n/t.v"))  # ICG enable cells
         self.assertIn("miter -equiv -flatten -make_assert -ignore_gold_x gold gate miter", s)
-        self.assertIn("-set-at 1 in_rst_n 0 -seq 7 -prove-skip 1 -timeout 99 miter", s)
+        self.assertIn("-set-at 1 in_rst_n 0 -seq 7 -timeout 99 miter", s)
+        self.assertNotIn("-prove-skip", s)
         self.assertNotIn("-set-at", synth.equiv_script(pdk, d, "/n/t.v", 7, None, 99))
         self.assertEqual([n for n, _ in synth.RESET_NAMES][:2], ["rst_n", "resetn"])
         self.assertEqual(synth.find_reset(["PCLK", "PRESETn", "PSEL"]), ("PRESETn", 0))  # AMBA names, any case
