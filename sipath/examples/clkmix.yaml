@@ -1,10 +1,11 @@
 # clkmix: the clocking structures of a frequency multiplier in a small public
 # netlist (sipath/examples/rtl/clkmix.v): a ring oscillator closed through a
 # mux, an integrated clock gate on the ring clock, an AND clock gate on the
-# port clock. The regression design for issues #36-#39. The ring's loop is
-# intended (timing_loops: accept; without it signoff fails the timing as
-# unreliable) and the ring is frozen (dont_touch): no step resizes, buffers or
-# removes its cells or the delay line's nets.
+# port clock. The regression design for issues #36-#39 and #44. The ring's
+# loop is cut for timing at the mux's feedback pin (timing_loop_cuts: the pin
+# is lifted while timing runs, so no step sees a loop and signoff's default
+# timing_loops: fail holds) and the ring is frozen (dont_touch): no step
+# resizes, buffers or removes its cells or the delay line's nets.
 #   python3 -m sipath run sipath/examples/clkmix.yaml [workdir]
 name: clkmix
 top: clkmix
@@ -15,7 +16,7 @@ sdc: rtl/clkmix.sdc
 core_utilization: 0.3
 core_margin: 6.0
 is_core: false
-timing_loops: accept
+timing_loop_cuts: [u_ring_mux/A0]
 dont_touch:
   instances: [u_ring_mux, u_dl_*]
   nets_driven_by: [u_dl_*]

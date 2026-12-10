@@ -288,13 +288,15 @@ def drv_upsize(ctx, report: str) -> list[list[str]]:
     target.
     Returns [instance, from, to] per change (to: the buffer cell for a buffer)."""
     import fnmatch
+    from .tools.openroad.ops.report import loop_cuts
     s, pdk, d = ctx.session, ctx.pdk, ctx.design
-    eco_ops.report_slew_cap_violators(s, report)
-    if not drv_drivers(s, report):  # nothing over the limits: no sizing, no patch to disturb the routes
-        return []
-    tighten = drv_margins(pdk, s, report + ".sdc")
-    ctx.outputs["drv_report_limits"] = {cmd: lim for cmd, (lim, _) in tighten.items()}
-    eco_ops.report_slew_cap_violators(s, report, tighten)
+    with loop_cuts(s, d):  # timing_loop_cuts (#44): violators in a loop's domain are found; sizing runs connected
+        eco_ops.report_slew_cap_violators(s, report)
+        if not drv_drivers(s, report):  # nothing over the limits: no sizing, no patch to disturb the routes
+            return []
+        tighten = drv_margins(pdk, s, report + ".sdc")
+        ctx.outputs["drv_report_limits"] = {cmd: lim for cmd, (lim, _) in tighten.items()}
+        eco_ops.report_slew_cap_violators(s, report, tighten)
     pats = list(pdk.dont_use) + list(getattr(d, "dont_use", []) or [])
 
     def excluded(c):

@@ -79,6 +79,25 @@ check can also run as a step of its own.
     default `timing_loops: fail` setup, hold and DRV fail as `unreliable`,
     naming the cut points; `timing_loops: accept` declares the loops intended
     (a ring oscillator) and the verdict notes them.
+  - **Timing-loop cuts.** `timing_loop_cuts` names instance pins
+    (`u_ring_mux/A0`, no patterns) where the design's loops are opened for
+    timing instead of where OpenSTA picks. Each pin is disconnected from its
+    net and its largest Liberty pin capacitance is added to the net as a load
+    (`set_load`), for every timing report, the repairs before routing
+    (`repair_design` and `repair_timing` after placement and after the clock
+    tree), the routed design-rule sizing and its violator reports, and the
+    whole signoff analysis (`loop_cuts` in the timing section). The pins are
+    connected again after each use, error or not, so no database is written
+    with a pin lifted; signoff's own session writes none. The clock tree, the
+    loop list CTS works from (`lift_clock_gates`) and the repairs that run
+    while global routing (a lifted pin would get no route) see the design
+    connected. A `dont_touch` instance or net is released for the two pin
+    edits alone. Reading a SPEF with a pin lifted warns once per corner that
+    the pin is not on its net (STA-1651); the pin's wire capacitance stays on
+    the net. On clkmix, `[u_ring_mux/A0]` leaves `check_setup -loops` empty
+    in every step and signoff passes with the default `timing_loops: fail`;
+    the ring domain's slews, arrivals and slacks are the same as with
+    OpenSTA's own cut there (at the mux output), which now no step depends on.
   The timing reader already converts nonfinite STA values to missing results,
   which fail the required setup/hold checks. The judgment function also rejects
   nonfinite values defensively in reports supplied outside that reader.

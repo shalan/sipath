@@ -15,6 +15,65 @@ def require_files(files) -> str:
 
 
 HELPERS = r"""
+# Timing-loop cuts (#44): the design's timing_loop_cuts pins (::flow_loop_cuts,
+# set by the timing setup) lifted from their nets while timing runs, so OpenSTA
+# sees no loop there (set_disable_timing does not move where it breaks one).
+# Each lifted pin's largest Liberty capacitance stays on its net as a load.
+# ::flow_restore_loops connects them again; nested cuts count. Every caller
+# wraps: ::flow_cut_loops; try {...} finally {::flow_restore_loops}.
+if {![info exists ::flow_loop_cuts]} { set ::flow_loop_cuts {} }
+if {![info exists ::flow_cut_depth]} { set ::flow_cut_depth 0; set ::flow_cut_state {} }
+# a dont_touch instance or net refuses the edit (ODB-0370): lifted for it alone
+proc ::flow_loop_pin_edit {cmd p name} {
+  set block [ord::get_db_block]
+  set held {}
+  foreach o [list [$block findInst [file dirname $p]] [$block findNet $name]] {
+    if {$o ne "NULL" && [$o isDoNotTouch]} { $o setDoNotTouch 0; lappend held $o }
+  }
+  set rc [catch {$cmd $name [get_pins $p]} msg]
+  foreach o $held { $o setDoNotTouch 1 }
+  if {$rc} { error $msg }
+}
+proc ::flow_cut_loops {} {
+  if {[llength $::flow_loop_cuts] == 0 || [incr ::flow_cut_depth] > 1} { return }
+  set ::flow_cut_state {}
+  # a failure part way connects the pins already lifted again before it is raised
+  if {[catch {
+    set load [dict create]
+    foreach p $::flow_loop_cuts {
+      set pin [get_pins -quiet $p]
+      if {[llength $pin] != 1} { error "timing_loop_cuts: no pin $p" }
+      set net [get_nets -quiet -of_objects $pin]
+      if {[llength $net] == 0} { continue }
+      set name [get_full_name $net]
+      set cap 0.0
+      set ref [get_property [get_cells [file dirname $p]] ref_name]
+      foreach lp [get_lib_pins -quiet */$ref/[file tail $p]] {
+        set c [get_property $lp capacitance]
+        if {$c ne "" && $c > $cap} { set cap $c }
+      }
+      ::flow_loop_pin_edit disconnect_pin $p $name
+      lappend ::flow_cut_state [list $p $name]
+      dict set load $name [expr {[dict exists $load $name] ? [dict get $load $name] + $cap : $cap}]
+    }
+    dict for {name cap} $load { set_load $cap [get_nets $name] }
+  } msg]} {
+    ::flow_restore_loops
+    error $msg
+  }
+}
+proc ::flow_restore_loops {} {
+  if {$::flow_cut_depth == 0 || [incr ::flow_cut_depth -1] > 0} { return }
+  set lost {}
+  foreach c $::flow_cut_state {
+    lassign $c p name
+    if {[llength [get_nets -quiet $name]] == 0} { lappend lost "$p ($name)"; continue }
+    set_load 0 [get_nets $name]
+    ::flow_loop_pin_edit connect_pin $p $name
+  }
+  set ::flow_cut_state {}
+  if {[llength $lost]} { error "timing_loop_cuts: the nets of $lost were removed while cut; the pins stay unconnected" }
+}
 # Corners. OpenSTA 26Q4 has scenes only: Liberty files are read once and each
 # scene names its files (define_scene, read_spef -scene). 26Q3 still has
 # define_corners, read_liberty -corner and read_spef -corner. These procs use
@@ -345,8 +404,17 @@ def constraints_setup(pdk: Pdk, d: Design, library_slew: bool = False) -> list[s
     return out
 
 
+def loop_cuts(script: str) -> str:
+    """``script`` with the design's timing-loop cuts applied (#44), connected again after it, error or not
+    (a no-op for a design without ``timing_loop_cuts``)."""
+    on = "[llength [info commands ::flow_cut_loops]]"  # a script replayed outside a flow session has no helpers
+    return (f"if {{{on}}} {{ ::flow_cut_loops }}\ntry {{\n{script}\n}} finally {{\n"
+            f"if {{{on}}} {{ ::flow_restore_loops }}\n}}")
+
+
 def _timing_setup(pdk: Pdk, d: Design, corners=None, *, sdc: str | None = None, library_slew: bool = False) -> str:
-    out = [*constraints_setup(pdk, d, library_slew), f"read_sdc {q(sdc or d.sdc)}", rc_setup(pdk, d, corners)]
+    out = [*constraints_setup(pdk, d, library_slew), f"read_sdc {q(sdc or d.sdc)}", rc_setup(pdk, d, corners),
+           f"set ::flow_loop_cuts {qlist(list(getattr(d, 'timing_loop_cuts', None) or []))}"]
     if pdk.dont_use:
         out.append(f"set_dont_use {qlist(pdk.dont_use)}")
     # cells with known layout problems and the design's own exclusions: never chosen
@@ -537,9 +605,9 @@ def design_margins(pdk: Pdk | None) -> str:
 
 def repair_after_place(max_util: float | None = None, pdk: Pdk | None = None) -> str:
     util = f" -max_utilization {max_util}" if max_util else ""
-    return ("estimate_parasitics -placement\n"
-            f"repair_design{util}{design_margins(pdk)}\n"
-            "repair_timing -setup -repair_tns 100" + margins(pdk) + util)
+    return loop_cuts("estimate_parasitics -placement\n"  # before routing: a cut pin is routed once connected
+                     f"repair_design{util}{design_margins(pdk)}\n"
+                     "repair_timing -setup -repair_tns 100" + margins(pdk) + util)
 
 
 def detailed_place() -> str:
@@ -570,8 +638,8 @@ def cts(pdk: Pdk, clk_nets: list[str], sink_clustering_size=None, sink_clusterin
             + (after_tree.rstrip() + "\n" if after_tree else "") +
             "set_propagated_clock [all_clocks]\n"
             "::flow_set_flag flow_post_cts\n"
-            "estimate_parasitics -placement\n"
-            "repair_timing -setup -hold -repair_tns 100" + margins(pdk, "hold_place"))
+            + loop_cuts("estimate_parasitics -placement\n"  # the tree itself is built connected (#42, #45)
+                        "repair_timing -setup -hold -repair_tns 100" + margins(pdk, "hold_place")))
 
 
 def filler(pdk: Pdk, cells: list[str] | None = None) -> str:

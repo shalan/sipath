@@ -195,6 +195,11 @@ DESIGN = {
                              "default: the levelizer breaks a loop where it first meets it, so arrivals and slews in its "
                              "domain are unreliable) or accept (intended loops, listed in the verdict)",
                       choices=("fail", "accept")),
+    "timing_loop_cuts": F("list[str]", "instance pins (inst/pin) where intended combinational loops are cut for "
+                                       "timing (#44): lifted from their nets, their pin capacitance kept as a load, in "
+                                       "every timing report, timing and design repair and signoff STA, and connected "
+                                       "again before anything else runs; set_disable_timing does not move where "
+                                       "OpenSTA breaks a loop"),
     "signoff_sdc": F("path", "independent signoff constraints for the signoff / timing STA (independent STA "
                              "compares evaluated port clocks with sdc's); unset: sdc"),
     "floorplan_def": F("path", "macro mode: die, rows and pins (else die or core_utilization, pins placed "
