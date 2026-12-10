@@ -138,7 +138,9 @@ def common_sdc(w: dict, out: str) -> str:
     with open(w["sdc_source"]) as f:
         text = f.read()
     text = with_clock_period(text, w["clock_period_ns"], w["sdc_source"], w.get("clock_period_variable"))
-    text += "\n# design-rule limits of the PDK's reference configuration, added for every flow (bench/flow_compare.py)\n"
+    if not text.endswith("\n"):
+        text += "\n"
+    text += "# design-rule limits of the PDK's reference configuration, added for every flow (bench/flow_compare.py)\n"
     if limits.get("max_transition_ns") is not None:
         text += f"set_max_transition {limits['max_transition_ns']} [current_design]\n"
     if limits.get("max_fanout") is not None:
