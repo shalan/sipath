@@ -160,17 +160,20 @@ STEP_PARAMS: dict[str, list[Param]] = {
               "nets, combinational loops are errors)"),
         Param("lint_strict", "bool", False, "fail on any lint warning (Yosys or Verilator)"),
         Param("equiv", "str", "auto", "check the netlist against the RTL: auto (registers paired by name, "
-              "every pair proven by induction and equal after reset: no depth bound; pairs left unproven, not "
-              "equal after reset, or a timeout: bounded), "
+              "every pair proven by induction and equal after reset, or by induction over undefined values when not: "
+              "no depth bound; pairs left unproven, neither holding, or a timeout: bounded), "
               "bounded (equal outputs for equiv_depth cycles from reset, every input sequence; on a timeout, "
               "induction), induct (induction only) or off", choices=("auto", "bounded", "induct", "off")),
         Param("equiv_depth", "int", 10, "cycles from reset the equivalence covers", min=1),
+        Param("equiv_undef_steps", "int", 3, "longest induction over undefined values, in cycles, when the base "
+              "from reset does not hold (the RTL's never-set registers undefined, the netlist's in any state)",
+              min=1),
         Param("equiv_reset", "str", None, "reset port and active level, e.g. rst_n:0 (default: found, in any case, "
               "among rst_n, resetn, reset_n, rstn, nrst, rst_ni, presetn, hresetn, aresetn, arst_n (active 0), "
               "rst, reset, arst (active 1); the level as the RTL uses the port when it says only one: "
               "negedge or if (!port) active 0, posedge or if (port) active 1)"),
-        Param("equiv_timeout", "int", 600, "time limit of each method (bounded SAT, induction, its base); reached: "
-              "inconclusive (reported, not passed)", unit="s", min=1),
+        Param("equiv_timeout", "int", 600, "time limit of each method (bounded SAT, induction, its base, "
+              "induction over undefined values); reached: inconclusive (reported, not passed)", unit="s", min=1),
         Param("equiv_on_timeout", "str", "warn", "when the equivalence check is inconclusive (timed out, "
               "signal pairs induction left unproven, or pairs not equal after reset): warn (the step passes, the "
               "run's verification verdict is inconclusive), fail (the step fails), or pass (accepted: the verdict "

@@ -211,10 +211,12 @@ the last column). The table is written from the records in `bench/results/`
 
 ## Known limits
 
-- RTL-to-netlist equivalence is a proof only by register correspondence from
-  reset; otherwise it is bounded (10 cycles from reset). A design whose
-  synthesis merges, duplicates or retimes registers can stay inconclusive:
-  aes does, as Yosys moves its S-box registers.
+- RTL-to-netlist equivalence is a proof only by register correspondence:
+  from reset, or by induction with the RTL's never-set registers undefined
+  (their values are don't-cares); otherwise it is bounded (10 cycles from
+  reset). A design whose synthesis merges, duplicates or re-encodes
+  registers can stay inconclusive. aes, whose S-box registers Yosys moves,
+  is proven by the induction over undefined values.
 - Full-device LVS with the PDK's deck runs but matches neither dp8 nor the
   ChipFoundry ADC yet; the standard-cell LVS is the gating check.
 - No second voltage domain: 3.3 V analog supplies reach macro pins from
