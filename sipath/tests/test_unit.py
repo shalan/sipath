@@ -2104,6 +2104,30 @@ endmodule
         self.assertEqual({i.cell for i in read_verilog(out, "t").instances},
                          {"dff", "dffn", "$_MUX_", "$_NOT_"})
 
+    def test_bit_aliases_preserve_enable_and_validate_all_sinks(self):
+        from pathlib import Path
+        from sipath import synth
+        td, lib, net = self._files()
+        src = self.NET.replace("wire gclk;", "wire gclk, alias1; wire [1:0] bus; wire \\bus[1] ; "
+                               "assign alias1 = gclk; assign bus = {alias1, clk};")
+        src = src.replace(".CLK(gclk), .D(d[0])", ".CLK(bus[1]), .D(d[0])")
+        for extra, why in (("", None), ("icg g2 (.CLK(bus[1]), .GATE(en), .GCLK(second));", "clocked by another"),
+                           ("icg g2 (.CLK(clk), .GATE(alias1), .GCLK(second));", "control pin"),
+                           ("assign r = bus[1];", "module port"), ("assign alias1 = en;", "multiple drivers"),
+                           ("buf observe (.A(bus[1]), .X(other));", "reaches observe")):
+            with self.subTest(extra=extra):
+                Path(net).write_text(src % (extra + " buf \\trace//independent  (.A(\\bus[1] ), .X(separate));"))
+                out = os.path.join(td, "checked.v")
+                if why:
+                    with self.assertRaisesRegex(RuntimeError, why):
+                        synth.ungate_for_equivalence(net, [lib], out)
+                else:
+                    self.assertEqual(synth.ungate_for_equivalence(net, [lib], out), (out, 1))
+                    text = Path(out).read_text()
+                    self.assertIn(".CLK(clk ), .D(cg_d_0)", text)
+                    self.assertIn(".B(d[0] ), .S(en )", text)
+                    self.assertIn("buf \\trace//independent  (.A(\\bus[1] )", text)
+
     def test_what_the_enable_model_does_not_cover_is_refused(self):
         from sipath import synth
         td, lib, net = self._files(extra="")

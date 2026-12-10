@@ -979,13 +979,36 @@ def ungate_for_equivalence(netlist: str, liberty_paths, out: str) -> tuple[str, 
     with open(netlist) as f:
         text = f.read()
     icgs = clock_gate_cells(liberty_paths)
-    inst_re = re.compile(r"^(\s*)(\S+)\s+(\S+)\s*\((.*?)\);", re.M | re.S)
+    if not any(cell in text for cell in icgs):
+        return netlist, 0
+    # Use bit-level connectivity for validation; keep the original spelling of pin
+    # expressions for editing. Multiple instances can share a line in structural Verilog.
+    from .netlist import parse_verilog, without_comments
+    text = without_comments(text)
+    if len(re.findall(r"\bmodule\s+", text)) != 1:
+        raise RuntimeError("synth: gated-clock rewriting needs a single flat module")
+    mod = parse_verilog(text, keep_escapes=True, assign_constants=True)
+    if not any(i.cell in icgs for i in mod.instances):
+        return netlist, 0
+    if not mod.ports:
+        raise RuntimeError("synth: gated-clock rewriting needs a flat module with explicit port declarations")
+    inst_re = re.compile(r"(?:^|(?<=;))(\s*)([^\s;()]+)\s+([^\s;()]+)\s*\(([^;]*)\)\s*;", re.M)
     pin_re = re.compile(r"\.(\w+)\s*\(([^()]*)\)")
     insts = [(m, m.group(2), {k: v.strip() for k, v in pin_re.findall(m.group(4))})
              for m in inst_re.finditer(text) if m.group(2) not in _NOT_INSTANCES]
     gates = [(m, cell, pins) for m, cell, pins in insts if cell in icgs]
-    if not gates:
-        return netlist, 0
+
+    def identifier(name):
+        return name.lstrip("\\") if re.fullmatch(r"\\?[A-Za-z_][\w$]*", name) else name.rstrip()
+
+    instances = {identifier(i.name): i for i in mod.instances}
+    if (len(instances) != len(insts)
+            or {(identifier(m.group(3)), cell) for m, cell, _ in insts} != {(n, i.cell) for n, i in instances.items()}):
+        raise RuntimeError("synth: cannot identify every instance in the gated netlist")
+
+    def connections(m):
+        return instances[identifier(m.group(3))].conns
+
     bodies = _cell_bodies(liberty_paths, {cell for _, cell, _ in insts})
     gated = {}  # gated clock net -> (ICG clock net, enable net, edge, ICG instance)
     # Skip suffixes used by existing wires, ports or instances, including escaped
@@ -1000,13 +1023,42 @@ def ungate_for_equivalence(netlist: str, liberty_paths, out: str) -> tuple[str, 
         clk, en, gclk = (pins.get(roles[r]) for r in ("clock", "enable", "out"))
         if not (clk and en and gclk):
             raise RuntimeError(f"synth: equivalence: clock gate {m.group(3)} ({cell}) has an open pin")
-        gated[gclk] = (clk, en, edge, m.group(3))
+        bit = connections(m).get(roles["out"])
+        if bit is None or bit in gated:
+            raise RuntimeError(f"synth: ambiguous output of clock gate {m.group(3)}")
+        gated[bit] = (clk, en, edge, m.group(3))
+    # A continuous assignment propagates its RHS to its LHS. Follow all fanout,
+    # including chained aliases, concatenations, and part selects decoded by the parser.
+    aliases, driven = {}, set()
+    for lhs, rhs in mod.assigns:
+        aliases.setdefault(rhs, []).append(lhs)
+        driven.add(lhs)
+    if gated.keys() & driven:
+        raise RuntimeError("synth: clock gate output has another driver")
+    todo = list(gated)
+    while todo:
+        bit = todo.pop()
+        for lhs in aliases.get(bit, ()):
+            if lhs in gated:
+                raise RuntimeError(f"synth: multiple drivers of gated clock {lhs}")
+            gated[lhs] = gated[bit]
+            todo.append(lhs)
+    # An alias of an unrelated signal must not also drive a gated-clock alias.
+    if any(lhs in gated and rhs not in gated for lhs, rhs in mod.assigns):
+        raise RuntimeError("synth: multiple drivers of gated clock alias")
+    exposed = gated.keys() & mod.port_bits().keys()
+    if exposed:
+        raise RuntimeError(f"synth: gated clock reaches module port {sorted(exposed)[0]}")
     for m, cell, pins in gates:
-        if pins[_icg_pins(bodies[cell])["clock"]] in gated:
+        roles = _icg_pins(bodies[cell])
+        nets = connections(m)
+        if nets.get(roles["clock"]) in gated:
             raise RuntimeError(f"synth: equivalence: clock gate {m.group(3)} is clocked by another clock gate")
+        if any(net in gated for pin, net in nets.items() if pin != roles["out"]):
+            raise RuntimeError(f"synth: gated clock reaches a control pin on clock gate {m.group(3)}")
     edits, decls = [], []
     for m, cell, pins in insts:
-        hits = [(pin, net) for pin, net in pins.items() if net in gated]
+        hits = [(pin, net) for pin, net in connections(m).items() if net in gated]
         if cell in icgs or not hits:
             continue
         fp = _flop_pins(bodies.get(cell, ""))
@@ -1027,13 +1079,13 @@ def ungate_for_equivalence(netlist: str, liberty_paths, out: str) -> tuple[str, 
             hold = f"cg_q_{k}"
             decls.append(f"  wire {hold};\n  \\$_NOT_ cg_not_{k} (.A({q} ), .Y({hold}));\n")
         decls.append(f"  wire cg_d_{k};\n  \\$_MUX_ cg_mux_{k} (.A({hold} ), .B({d} ), .S({en} ), .Y(cg_d_{k}));\n")
-        block = re.sub(rf"\.{pin}\s*\(\s*{re.escape(gclk)}\s*\)", lambda _: f".{pin}({clk} )", m.group(0),
+        block = re.sub(rf"\.{pin}\s*\(\s*{re.escape(pins[pin])}\s*\)", lambda _: f".{pin}({clk} )", m.group(0),
                        count=1)  # (a function: an escaped net name keeps its backslash)
         block = re.sub(rf"\.{fp['d']}\s*\(\s*{re.escape(d)}\s*\)", lambda _: f".{fp['d']}(cg_d_{k})", block,
                        count=1)
         edits.append((m.start(), m.end(), block))
     for m, cell, _ in gates:
-        edits.append((m.start(), m.end(), f"{m.group(1)}// {cell} {m.group(3)}: an enable on the flops it gates"))
+        edits.append((m.start(), m.end(), f"{m.group(1)}/* {cell} {m.group(3)}: an enable on the flops it gates */"))
     first = insts[0][0].start()  # the new nets are declared before the first instance
     edits.append((first, first, "".join(decls)))
     for start, end, repl in sorted(edits, key=lambda e: (e[0], e[1]), reverse=True):
