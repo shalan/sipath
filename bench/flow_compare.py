@@ -85,17 +85,19 @@ def load_workload(arg: str) -> dict:
     return w
 
 
-def with_clock_period(text: str, period: float, source: str) -> str:
-    """The SDC at the workload's clock period: its ``set clk_period`` line rewritten (a workload such as aes_8ns
-    reuses ORFS's SDC at a looser clock). An SDC without that line must already declare the period."""
-    line = re.compile(r"^(\s*set\s+clk_period\s+)(\S+)", re.M)
-    if line.search(text):
-        return line.sub(lambda m: f"{m.group(1)}{period:g}", text, count=1)
-    found = [float(x) for x in re.findall(r"-period\s+([0-9.]+)", text)]
-    if not found or any(abs(x - period) > 1e-9 for x in found):
-        raise SystemExit(f"{source}: no 'set clk_period' line and its -period {found} is not the workload's "
-                         f"{period} ns")
-    return text
+def with_clock_period(text: str, period: float, source: str, variable: str | None = None) -> str:
+    """Override a workload-named, numeric Tcl setting. The judge evaluates the actual clocks."""
+    if variable is None:
+        return text
+    if not isinstance(variable, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", variable):
+        raise SystemExit(f"{source}: invalid clock_period_variable {variable!r}")
+    number = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?"
+    line = re.compile(rf"^([ \t]*set[ \t]+{variable}[ \t]+){number}(?=[ \t]*(?:;[ \t]*(?:#[^\n]*)?)?\r?$)", re.M)
+    result, count = line.subn(lambda m: f"{m[1]}{period:g}", text)
+    if count != 1:
+        raise SystemExit(f"{source}: clock_period_variable {variable!r} needs exactly one standalone numeric "
+                         f"set command (found {count})")
+    return result
 
 
 CLOCK_TOLERANCE_NS = 1e-4
@@ -134,9 +136,9 @@ def common_sdc(w: dict, out: str) -> str:
     path = os.path.join(out, w["name"], "constraints.sdc")
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(w["sdc_source"]) as f:
-        text = f.read().rstrip() + "\n"
-    text = with_clock_period(text, w["clock_period_ns"], w["sdc_source"])
-    text += "# design-rule limits of the PDK's reference configuration, added for every flow (bench/flow_compare.py)\n"
+        text = f.read()
+    text = with_clock_period(text, w["clock_period_ns"], w["sdc_source"], w.get("clock_period_variable"))
+    text += "\n# design-rule limits of the PDK's reference configuration, added for every flow (bench/flow_compare.py)\n"
     if limits.get("max_transition_ns") is not None:
         text += f"set_max_transition {limits['max_transition_ns']} [current_design]\n"
     if limits.get("max_fanout") is not None:
