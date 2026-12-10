@@ -1791,6 +1791,7 @@ class RtlEquivalence(unittest.TestCase):
         self.assertEqual(synth.compare_clocks(synth.clock_domains(bus), synth.clock_domains(bus))["domains"],
                          ["gpio_in[0] rise"])
         two = synth.clock_domains(module([("a", "$dff", 10), ("b", "$dff", 12)]))  # two RTL clocks
+        self.assertIn("independent clock edges", synth.compare_clocks(two, two)["result"])
         with self.assertRaisesRegex(RuntimeError, "netlist's a\\[0\\] is clocked by clk2 rise"):
             synth.compare_clocks(two, synth.clock_domains(module([("a", "$_DFF_P_", 12), ("b", "$_DFF_P_", 12)])))
 
@@ -2046,6 +2047,16 @@ class RtlEquivalence(unittest.TestCase):
         verdict._equivalence({"id": "synth.0", "outputs": {"equiv": {**old, "result": self.PROVEN,
                                                                      "base": {"result": "equal"}}}}, checks, [], [])
         self.assertEqual(checks["equivalence"]["status"], "passed")
+
+    def test_recorded_clock_assumptions(self):
+        from sipath import verdict
+        result = {"result": "equivalent for 10 cycles from reset", "clock_gates_as_enables": {"gates": 1}}
+        for evidence, status in (({}, "inconclusive"), ({"domains": ["a rise", "b rise"]}, "inconclusive"),
+                                 ({"domains": ["clk rise"]}, "passed")):
+            checks = {}
+            verdict._equivalence({"id": "synth.0", "outputs": {"equiv": dict(result, clocks=evidence)}},
+                                 checks, [], [])
+            self.assertEqual(checks["equivalence"]["status"], status)
 
     def test_base_script_and_register_ties(self):
         """Paired register outputs share a power-up value; logic, init values and second matches do not."""
