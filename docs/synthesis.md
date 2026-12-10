@@ -103,6 +103,20 @@ at the slow corner with the Liberty wire-load model).
    | `skipped` | the design has macros, which are black boxes to the check | succeeds |
    | (none) | `equiv: off` | succeeds |
 
+   The reset comes from `equiv_reset`, or else from the port names
+   (`rst_n`, `PRESETn`, ... active low; `rst`, `reset`, `arst` active
+   high). A name is a guess, so the RTL decides the level when it uses the
+   port only one way (`negedge rst` or `if (!rst)`: active low; `posedge`
+   or `if (rst)`: active high), and the step records that as `equiv_reset`
+   in its outputs. The AES of the [benchmarks](benchmarks.md) names its
+   active-low reset `rst` (`if(!rst) dcnt <= 4'h0`): it was held at 1, out
+   of reset; it is now checked with `rst=0`. Its result is the same with
+   either level, inconclusive: all 562 register pairs inductive, but the
+   state registers (`sa00`, ...) are never reset and synthesis renamed
+   them, so the base check starts them free on both sides and finds
+   `text_out` different in the second cycle, and the bounded check runs
+   out of time.
+
    A run that ends without a result (no verdict and no timeout in the log)
    fails the step. `equiv_on_timeout` decides what an inconclusive result
    does: `warn` (the default: the step passes, the run's
@@ -198,6 +212,22 @@ gcd8 at 10 ns (sky130A, same run otherwise, measured 2026-12-09):
 The power the flow reports drops from 0.418 to 0.200 mW, but that figure comes
 from OpenSTA's default switching activity, not from simulation. It is not a
 measured saving.
+
+Two larger designs (sky130A, measured 2026-12-10):
+
+| | uart_fifo off | uart_fifo on | aes, synthesis only, off | aes, synthesis only, on |
+|---|---|---|---|---|
+| Flops gated | – | 110 of 129, by 17 ICGs (3 to 9 flops each); 28 after CTS | – | 131 of 562, by 2 ICGs (128 and 3 flops) |
+| Synthesis area | 5,525 µm² | 4,926 µm² (−10.8%) | 81,108 µm² | 73,892 µm² (−8.9%) |
+| Signoff cell area | 6,387 µm² | 6,011 µm² (−5.9%) | – | – |
+| Signoff setup / hold slack | 13.24 / 0.103 ns | 13.72 / 0.101 ns | – | – |
+| DRC, LVS, max cap/slew/fanout | clean | clean | – | – |
+| Equivalence | 10 cycles from reset | 10 cycles from reset | inconclusive | inconclusive |
+
+aes's equivalence is inconclusive with clock gating off as well
+([#135](https://github.com/shalan/sipath/issues/135)), so it does not check
+the gated netlist. The uart_fifo ICG enable checks were not reported
+separately; signoff timing passed with them.
 
 ## The fallback when nothing meets timing
 

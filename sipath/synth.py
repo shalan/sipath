@@ -31,6 +31,7 @@ Metrics: synth_area_um2, synth_cells, synth_flops, lint_warnings, verilator_warn
 """
 from __future__ import annotations
 
+import logging
 import os
 import re
 import shutil
@@ -40,6 +41,8 @@ from .lef import lef_macro
 from .tools import yosys
 from .tools.run import run_tool
 from .tools.run import runner as _runner
+
+log = logging.getLogger("sipath")
 
 SV_SUFFIXES = (".sv", ".svh")
 _SLANG = {}  # runner identity -> "builtin" | "plugin" | None
@@ -329,6 +332,32 @@ def find_reset(ports) -> tuple[str, int] | None:
     return next(((by_lower[n], lvl) for n, lvl in RESET_NAMES if n in by_lower), None)
 
 
+def reset_level_in_rtl(paths, port: str) -> tuple[int, str] | None:
+    """(active level, evidence) of ``port`` from how the RTL uses it, or None when it does not say or says
+    both: active low from ``negedge port``, ``if (!port)``, ``if (~port)``, ``port == 0``; active high from
+    ``posedge port``, ``if (port)``, ``port == 1``. A name is a guess: the AES of #113 names its active-low
+    reset ``rst`` (``if(!rst) dcnt <= 4'h0``), which RESET_NAMES takes as active high."""
+    p = re.escape(port)
+    low = (rf"\bnegedge\s+{p}\b", rf"\bif\s*\(\s*[!~]\s*{p}\s*\)", rf"\b{p}\s*==\s*(?:1'b0|1'h0|0)(?![\w'])")
+    high = (rf"\bposedge\s+{p}\b", rf"\bif\s*\(\s*{p}\s*\)", rf"\b{p}\s*==\s*(?:1'b1|1'h1|1)(?![\w'])")
+    seen = {0: [], 1: []}
+    for path in paths:
+        try:
+            with open(path, errors="replace") as f:
+                text = f.read()
+        except OSError:
+            continue
+        text = re.sub(r"/\*.*?\*/", " ", re.sub(r"//[^\n]*", "", text), flags=re.S)
+        for lvl, pats in ((0, low), (1, high)):
+            for pat in pats:
+                seen[lvl] += [f"{os.path.basename(path)}: {m.group(0)}" for m in re.finditer(pat, text)]
+    if bool(seen[0]) == bool(seen[1]):
+        return None
+    lvl = 0 if seen[0] else 1
+    uses = seen[lvl]
+    return lvl, f"{len(uses)} use(s) in the RTL, e.g. {uses[0]!r}"
+
+
 def equiv_script(pdk, d, netlist: str, depth: int, reset: tuple[str, int] | None, timeout: int,
                  fe: str = "yosys") -> str:
     """Yosys script: the RTL (as synthesis reads it) against the gate-level
@@ -578,6 +607,13 @@ def _equivalence(ctx, netlist: str) -> dict:
         reset = (name, int(level or 0))
     else:
         reset = find_reset(ports)
+        rtl = reset and reset_level_in_rtl([*d.rtl, *d.rtl_verilog], reset[0])
+        if rtl and rtl[0] != reset[1]:  # the RTL over the name's guess
+            log.info("synth: equivalence reset %s is active %s in the RTL (%s), not as its name suggests",
+                     reset[0], "low" if rtl[0] == 0 else "high", rtl[1])
+            ctx.outputs["equiv_reset"] = {"port": reset[0], "level": rtl[0],
+                                          "from": f"the RTL, not the name: {rtl[1]}"}
+            reset = (reset[0], rtl[0])
     depth, timeout = int(p.get("equiv_depth", 10)), int(p.get("equiv_timeout", 600))
     mode = p.get("equiv") or "auto"
     if mode == "induct":

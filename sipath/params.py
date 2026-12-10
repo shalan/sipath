@@ -167,7 +167,8 @@ STEP_PARAMS: dict[str, list[Param]] = {
         Param("equiv_depth", "int", 10, "cycles from reset the equivalence covers", min=1),
         Param("equiv_reset", "str", None, "reset port and active level, e.g. rst_n:0 (default: found, in any case, "
               "among rst_n, resetn, reset_n, rstn, nrst, rst_ni, presetn, hresetn, aresetn, arst_n (active 0), "
-              "rst, reset, arst (active 1))"),
+              "rst, reset, arst (active 1); the level as the RTL uses the port when it says only one: "
+              "negedge or if (!port) active 0, posedge or if (port) active 1)"),
         Param("equiv_timeout", "int", 600, "time limit of each method (bounded SAT, induction, its base); reached: "
               "inconclusive (reported, not passed)", unit="s", min=1),
         Param("equiv_on_timeout", "str", "warn", "when the equivalence check is inconclusive (timed out, "
@@ -283,6 +284,10 @@ STEP_PARAMS: dict[str, list[Param]] = {
               "previous one (<step>_2, <step>_3), while slew or capacitance violations remain: legalizing the "
               "sized drivers moves neighbours, and their re-routed nets can cross the limit; none after a pass "
               "with rounds 0 or one that changed no cell", min=1),
+        Param("drv_max_util", "float", 0.9, "with drv_sizing: no further route_repair pass when the cells, grown "
+              "again by as much as the last pass added, would take more than this share of the core (legalization "
+              "fails above 100%, DPL-0038); the passes stop and the limit is reported as not met by sizing in this "
+              "core", min=0.1, max=1.0),
         Param("antenna_rounds", "int", 3, "antenna repair rounds", min=0),
         Param("max_antenna", "int", 0, "antenna violations allowed", min=0),
         Param("fillers", "list[str]", None, "cells for the empty sites (default: the PDK's fill list, decaps "
