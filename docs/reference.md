@@ -308,7 +308,7 @@ Set per attempt in `variants` (design file `flow:` or MCP `run_step`), or as def
 | parameter | type | default | allowed | description |
 |---|---|---|---|---|
 | `density` | float | 0.55 | 0.05..1.0 | global placement target density |
-| `blockages` | list[dict] | – |  | partial placement blockages: [{box: [x0, y0, x1, y1] (um), max_density: %}] that global placement fills to at most max_density (e.g. from a heatmap's hotspots); removed before legalization (fixed taps inside one fail check_placement), so legalization and the checkpoint do not see them |
+| `blockages` | list[dict] | – |  | partial placement blockages: [{box: [x0, y0, x1, y1] (um), max_density: % (default 50)}] that global placement fills to at most max_density (e.g. from a heatmap's hotspots); removed before legalization (fixed taps inside one fail check_placement), so legalization and the checkpoint do not see them |
 | `seed` | int | – |  | global placement random seed; default: the tool's |
 | `routability_driven` | bool | true |  | routability-driven global placement (ORFS's default; off left aes too congested to route) |
 | `improve_placement` | bool | true |  | after detailed placement: improve_placement -max_displacement "5 1" and optimize_mirroring, as ORFS (skipped with fences) |
@@ -368,7 +368,7 @@ Set per attempt in `variants` (design file `flow:` or MCP `run_step`), or as def
 | `max_patch_nets` | int | – | 0.. | nets changed by repair above which the design is routed again instead of patched (default: a quarter of the signal nets, at least 40) |
 | `drv_sizing` | bool | true |  | also size up the drivers of nets whose standard cells see slew or capacitance within the PDK's repair margins of the limits on extracted parasitics, and buffer a driver already at its largest size, when any pin is over a limit (estimates miss some: wires doubled by detours; aes at 8 ns: 499 slow-corner slew violations after routing, none on the estimates); false: timing repair only |
 | `setup_repair` | bool | true |  | repair setup by sizing on extracted parasitics; a pass whose re-route leaves the worst slack worse than it found it (by more than 1 ps) is retried without it (aes at 3.6 ns: 3,280 cells sized, cell area +15%, worst slack -2.32 to -2.67 ns after the re-route); hold repair and driver sizing run either way |
-| `drv_passes` | int | 3 | 1.. | with drv_sizing: route_repair passes in all, each a fresh process from the previous one (<step>_2, <step>_3), while slew or capacitance violations remain: legalizing the sized drivers moves neighbours, and their re-routed nets can cross the limit |
+| `drv_passes` | int | 3 | 1.. | with drv_sizing: route_repair passes in all, each a fresh process from the previous one (<step>_2, <step>_3), while slew or capacitance violations remain: legalizing the sized drivers moves neighbours, and their re-routed nets can cross the limit; none after a pass with rounds 0 or one that changed no cell |
 | `antenna_rounds` | int | 3 | 0.. | antenna repair rounds |
 | `max_antenna` | int | 0 | 0.. | antenna violations allowed |
 | `fillers` | list[str] | – |  | cells for the empty sites (default: the PDK's fill list, decaps first); e.g. fill cells only where most rows are empty and decaps would only add LVS devices |
