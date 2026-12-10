@@ -1123,6 +1123,15 @@ class Flow:
             raise ValueError("fork: the new run needs its own directory, outside this run's")
         if os.path.isfile(os.path.join(workdir, "graph.json")):
             raise ValueError(f"fork: {workdir} already holds a run")
+        chain, x = [], a
+        while x is not None:
+            chain.append(x)
+            x = x.parent
+        # the fork reuses these attempts' files as they are: refuse ones that differ from what was written (an
+        # edited SPEF, a truncated GDS), as a resume would run them again (#104)
+        damaged = [r for r in (artifacts_changed(x) for x in chain if x.artifacts is not None) if r]
+        if damaged:
+            raise ValueError(f"fork: {damaged[0]}: fork from an attempt before it, or resume this run")
         if self.runner is not None and hasattr(self.runner, "mount"):
             self.runner.mount(self.workdir)  # the new run's processes read this run's checkpoints
         f = Flow(self.design, self.pdk, workdir, self.session_factory, validate_inputs=False, config=self.config,
@@ -1130,10 +1139,6 @@ class Flow:
                  runner=self.runner, checkpoints=self.checkpoints)
         if self.runner is not None and hasattr(self.runner, "mount"):
             self.runner.mount(workdir)  # it exists now (Flow made it): the new attempts write there
-        chain, x = [], a
-        while x is not None:
-            chain.append(x)
-            x = x.parent
         copies: dict[str, Attempt] = {}
         for x in reversed(chain):
             c = Attempt(id=x.id, step=x.step, index=x.index, params=dict(x.params),

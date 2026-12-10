@@ -131,7 +131,10 @@ capabilities in `graph.json`.
   grid `check_power_grid` finds unconnected, and signoff DRC checks
   enclosures and spacing. `power_connections` names the adapter on each of
   its pins (metric `power_straps_adapted`); the adapter's code is part of the
-  run's identity, so a resume redoes `physical` after it changes. The global
+  run's identity, so a resume redoes `physical` after it changes: its module
+  and the modules of its own it imports, transitively (a helper module
+  edited counts; the standard library and installed packages do not), as for
+  a plugin's steps. The global
   strap minimum is not lowered. `sipath/examples/plugin_example.py` has one
   (`listed_shapes`: boxes listed per pin in the design file).
 - 3.3 V analog supplies (VDDA/VSSA) are routed from a launch point at the pad
@@ -503,7 +506,9 @@ for all, `box` for those in a box).
   one included. The new graph holds that attempt and its ancestors, selected
   there and pointing at the original run's checkpoints (read, never written;
   each records `forked_from`), and continues with any step; the original run
-  is not touched, and the fork resumes like any run. The forked attempt is
+  is not touched, and the fork resumes like any run. An attempt in the chain
+  whose files differ from what it wrote (an edited SPEF, a truncated GDS) is
+  refused, as a resume would run it again. The forked attempt is
   the fork's head (its result) until a step continues from it; a branch a
   bounded search kept can be forked too. Measured on dp8: the
   placement its score rejected, forked and routed, while the original
@@ -619,13 +624,19 @@ for all, `box` for those in a box).
   verdict (`signoff` in `macro.yaml`): every check on that layout, a later
   result for a check replacing an earlier one, so a DRC-only pass after a
   signoff that failed setup still reads failed (`checked_by` lists the
-  attempts). It also runs after a signoff
+  attempts), and a later informational rerun of a required check does not
+  replace it. The LVS reference (CDL) comes from the report whose LVS
+  result stands on that layout, not from the nearest GDS (a DRC-only check
+  streams its own); a passing LVS without its reference fails the step. The
+  SPEFs the timing views come from must be the files extraction wrote. It
+  also runs after a signoff
   that failed (with `fail_on_violation: false`), with a warning and
   `views_signoff_passed: false`; a parent then refuses those views unless
   the macro sets `allow_failed_signoff: true`. `harden` makes the views last
   (a flow that goes on after its `views` step has it moved to its end) and
   publishes them only when they are the selected head, the run's
-  verdict has no failed or stale required check, their signoff passed, and
+  verdict has no failed or stale required check, their signoff passed
+  (every report on the layout, not only the GDS's), and
   every file matches its digest, and the signoff attempt's own files are the
   ones it judged. A resume makes views whose files changed again. An export carries the child's `signoff.json` and, in
   `sipath-export.json`, the signoff attempt, the file list and the digests;

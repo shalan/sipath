@@ -105,6 +105,13 @@ def views(ctx):
     v, pv = os.path.join(out, f"{top}.v"), os.path.join(out, f"{top}.pwr.v")
     finish_ops.write_netlists(s, v, pv)
     spefs = ctx.ancestor_output("spef_corners") or {}
+    a = ctx.parent  # the parasitics the timing views come from, as extraction wrote them (#104)
+    while a is not None and "spef_corners" not in (a.outputs or {}):
+        a = a.parent
+    damaged = artifacts_changed(a) if a is not None else None
+    if damaged:
+        raise RuntimeError(f"views: the extracted parasitics are not the ones extraction wrote ({damaged}): run "
+                           "extraction again")
     names = [c.name for c in ctx.pdk.analysis_corners()]
     corners = list(p.get("corners") or names)
     unknown = sorted(set(corners) - set(names))
@@ -121,9 +128,25 @@ def views(ctx):
     for c in corners:
         spef_out[c] = os.path.join(out, f"{top}__{c}.spef")
         shutil.copyfile(spefs[c], spef_out[c])
-    cdl = None
-    ref = os.path.join(os.path.dirname(so["signoff"]), f"{top}.cdl")
-    if os.path.isfile(ref):  # the top subcircuit of signoff's LVS reference (cells come from the PDK)
+    # the LVS reference of the report whose LVS result stands on this layout, not of the nearest GDS: a DRC-only
+    # check after a full signoff streams a GDS and writes no CDL (#104)
+    cdl, ref = None, None
+    lvs_by = signed["by_check"].get("lvs")
+    if lvs_by:
+        a = ctx.parent
+        while a is not None and a.id != lvs_by:
+            a = a.parent
+        report = a and (a.outputs or {}).get("signoff")
+        ref = os.path.join(os.path.dirname(report), f"{top}.cdl") if report else None
+        if not ref or not os.path.isfile(ref):
+            from ..verdict import signoff_evidence
+            lvs_failed = any(f.split(":")[0] == "lvs" for f in (signoff_evidence(a.outputs, a.metrics) or {})
+                             .get("failures", [])) if a is not None else False
+            if not lvs_failed:  # a failed LVS may stop before writing it (views then go unpublished)
+                raise RuntimeError(f"views: LVS passed in {lvs_by} but its reference netlist {ref} is missing: "
+                                   "run signoff again")
+            ref = None
+    if ref:  # the top subcircuit of signoff's LVS reference (cells come from the PDK)
         with open(ref) as f:
             text = f.read()
         m = re.search(r"^\.SUBCKT\s+" + re.escape(top) + r"\b.*?^\.ENDS\b.*?$", text, re.S | re.M | re.I)
@@ -369,6 +392,7 @@ def check_step(name: str):
     def run(ctx):
         from .. import signoff as so
         ctx.params = dict(ctx.params, checks=checks)
+        ctx.outputs["check_only"] = name  # reads the layout, changes nothing: under any step name (#104)
         ctx.outputs["signoff_summary"] = so.run(ctx)
     run.__name__ = name
     run.__doc__ = f"Signoff check step: {', '.join(checks)} on the parent's final database (see sipath.signoff)."
@@ -426,4 +450,5 @@ def signoff(ctx):
     of the parent's final database (see sipath.signoff). params: checks, require,
     fail_on_violation (default True)."""
     from .. import signoff as so
+    ctx.outputs["check_only"] = "signoff"  # reads the layout, changes nothing: under any step name (#104)
     ctx.outputs["signoff_summary"] = so.run(ctx)

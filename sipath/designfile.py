@@ -869,6 +869,9 @@ def harden(path: str, outdir: str, workdir: str | None = None, runner=None, conf
             raise StepFailed(f"cannot export macro: {e}") from e
         if not evidence or evidence.get("pass") is not True:
             raise StepFailed(f"cannot export macro with failed signoff in {report}")
+        whole = verdict.layout_verdict(views.parent)  # every report on this layout, not only the GDS's (#104)
+        if not whole["pass"]:
+            raise StepFailed(f"cannot export macro: signoff of this layout failed: {whole['failures']}")
         macro_export.publish(views.outputs["views"], outdir, report, signed.id)
     finally:
         flow.close()
