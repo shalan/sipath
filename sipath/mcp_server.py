@@ -83,7 +83,7 @@ TOOLS = [
      "with detailed: false, or the ppa step after place/cts; its outputs.ppa has area, timing, power and a "
      "suggested clock period).",
      "inputSchema": _obj({"design": {"type": "string", "description": f"one of {sorted(EXAMPLES)} or a file path"},
-                          "workdir": {"type": "string", "description": "absolute directory for checkpoints/logs"},
+                          "workdir": {"type": "string", "description": "directory for checkpoints/logs (a relative path is taken from the server's working directory; default: runs/mcp/<run id>)"},
                           "resume": {"type": "boolean"}, "fresh": {"type": "boolean"},
                           "explore": {"type": "boolean"}},
                          ["design"])},
@@ -92,8 +92,7 @@ TOOLS = [
      "run's checkpoints, never writing them) and continues with run_step(parent=<that attempt>). The original run "
      "is not changed. Returns the new run id.",
      "inputSchema": _obj({"run_id": {"type": "string"}, "attempt": {"type": "string", "description": "e.g. place.1"},
-                          "workdir": {"type": "string", "description": "absolute directory for the new run "
-                                                                       "(default: runs/mcp/<new run id>)"}},
+                          "workdir": {"type": "string", "description": "directory for the new run (a relative path is taken from the server's working directory; default: runs/mcp/<new run id>)"}},
                          ["run_id", "attempt"])},
     {"name": "run_step", "description": "Run one step as one or more attempts. Each variant is a params dict "
      "(describe_step lists each step's parameters with types and defaults; values are checked before anything "
