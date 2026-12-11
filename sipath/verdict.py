@@ -94,7 +94,16 @@ def _equivalence(a: dict, checks: dict, notes: list, omitted: list):
             omitted.append("equivalence (equiv: off)")
         return
     r = str(eq.get("result", ""))
-    if r.startswith("equivalent by register correspondence") and (eq.get("base") or {}).get("result") != "equal":
+    clocks = eq.get("clocks") or {}
+    domains = clocks.get("domains")
+    if ((r.startswith("equivalent") or r.startswith("inconclusive")) and
+            ((eq.get("clock_gates_as_enables") and not isinstance(domains, list)) or
+             (isinstance(domains, list) and len(domains) > 1))):
+        detail = ("independent clock edges were not modeled" if domains else
+                  "clock-gate lowering has no recorded clock-domain check")
+        checks["equivalence"] = {"status": "inconclusive", "required": True, "attempt": a["id"],
+                                 "detail": f"{detail} (synthesize again)"}
+    elif r.startswith("equivalent by register correspondence") and (eq.get("base") or {}).get("result") != "equal":
         # recorded before the base check from reset existed (#124): the induction step alone is no proof
         checks["equivalence"] = {"status": "inconclusive", "required": True, "attempt": a["id"],
                                  "detail": f"{r}, without the base check from reset (synthesize again)"}

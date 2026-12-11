@@ -1829,6 +1829,7 @@ class RtlEquivalence(unittest.TestCase):
         self.assertEqual(synth.compare_clocks(synth.clock_domains(bus), synth.clock_domains(bus))["domains"],
                          ["gpio_in[0] rise"])
         two = synth.clock_domains(module([("a", "$dff", 10), ("b", "$dff", 12)]))  # two RTL clocks
+        self.assertIn("independent clock edges", synth.compare_clocks(two, two)["result"])
         with self.assertRaisesRegex(RuntimeError, "netlist's a\\[0\\] is clocked by clk2 rise"):
             synth.compare_clocks(two, synth.clock_domains(module([("a", "$_DFF_P_", 12), ("b", "$_DFF_P_", 12)])))
 
@@ -2186,6 +2187,33 @@ class RtlEquivalence(unittest.TestCase):
         verdict._equivalence({"id": "synth.0", "outputs": {"equiv": {**old, "result": self.PROVEN,
                                                                      "base": {"result": "equal"}}}}, checks, [], [])
         self.assertEqual(checks["equivalence"]["status"], "passed")
+
+    def test_recorded_clock_assumptions(self):
+        from sipath import verdict
+        result = {"result": "equivalent for 10 cycles from reset", "clock_gates_as_enables": {"gates": 1}}
+        for evidence, status in (({}, "inconclusive"), ({"domains": ["a rise", "b rise"]}, "inconclusive"),
+                                 ({"domains": ["clk rise"]}, "passed")):
+            checks = {}
+            verdict._equivalence({"id": "synth.0", "outputs": {"equiv": dict(result, clocks=evidence)}},
+                                 checks, [], [])
+            self.assertEqual(checks["equivalence"]["status"], status)
+
+    def test_historical_clock_proof_in_report_and_metrics(self):
+        from pathlib import Path
+        from sipath import report
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            eq = {"result": "equivalent for 10 cycles from reset", "clock_gates_as_enables": {"gates": 1}}
+            attempt = {"id": "synth.0", "step": "synth", "kind": "tool", "status": "selected", "parent": None,
+                       "outputs": {"equiv": eq}, "params": {}, "metrics": {}, "seconds": 1}
+            graph = {"head": "synth.0", "attempts": [attempt], "steps": {"synth": {"selected": "synth.0"}}}
+            for clocks, status in ((None, "inconclusive"), ({"domains": ["clk rise"]}, "passed")):
+                if clocks:
+                    eq["clocks"] = clocks
+                _write_json(root / "graph.json", graph)
+                report.write(td)
+                self.assertIn("Verification: " + status.upper(), (root / "report.md").read_text())
+                self.assertEqual(_read_json(root / "metrics.json")["flow__verification__status"], status)
 
     def test_base_script_and_register_ties(self):
         """Paired register outputs share a power-up value; logic, init values and second matches do not."""

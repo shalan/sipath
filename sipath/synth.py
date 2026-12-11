@@ -932,6 +932,9 @@ def compare_clocks(gold: tuple[dict, list], gate: tuple[dict, list]) -> dict:
                            f"{'register of that name' if want else 'registers'} by {expected}"
                            f"{f' ({more} more)' if more else ''}: a different clock or edge, which the SAT "
                            "check cannot see")
+    if len(domains) > 1:
+        res["result"] = ("inconclusive (clocks: the proof advances all flops together and cannot check "
+                         f"independent clock edges across {', '.join(res['domains'])})")
     return res
 
 
