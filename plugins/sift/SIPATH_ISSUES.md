@@ -1,10 +1,13 @@
 # sipath issues found while building SiFT
 
-Filed on 2026-12-10 as shalan/sipath#157 to #161, #190, #194 and #195. Items 9 to 12 filed on 2026-12-11 as #219 to #222.
+Filed on 2026-12-10 as shalan/sipath#157 to #161, #190, #194 and #195 (all but #190 fixed in sipath as of
+2026-12-11; each section says by which pull request). Items 9 to 12 filed on 2026-12-11 as #219 to #222.
 
 Ordered by how much they cost a plugin author or a user today.
 
 ## 1. [#157](https://github.com/shalan/sipath/issues/157) synth: bounded equivalence fails falsely on RTL that assigns `'bx`
+
+**Status:** fixed by [#200](https://github.com/shalan/sipath/pull/200).
 
 **Seen on:** picorv32 (the RTL assigns `'bx` in 25 places on purpose and
 leaves datapath registers unreset).
@@ -32,6 +35,8 @@ compare from the first cycle after every register has been written.
 
 ## 2. [#158](https://github.com/shalan/sipath/issues/158) A plugin's tool steps cannot be selected by the default score
 
+**Status:** fixed by [#196](https://github.com/shalan/sipath/pull/196).
+
 **What happens:** a tool step registered by a plugin finishes (`status: ok`)
 and is then rejected with "no score": `scores.auto` recognises only sipath's
 own tool-step metrics (`synth_area_um2`, `chip_check_pass`,
@@ -44,6 +49,8 @@ finished attempt" for a step whose metrics it does not know.
 
 ## 3. [#159](https://github.com/shalan/sipath/issues/159) Tool steps see only the directories sipath mounts
 
+**Status:** fixed by [#196](https://github.com/shalan/sipath/pull/196).
+
 **What happens:** a tool step that needs a PDK file sipath does not use itself
 (here the cell Verilog models, `libs.ref/<lib>/verilog`) gets "No such file or
 directory" inside the container. SiFT works around it with
@@ -53,6 +60,8 @@ directory" inside the container. SiFT works around it with
 or mount the whole PDK tree read-only for tool steps.
 
 ## 4. [#160](https://github.com/shalan/sipath/issues/160) Unit test `TypedConfig.test_resolution_order` fails with a plugin installed
+
+**Status:** fixed by [#196](https://github.com/shalan/sipath/pull/196).
 
 **What happens:** with any plugin installed that registers a signoff check
 (SiFT's `sift_chain`), `params.resolve("signoff", {})["checks"]` includes it
@@ -64,6 +73,8 @@ with entry-point plugins disabled.
 
 ## 5. [#161](https://github.com/shalan/sipath/issues/161) An SDC with an unrecognised command silently disables resume
 
+**Status:** fixed by [#197](https://github.com/shalan/sipath/pull/197).
+
 **What happens:** `set_input_delay … [delete_from_list [all_inputs] [get_ports clk]]`
 makes the SDC "unverified"; every resume then re-runs every step, with one
 WARNING line per step. On picorv32 that is the whole flow each time.
@@ -73,6 +84,8 @@ queries), and print the reason once at the start of the run with the line
 that caused it.
 
 ## 6. [#190](https://github.com/shalan/sipath/issues/190) An antenna diode pushes a net over max fanout after post-route repair
+
+**Status:** open.
 
 **Seen on:** picorv32 with SiFT's scan-enable buffering (placement shifts slightly).
 
@@ -86,6 +99,8 @@ the fanout limit in placement repair, as `repair_margins` do for slew and capaci
 
 ## 7. [#194](https://github.com/shalan/sipath/issues/194) Synthesis cannot map inferred latches
 
+**Status:** fixed by [#211](https://github.com/shalan/sipath/pull/211).
+
 **Seen on:** `examples/rtl/dftbad.v` with an `always @*` latch.
 
 **What happens:** every synthesis variant fails with "cells left unmapped (no Liberty cell: latches or unsupported
@@ -95,6 +110,8 @@ logic?): ['$_DLATCH_P_']", though sky130 hd has latches (`dlxtp`, `dlxtn`, `dlxb
 techmap to the PDK's cells), or say in the error that latches are not supported by design.
 
 ## 8. [#195](https://github.com/shalan/sipath/issues/195) A standard cell instantiated in RTL breaks synthesis's equivalence clock check
+
+**Status:** fixed by [#211](https://github.com/shalan/sipath/pull/211).
 
 **Seen on:** `examples/rtl/dftbad.v` with `sky130_fd_sc_hd__dlxtp_1` instantiated (the workaround for #194).
 

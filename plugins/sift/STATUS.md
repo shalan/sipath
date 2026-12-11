@@ -129,12 +129,13 @@ Open in M0:
   0 after two mismatches); `-fno-life -fno-life-post` avoids it. Not yet reduced to a test case for Verilator.
 - sipath's synthesis cannot map inferred latches, and a standard cell instantiated in RTL breaks its equivalence
   clock check (dftbad instantiates sky130 latches and turns synthesis equivalence off). Filed as shalan/sipath#194
-  and #195.
+  and #195, both fixed by shalan/sipath#211. The example still sets `equiv: "off"`; with #211 sipath's
+  equivalence on dftbad runs but is inconclusive (its divided clock: `r3` on `div`).
 - sky130's scan flip-flops time D setup/hold whatever scan enable is: `set_case_analysis` on scan enable alone
   leaves shift mode timing functional paths. Shift mode now cuts the scan flops' functional data pins.
 - picorv32 with scan-enable buffering fails sipath signoff on one net: a placement repeater (`wire3365`, sipath's,
   present without SiFT too) drives 10 loads, routing adds an antenna diode, 11 > max fanout 10, and post-route
-  repair leaves it. Filed as shalan/sipath#190.
+  repair leaves it. Filed as shalan/sipath#190 (open).
 
 ## Found while building M0: SiFT items
 
@@ -145,4 +146,4 @@ Open in M0:
 
 ## Found while building M0: sipath items
 
-Filed as shalan/sipath#157 to #161 (details in `SIPATH_ISSUES.md`): false equivalence failure on `'bx` RTL (#157), no default score for plugin tool steps (#158), tool-step mounts for plugins (#159), a unit test that fails with plugins installed (#160), an unrecognised SDC command disabling resume (#161).
+Filed as shalan/sipath#157 to #161 (details in `SIPATH_ISSUES.md`): false equivalence failure on `'bx` RTL (#157), no default score for plugin tool steps (#158), tool-step mounts for plugins (#159), a unit test that fails with plugins installed (#160), an unrecognised SDC command disabling resume (#161). All five are fixed: #157 by shalan/sipath#200, #158 to #160 by #196, #161 by #197.
