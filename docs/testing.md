@@ -133,9 +133,8 @@ Netgen LVS, for the same source commit and child digest on each platform.
   PDK or image cannot pass as tested; a live run with no regression limits
   fails too. What may skip, with the reason in the log: a test of a tool the
   job does not have (cdlns without PyTorch, `LiveMagic` without the Magic
-  image); `LiveOpenFrame` leaves its precheck step out when the precheck image
-  is missing, which the default image makes unlikely: check its log for the
-  step.
+  image). The OpenFrame classes need the precheck image and fail without it:
+  cf-precheck's Netgen LVS is their only LVS.
 - **`tutorial`** (with `live`) runs the tutorial notebook's first part on the
   native path, no Docker (`install-tools`, `install-pdk`, gcd8 to signoff,
   explore mode) through `notebooks/smoke.py`: a cell fails when it raises or
