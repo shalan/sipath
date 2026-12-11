@@ -218,6 +218,70 @@ test-mode fixes): 52 bits, 17 patterns. An independent player that walks the
 TAP from the SVF text alone, with every input but the TAP pins at 0, matched
 all 1,628 and 714 checked bits; a flipped TDO bit failed.
 
+### JTAG only: no test pins
+
+`access: jtag` reaches the chains through the TAP alone: scan enable, the
+scan-ins and scan-outs and test mode are internal nets, so the design gains no
+pin but the TAP's (none at all when the TAP is on existing pins, below).
+`sift_prep` drives test mode from the TAP's SCAN select (a buffer,
+`sift_jtag_scan_tm_buf`); `sift_stitch` stitches to temporary ports, then the
+hookup drives scan enable from the TAP (a buffer), wires each lockup latch
+straight to its chain's scan-in, takes the TAP's return from the last chain's
+scan-out, repoints OpenROAD's scan-chain records at those pins, and removes the
+ports at the end of the step.
+
+The analyses still work on ports. Each reads an *access view* of the netlist
+(`sipath_sift/access.py`): every test net cut from its driver and made a port
+again, a scan-out given an output port on its net. ATPG, the chain trace,
+`sift_equiv`, `sift_timing` and the direct pattern replay read the view; the
+JTAG self-test and the replay through the TAP run on the routed netlist itself,
+which checks the hookup through the TAP pins alone. Timing of the chains in the
+TCK domain is not checked yet: `sift_timing` times the view's direct access.
+
+The TAP's pins can be bits of the design's own ports, a harness's pads, that
+nothing uses: inputs that nothing loads, and for TDO an output driven by a
+constant or straight from an input port (a harness's loopback), which the TAP
+then drives instead. `tap.pins.tdo_oeb` names the pad's active-low output
+enable, driven from the TAP's `tdo_en`. `boundary_scan.include` limits the cells
+to the pads you use. With pins on port bits the BSDL lists the pads as scalar
+ports (`gpio_in[9]` becomes `gpio_in_9`), since BSDL's TAP ports must be bits,
+and leaves the design's other pins out.
+
+```yaml
+clock_nets: ["sift_c_gpio_in[0]"]
+extensions:
+  sift:
+    access: jtag
+    boundary_scan: {enable: true, include: ["gpio_in[1]", "gpio_out[5]"]}
+    tap:
+      pins: {tck: "gpio_in[9]", tms: "gpio_in[10]", tdi: "gpio_in[11]", trst_n: "gpio_in[12]",
+             tdo: "gpio_out[13]", tdo_oeb: "gpio_oeb[13]"}
+```
+
+A TCK in the design's SDC (a pad) is not a scan clock: `sift_prep` leaves the
+TAP's pins out of the clocks it reads there.
+
+### The OpenFrame template
+
+```sh
+python3 -m sipath new my_chip --template openframe_sift --set inputs=4 --set outputs=4
+python3 -m sipath run my_chip/design.yaml
+```
+
+writes an OpenFrame project (harness `openframe`) whose wrapper keeps the
+frame's ports exactly: pad 0 the clock, the core's inputs and outputs, then TCK,
+TMS, TDI and TRST_N on the next four pads and TDO (with its output enable) on
+the fifth, 1 + inputs + outputs + 5 ≤ 15 pads on the east edge. The flow runs
+SiFT with `access: jtag`, boundary cells on the core's pads, ATPG and the SVF,
+signoff, `precheck` and `integrate`. Parameters: `name`, `core`, `inputs`,
+`outputs`, `chains`, `clock_ns`, `tck_ns`, `idcode`.
+
+TCK is a CTS root next to the core's clock (`clock_nets`), and CTS places its
+buffers 40 um apart: the TAP and the boundary cells sit within about 100 um,
+where the default spacing leaves the tree without a level and its root over
+the fanout limit. The 4-in/4-out example runs the whole flow: DFT PASSED, the
+precheck's 12 checks pass (LVS and OEB included).
+
 The STIL and the pattern testbench begin with a `test_setup` cycle that gives
 held inputs their opposite value first: a reset held from power-up, like
 trst_n, then has an edge a simulator sees.
@@ -231,11 +295,15 @@ trst_n, then has an edge a simulator sees.
 - Verilator replay models macros by their pins (outputs 0) and refuses macros
   with bus pins and three-state cells (Icarus then replays everything).
 - Every clock pulses together in capture (no per-clock capture).
-- Boundary scan: no cells on inout pins (refused), no observe-only cells, and
-  TCK is not in the design's SDC: add a `create_clock` for it to time the TAP.
-  Behind the TAP (`access: both`) only rising-edge scan flops, and
-  `clock_nets` must name the SCAN clock muxes' outputs. `access: jtag` (no scan
-  ports) is not in this release.
+- Inout ports: only ones the logic leaves alone (a harness's analog pads); the
+  analyses stop on an inout that a cell uses.
+- Boundary scan: no cells on inout pins (refused; with `include` they pass
+  through), no observe-only cells, and TCK is not in the design's SDC: add a
+  `create_clock` for it to time the TAP (the OpenFrame template does).
+  Behind the TAP (`access: both` or `jtag`) only rising-edge scan flops, and
+  `clock_nets` must name the SCAN clock muxes' outputs. With `access: jtag` the
+  chains' timing is checked through the access view's direct ports, not from
+  TCK.
 - OpenROAD fills chains to the length limit: chains can differ by more than
   one flop (dftbad: 7, 7, 7, 5), with the longest chain as short as possible.
 

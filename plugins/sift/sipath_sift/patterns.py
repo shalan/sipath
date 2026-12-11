@@ -87,7 +87,7 @@ def model(g, db_: dict, pat: dict, chains: list[dict], period: float = 100.0) ->
                     inputs.append((b, "tie", 0))
             elif p.direction == "output":
                 outputs.append((b, "so" if b in so_used else "po" if b in po_k else "x"))
-            else:
+            elif not g.floating(b):  # an inout pad nothing uses stays unconnected
                 raise ValueError(f"inout port {b}: not supported")
     L = max(ch["length"] for ch in chains)
     mod = Model(g.mod.name, float(period), inputs, outputs, chains, L)

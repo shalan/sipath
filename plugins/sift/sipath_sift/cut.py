@@ -10,7 +10,7 @@ masked. Physical-only cells are dropped. Names are mapped back in ``CutMap``.
 """
 from __future__ import annotations
 
-import fnmatch
+from .names import any_match
 import re
 from dataclasses import dataclass, field
 
@@ -292,14 +292,14 @@ def build(g: Graph, ff_order: list[str], holds: dict[str, int], masks: list[str]
                 ports.append(("input", f"sift_pi_{k}"))
                 assigns.append(f"assign {nm.ref(b)} = sift_pi_{k};")
         elif p.direction == "output":
-            if any(fnmatch.fnmatchcase(b, m) or fnmatch.fnmatchcase(p.name, m) for m in masks):
+            if any_match(b, masks) or any_match(p.name, masks):
                 cmap.masked.append(b)
                 continue
             k = len(cmap.po)
             cmap.po.append(b)
             ports.append(("output", f"sift_po_{k}"))
             assigns.append(f"assign sift_po_{k} = {nm.ref(b)};")
-        else:
+        elif not g.floating(b):  # an inout pad nothing uses is left out; one the logic uses is not supported
             raise ValueError(f"inout port {b}: not supported in this release")
     cmap.ff = list(ff_order)
     ports += [("input", f"sift_ppi_{k}") for k in range(len(ff_order))]

@@ -26,6 +26,8 @@ Other rules: ``async_input`` (a set/reset from an input: held inactive, info), `
 from __future__ import annotations
 
 import fnmatch
+
+from .names import any_match
 import itertools
 from collections import deque
 
@@ -319,7 +321,7 @@ def check(g: Graph, clock_ports: list[str], exclude: list[str], se: str = "scan_
         return _pre["v"]
 
     def excluded_(inst):
-        return any(fnmatch.fnmatchcase(inst.name, p) for p in exclude)
+        return any_match(inst.name, exclude)
     # 1. asynchronous set/reset straight from an input: held inactive (not for flops kept out of the chains)
     for inst, c in flops:
         if excluded_(inst):

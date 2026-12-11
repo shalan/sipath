@@ -70,6 +70,12 @@ class Graph:
     def net(self, name: str) -> str:
         return self._find(name)
 
+    def floating(self, bit: str) -> bool:
+        """Whether port ``bit`` connects to nothing: its net has no cell pin and no other port (an inout pad the
+        design leaves alone, such as a harness's analog pins)."""
+        n = self.net(bit)
+        return all(not p.inst and p.pin == bit for p in self.drivers.get(n, []) + self.loads.get(n, []))
+
     def cell(self, inst: str):
         return self.lib.get(self.insts[inst].cell)
 

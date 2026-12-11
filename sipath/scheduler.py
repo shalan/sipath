@@ -340,6 +340,9 @@ class Ctx:
     # fn(ctx) run after the checkpoint is saved, in the same process: observations of the saved state
     # (heatmaps) that may disturb the process but never the checkpoint or the metrics read before it
     after_save: list = field(default_factory=list)
+    # fn(ctx) run after the metrics are read, just before the checkpoint is saved: database edits the timing
+    # network would not survive in this process (e.g. removing a port), so they come after every timing query
+    before_save: list = field(default_factory=list)
     # the attempt's other processes (tools): add(p) / discard(p) / cancelled; Flow.cancel kills them (p.kill())
     processes: object = None
 
@@ -1316,6 +1319,8 @@ class Flow:
             metrics = self.checkpoints.metrics(session)
             metrics.update(ctx.metrics)
             t1 = mark("metrics", t1)
+            for edit in ctx.before_save:
+                edit(ctx)
             self.checkpoints.save(session, odb)
             t1 = mark("write_db", t1)
             if ctx.after_save:

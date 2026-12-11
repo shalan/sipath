@@ -31,20 +31,58 @@ def _ident(name: str) -> str:
     return name if _SIMPLE.fullmatch(name) else "\\" + name + " "
 
 
-def plan(ports, exclude: set[str], order: str = "name") -> list[dict]:
+def plan(ports, exclude: set[str], order: str = "name", include=None) -> list[dict]:
     """The boundary register, TDI first: [{"cell": k, "bit", "port", "dir": input|output}]. ``ports``: the
-    design's ports (name, direction, width, lsb); ``exclude``: port names (or bits) without a cell. Inout ports are
-    refused for now."""
+    design's ports (name, direction, width, lsb); ``exclude``: port names (or bits) without a cell; ``include``:
+    patterns (fnmatch) of the bits that get one, when given (the rest pass straight through). Inout ports with a
+    cell are refused for now."""
+    from .names import any_match
     cells = []
     for p in sorted(ports, key=lambda p: p.name) if order == "name" else ports:
         if p.name in exclude:
             continue
-        if p.direction not in ("input", "output"):
+        bits = [b for b in p.bits() if b not in exclude
+                and (include is None or any_match(b, include))]
+        if bits and p.direction not in ("input", "output"):
             raise ValueError(f"boundary scan: inout port {p.name} is not supported yet")
-        for b in p.bits():
-            if b not in exclude:
-                cells.append({"cell": len(cells), "bit": b, "port": p.name, "dir": p.direction})
+        for b in bits:
+            cells.append({"cell": len(cells), "bit": b, "port": p.name, "dir": p.direction})
     return cells
+
+
+def bound_pins(pins: dict, ports) -> set[str]:
+    """The TAP pins (``pins``: tck, tms, tdi, tdo, trst_n and tdo_oeb) that are bits of the design's own ports (a
+    harness's pads), not ports of their own."""
+    have = {b for p in ports for b in p.bits()}
+    return {v for v in pins.values() if v and v in have}
+
+
+class Pad:
+    """A scalar port (name, direction) for the pad-level BSDL."""
+    width = 0
+    lsb = 0
+
+    def __init__(self, name: str, direction: str):
+        self.name, self.direction = name, direction
+
+
+def _pin(pins: dict, k: str, bound: set[str]) -> str:
+    return _ref(pins[k]) if pins[k] in bound else _ident(pins[k])
+
+
+def _tb_pins(pins: dict, ports):
+    """A testbench's TAP pins: (refs tck, tms, tdi, tdo, trst_n; declarations; the DUT's port names; the port
+    bits the TAP uses). Pins on the design's port bits are driven through those ports' regs."""
+    bound = bound_pins(pins, ports)
+    refs = tuple(_pin(pins, k, bound) for k in ("tck", "tms", "tdi", "tdo", "trst_n"))
+    tck, tms, tdi, tdo, trst = refs
+    decl, init = [], []
+    for k, ref, v in (("tck", tck, 0), ("tms", tms, 1), ("tdi", tdi, 0), ("trst_n", trst, 1)):
+        (init if pins[k] in bound else decl).append((ref, v))
+    lines = ([f"  reg {', '.join(f'{r} = {v}' for r, v in decl)};"] if decl else []) + \
+        ([] if pins["tdo"] in bound else [f"  wire {tdo};"])
+    names = [p.name for p in ports] + [pins[k] for k in ("tck", "tms", "tdi", "trst_n", "tdo") if pins[k] not in bound]
+    return refs, lines, names, bound, init
 
 
 def _decl(p, prefix: str = "") -> str:
@@ -69,14 +107,21 @@ def wrapper(top: str, core: str, ports, cells: list[dict], pins: dict, idcode: i
     boundary register's end until sift_stitch moves it to the last chain's scan-out); the TAP's scan enable is the
     net ``sift_scan_se`` (sift_stitch ORs it into the chains' scan enable)."""
     n = len(cells)
-    names = [p.name for p in ports] + [pins[k] for k in ("tck", "tms", "tdi", "trst_n", "tdo")]
+    bound = bound_pins(pins, ports)  # pins on the design's own port bits: no new port
+    own = [k for k in ("tck", "tms", "tdi", "trst_n", "tdo") if pins[k] not in bound]
+    names = [p.name for p in ports] + [pins[k] for k in own]
     out = [f"module {_ident(top)} ({', '.join(_ident(x) for x in names)});"]
     for p in ports:
         out.append(f"  {p.direction} {_decl(p)};")
-    out += [f"  input {_ident(pins[k])};" for k in ("tck", "tms", "tdi", "trst_n")]
-    out.append(f"  output {_ident(pins['tdo'])};")
+    out += [f"  input {_ident(pins[k])};" for k in own if k != "tdo"]
+    if "tdo" in own:
+        out.append(f"  output {_ident(pins['tdo'])};")
     for p in ports:
-        out.append(f"  wire {_decl(p, 'sift_c_')};")
+        if p.direction != "inout":  # an inout goes straight to the core
+            out.append(f"  wire {_decl(p, 'sift_c_')};")
+    oeb = pins.get("tdo_oeb")
+    if oeb:
+        out.append("  wire sift_tdo_en;")
     out.append(f"  wire [{n}:0] sift_bs_chain;")
     out.append("  wire sift_bs_shift, sift_bs_capture, sift_bs_capture_in, sift_bs_update, sift_bs_mode_out, "
                "sift_bs_mode_in;")
@@ -84,26 +129,33 @@ def wrapper(top: str, core: str, ports, cells: list[dict], pins: dict, idcode: i
     keep = "  (* keep *) wire" if scan else "  wire"
     out.append(f"{keep} sift_scan_se;")  # sift_stitch connects to these by name
     out.append(f"{keep} sift_scan_sel;")
-    out.append(f"  assign sift_bs_chain[0] = {_ident(pins['tdi'])};")
-    tck, trst = _ident(pins["tck"]), _ident(pins["trst_n"])
+    out.append(f"  assign sift_bs_chain[0] = {_pin(pins, 'tdi', bound)};")
+    tck, trst = _pin(pins, "tck", bound), _pin(pins, "trst_n", bound)
     ret = "sift_scan_ret" if scan else "1'b0"
     out.append(f"  sift_tap #(.IDCODE(32'h{idcode:08x}), .HAS_SCAN({1 if scan else 0})) sift_jtag_tap (.tck({tck}), "
-               f".tms({_ident(pins['tms'])}), .tdi({_ident(pins['tdi'])}), .trst_n({trst}), "
-               f".tdo({_ident(pins['tdo'])}), .tdo_en(), .bsr_shift(sift_bs_shift), .bsr_capture(sift_bs_capture), "
+               f".tms({_pin(pins, 'tms', bound)}), .tdi({_pin(pins, 'tdi', bound)}), .trst_n({trst}), "
+               f".tdo({_pin(pins, 'tdo', bound)}), .tdo_en({'sift_tdo_en' if oeb else ''}), "
+               ".bsr_shift(sift_bs_shift), .bsr_capture(sift_bs_capture), "
                ".bsr_update(sift_bs_update), .mode_out(sift_bs_mode_out), .mode_in(sift_bs_mode_in), "
                f".bsr_capture_in(sift_bs_capture_in), .bsr_tdo(sift_bs_chain[{n}]), .scan_sel(sift_scan_sel), "
                f".scan_se(sift_scan_se), .scan_clk(sift_scan_clk), .scan_tdo({ret}));")
     if scan:
         cell, a, x = scan["buffer"]
         out.append(f"  {cell} {SCAN_RET} (.{a}(sift_bs_chain[{n}]), .{x}(sift_scan_ret));")
-    conns = ", ".join(f".{_ident(p.name)}({_ident('sift_c_' + p.name)})" for p in ports)
+    if oeb:  # TDO's pad drives only while shifting (the enable is active low)
+        out.append(f"  assign {_ref(oeb)} = ~sift_tdo_en;")
+    conns = ", ".join(f".{_ident(p.name)}({_ident(('' if p.direction == 'inout' else 'sift_c_') + p.name)})"
+                      for p in ports)
     out.append(f"  {_ident(core)} sift_core ({conns});")
+    tap_out = {pins["tdo"], oeb} & bound  # outputs the TAP drives in place of the core
     has = {c["bit"]: c for c in cells}
     clocks = list((scan or {}).get("clocks") or [])
     resets = dict((scan or {}).get("resets") or {})
     for p in ports:
         for b in p.bits():
             c = has.get(b)
+            if p.direction == "inout" or b in tap_out:
+                continue
             if c is None:
                 if p.direction == "input":
                     src = _ref(b)
@@ -134,10 +186,18 @@ def bsdl(top: str, ports, cells: list[dict], pins: dict, idcode: int, tck_hz: fl
          linkage: list[tuple[str, str]] = (), scan: bool = False) -> str:
     """The BSDL (IEEE 1149.1-2001) of the wrapped design. Pins are numbered in port order (a macro has no
     package); cell 0 is the one next to TDO. ``linkage``: (name, direction) of other ports without a cell (scan
-    test ports), listed as in or out bits."""
+    test ports), listed as in or out bits. With TAP pins on bits of the design's ports (a harness's pads), BSDL's
+    TAP ports must be scalars: the entity then lists one ``bit`` per pad with a cell and per TAP pin, named after
+    the bit (``gpio_in[9]`` -> ``gpio_in_9``), and leaves the design's other pins out."""
     ent = top
     plist, pin_map, num = [], [], 1
+    bound = bound_pins(pins, ports)
+    pad = (lambda b: re.sub(r"\[(\d+)\]$", r"_\1", b)) if bound else (lambda b: b)
+    pins = {k: pad(v) if v in bound else v for k, v in pins.items()}
     jt = [(pins["tck"], "in"), (pins["tms"], "in"), (pins["tdi"], "in"), (pins["trst_n"], "in"), (pins["tdo"], "out")]
+    if bound:  # pads, not the wrapper's vectors
+        ports = [Pad(pad(c["bit"]), c["dir"]) for c in cells]
+        cells = [{**c, "bit": pad(c["bit"])} for c in cells]
     for p in ports:
         kind = "in" if p.direction == "input" else "out"
         if p.width:
@@ -166,7 +226,8 @@ def bsdl(top: str, ports, cells: list[dict], pins: dict, idcode: int, tck_hz: fl
     idbits = f"{idcode:032b}"
     ops_ = ", ".join(f"{k} ({v})" for k, v in [*IR.items(), *([("SCAN", SCAN_IR)] if scan else [])])
     lines = [
-        f"-- BSDL for {top}, written by SiFT. Cell 0 is next to TDO.",
+        f"-- BSDL for {top}, written by SiFT. Cell 0 is next to TDO."
+        + ("\n-- The pads with a boundary cell and the TAP's; the design's other pins are not listed." if bound else ""),
         f"entity {ent} is",
         '  generic (PHYSICAL_PIN_MAP : string := "DIE");',
         "  port (",
@@ -210,10 +271,10 @@ def testbench(top: str, ports, cells: list[dict], pins: dict, idcode: int, holds
     import random
     rnd = random.Random(seed)
     n = len(cells)
-    ins = [b for p in ports if p.direction == "input" for b in p.bits()]
-    outs = [b for p in ports if p.direction == "output" for b in p.bits()]
+    (tck, tms, tdi, tdo, trst), pin_lines, names, bound, pin_init = _tb_pins(pins, ports)
+    ins = [b for p in ports if p.direction == "input" for b in p.bits() if b not in bound]
+    outs = [b for p in ports if p.direction == "output" for b in p.bits() if b not in bound]
     free = [b for b in ins if b not in holds]
-    tck, tms, tdi, tdo, trst = (_ident(pins[k]) for k in ("tck", "tms", "tdi", "tdo", "trst_n"))
     h = period / 2
     L = []
     L.append(f"// SiFT JTAG self-test for {top}: drives only the JTAG pins and the design's inputs.")
@@ -222,9 +283,7 @@ def testbench(top: str, ports, cells: list[dict], pins: dict, idcode: int, holds
     for p in ports:
         kind = "reg" if p.direction == "input" else "wire"
         L.append(f"  {kind} {_decl(p)};")
-    L.append(f"  reg {tck} = 0, {tms} = 1, {tdi} = 0, {trst} = 1;")
-    L.append(f"  wire {tdo};")
-    names = [p.name for p in ports] + [pins[k] for k in ("tck", "tms", "tdi", "trst_n", "tdo")]
+    L += pin_lines
     L.append(f"  {_ident(top)} sift_dut ({', '.join(f'.{_ident(x)}({_ident(x)})' for x in names)});")
     L.append("  integer sift_checks = 0, sift_failed = 0, sift_i;")
     L.append(f"  reg [{max(n, 32) - 1}:0] sift_out;")
@@ -251,6 +310,8 @@ def testbench(top: str, ports, cells: list[dict], pins: dict, idcode: int, holds
     L.append("  initial begin")
     for b in ins:
         L.append(f"    {_ref(b)} = 1'b{holds.get(b, 0)};")
+    for r, v in pin_init:
+        L.append(f"    {r} = 1'b{v};")
     L.append(f"    #{period:g} {trst} = 0; #{period:g} {trst} = 1; #{period:g};  // a falling edge resets the TAP")
     L.append("    repeat (5) sift_clock(1, 0); sift_clock(0, 0);  // Test-Logic-Reset, then Run-Test/Idle")
     # 1. IDCODE after reset
@@ -386,6 +447,21 @@ def merge(core_mod, wrap_mod, pins: dict):
     return out
 
 
+def test_mode_net(mod, lib, tm: str, avoid) -> dict:
+    """access: jtag: test mode is no port: the net ``tm`` (the port drc.apply made) becomes an internal net driven
+    by a buffer from the TAP's SCAN select (on exactly when the chains are reached). A fix record."""
+    from .edit import Editor
+    f = lib.find("a", ["a"], avoid)
+    if f is None:
+        raise RuntimeError("sift_prep: no buffer in the library for test mode under SCAN")
+    c, pins, o = f
+    mod.ports = [p for p in mod.ports if p.name != tm]
+    if tm not in mod.wires:
+        mod.wires.append(tm)
+    inst = Editor(mod, prefix=SCAN_PREFIX).cell("tm_buf", c.name, {pins["a"]: "sift_scan_sel", o: tm})
+    return {"fix": "scan_tm", "what": "test mode is the TAP's SCAN select (no test-mode pin)", "added": [inst]}
+
+
 def test_mode_or(mod, lib, tm: str, avoid) -> dict:
     """Every load of the test-mode net moved to OR(test mode, the TAP's SCAN select): a fix record."""
     from .edit import Editor
@@ -484,17 +560,15 @@ def scan_testbench(top: str, ports, pins: dict, streams: dict, holds: dict[str, 
     T = streams["length"]
     np_ = len(streams["tdi"]) - 1
     count = np_ - first if count is None else min(count, np_ - first)
-    tck, tms, tdi, tdo, trst = (_ident(pins[k]) for k in ("tck", "tms", "tdi", "tdo", "trst_n"))
     h = period / 2
     L = ["`timescale 1ns/1ps", f"// SiFT: scan patterns {first}..{first + count - 1} of {top} through the TAP "
          f"(SCAN, {T}-bit data register)", "module sift_jtag_scan_tb;"]
     ports = list(ports) + list(extra)
+    (tck, tms, tdi, tdo, trst), pin_lines, names, bound, pin_init = _tb_pins(pins, ports)
     for p in ports:
         kind = "reg" if p.direction == "input" else "wire"
         L.append(f"  {kind} {_decl(p)};")
-    L.append(f"  reg {tck} = 0, {tms} = 1, {tdi} = 0, {trst} = 1;")
-    L.append(f"  wire {tdo};")
-    names = [p.name for p in ports] + [pins[k] for k in ("tck", "tms", "tdi", "trst_n", "tdo")]
+    L += pin_lines
     L.append(f"  {_ident(top)} sift_dut ({', '.join(f'.{_ident(x)}({_ident(x)})' for x in names)});")
     L += ["  integer sift_bad, sift_failed = 0, sift_mism = 0, sift_k;", "  reg sift_tdo;",
           f"  reg [{T - 1}:0] sift_out, sift_in, sift_want, sift_care;",
@@ -510,7 +584,10 @@ def scan_testbench(top: str, ports, pins: dict, streams: dict, holds: dict[str, 
     for p in ports:
         if p.direction == "input":
             for b in p.bits():
-                L.append(f"    {_ref(b)} = 1'b{holds.get(b, 0)};")
+                if b not in bound:
+                    L.append(f"    {_ref(b)} = 1'b{holds.get(b, 0)};")
+    for r, v in pin_init:
+        L.append(f"    {r} = 1'b{v};")
     L.append(f"    #{period:g} {trst} = 0; #{period:g} {trst} = 1; #{period:g};")
     L.append("    repeat (5) sift_clock(1, 0); sift_clock(0, 0);")
     L.append(f"    sift_sir(4'b{SCAN_IR});")

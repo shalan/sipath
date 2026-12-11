@@ -2492,7 +2492,9 @@ class Harnesses(unittest.TestCase):
                             region=(1400, 1950, 1800, 2350))
         with open(out) as f:
             rows = re.findall(r"ROW ROW_(\d+) unithd (\d+) (\d+) (N|FS) DO (\d+)", f.read())
-        self.assertEqual(len(rows), int(400 / 2.72))
+        first = -(-1950000 // 2720) * 2720  # the first row on the row grid (on the horizontal tracks)
+        self.assertEqual(int(rows[0][2]), first)
+        self.assertEqual(len(rows), (2350000 - first) // 2720)
         self.assertEqual([r[3] for r in rows[:3]], ["N", "FS", "N"])
         self.assertTrue(all(int(r[1]) % 460 == 0 and int(r[1]) >= 1400000 for r in rows))
         with self.assertRaisesRegex(ValueError, "empty or outside"):
@@ -2508,19 +2510,20 @@ class Harnesses(unittest.TestCase):
         self.assertEqual(h.floorplan(pdk, out, ["gpio_in[0]"])[1], [])
         _, ch = h.floorplan(pdk, out, ["gpio_in[0]", "resetb_l"])
         # two rows on the region's row grid at the core's bottom, from the pin under the whole region
-        self.assertEqual(ch, [(-95, 540960, 3119720), (-94, 540960, 3119720)])
+        self.assertEqual(ch, [(-96, 540960, 3119720), (-95, 540960, 3119720)])
         with open(out) as f:
             rows = re.findall(r"ROW (ROW|PINCH)_(\d+) unithd (\d+) (\d+) (N|FS) DO (\d+)", f.read())
-        self.assertEqual(rows[0][2:5], ("2900300", "300000", "N"))
-        self.assertEqual(rows[-2:], [("PINCH", str(len(rows) - 2), "540960", "41600", "FS", "5606"),
-                                     ("PINCH", str(len(rows) - 1), "540960", "44320", "N", "5606")])
+        self.assertEqual(rows[0][2:5], ("2900300", "301920", "N"))  # 300 um snapped up to the row grid
+        self.assertTrue(all(int(r[3]) % 340 == 0 for r in rows))  # every row on met1's track grid
+        self.assertEqual(rows[-2:], [("PINCH", str(len(rows) - 2), "540960", "40800", "N", "5606"),
+                                     ("PINCH", str(len(rows) - 1), "540960", "43520", "FS", "5606")])
         self.assertEqual(harness.get("openframe", {"core_region": [2900.0, 300.0, 3120.0, 4650.0],
                                                    "pin_channels": False}).floorplan(pdk, out, ["resetb_l"])[1], [])
         # beside the region (west, at its heights): up to it, never over its rows, a strap pitch long
         die, dbu, _ = harness.parse_def_pins(self.tpl)
         ch = harness.pin_channels([(0, 1000000)], die, dbu, 0.46, 2.72, 40, (2900, 300, 3120, 4650), 300,
                                   min_len=213.1)
-        self.assertEqual([k for k, _, _ in ch], [257, 258])
+        self.assertEqual([k for k, _, _ in ch], [256, 257])
         self.assertTrue(all(a == 40020 and b <= 2895300 for _, a, b in ch))
 
     def test_pin_repeater_path(self):

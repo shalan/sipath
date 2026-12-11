@@ -24,7 +24,7 @@ from sipath.tools.run import run_tool
 
 from sipath.report import to_html
 
-from . import config, db as sdb, patterns, report, simmodels
+from . import access, config, db as sdb, patterns, report, simmodels
 from .atpg import final_netlist
 from .netgraph import Graph
 from .steps import library, liberty_files, trace_all
@@ -127,7 +127,7 @@ def _jtag_selftest(ctx, db_: dict, g: Graph, net: str, top: str, period: float) 
             "fails": re.findall(r"SIFT_JTAG_FAIL (.*)", log)[:10], "testbench": tb, "cells": len(j["cells"])}
 
 
-def _jtag_scan(ctx, db_: dict, mdl, net: str, top: str, out_dir: str, sample: int) -> dict:
+def _jtag_scan(ctx, db_: dict, mdl, g: Graph, net: str, top: str, out_dir: str, sample: int) -> dict:
     """The patterns through the TAP's SCAN instruction: the SVF (every pattern, ``patterns/<top>.svf``) and a
     replay of its first ``sample`` patterns on the final netlist with the PDK's models (Icarus)."""
     from sipath.netlist import Port
@@ -136,7 +136,8 @@ def _jtag_scan(ctx, db_: dict, mdl, net: str, top: str, out_dir: str, sample: in
     ports = [Port(**p) for p in j["ports"]]
     cells = j["cells"]
     has = {c["bit"] for c in cells}
-    loose = [b for b in mdl.pi if b not in has]
+    # inputs no cell sees (a frame's unused pads, its loopback constants wired to pad controls) capture nothing
+    loose = [b for b in mdl.pi if b not in has and any(ld.inst for ld in g.loads.get(g.net(b), []))]
     if loose:
         return {"replayed": 0, "failed": 0, "reason": f"inputs without a boundary cell take part in capture: "
                 f"{loose[:5]} (the SVF cannot set them)"}
@@ -152,7 +153,7 @@ def _jtag_scan(ctx, db_: dict, mdl, net: str, top: str, out_dir: str, sample: in
         if p not in holds and p not in j["pins"].values():
             holds[p] = v
     known = {p.name for p in ports} | set(j["pins"].values())
-    extra = [Port(name=x, direction="input") for x in [pt["se"], *pt["si"], *([pt["tm"]] if pt.get("tm") else [])]
+    extra = [] if access.virtual(db_) else [Port(name=x, direction="input") for x in [pt["se"], *pt["si"], *([pt["tm"]] if pt.get("tm") else [])]
              if x not in known] + [Port(name=x, direction="output") for x in pt["so"] if x not in known]
     n = min(sample, len(mdl.patterns)) if sample else len(mdl.patterns)
     tb = ctx.path("sift_jtag_scan_tb.v")
@@ -239,7 +240,8 @@ def sift_replay(ctx):
     with open(pats_path) as fh:
         pat = json.load(fh)
     top = ctx.design.top
-    net = final_netlist(ctx)
+    real = final_netlist(ctx)  # the JTAG tests run on it; the direct replay on its access view (the same file
+    net = access.view(real, top, library(ctx), db_, ctx.path("sift_access.v"))  # unless access: jtag)
     g = Graph.read(net, top, library(ctx))
     chains, problems = trace_all(g, db_)
     if problems["errors"]:
@@ -287,9 +289,9 @@ def sift_replay(ctx):
         failed += ic["failed"]
         fails += [f"icarus: {f}" for f in ic["first_failures"]]
     if db_.get("jtag"):
-        res["jtag"] = _jtag_selftest(ctx, db_, g, net, top, float(r.get("period") or 100))
+        res["jtag"] = _jtag_selftest(ctx, db_, g, real, top, float(r.get("period") or 100))
     if (db_.get("stitch") or {}).get("jtag_scan"):
-        res["jtag_scan"] = _jtag_scan(ctx, db_, mdl, net, top, out_dir, int(r.get("jtag_sample") or 8))
+        res["jtag_scan"] = _jtag_scan(ctx, db_, mdl, g, real, top, out_dir, int(r.get("jtag_sample") or 8))
         js = res["jtag_scan"]
         if js.get("failed") or not js.get("replayed"):
             failed += 1

@@ -18,4 +18,4 @@ sift = "sipath_sift"
 packages = ["sipath_sift"]
 
 [tool.setuptools.package-data]
-sipath_sift = ["rtl/*.v"]
+sipath_sift = ["rtl/*.v", "templates/*/*"]

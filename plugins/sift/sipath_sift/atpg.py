@@ -15,7 +15,7 @@ from sipath import registry
 from sipath.params import Param
 from sipath.tools.run import run_tool
 
-from . import config, db as sdb
+from . import access, config, db as sdb
 from .quaigh import (COVERAGE, NETWORK, TOOLS_IMAGE, YOSYS, atpg as run_atpg,  # noqa: F401
                      blif_ports, read_patterns, tools_image)
 from .netgraph import Graph
@@ -47,7 +47,7 @@ def sift_atpg(ctx):
         return
     db_ = sdb.from_ctx(ctx)
     lib = library(ctx)
-    net = final_netlist(ctx)
+    net = access.view(final_netlist(ctx), ctx.design.top, lib, db_, ctx.path("sift_access.v"))
     g = Graph.read(net, ctx.design.top, lib)
     order = [c for ch in db_["chains"] for c in ch["cells"]]
     holds = dict(db_["constraints"].get("hold") or {})

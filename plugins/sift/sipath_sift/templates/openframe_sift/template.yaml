@@ -1,0 +1,22 @@
+name: openframe_sift
+description: >
+  A design in the ChipFoundry OpenFrame (harness openframe) with SiFT's design for test: your
+  core on the east-edge pads, a scan chain reached through JTAG alone (five more pads: TCK,
+  TMS, TDI, TRST_N, TDO with its output enable), boundary cells on the core's pads, ATPG,
+  an SVF of the patterns, and the flow that signs off, prechecks and integrates this frame.
+harness: openframe
+params:
+  name:     {type: str, default: my_openframe_dft, identifier: true, doc: "project and design name"}
+  core:     {type: str, default: user_core, identifier: true, doc: "the core module (clk, rst_n, in[INPUTS-1:0], out[OUTPUTS-1:0])"}
+  inputs:   {type: int, default: 4, min: 1, doc: "core inputs: pads 1..inputs"}
+  outputs:  {type: int, default: 4, min: 1, doc: "core outputs: the pads after the inputs"}
+  chains:   {type: int, default: 1, min: 1, doc: "scan chains (all behind the TAP)"}
+  clock_ns: {type: float, default: 20.0, min: 1, doc: "clock period on pad 0"}
+  tck_ns:   {type: float, default: 100.0, min: 10, doc: "TCK period"}
+  idcode:   {type: str, default: "0x00000001", doc: "the TAP's IDCODE (32-bit hex, bit 0 set)"}
+derive: openframe_sift_pads   # sipath_sift.openframe: pads 0 clock, inputs, outputs, then the five JTAG pads
+files:
+  design.yaml: design.yaml.in
+  rtl/{{name}}_wrapper.v: wrapper.v.in
+  rtl/{{core}}.v: core.v.in
+  rtl/{{name}}.sdc: top.sdc.in

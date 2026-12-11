@@ -116,7 +116,11 @@ def prepare(gold: Graph, gate: Graph, gate_holds: dict[str, int], gate_masks: li
                                f"{len(only_gate)} only after (e.g. {only_gate[:3]})")
         return res
     kw = dict(sort_ports=True, async_outputs=True, latches="state", macros="cut")
-    t0, m0 = build(gold, f0, {}, [], top="sift_gold", **kw)
+    # pins the gate holds or masks that exist before DFT but did nothing there (TAP pins on a harness's pads):
+    # the same on both sides. An input nothing used is held; an output (TDO, its enable) drove a constant
+    gold_holds = {b: v for b, v in gate_holds.items() if b in gold.port_dir and gold.floating(b)}
+    gold_masks = [b for b in gate_masks if gold.port_dir.get(b) == "output"]
+    t0, m0 = build(gold, f0, gold_holds, gold_masks, top="sift_gold", **kw)
     t1, m1 = build(gate, f0, gate_holds, gate_masks, top="sift_gate", **kw)
     if m0.pi != m1.pi:
         res["problems"].append(f"inputs differ: {sorted(set(m0.pi) ^ set(m1.pi))[:6]}")

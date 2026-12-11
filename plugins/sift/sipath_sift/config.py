@@ -49,17 +49,23 @@ BOUNDARY = {
                 "(default false)"),
     "exclude": F("list[str]", "ports (name patterns) without a cell; clocks, inputs straight to asynchronous "
                  "set/reset, SiFT's test ports and the TAP's pins never have one"),
+    "include": F("list[str]", "only port bits matching these patterns get a cell (a harness's used pads); the "
+                 "others pass straight through"),
 }
-TAP_PINS = {k: F("str", f"TAP {k} port; default {k}") for k in ("tck", "tms", "tdi", "tdo", "trst_n")}
+TAP_PINS = {k: F("str", f"TAP {k}: a new port of that name (default {k}), or a bit of one of the design's own "
+                 "ports nothing uses (a harness's pad, e.g. gpio_in[9]; for tdo an output bit driven by a constant "
+                 "or a loopback)") for k in ("tck", "tms", "tdi", "tdo", "trst_n")}
+TAP_PINS["tdo_oeb"] = F("str", "an output bit of the design's own ports that SiFT drives with TDO's active-low "
+                        "output enable (a pad's oeb, e.g. gpio_oeb[13]); default none")
 TAP = {
-    "pins": F("object", "the TAP's ports (created by sift_prep)", fields=TAP_PINS),
+    "pins": F("object", "the TAP's pins", fields=TAP_PINS),
     "idcode": F("str", "32-bit IDCODE, hex (bit 0 must be 1); default 0x00000001"),
     "tck_period": F("number", "TCK period (ns) of the BSDL and the JTAG self-test; default 100"),
 }
 FIELDS = {
     "enable": F("bool", "false turns every SiFT step into a no-op (default true)"),
     "access": F("str", "how chains are reached: direct (scan ports), both (scan ports and the TAP's SCAN "
-                "instruction, with boundary scan); jtag alone is not in this release",
+                "instruction, with boundary scan), jtag (the TAP only: no test pins but the TAP's)",
                 choices=("direct", "jtag", "both")),
     "chains": F("object", "scan chains", fields=CHAINS),
     "exclude": F("list[str]", "flip-flop instances never scanned (name patterns); dont_touch instances are also kept"),
@@ -85,8 +91,8 @@ DEFAULTS = {
     "atpg": {"min_coverage": None, "timeout": None},
     "replay": {"sample": 0, "jobs": None, "simulator": "verilator", "icarus_sample": 64, "period": 100, "jtag_sample": 8},
     "timing": {"shift_period": None, "io_delay": 0.2, "modes": ["shift", "capture"]},
-    "boundary_scan": {"enable": False, "exclude": []},
-    "tap": {"pins": {k: k for k in ("tck", "tms", "tdi", "tdo", "trst_n")}, "idcode": "0x00000001",
+    "boundary_scan": {"enable": False, "exclude": [], "include": None},
+    "tap": {"pins": {**{k: k for k in ("tck", "tms", "tdi", "tdo", "trst_n")}, "tdo_oeb": None}, "idcode": "0x00000001",
             "tck_period": 100},
 }
 
@@ -106,11 +112,8 @@ def _merge(base, over):
 def settings(design) -> dict:
     """The design's ``extensions.sift`` over the defaults; refuses what this release does not do."""
     s = _merge(DEFAULTS, (getattr(design, "extensions", None) or {}).get("sift") or {})
-    if s["access"] == "jtag":
-        raise ValueError("extensions.sift.access: jtag (no scan ports) is not in this release; use both (scan ports "
-                         "and the chains through the TAP's SCAN instruction) or direct")
-    if s["access"] == "both" and not s["boundary_scan"]["enable"]:
-        raise ValueError("extensions.sift.access: both needs the TAP: set boundary_scan.enable")
+    if s["access"] in ("both", "jtag") and not s["boundary_scan"]["enable"]:
+        raise ValueError(f"extensions.sift.access: {s['access']} needs the TAP: set boundary_scan.enable")
     try:
         idc = int(str(s["tap"]["idcode"]), 16)
     except ValueError:
