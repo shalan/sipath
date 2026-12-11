@@ -37,14 +37,15 @@ to placement. If the placement heatmap has hotspots, run two adaptive rounds
 on place and tell me what they changed and what it cost in slack.
 ```
 
-Tried with Claude Code 2.1.301, non-interactively (`claude -p "..."
+Tried on 2026-10-21 with Claude Code 2.1.301, non-interactively (`claude -p "..."
 --allowedTools "mcp__sipath__*"`, the built-in tools disallowed): it loaded the
 project server, listed the designs, ran gcd8's synth, floorplan, physical and
 place each from the previous selected attempt, and reported the placement
 heatmap and the setup slack: 10 turns, about a minute, $0.40.
 
-Long steps (aes's detailed routing and post-route repair take half an hour
-each; its signoff about 15 minutes) are better run with
+Long steps (aes's detailed routing and post-route repair took half an hour
+each and its signoff about 15 minutes on 2026-10-23, on the amd64 ORFS image
+then the default) are better run with
 `background: true` and followed with `job_status`; Claude Code moves a tool
 call still running after two minutes to the background on its own.
 
@@ -68,8 +69,8 @@ python3 -m sipath.examples.agent_sdk "Take dp8 through routing and explain the w
 
 The default goal takes gcd8 through placement, sweeps placement density 0.5,
 0.65 and 0.8 in parallel, compares slack and the placement-density and RUDY
-heatmaps, and says which attempt to keep. Tried with SDK 0.2.171 and
-`claude-sonnet-5-5`: it ran synth, floorplan, physical and the three-way
+heatmaps, and says which attempt to keep. Tried on 2026-10-22 with SDK 0.2.171
+and `claude-sonnet-5-5`: it ran synth, floorplan, physical and the three-way
 place sweep, queried the six heatmaps and answered with a table (15 turns,
 36 s, $0.09). It kept density 0.8 (setup slack 4.590 ns against 4.506 and
 4.510; HPWL 2514 µm against 2775 and 2653; no hotspot in any map); every
