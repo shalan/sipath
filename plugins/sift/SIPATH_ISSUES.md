@@ -1,6 +1,6 @@
 # sipath issues found while building SiFT
 
-Filed on 2026-12-10 as shalan/sipath#157 to #161.
+Filed on 2026-12-10 as shalan/sipath#157 to #161, #190, #194 and #195.
 
 Ordered by how much they cost a plugin author or a user today.
 
@@ -71,3 +71,73 @@ WARNING line per step. On picorv32 that is the whole flow each time.
 **Proposal:** recognise `delete_from_list` / `remove_from_collection` (pure
 queries), and print the reason once at the start of the run with the line
 that caused it.
+
+## 6. [#190](https://github.com/shalan/sipath/issues/190) An antenna diode pushes a net over max fanout after post-route repair
+
+**Seen on:** picorv32 with SiFT's scan-enable buffering (placement shifts slightly).
+
+**What happens:** placement repair inserts a wire repeater (`wire3365`, `buf_8`) driving exactly 10 loads
+(sky130 `max_fanout` 10). Global-route antenna repair adds a diode on that net; the diode's pin counts as a load
+in signoff STA, so signoff fails with "drv: fanout 1" (`wire3365/X`, limit 10, fanout 11). Three route-repair
+rounds leave it. Without SiFT the same repeater exists but gets no diode, so the failure depends on routing.
+
+**Proposal:** after antenna repair, repair fanout on nets that gained diodes (or leave one load of headroom on
+the fanout limit in placement repair, as `repair_margins` do for slew and capacitance).
+
+## 7. [#194](https://github.com/shalan/sipath/issues/194) Synthesis cannot map inferred latches
+
+**Seen on:** `examples/rtl/dftbad.v` with an `always @*` latch.
+
+**What happens:** every synthesis variant fails with "cells left unmapped (no Liberty cell: latches or unsupported
+logic?): ['$_DLATCH_P_']", though sky130 hd has latches (`dlxtp`, `dlxtn`, `dlxbp`, ...).
+
+**Proposal:** map `$_DLATCH_*` to the Liberty's latches (Yosys `dfflibmap` maps latches since 0.40, or a small
+techmap to the PDK's cells), or say in the error that latches are not supported by design.
+
+## 8. [#195](https://github.com/shalan/sipath/issues/195) A standard cell instantiated in RTL breaks synthesis's equivalence clock check
+
+**Seen on:** `examples/rtl/dftbad.v` with `sky130_fd_sc_hd__dlxtp_1` instantiated (the workaround for #194).
+
+**What happens:** synthesis itself succeeds, but the clock check fails: "Module `\sky130_fd_sc_hd__dlxtp_1'
+referenced in module `\dftbad' ... is not part of the design", so the step fails unless `equiv: off`.
+
+**Proposal:** read the standard-cell Liberty (`read_liberty -lib`) in the equivalence scripts, as synthesis does, so
+instantiated cells are known.
+
+## 9. (not filed) A plugin cannot add a section to the run report or a line to the verdict
+
+**Seen on:** SiFT's report (F6).
+
+**What happens:** `report.markdown` and `verdict.verify` know only sipath's own steps and signoff checks. A plugin
+check's result appears as one row of the signoff table, and anything else a plugin establishes (coverage, pattern
+replay, test time) has no place in `report.md` or in the verdict. SiFT writes `sift_report.md` from `sift_replay`
+and lists it under the attempt's reports, so the run report links it under Files only.
+
+**Proposal:** `registry.report_section(name, fn)` with `fn(run_report) -> markdown` called after the Steps table,
+and a way for a step to add a check to the verdict (for example `ctx.outputs["checks"] = {name: {status,
+required, detail}}` read by `verify` along the chain), so a plugin's failed check fails the run's verification.
+
+## 10. (not filed) A re-run step with byte-identical outputs still makes every later step run again
+
+**Seen on:** picorv32 after a change to SiFT's report code: `sift_prep` ran again (its fingerprint changed), wrote
+exactly the same files, and placement, CTS, routing and signoff all ran again (about 25 minutes).
+
+**What happens:** `_recorded` makes a step stale when its parent's id changed. sipath already records
+`artifact_digests` per attempt but does not use them for reuse.
+
+**Proposal:** when a step's new attempt has the same artifact digests as the recorded one it replaced, keep the
+recorded children (their parent is equivalent), and note it in the run's stale list as "reused: parent re-ran
+with identical outputs".
+
+## 11. (not filed) `from . import x` makes a step depend on its whole package
+
+**Seen on:** SiFT, whose `__init__.py` imports every module to register the steps.
+
+**What happens:** `fingerprint._imports` records `from . import drc` as both `pkg.drc` and `pkg`, and
+`local_module_files` then follows the package's `__init__.py` and everything it imports. Every SiFT step's
+fingerprint covered all of SiFT. Modules that are imported lazily (inside a function) are missed instead when the
+fingerprint is computed before they are imported, so a change to them does not re-run the step.
+
+**Proposal:** for `from . import x`, record `pkg.x` and follow `pkg/__init__.py` as a file without its imports;
+and read lazy imports from the AST whether or not the module is loaded yet. SiFT works around both: its
+`__init__.py` loads the step modules by name, and it has no lazy imports of its own modules.

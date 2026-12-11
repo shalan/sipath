@@ -17,12 +17,14 @@ No cell-name patterns are used, so any Liberty with ``test_cell`` groups works.
 """
 from __future__ import annotations
 
+import fnmatch
 import functools
+import itertools
 import os
 import re
 from dataclasses import dataclass, field
 
-from sipath.liberty import parse_function, variables
+from sipath.liberty import truth_table, parse_function, variables
 
 # ----------------------------------------------------------------- parsing
 _TOKEN = re.compile(r'''
@@ -180,6 +182,16 @@ class LibCell:
     def physical(self) -> bool:
         return not self.outputs and self.seq is None and not self.clock_gate
 
+    @property
+    def cg_pins(self) -> dict | None:
+        """An integrated clock gate's pins: {"clock", "out", "enable": [...], "test": [...]}, else None."""
+        if not self.clock_gate:
+            return None
+        role = {r: [p for p, v in self.pins.items() if v.get("cg") == r] for r in ("clock", "enable", "test", "out")}
+        if len(role["clock"]) != 1 or len(role["out"]) != 1:
+            return None
+        return {"clock": role["clock"][0], "out": role["out"][0], "enable": role["enable"], "test": role["test"]}
+
     def _single(self):
         ins, outs = self.inputs, self.outputs
         if len(ins) != 1 or len(outs) != 1 or self.seq or self.clock_gate:
@@ -243,11 +255,13 @@ def _cell(g: Group) -> LibCell:
     for p in g.sub("pin"):
         for name in p.args:
             pins[name] = {"direction": p.attrs.get("direction", ""), "function": p.attrs.get("function", ""),
-                          "clock": p.attrs.get("clock", "") == "true"}
+                          "clock": p.attrs.get("clock", "") == "true", "three_state": p.attrs.get("three_state", ""),
+                          "cg": next((r for r in ("clock", "enable", "test", "out")
+                                      if p.attrs.get(f"clock_gate_{r}_pin", "") == "true"), "")}
     for b in g.sub("bus"):  # bus pins: members by name only (rare in standard cells)
         for name in b.args:
             pins[name] = {"direction": b.attrs.get("direction", ""), "function": b.attrs.get("function", ""),
-                          "clock": False}
+                          "clock": False, "bus": True}
     seqs = g.sub("ff") + g.sub("latch")
     cell = LibCell(g.args[0], pins, _seq(seqs[0]) if seqs else None)
     cell.clock_gate = g.attrs.get("clock_gating_integrated_cell", "")
@@ -291,6 +305,31 @@ class Library:
             if s.scan_pins and s.test_seq and not s.dont_use and _equiv_seq(c, s):
                 return s.name
         return None
+
+
+    def find(self, fn: str, names: list[str], avoid=()):
+        """The smallest usable one-output combinational cell computing ``fn`` over ``names``:
+        (cell, {name: pin}, output pin), or None. Inputs may be in any order; ``avoid``: dont-use patterns."""
+        want = truth_table(fn, names)
+        best = None
+        for c in self.cells.values():
+            if any(fnmatch.fnmatchcase(c.name, p) for p in avoid):
+                continue
+            if c.dont_use or c.seq or c.clock_gate or len(c.outputs) != 1 or len(c.inputs) != len(names):
+                continue
+            f = c.pins[c.outputs[0]].get("function")
+            if not f or c.pins[c.outputs[0]].get("three_state"):
+                continue
+            if best is not None and c.area >= best[0].area:
+                continue
+            for perm in itertools.permutations(c.inputs):
+                try:
+                    if truth_table(f, list(perm)) == want:
+                        best = (c, dict(zip(names, perm)), c.outputs[0])
+                        break
+                except ValueError:
+                    break
+        return best
 
 
 def _norm(expr: str) -> str:

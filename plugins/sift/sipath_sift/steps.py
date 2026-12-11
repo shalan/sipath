@@ -3,13 +3,14 @@ from __future__ import annotations
 
 import fnmatch
 import json
+import os
 import re
 
 from sipath import registry
 from sipath.netlist import parse_verilog
 from sipath.params import Param
 
-from . import config, db as sdb, drc, libmodel, ops
+from . import config, db as sdb, drc, edit, libmodel, ops
 from .netgraph import Graph, trace_chain
 
 
@@ -71,10 +72,14 @@ def _metric_findings(ctx, findings):
 # ------------------------------------------------------------------ sift_prep
 @registry.step("sift_prep", tool=True, requires={"netlist"}, provides={"netlist", "sift_prepared"}, params=[
     Param("strict", "bool", True, "stop on design-rule errors (false: report them and go on)"),
+    Param("fix", "bool", None, "add test-mode logic for what the design rules find (default extensions.sift.fix)"),
 ])
 def sift_prep(ctx):
-    """DFT design rules on the synthesized netlist, test ports (scan enable, scan in/out per chain) and the test
-    constraints; writes the netlist with the ports and sift.json. Settings: extensions.sift."""
+    """DFT design rules on the synthesized netlist, judged with test mode's constants; test-mode logic for what
+    can be fixed (set/reset gating, clock-gate test enable, test clock mux, latch opening, macro output blocking);
+    test ports (scan enable, scan in/out per chain, test mode when a fix needs it) and the test constraints; the
+    rules again on the result. Writes the netlist and sift.json. Settings: extensions.sift."""
+    from sipath.synth import dont_use
     d = ctx.design
     src = input_netlist(ctx)
     s = config.settings(d)
@@ -84,29 +89,57 @@ def sift_prep(ctx):
     lib = library(ctx)
     with open(src) as fh:
         text = fh.read()
-    g = Graph(parse_verilog(text, d.top, assign_constants=True), lib)
+    mod = parse_verilog(text, d.top, assign_constants=True)
+    g = Graph(mod, lib)
     clocks = clock_ports(d)
-    findings, holds, summary = drc.check(g, clocks, list(s["exclude"]))
+    se, tm = s["pins"]["se"], s["pins"]["tm"]
+    user_holds = dict(s["constraints"]["hold"] or {})
+    exclude = list(s["exclude"])
+    findings, holds, summary, todo = drc.check(g, clocks, exclude, se, tm, user_holds)
+    fix = s["fix"] if ctx.params.get("fix") is None else bool(ctx.params["fix"])
     # test ports
     have = g.mod.port_bits()
     nets = set(g.drivers) | set(g.loads) | set(have)
     n = int(s["chains"]["max"])
-    want = [("input", s["pins"]["se"])]
+    want = [("input", se)]
     want += [("input", config.port_name(s["pins"]["si"], k)) for k in range(n)]
     want += [("output", config.port_name(s["pins"]["so"], k)) for k in range(n)]
-    created, used = [], []
+    if todo and fix:
+        want.append(("input", tm))
+    port_errors, created, used = [], [], []
     for direction, name in want:
         if name in have:
             if have[name] != direction:
-                findings.append({"rule": "test_port", "severity": "error",
-                                 "what": f"port {name} exists as {have[name]}, SiFT needs an {direction}", "fix": ""})
+                port_errors.append({"rule": "test_port", "severity": "error",
+                                    "what": f"port {name} exists as {have[name]}, SiFT needs an {direction}",
+                                    "fix": ""})
             used.append(name)
         elif name in nets:
-            findings.append({"rule": "test_port", "severity": "error",
-                             "what": f"{name} is already a net of the design", "fix": "set extensions.sift.pins"})
+            port_errors.append({"rule": "test_port", "severity": "error",
+                                "what": f"{name} is already a net of the design", "fix": "set extensions.sift.pins"})
         else:
             created.append((direction, name))
-    user_holds = dict(s["constraints"]["hold"] or {})
+    fixes = []
+    if todo and fix and not port_errors:
+        for direction, name in created:
+            mod.ports.append(edit.Port(name, direction))
+        test_clock = s["pins"].get("test_clock") or (clocks[0] if clocks else None)
+        fixes = drc.apply(mod, lib, todo, tm, se, test_clock, dont_use(ctx.pdk, d))
+        new = edit.write(mod)
+        g = Graph(parse_verilog(new, d.top, assign_constants=True), lib)
+        findings, holds, summary, todo = drc.check(g, clocks, exclude, se, tm, user_holds)
+        for f in fixes:
+            findings.append({"rule": "fixed", "severity": "info", "what": f["what"], "fix": ", ".join(f["added"])})
+        for f in findings:
+            if f["severity"] == "error" and f["fix"].startswith("fixable"):
+                f["fix"] = "still failing after the test-mode fix"
+    else:
+        new = add_ports(text, d.top, created)
+        if todo:
+            for f in findings:
+                if f["fix"].startswith("fixable"):
+                    f["fix"] += " (extensions.sift.fix is false)" if not fix else " (not applied: test port errors)"
+    findings += port_errors
     for p, v in holds.items():
         if p in user_holds and user_holds[p] != v:
             findings.append({"rule": "constraint", "severity": "error",
@@ -114,25 +147,31 @@ def sift_prep(ctx):
                              "fix": ""})
     errors = [f for f in findings if f["severity"] == "error"]
     sdb_ = sdb.new(d)
-    sdb_["ports"] = {"se": s["pins"]["se"], "si": [config.port_name(s["pins"]["si"], k) for k in range(n)],
+    tm_used = bool(fixes)
+    sdb_["ports"] = {"se": se, "si": [config.port_name(s["pins"]["si"], k) for k in range(n)],
                      "so": [config.port_name(s["pins"]["so"], k) for k in range(n)],
+                     "tm": tm if tm_used else None,
                      "created": [nm for _, nm in created], "used": used}
-    sdb_["constraints"] = {"hold": {**holds, **user_holds}, "mask_outputs": list(s["constraints"]["mask_outputs"]),
-                           "clocks": clocks}
+    hold = {**holds, **user_holds}
+    if tm_used:
+        hold[tm] = 1
+    sdb_["constraints"] = {"hold": hold, "mask_outputs": list(s["constraints"]["mask_outputs"]), "clocks": clocks}
     sdb_["drc"] = findings
+    sdb_["fixes"] = fixes
     sdb_["flops"] = summary
+    sdb_["netlist_before"] = os.path.abspath(src)  # sift_equiv's reference
     with open(ctx.path("sift_drc.json"), "w") as fh:
         json.dump(findings, fh, indent=1)
     _metric_findings(ctx, findings)
     ctx.metrics.update(sift_flops=summary["flops"], sift_scannable=summary["scannable"],
-                       sift_excluded=summary["excluded"], sift_ports_created=len(created))
+                       sift_excluded=summary["excluded"], sift_ports_created=len(created),
+                       sift_fixes=len(fixes), sift_fix_cells=sum(len(f["added"]) for f in fixes))
     ctx.outputs["sift_drc"] = ctx.path("sift_drc.json")
     if errors and p_strict(ctx):
         sdb.save(ctx, sdb_)
         lines = "\n  ".join(f"[{f['rule']}] {f['what']}" + (f" ({f['fix']})" if f["fix"] else "") for f in errors[:20])
         raise RuntimeError(f"sift_prep: {len(errors)} DFT design-rule error(s):\n  {lines}")
     out = ctx.path(f"{d.top}.sift.v")
-    new = add_ports(text, d.top, created)
     parse_verilog(new, d.top, assign_constants=True)  # the result still reads
     with open(out, "w") as fh:
         fh.write(new)

@@ -1,0 +1,37 @@
+# dftbad with SiFT: the design rules and their test-mode fixes on a design that needs every one of them
+# (rtl/dftbad.v). sift_prep adds the logic; sift_equiv proves it changes nothing with test_mode at 0.
+#   python3 -m sipath run plugins/sift/examples/dftbad_sift.yaml runs/dftbad_sift   (from the repository root)
+name: dftbad_sift
+top: dftbad
+mode: macro
+pdk: sky130A
+rtl: [rtl/dftbad.v]
+sdc: rtl/dftbad.sdc
+core_utilization: 0.35
+core_margin: 6.0
+is_core: false
+plugins: [sipath_sift]
+extensions:
+  sift:
+    chains: {max: 1}
+flow:
+- step: synth
+  variants: [{clock_gating: true, equiv: "off"}]
+- step: sift_prep
+  score: sift_done
+- step: floorplan
+- step: sift_scan
+- step: physical
+- step: place
+- step: sift_stitch
+- step: cts
+- step: route_analog
+- step: route_digital
+- step: route_repair
+- step: fill
+- step: extract
+- step: signoff
+- step: sift_atpg
+  score: sift_done
+- step: sift_replay
+  score: sift_done
