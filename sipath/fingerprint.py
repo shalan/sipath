@@ -26,7 +26,7 @@ import time
 RESULT_CONFIG = ("image", "openroad_binary", "platform", "magic_image", "precheck_image", "native_tools",
                  "runtime", "tools_root", "placer_python")
 # provenance keys that do not change results: how fast it ran, and SiPath's own version (recorded, not compared)
-VOLATILE = ("threads", "cpus", "memory", "sipath")
+VOLATILE = ("threads", "cpus", "memory", "sipath", "forked_from")
 # the PDK's KLayout rule decks: what they include is an input too (sipath.decks)
 DECKS = ("drc_deck", "lvs_deck", "lvs_full_deck", "density_deck")
 _FILES: dict[tuple, str] = {}  # path and stat identity -> content hash

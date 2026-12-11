@@ -291,6 +291,7 @@ class Attempt:
     adapted_from: str | None = None  # the attempt an adaptive round derived this one from (Flow.extend)
     adapt_reason: str | None = None  # what in it (e.g. the hotspots) the new params answer
     fingerprint: str | None = None  # the run's inputs, its step, params, declared defaults and parent (fingerprint)
+    input_digest: str | None = None  # identity measured when the attempt ran, retained across forks
     stale_reason: str | None = None  # why a resume did not reuse it (status "stale")
     capabilities: list | None = None  # what its chain has after it (CAPABILITIES); None: unknown (an old graph)
     forked_from: str | None = None  # "<original run's workdir>:<attempt id>" when a fork took it over (Flow.fork)
@@ -313,7 +314,7 @@ class Attempt:
             "timing": self.timing, "transcript_tail": self.transcript_tail,
             "debug_checkpoint": self.debug_checkpoint, "resumed": self.resumed, "retry_of": self.retry_of,
             "retry_reason": self.retry_reason, "adapted_from": self.adapted_from, "adapt_reason": self.adapt_reason,
-            "fingerprint": self.fingerprint, **({"stale_reason": self.stale_reason} if self.stale_reason else {}),
+            "input_digest": self.input_digest, "fingerprint": self.fingerprint, **({"stale_reason": self.stale_reason} if self.stale_reason else {}),
             "capabilities": self.capabilities, **({"forked_from": self.forked_from} if self.forked_from else {}),
             "threads": self.threads, **({"artifacts": self.artifacts} if self.artifacts is not None else {}),
         }
@@ -434,11 +435,11 @@ class Flow:
         # consumer (verdict, report, CLI, benchmark export) reads the result through this head's ancestry.
         self.head: Attempt | None = None
         self.progress: Callable | None = None  # called with (event, attempt) as attempts start and end
+        self._allow_missing_sdc = not validate_inputs
         if validate_inputs:
             design.validate(pdk, runner_prefixes=runner_prefixes)
         # what the results depend on (fingerprint.inputs); a resume compares it with the recorded run's
-        self.inputs = fp_mod.inputs(self.design, pdk, self.config, self.provenance,
-                                    allow_missing_sdc=not validate_inputs)
+        self.inputs = self._current_inputs()
         if runner and (self.inputs.get("sourced_sdc") or self.inputs.get("deck_includes")):
             runner.mount(*self.inputs.get("sourced_sdc", []), *self.inputs.get("deck_includes", []))
         self.input_changes: list[str] = []  # what differs from the recorded run (resume)
@@ -532,6 +533,7 @@ class Flow:
             log.warning("resume: %s was written without input fingerprints; recorded steps are reused without "
                         "checking the inputs", path)
         by_id, lost = {}, []
+        recorded_digest = (g.get("inputs") or {}).get("digest")
         for j in g["attempts"]:
             a = Attempt(id=j["id"], step=j["step"], index=j["index"], params=j["params"],
                         parent=by_id.get(j["parent"]) if j["parent"] else None,
@@ -545,7 +547,7 @@ class Flow:
                         transcript_tail=j.get("transcript_tail") or [], debug_checkpoint=j.get("debug_checkpoint"),
                         resumed=True, retry_of=j.get("retry_of"), retry_reason=j.get("retry_reason"),
                         adapted_from=j.get("adapted_from"), adapt_reason=j.get("adapt_reason"),
-                        fingerprint=j.get("fingerprint"), stale_reason=j.get("stale_reason"),
+                        input_digest=j.get("input_digest"), fingerprint=j.get("fingerprint"), stale_reason=j.get("stale_reason"),
                         capabilities=j.get("capabilities"), forked_from=j.get("forked_from"),
                         threads=j.get("threads"), artifacts=j.get("artifacts"))
             if j["parent"] and a.parent is None:
@@ -557,6 +559,8 @@ class Flow:
                 reason = None
                 if a.parent and a.parent.status == "stale":
                     reason = f"parent {a.parent.id} stale on resume"
+                elif recorded_digest and "input_digest" in j and a.fingerprint and a.input_digest != recorded_digest:
+                    reason = "producer inputs differ from the recorded run or changed during execution"
                 elif not (a.checkpoint and os.path.isfile(a.checkpoint)):
                     reason = f"checkpoint {a.checkpoint} missing on resume"
                 else:
@@ -1126,6 +1130,17 @@ class Flow:
         log.info("verified search at %s by %s, ranked at %s: %s", at, score, ranked_at, winner.id)
         return winner
 
+    def _current_inputs(self):
+        return fp_mod.inputs(self.design, self.pdk, self.config, self.provenance,
+                             allow_missing_sdc=self._allow_missing_sdc)
+
+    def _measured_input_digest(self):
+        try:
+            return self._current_inputs()["digest"]
+        except (OSError, ValueError) as exc:
+            log.warning("cannot establish attempt inputs for checkpoint reuse: %s", exc)
+            return None
+
     def fork(self, attempt, workdir: str) -> "Flow":
         """A new run in ``workdir`` that continues from ``attempt`` (an id or an Attempt): any finished attempt of
         this run, a rejected one included. The new run's graph starts with that attempt and its ancestors, each
@@ -1151,11 +1166,19 @@ class Flow:
         damaged = [r for r in (artifacts_changed(x) for x in chain if x.artifacts is not None) if r]
         if damaged:
             raise ValueError(f"fork: {damaged[0]}: fork from an attempt before it, or resume this run")
+        current = self._current_inputs()
+        for source in chain:
+            if source.input_digest != current["digest"] or current.get("unverified_sdc") or current.get("unverified_decks"):
+                why = "; ".join(fp_mod.changes(self.inputs, current)) or "input identity is different or unverified"
+                raise ValueError(f"fork: {source.id}: {why}; rerun the producing steps before forking")
         if self.runner is not None and hasattr(self.runner, "mount"):
             self.runner.mount(self.workdir)  # the new run's processes read this run's checkpoints
         f = Flow(self.design, self.pdk, workdir, self.session_factory, validate_inputs=False, config=self.config,
                  provenance=dict(self.provenance, forked_from={"run": self.workdir, "attempt": a.id}),
                  runner=self.runner, checkpoints=self.checkpoints)
+        if f.inputs["digest"] != current["digest"]:
+            f.close()
+            raise ValueError("fork: input files changed while opening the destination; retry after they settle")
         if self.runner is not None and hasattr(self.runner, "mount"):
             self.runner.mount(workdir)  # it exists now (Flow made it): the new attempts write there
         copies: dict[str, Attempt] = {}
@@ -1165,6 +1188,7 @@ class Flow:
                         status="selected", checkpoint=x.checkpoint, metrics=dict(x.metrics), outputs=dict(x.outputs),
                         score=x.score, seconds=x.seconds, started_at=x.started_at, finished_at=x.finished_at,
                         process=x.process, timing=x.timing, resumed=True, fingerprint=x.fingerprint,
+                        input_digest=x.input_digest,
                         capabilities=x.capabilities, forked_from=f"{self.workdir}:{x.id}", threads=x.threads,
                         retry_of=x.retry_of, retry_reason=x.retry_reason, adapted_from=x.adapted_from,
                         adapt_reason=x.adapt_reason, artifacts=x.artifacts)
@@ -1298,6 +1322,7 @@ class Flow:
                 raise RuntimeError(f"{a.id}: attempt directory {a.dir} is not empty; it is never reused")
             os.makedirs(a.dir, exist_ok=True)
             a.started_at = time.time()
+            a.input_digest = self._measured_input_digest()
             log.info("attempt %s: start %s", a.id, a.params)
             self._notify("start", a)
             if a.kind == "tool":
@@ -1381,6 +1406,8 @@ class Flow:
                     a.outputs["close_error"] = f"{type(e).__name__}: {e}"
             if a.status == "ok":  # after its process closed: nothing writes its files any more
                 a.artifacts = artifact_digests(a)
+                if a.input_digest != self._measured_input_digest():
+                    a.input_digest = None  # the attempt spanned an edit; a fork cannot certify what it saw
             a.finished_at = time.time()
             a.seconds = time.time() - t0
             a.timing = {"phases": phases, "slowest": _slowest(session)}

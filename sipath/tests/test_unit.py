@@ -4753,6 +4753,48 @@ class Budgets(unittest.TestCase):
 class Fork(unittest.TestCase):
     """B2.3: a new run from any finished attempt, rejected ones included; the original run is never written."""
 
+    def test_fork_compares_measured_inputs_even_after_reopening_source(self):
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as td:
+            sdc = Path(td, "top.sdc")
+            sdc.write_text("create_clock -period 10 clk\n")
+            design = Design("fake", "fake", "x.v", str(sdc), "macro", floorplan_def="x.def")
+            def open_run(**kwargs):
+                return Flow(design, sky130hd("/p"), str(Path(td, "orig")), demo.fake_factory(),
+                            validate_inputs=False, **kwargs)
+            flow = open_run()
+            selected = flow.step("p", demo.fake_step(), score="setup_wns").selected
+            child = flow.fork(selected.id, str(Path(td, "child")))
+            self.assertEqual(child.head.input_digest, child.inputs["digest"])
+            child.close()
+            sdc.write_text("create_clock -period 1 clk\n")
+            with self.assertRaisesRegex(ValueError, "top.sdc changed"):
+                flow.fork(selected.id, str(Path(td, "changed")))
+            flow.close()
+            resumed = open_run(resume=True)
+            with self.assertRaisesRegex(ValueError, "rerun the producing steps"):
+                resumed.fork(selected.id, str(Path(td, "reopened")))
+            resumed.close()
+
+    def test_attempt_records_the_inputs_present_when_it_runs(self):
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as td:
+            sdc = Path(td, "top.sdc")
+            sdc.write_text("create_clock -period 10 clk\n")
+            flow = Flow(Design("fake", "fake", "x.v", str(sdc), "macro", floorplan_def="x.def"),
+                        sky130hd("/p"), str(Path(td, "run")), demo.fake_factory(), validate_inputs=False)
+            sdc.write_text("create_clock -period 1 clk\n")
+            measured = flow.step("place", demo.fake_step(), score="setup_wns").selected
+            self.assertNotEqual(measured.input_digest, flow.inputs["digest"])
+            sdc.write_text("create_clock -period 10 clk\n")
+            with self.assertRaisesRegex(ValueError, "rerun the producing steps"):
+                flow.fork(measured.id, str(Path(td, "restored")))
+            flow.close()
+            reopened = Flow(flow.design, flow.pdk, str(Path(td, "run")), demo.fake_factory(),
+                            validate_inputs=False, resume=True)
+            self.assertEqual(reopened.attempts[0].status, "stale")
+            reopened.close()
+
     def test_fork_refuses_files_changed_since_they_were_written(self):
         """#104: an attempt in the chain whose files differ from what it wrote (an edited SPEF, a truncated GDS)
         is refused: the fork would reuse them as they are, where a resume runs that attempt again."""
