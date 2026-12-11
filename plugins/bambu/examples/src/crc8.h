@@ -1,0 +1,1 @@
+#define CRC8_POLYNOMIAL 0x07u

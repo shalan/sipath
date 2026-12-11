@@ -80,6 +80,9 @@ python3 -m sipath report runs/gcd8 --render                    # the run's repor
 check failed, 3 when a check is inconclusive or a budget or cancel stopped it;
 a workdir that already holds a run needs `--resume` or `--fresh`.
 
+To start with a C function, the [Bambu HLS plugin](plugins/bambu/README.md) compiles a CRC-8 accelerator
+and feeds its generated Verilog into the SKY130 reference flow.
+
 Other commands:
 
 | command | what it does |
