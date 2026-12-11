@@ -138,18 +138,24 @@ def views(ctx):
             a = a.parent
         report = a and (a.outputs or {}).get("signoff")
         ref = os.path.join(os.path.dirname(report), f"{top}.cdl") if report else None
+        from ..verdict import signoff_evidence
+        from ..fingerprint import file_hash
+        lvs_failed = any(f.split(":")[0] == "lvs" for f in (signoff_evidence(a.outputs, a.metrics) or {})
+                         .get("failures", [])) if a is not None else False
         if not ref or not os.path.isfile(ref):
-            from ..verdict import signoff_evidence
-            lvs_failed = any(f.split(":")[0] == "lvs" for f in (signoff_evidence(a.outputs, a.metrics) or {})
-                             .get("failures", [])) if a is not None else False
             if not lvs_failed:  # a failed LVS may stop before writing it (views then go unpublished)
                 raise RuntimeError(f"views: LVS passed in {lvs_by} but its reference netlist {ref} is missing: "
                                    "run signoff again")
             ref = None
+        elif not (a.artifacts or {}).get(ref) or file_hash(ref) != a.artifacts[ref]:
+            raise RuntimeError(f"views: LVS reference {ref} differs from the evidence recorded by {lvs_by}; "
+                               "run signoff again")
     if ref:  # the top subcircuit of signoff's LVS reference (cells come from the PDK)
         with open(ref) as f:
             text = f.read()
         m = re.search(r"^\.SUBCKT\s+" + re.escape(top) + r"\b.*?^\.ENDS\b.*?$", text, re.S | re.M | re.I)
+        if not m and not lvs_failed:
+            raise RuntimeError(f"views: LVS reference {ref} has no complete .SUBCKT for {top}")
         if m:
             cdl = os.path.join(out, f"{top}.cdl")
             with open(cdl, "w") as f:

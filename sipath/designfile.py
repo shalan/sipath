@@ -883,15 +883,20 @@ def harden(path: str, outdir: str, workdir: str | None = None, runner=None, conf
             evidence = verdict.signoff_evidence(signed.outputs, signed.metrics)
             verdict.views_evidence(views.outputs)
             from .scheduler import artifacts_changed
-            for a in (signed, views):  # what signoff judged and what views wrote, unchanged since (#104)
-                damaged = artifacts_changed(a)
-                if damaged:
-                    raise ValueError(damaged)
+            whole = verdict.layout_verdict(views.parent)
+            producers = {signed.id, views.id, *whole["by_check"].values()}
+            a = views
+            while a is not None and producers:
+                if a.id in producers:
+                    damaged = artifacts_changed(a)
+                    if damaged:
+                        raise ValueError(damaged)
+                    producers.remove(a.id)
+                a = a.parent
         except ValueError as e:
             raise StepFailed(f"cannot export macro: {e}") from e
         if not evidence or evidence.get("pass") is not True:
             raise StepFailed(f"cannot export macro with failed signoff in {report}")
-        whole = verdict.layout_verdict(views.parent)  # every report on this layout, not only the GDS's (#104)
         if not whole["pass"]:
             raise StepFailed(f"cannot export macro: signoff of this layout failed: {whole['failures']}")
         macro_export.publish(views.outputs["views"], outdir, report, signed.id)
