@@ -1149,6 +1149,22 @@ END NETS
 
 
 class TclGen(unittest.TestCase):
+    def test_repeated_macro_instances_load_and_count_one_library_view(self):
+        from sipath import synth
+        with tempfile.TemporaryDirectory() as wd:
+            lib = os.path.join(wd, "tile.lib")
+            with open(lib, "w") as stream:
+                stream.write("library(tile) { cell(Tile) { area : 10; } }")
+            pdk = sky130hd("/p")
+            design = Design("fabric", "fabric", None, "fabric.sdc", "macro", rtl=["fabric.v"],
+                            macros=[Macro(name, "tile.lef", lib=lib) for name in ("u0", "u1")]).resolve(pdk)
+            self.assertEqual(tcl.design_lefs(pdk, design).count("tile.lef"), 1)
+            self.assertEqual(tcl.corner_libs(pdk, design, pdk.typical().name).count(lib), 1)
+            self.assertEqual(synth._corner_libs(pdk, design, pdk.typical())[1], [lib])
+            script = synth.synth_script(pdk, design, "/o/fabric.v", "/o/map.abc")
+            stat = next(line for line in script.splitlines() if " stat -liberty " in line)
+            self.assertEqual(stat.count(f"-liberty {lib}"), 1)
+
     def test_macro_grid_start_polarity(self):
         # New optional field must not shift the existing positional constructor.
         positional = Macro("ram", "ram.lef", None, None, "R0", 10, {}, None, None, 7)

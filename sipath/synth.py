@@ -59,7 +59,7 @@ def _libs(pdk, d) -> tuple[str, list[str]]:
             others.append(lib)
         elif m.lib:
             others.append(m.lib)
-    return std, others
+    return std, list(dict.fromkeys(others))
 
 
 _QUOTED = r'"(?:\\.|[^"\\])*"'
@@ -359,7 +359,8 @@ def synth_script(pdk, d, out: str, abc_script: str, port_buffers: bool = True, f
         lines.append(f"hilomap -singleton {' '.join(ties)}")
     if pdk.synth_buffer and port_buffers:
         lines.append(f"insbuf -buf {' '.join(pdk.synth_buffer)}")
-    lines += ["opt_clean -purge", "check", f"tee -o {out}.stat stat -liberty {std}",
+    stat_libs = " ".join(f"-liberty {path}" for path in dict.fromkeys([std, *others]))
+    lines += ["opt_clean -purge", "check", f"tee -o {out}.stat stat {stat_libs}",
               f"write_verilog -noattr -noexpr -nohex -nodec {out}"]
     return "\n".join(lines) + "\n"
 
@@ -1344,7 +1345,7 @@ def _corner_libs(pdk, d, corner) -> tuple[str, list[str]]:
             others.append(m.lib.get(corner.name) or m.lib.get(corner.process) or next(iter(m.lib.values())))
         elif m.lib:
             others.append(m.lib)
-    return corner.liberty, others
+    return corner.liberty, list(dict.fromkeys(others))
 
 
 def default_wire_load(liberty: str) -> str | None:
@@ -1360,14 +1361,14 @@ def synth_timing(ctx, netlist: str) -> dict:
     (``timing_corner``) with the SDC and the Liberty's wire-load model (a
     pre-placement estimate, comparable across synthesis variants, judged the
     way synth_flow found reliable). Unconstrained designs give None."""
-    from .tools.openroad.tcl import constraints_setup
+    from .tools.openroad.tcl import constraints_setup, design_lefs
     d, pdk = ctx.design, ctx.pdk
     corner = timing_corner(pdk, (ctx.params or {}).get("timing_corner"))
     std, others = _corner_libs(pdk, d, corner)
     wl = default_wire_load(std)
     script = ctx.path("synth_sta.tcl")
     with open(script, "w") as f:
-        lefs = [pdk.tech_lef, *pdk.cell_lefs, *d.extra_lefs, *[m.lef for m in d.macros]]
+        lefs = design_lefs(pdk, d)
         f.write(STA_TCL.format(lefs="\n".join(f"read_lef {x}" for x in lefs), std=std,
                                others="\n".join(f"read_liberty {o}" for o in others), netlist=netlist,
                                top=d.top, sdc=d.sdc, constraints="\n".join(constraints_setup(pdk, d)),
