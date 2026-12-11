@@ -32,15 +32,29 @@ _FILE_PATH_ONLY = {"join", "dirname", "basename", "extname", "expand_path", "abs
                    "SEPARATOR", "ALT_SEPARATOR", "PATH_SEPARATOR", "absolute_path?"}
 _READS = re.compile(r"""\b(?:IO|Dir|Pathname|FileUtils|FileTest|YAML|Psych|JSON|CSV|Marshal|Kernel|ARGF|STDIN|URI|"""
                     r"""Net|Zlib|GzipReader)\s*(?:\.|::|\[)|\$stdin\b|\b(?:open|gets|readlines?|binread)\b\s*[('"\s]|"""
-                    r"""\.(?:read|load|read_file)\b\s*\(|"""
-                    # the DRC/LVS DSL's own readers given a path that is not one of SiPath's $variables: a
-                    # literal, or a variable or expression (layout(golden_path), #104). Not the checked layout's
-                    # own objects (layout(source.cell_obj)) nor an interpolated name (the PDK LVS deck's fallback
-                    # "#{source.cell_name}.cdl" when no $schematic is given; SiPath always gives one)
-                    r"""\b(?:source|layout|schematic|netlist)\s*\(\s*(?:\"\"\s*[,)]|(?!\$|\)|source\.|\"))""")
+                    r"""\.(?:read|load|read_file)\b\s*\(""")
+_DSL = re.compile(r"\b(?:source|layout|schematic|netlist)(?:\s*\(\s*|[ \t]+(?=[\w$\"']))")
+_SUPPLIED = re.compile(r"\$(?:input|in_gds|cdl_file|schematic)\s*(?=[,)]|$)|source\.cell_obj\s*(?=[,)])")
+# The full-device runner always supplies $schematic. Recognize only the stock straight-line branch,
+# leaving other interpolated paths or conditional expressions opaque.
+_SCHEMATIC_FALLBACK = re.compile(
+    r'(?m)^([ \t]*)if \$schematic[ \t]*\n[ \t]*schematic\(\$schematic,[ \t]*reader\)[ \t]*\n'
+    r'(?:[ \t]*logger\.info\("[^"\n]*"\)[ \t]*\n)?\1else[ \t]*\n[ \t]*begin[ \t]*\n'
+    r'[ \t]*schematic\("#\{source\.cell_name\}\.cdl",[ \t]*reader\)')
 
 
 def _reads_files(code: str) -> bool:
+    # A reader name in an interpolated log message is just text. Its argument, if quoted, is still a path.
+    arguments = re.sub(r'"(?:[^"\\]|\\.)*"', '""', code)
+    # Interpolation may itself execute a reader, even inside a diagnostic string.
+    for expression in re.findall(r"#\{([^}]*)\}", code):
+        if "{" in expression or _DSL.search(expression):
+            return True
+    for call in _DSL.finditer(arguments):
+        arg = arguments[call.end():]
+        if arg.startswith(")") or _SUPPLIED.match(arg) or re.match(r"(?:if|unless|do|and|or)\b", arg):
+            continue
+        return True
     return bool(_READS.search(code)) or any(m not in _FILE_PATH_ONLY for m in _FILE_CALL.findall(code))
 
 
@@ -51,7 +65,7 @@ def _literal(word: str) -> str | None:
     return None if not word or "$(" in word or "#{" in word or "$" in word else word
 
 
-def dependencies(*decks) -> tuple[list[str], list[str]]:
+def dependencies(*decks, full_lvs=None) -> tuple[list[str], list[str]]:
     """(files the decks include, transitively; decks whose inputs cannot be established)."""
     roots = [os.path.abspath(d) for d in decks if d and os.path.isfile(d)]
     pending, seen, files, opaque = list(roots), set(), set(), set()
@@ -62,7 +76,11 @@ def dependencies(*decks) -> tuple[list[str], list[str]]:
         seen.add(path)
         try:
             with open(path, encoding="utf-8", errors="replace") as fh:
-                lines = fh.read().splitlines()
+                source = fh.read()
+                if full_lvs and path == os.path.abspath(full_lvs):
+                    source = _SCHEMATIC_FALLBACK.sub(
+                        lambda match: match[0].replace('"#{source.cell_name}.cdl"', "$schematic"), source)
+                lines = source.splitlines()
         except OSError:
             opaque.add(path)
             continue
