@@ -92,7 +92,11 @@ def floorplan_def(template: str, out: str, site: str, site_w: float, row_h: floa
 def row_area(die: tuple, dbu: int, site_w: float, row_h: float, margin: float, region: tuple | None = None,
              template: str = "") -> tuple[int, int, int, int]:
     """The DBU box ``floorplan_def`` fills with rows: x0 on the site grid, y0
-    the first row's bottom (x1, y1: the core or region bound, not snapped)."""
+    the first row's bottom on the row grid (x1, y1: the core or region bound,
+    not snapped). Rows off the row grid sit between the horizontal routing
+    tracks the cells are drawn for: a core region at y = 300 um put the rows
+    0.12 um off the lowest layer's 0.34 um tracks, and the router found no
+    access point for a scan flop's data pin (DRT-0073)."""
     sw, rh = round(site_w * dbu), round(row_h * dbu)
     m = round(margin * dbu)
     box = (die[0] + m, die[1] + m, die[2] - m, die[3] - m)
@@ -101,7 +105,7 @@ def row_area(die: tuple, dbu: int, site_w: float, row_h: float, margin: float, r
         box = (max(box[0], r[0]), max(box[1], r[1]), min(box[2], r[2]), min(box[3], r[3]))
         if box[2] - box[0] < 10 * sw or box[3] - box[1] < 2 * rh:
             raise ValueError(f"core region {region} is empty or outside the core of {template}")
-    return (-(-box[0] // sw) * sw, box[1], box[2], box[3])
+    return (-(-box[0] // sw) * sw, -(-box[1] // rh) * rh, box[2], box[3])
 
 
 def pin_channels(pins: list[tuple[int, int]], die: tuple, dbu: int, site_w: float, row_h: float, margin: float,

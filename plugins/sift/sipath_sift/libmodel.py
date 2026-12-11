@@ -332,6 +332,36 @@ class Library:
         return best
 
 
+    def latch(self, active_high: bool, avoid=()):
+        """The smallest usable plain latch (one enable pin, one data pin, a true output, no clear or preset)
+        enabled when its enable pin is high (``active_high``) or low: (cell, enable pin, data pin, output pin)."""
+        best = None
+        for c in self.cells.values():
+            if not c.is_latch or c.dont_use or c.seq.clear or c.seq.preset or any(
+                    fnmatch.fnmatchcase(c.name, p) for p in avoid):
+                continue
+            en, d = _norm(c.seq.clock), _norm(c.seq.next_state)
+            pin = en if active_high else (en[1:] if en.startswith("!") else None)
+            if not pin or pin not in c.pins or d not in c.pins or len(c.inputs) != 2:
+                continue
+            q = [o for o in c.outputs if c.output_kind(o) == "q"]
+            if q and (best is None or c.area < best[0].area):
+                best = (c, pin, d, q[0])
+        return best
+
+    def tie(self, value: int, avoid=()):
+        """The smallest usable cell with no inputs and an output at constant ``value``: (cell, output pin), or None."""
+        want = {"0", "1'b0", "0'b0"} if not value else {"1", "1'b1"}
+        best = None
+        for c in self.cells.values():
+            if c.dont_use or c.seq or c.inputs or any(fnmatch.fnmatchcase(c.name, p) for p in avoid):
+                continue
+            for o in c.outputs:
+                if _norm(c.pins[o].get("function") or "") in want and (best is None or c.area < best[0].area):
+                    best = (c, o)
+        return best
+
+
 def _norm(expr: str) -> str:
     return expr.replace(" ", "")
 

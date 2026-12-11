@@ -125,6 +125,8 @@ def load_builtin() -> list[str]:
 def get(name: str) -> Template:
     from . import registry
     load_builtin()
+    if name not in registry.TEMPLATES:  # an installed plugin's (``sipath.plugins`` entry points)?
+        registry.load_entry_points()
     if name not in registry.TEMPLATES:
         raise ValueError(f"unknown template {name!r}; known: {sorted(registry.TEMPLATES)}")
     return Template(registry.TEMPLATES[name])
@@ -133,6 +135,7 @@ def get(name: str) -> Template:
 def listing() -> list[dict]:
     from . import registry
     load_builtin()
+    registry.load_entry_points()  # installed plugins' templates too
     out = []
     for n in sorted(registry.TEMPLATES):
         t = Template(registry.TEMPLATES[n])

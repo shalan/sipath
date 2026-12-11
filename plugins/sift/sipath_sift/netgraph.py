@@ -70,6 +70,12 @@ class Graph:
     def net(self, name: str) -> str:
         return self._find(name)
 
+    def floating(self, bit: str) -> bool:
+        """Whether port ``bit`` connects to nothing: its net has no cell pin and no other port (an inout pad the
+        design leaves alone, such as a harness's analog pins)."""
+        n = self.net(bit)
+        return all(not p.inst and p.pin == bit for p in self.drivers.get(n, []) + self.loads.get(n, []))
+
     def cell(self, inst: str):
         return self.lib.get(self.insts[inst].cell)
 
@@ -127,13 +133,24 @@ class Graph:
         return out
 
 
-def trace_chain(g: Graph, si_port: str, so_ports: set[str], limit: int = 1_000_000) -> dict:
+LOCKUP = "sift_lockup_"  # lockup latches SiFT inserts between clock domains of one chain
+
+
+def trace_chain(g: Graph, si_port: str, so_ports: set[str], limit: int = 1_000_000,
+                through: dict[str, tuple[str, str]] | None = None) -> dict:
     """Follow one chain from the top-level input ``si_port``: scan-in pin of a scan flop, its scan-out pin, the
-    next flop's scan-in pin, ... until a scan-out port. Returns {"si", "so", "cells", "inverted": [...],
-    "error"}; ``inverted[k]`` says whether the path into cell k (or, last, into the port) inverts."""
-    cells, inverted = [], []
+    next flop's scan-in pin, ... until a scan-out port, through SiFT's lockup latches (``LOCKUP``). Returns
+    {"si", "so", "cells", "inverted": [...], "lockups": [{"before": k, "inst"}], "error"}; ``inverted[k]`` says
+    whether the path into cell k (or, last, into the port) inverts. ``through``: {instance: (input pin, output
+    pin)} passed like a wire (the muxes that put the TAP in front of each chain: their scan-port input)."""
+    through = through or {}
+    cells, inverted, lockups = [], [], []
     net = g.net(si_port)
     seen = set()
+    carry = False
+
+    def done(so=None, error=None):
+        return {"si": si_port, "so": so, "cells": cells, "inverted": inverted, "lockups": lockups, "error": error}
     for _ in range(limit):
         hits = []
         for ld, inv in g.sinks(net):
@@ -145,23 +162,46 @@ def trace_chain(g: Graph, si_port: str, so_ports: set[str], limit: int = 1_000_0
             sp = c.scan_pins if c is not None else None
             if sp and ld.pin == sp["si"]:
                 hits.append(("cell", ld.inst, inv))
+            elif ld.inst.startswith(LOCKUP) and c is not None and c.is_latch and ld.pin == c.seq.next_state.strip():
+                hits.append(("lockup", ld.inst, inv))
+            elif ld.inst in through and ld.pin == through[ld.inst][0]:
+                hits.append(("through", ld.inst, inv))
         if len(hits) != 1:
             where = f"after {cells[-1]}" if cells else f"from {si_port}"
             what = "no scan-in pin or scan-out port" if not hits else f"{len(hits)} branches {[h[1] for h in hits][:4]}"
-            return {"si": si_port, "so": None, "cells": cells, "inverted": inverted,
-                    "error": f"chain broken {where}: {what}"}
+            return done(error=f"chain broken {where}: {what}")
         kind, name, inv = hits[0]
-        inverted.append(inv)
+        if kind == "through":
+            if name in seen:
+                return done(error=f"chain loops back to {name}")
+            seen.add(name)
+            net = g.pin_net(name, through[name][1])
+            if net is None:
+                return done(error=f"{name} has no output")
+            carry ^= inv
+            continue
+        if kind == "lockup":
+            if name in seen:
+                return done(error=f"chain loops back to {name}")
+            seen.add(name)
+            lockups.append({"before": len(cells), "inst": name})
+            c = g.cell(name)
+            q = [o for o in c.outputs if c.output_kind(o) in ("q", "qn")]
+            net = g.pin_net(name, q[0]) if q else None
+            if net is None:
+                return done(error=f"lockup latch {name} has no output")
+            carry ^= inv ^ (c.output_kind(q[0]) == "qn")
+            continue
+        inverted.append(inv ^ carry)
+        carry = False
         if kind == "port":
-            return {"si": si_port, "so": name, "cells": cells, "inverted": inverted, "error": None}
+            return done(so=name)
         if name in seen:
-            return {"si": si_port, "so": None, "cells": cells, "inverted": inverted,
-                    "error": f"chain loops back to {name}"}
+            return done(error=f"chain loops back to {name}")
         seen.add(name)
         cells.append(name)
         c = g.cell(name)
         net = g.pin_net(name, c.scan_pins["so"])
         if net is None:
-            return {"si": si_port, "so": None, "cells": cells, "inverted": inverted,
-                    "error": f"scan-out pin {c.scan_pins['so']} of {name} unconnected"}
-    return {"si": si_port, "so": None, "cells": cells, "inverted": inverted, "error": "chain longer than the limit"}
+            return done(error=f"scan-out pin {c.scan_pins['so']} of {name} unconnected")
+    return done(error="chain longer than the limit")

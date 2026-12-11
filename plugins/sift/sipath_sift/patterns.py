@@ -18,7 +18,9 @@ from 0.5 P to 0.9 P. A pattern is ``load_unload`` (scan enable 1, one cycle per
 shift, the longest chain's length) then ``capture`` (scan enable 0, one cycle);
 a last ``load_unload`` unloads the last response. Held inputs (asynchronous
 resets, test mode, ``constraints.hold``) keep their value throughout; primary
-inputs are 0 while shifting.
+inputs are 0 while shifting. Before the first pattern, ``test_setup`` gives the
+held inputs their opposite value for one cycle, then their value: a reset held
+active from power-up (the TAP's trst_n) has an edge a simulator sees.
 """
 from __future__ import annotations
 
@@ -85,7 +87,7 @@ def model(g, db_: dict, pat: dict, chains: list[dict], period: float = 100.0) ->
                     inputs.append((b, "tie", 0))
             elif p.direction == "output":
                 outputs.append((b, "so" if b in so_used else "po" if b in po_k else "x"))
-            else:
+            elif not g.floating(b):  # an inout pad nothing uses stays unconnected
                 raise ValueError(f"inout port {b}: not supported")
     L = max(ch["length"] for ch in chains)
     mod = Model(g.mod.name, float(period), inputs, outputs, chains, L)
@@ -189,7 +191,14 @@ def stil(mod: Model, title: str = "", date: str | None = None) -> str:
     cap_v += ['"_si" = ' + "0" * len(si) + ";", '"_so" = ' + "X" * len(so) + ";"]
     cap_v += ([f'"_pi" = \\r{len(pis)} #;'] if pis else []) + ([f'"_po" = \\r{len(pos)} #;'] if pos else [])
     cap_v += ['"_clk" = ' + "P" * len(clocks) + ";"] if clocks else []
-    L += ["    V { " + " ".join(cap_v) + " }", "  }", "}", "", 'Pattern "_patterns" {', '  W "_wft";']
+    L += ["    V { " + " ".join(cap_v) + " }", "  }", "}", ""]
+    setup = [f'"{mod.se}" = 0;'] + ([f'"_pi" = {"0" * len(pis)};'] if pis else [])
+    setup += ['"_si" = ' + "0" * len(si) + ";", '"_so" = ' + "X" * len(so) + ";"]
+    setup += ([f'"_po" = {"X" * len(pos)};'] if pos else []) + (['"_clk" = ' + "0" * len(clocks) + ";"] if clocks else [])
+    L += ["MacroDefs {", '  "test_setup" {', '    W "_wft";',
+          "    V { " + " ".join(setup + [f"{_q(n)} = {1 - int(v)};" for n, v in fixed]) + " }",
+          "    V { " + " ".join(f"{_q(n)} = {v};" for n, v in fixed) + " }" if fixed else "", "  }", "}", ""]
+    L += ['Pattern "_patterns" {', '  W "_wft";', '  "setup": Macro "test_setup";']
 
     def scan(pins: list[str], strings: list[str], out: bool) -> str:
         # one data stream per scan pin, first character shifted first
@@ -261,7 +270,7 @@ def testbench(mod: Model, g) -> str:
     for port in g.mod.ports:
         rng = f" [{port.lsb + port.width - 1}:{port.lsb}]" if port.width else ""
         out.append(f"  wire{rng} {_ref(port.name) if not port.width else port.name};")
-    out += ["  reg sift_clk_r = 0, sift_se_r = 1;", f"  reg [{nc - 1}:0] sift_si_r = 0;", f"  reg [{npi - 1}:0] sift_piv = 0;",
+    out += ["  reg sift_clk_r = 0, sift_se_r = 1, sift_setup_r = 1;", f"  reg [{nc - 1}:0] sift_si_r = 0;", f"  reg [{npi - 1}:0] sift_piv = 0;",
             f"  reg [{L - 1}:0] sift_load_mem [0:{n * nc - 1}];", f"  reg [{L - 1}:0] sift_unload_mem [0:{n * nc - 1}];",
             f"  reg [{L - 1}:0] sift_ucare_mem [0:{n * nc - 1}];", f"  reg [{npi - 1}:0] sift_pi_mem [0:{n - 1}];",
             f"  reg [{npo - 1}:0] sift_po_mem [0:{n - 1}];", f"  reg [{npo - 1}:0] sift_pocare_mem [0:{n - 1}];"]
@@ -275,8 +284,8 @@ def testbench(mod: Model, g) -> str:
             out.append(f"  assign {_ref(b)} = sift_si_r[{sis.index(b)}];")
         elif role == "pi":
             out.append(f"  assign {_ref(b)} = sift_piv[{npi - 1 - pis.index(b)}];")
-        else:
-            out.append(f"  assign {_ref(b)} = 1'b{v};")
+        else:  # held: the opposite value during the setup cycle
+            out.append(f"  assign {_ref(b)} = sift_setup_r ? 1'b{1 - int(v)} : 1'b{v};")
     sift_pov = ", ".join(_ref(b) for b in pos) if pos else "1'b0"
     sift_sov = ", ".join(_ref(ch["so"]) for ch in reversed(mod.chains))
     out += [f"  wire [{npo - 1}:0] sift_pov = {{{sift_pov}}};", f"  wire [{nc - 1}:0] sift_sov = {{{sift_sov}}};"]
@@ -300,6 +309,7 @@ def testbench(mod: Model, g) -> str:
     $readmemb({{sift_dir, "/po.mem"}}, sift_po_mem);
     $readmemb({{sift_dir, "/pocare.mem"}}, sift_pocare_mem);
     sift_fails = 0; sift_mism = 0; sift_pof = 0;
+    sift_se_r = 0; #({P:g}); sift_setup_r = 0; #({P:g});  // test_setup
     for (sift_p = sift_start; sift_p <= sift_last; sift_p = sift_p + 1) begin
       sift_bad = 0;
       // load_unload: load pattern sift_p, unload the response of pattern sift_p-1

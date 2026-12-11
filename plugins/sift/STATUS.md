@@ -1,6 +1,23 @@
 # SiFT status
 
-## M1 (signoff) — started 2026-12-10
+## M2 (test architecture) — done 2026-12-11
+
+Exit: picorv32 with chain count chosen by `sift_least_test_time`; an OpenFrame design with JTAG on GPIOs passes
+ChipFoundry precheck.
+
+| task | state |
+|---|---|
+| C2 several chains | done: chain length searched against OpenROAD's plan (its -max_chains alone makes one chain), unused scan-outs tied low; gcd8 4 x 7 and dftbad 7/7/7/5 through signoff, ATPG, replay and the independent STIL check (gcd8 367 cycles against 1,333 with one chain). picorv32 (1,596 flops) as four sift_stitch variants: 1 x 1,596, 4 x 399, 8 x 196-200, 16 x 97-100; chain wirelength 20.9, 23.7, 26.0 and 32.5 mm (difetto's one chain: 21.50 mm). `sift_shortest_chains` picked 16; through signoff (sift_equiv passed, 1,596 flops), 99.07 % coverage, 3,121 patterns, 31.5 ms at 100 ns (one chain would take 498 ms), 200 patterns on Verilator and 64 on Icarus pass. sipath's own RTL equivalence is inconclusive on picorv32 as in every earlier run |
+| C2 clock domains, lockup latches | done on the new example mixclk (two clocks, both edges): no_mix one chain per domain; clock_mix one chain with falling-edge flops first and lockup latches between clocks on the same edge; capture modelled in two phases. Verilator, Icarus and the STIL check pass; 5 ns of skew between the clocks breaks shifting without lockups (159 and 162 mismatches) and not with them |
+| C2 test-time target | done: `chains.test_time_ms`. Patterns hardly depend on the chain count (gcd8 45 with 1 or 4 chains), so `sift_prep` estimates them once (Quaigh on the prepared netlist, every flop scanned) and `sift_stitch` takes the fewest chains whose estimate plus 10 % meets the target; the report judges the final test time. gcd8 at 0.05 ms: estimate 42, 4 chains of 7, 45 patterns, 0.034 ms. Without a target `sift_least_test_time` still means the most chains |
+| D1 boundary scan, D2 TAP | done: BC_1 cells on every functional pin but clocks, reset inputs and test pins; SiFT's own TAP (EXTEST, SAMPLE/PRELOAD, IDCODE, INTEST, BYPASS); Yosys maps it with the core as a black box and it is merged flat; BSDL. The TAP is held in reset during scan test (excluded from the chains, constant in the rules, the test view and sift_equiv). A JTAG self-test through the TAP pins runs in sift_replay on the routed netlist with the PDK's models. gcd8: 26 cells, 73/73 checks; dftbad: 26 cells, 87/87, with its test-mode fixes; equivalence, coverage, scan replay and the STIL check unchanged |
+| F4 SVF, chains through JTAG | done: `access: both` adds a SCAN instruction (0100) with the chains behind the boundary register; TCK gated by the TAP clocks the core, resets forced inactive, test mode ORed with SCAN; `sift_stitch` adds per-chain muxes and TCK-low lockup latches, an OR on the scan enable and the TAP's return. `sift_replay` writes `<top>.svf` and replays patterns through the TAP pins on the routed netlist. gcd8: 54 bits, 44 patterns, 0.27 ms SVF; dftbad (test-mode fixes behind SCAN): 52 bits, 17 patterns; an independent SVF player with only the TAP pins driven: 1,628 and 714 bits, no mismatch; one flipped bit caught. mixclk refused (falling-edge flops). Needs `clock_nets` (CTS starts at the clock port otherwise) |
+| D3 JTAG only (`access: jtag`) | done: no test pins; test mode from the TAP's SCAN select, the scan ports temporary in `sift_stitch` and removed at its end. The analyses read an access view (`access.py`): the test nets cut where the recorded pins' buffer trees begin, made ports again; the JTAG replays run on the netlist itself. TAP pins may be bits of the design's own ports (a harness's free pads), with `tap.pins.tdo_oeb`; `boundary_scan.include` limits the cells; pad-level BSDL. gcd8 and dftbad (5 test-mode fixes) through signoff with only their functional and TAP pins: every check passes (sift_timing shift +6.11 / +5.44 ns setup), 97.39 % and 98.87 % coverage, 8/8 patterns through the TAP, the full replay on the view; an independent SVF player driving only the TAP pins: 1,628 and 672 bits, no mismatch |
+| D3 OpenFrame template | `openframe_sift` (`sipath new ... --template openframe_sift`): the frame's ports exactly, JTAG on the five pads after the core's, the flow through precheck and integrate. Through sift_stitch, CTS and analog routing (887 frame pins, no scan port left, one chain of 8). Detailed routing first stopped on DRT-0073 (no access point for a flop's D pin): the core region's rows started at y = 300 um, off the row grid and so off met1's tracks; sipath's harness now starts them on the row grid. The 4-in/4-out example now runs the whole flow: signoff clean; DFT PASSED (1 chain of 8, 99.67 % coverage in 6 patterns, test-mode timing shift +77.9 / capture +13.9 ns setup over 9 corners, 27/27 JTAG self-test checks, 6/6 patterns through the TAP, 6/6 replayed on Verilator and Icarus); chipIgnite precheck 12/12 pass, LVS and OEB included (Magic DRC listed as skipped); integrate done |
+| M2 exit, picorv32 | done: `sift_least_test_time` chose 16 chains among `sift_stitch` variants of 1, 4, 8 and 16 (rerun on the D3 code). The score first had nothing to rank there: `sift_stitch` attempts have chain lengths but no pattern count, so every attempt was unscored and the step failed. `sift_stitch` now reports sift_prep's estimate (`sift_patterns_estimate`), the score uses it when ATPG's count is absent, and `atpg.estimate: true` asks for the estimate without a target (3,142 estimated in 175 s; ATPG then found 3,121). Signoff passes with the three SiFT checks; 99.07 % coverage; replay passes; test time 31.5 ms; DFT PASSED. Same chains, timing and coverage as before D3 |
+| docs/sift.md, generated reference | done: `docs/sift.md` (user guide: setup, access modes, chains, rules, constraints, boundary scan, JTAG, OpenFrame, checks, outputs, troubleshooting, limits, results); `docs/reference.md` generated by `python3 -m sipath_sift docs` from what the plugin registers (extension keys with defaults, step parameters, checks, scores, templates), with a unit test that fails when it is stale. The README is now an overview that links to both |
+
+## M1 (signoff) — done 2026-12-11
 
 Exit: picorv32 passes sipath signoff with all four SiFT checks required; replay under 10 min; no test-net slew
 violations.
@@ -45,6 +62,63 @@ Open in M0:
 
 - picorv32 end to end, compared with difetto (98.52 %, 2,447 patterns).
 - Explain difetto's +115 % power on picorv32.
+
+## Found while building M2
+
+- A harness `core_region` whose bottom is not a multiple of the row height puts every row between the
+  horizontal tracks (OpenFrame at y = 300 um: 0.12 um off met1's 0.34 um pitch). Most cells still get access
+  points; sdfrtp_1's D pin does not when the instance lands where no off-grid via fits (DRT-0073, on 2 of 8
+  flops, moving with the placement). Fixed in sipath (`harness.row_area` snaps the first row up).
+- sipath's place step repairs every signal port's net with `rsz::repair_net_cmd` (no clock check, unlike
+  repair_design) and skipped only `clock_ports`. A port named in `clock_nets` (OpenFrame's TCK pad) got a
+  repeater before CTS, which then built a tree for the repeater alone (fanout 25 to 29 on TCK at signoff).
+  Fixed in sipath: ports in `clock_nets` are skipped too.
+- The JTAG hookup placed its scan-enable buffer at "the first ITerm on the net" after connecting its own
+  output, so it could pick itself: unplaced at (0, 0), legalized to the die's corner. On the frame that put it
+  2.5 mm from the chains (a 13-repeater chain, slew 7 ns). Fixed: next to the first load.
+- Equivalence with TAP pins on existing pads: the gate holds TCK/TMS/TDI/TRST and masks TDO, but before DFT the
+  same pads were unused inputs and a constant output ("inputs differ"). The gold side now holds and masks
+  the same bits when it did not use them.
+- The OpenFrame wrapper has inout pads (`analog_io`) the core never touches; the test view refused every inout.
+  Inout bits with no cell on their net are now left out; one a cell uses is still an error.
+- OpenROAD's timing network keeps a port destroyed in the same session; the next timing query (a `repair_net`, or
+  sipath's own metrics after the step) reads it (ORD-2008, or a segfault in `write_def` through the scan-chain
+  records that named it). The hookup now only disconnects the temporary scan ports, repoints the scan-chain records
+  at the pins that replace them, and removes the ports in `ctx.before_save` (new in sipath: after the metrics,
+  before `write_db`).
+- Placement's `repair_design` removes buffers: the test-mode buffer from the TAP's select vanished and a view cut by
+  net name no longer cut anything (dftbad's latches stayed closed in ATPG). The view now works from recorded pins
+  (test mode's loads, the scan enable's and scan-ins' sinks, each scan-out's driver). Moving those pins straight
+  onto the port hid the scan-enable buffer tree from `sift_timing` (29 slew violations), so the cut goes where the
+  pins' buffer tree begins. `dont_touch` on the buffer was no way out: it also blocks buffering its input net
+  (RSZ-3006).
+- With TCK on a pad declared in the design's SDC, sift_prep took it for a scan clock; the TAP's pins are left out.
+
+- The JTAG scan testbench first left SiFT's own scan ports open: the core's scan enable floated to X whenever the
+  TAP's own scan enable was 0. The test-clock bypass fix (dftbad's divided clock) took the raw clock port, which
+  TCK does not reach under SCAN; under `access: both` it takes the core clock net behind the SCAN mux.
+- CTS (TritonCTS) found one sink on the clock port (the SCAN clock mux) and built no tree; signoff then failed
+  max fanout (29 flops on the mux). A plugin cannot tell sipath's `cts` where a tree starts (SIPATH_ISSUES 12).
+
+- The plan said to port the TAP from Fault. Fault's TAP (`JTAGStrings.swift`, `tap_top`) is the OpenCores JTAG TAP,
+  LGPL-2.1, inside an Apache-2.0 file. SiFT's TAP and cells are written from the standard instead
+  (`sipath_sift/rtl/sift_jtag.v`), so the package stays Apache-2.0 alone.
+- `extensions.sift.exclude` reached `scan_replace` but SiFT's own exclusions did not: the TAP's flops became scan
+  flops with open scan inputs (X in simulation, invisible to scan replay because trst_n held them in reset).
+  sift.json now carries the full exclusion list.
+- Held inputs were constant from time 0, so a reset held active (trst_n) never had an edge in simulation and the
+  TAP came up in EXTEST. The STIL and the testbench now start with a `test_setup` cycle.
+- OpenROAD's CTS clones a clock gate as `splitgate_<name>_<n>`; sift_equiv compared clock paths by gate name and
+  failed dftbad with boundary scan. A clone now counts as its original (its enable is still proven).
+- An input pin with a boundary cell reaches the core's asynchronous resets through the cell's mux, which the design
+  rules did not see through, so they added test-mode reset gating. Reset inputs get no cell.
+
+- Shift-mode SDC had no port loads: sipath's signoff then put its default 33.4 fF on every output, and mixclk's
+  scan-out failed slew in shift mode only (functional mode used the design's 20 fF). The design SDC's loads,
+  drivers, transitions and design-rule limits now go into the shift SDC too.
+- Chain wirelength looked up instances by their Verilog names; OpenROAD keeps `x[0]_reg` as `x\[0\]_reg`, so
+  every flop with a bus name was missing and M0/M1 wirelengths were too low (gcd8 4 chains: 3.7 um each, now
+  177 to 309 um).
 
 ## Found while building M1
 
