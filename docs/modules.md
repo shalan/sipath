@@ -10,7 +10,7 @@ on any import that crosses these rules.
 
 | layer | modules | may import |
 |---|---|---|
-| core | `scheduler`, `params`, `scores`, `registry`, `config`, `report`, `recipes`, `toolchain`, `fingerprint`, `verdict` | core, model |
+| core | `scheduler`, `params`, `scores`, `registry`, `config`, `report`, `recipes`, `toolchain`, `fingerprint`, `verdict`, `convergence` | core, model |
 | model | `design`, `pdk`, `netlist`, `lef`, `heatmap`, `sdc`, `decks` | core, model |
 | tools | `tools/` | core, model, tools |
 | steps | `steps/` and the libraries they use (everything not listed elsewhere) | core, model, tools, steps |
@@ -57,6 +57,7 @@ on any import that crosses these rules.
 | `registry.py` | extension points (steps, scores, checks, harnesses, templates, extensions), the step table and the core's built-in defaults |
 | `report.py` | run reports (`report.md`, `report.html`) from `graph.json` |
 | `toolchain.py`, `toolchain.json` | the locked images and open_pdks release; a PDK tree's release |
+| `convergence.py` | read-only diagnostics of a bounded search: compares the artifacts of completed branches; changes no decision |
 
 ## Model
 
@@ -79,6 +80,8 @@ on any import that crosses these rules.
 | `process.py` | every tool process under one manager: its own process group (a kill takes the tree), a named container (`docker kill` on a cancel or a timeout), registered with its attempt so `Flow.cancel` reaches it, one log format with exit, duration and peak memory |
 | `run.py` | `run_tool` (a tool next to OpenROAD through `process.py`, its output in a log) and the runner lookup; `ToolFailed` |
 | `yosys.py`, `klayout.py`, `magic.py`, `netgen.py` | per-tool commands and version probes (Netgen: probe only; it runs in the precheck image) |
+| `qualify.py`, `image_release.py` | `sipath qualify`: a tools image's locked versions and live suite; the check of native qualification records before a multi-architecture tag is published |
+| `openroad/forensics.py` | evidence saved before a repair while OpenROAD is still alive, for inspection and replay (never a parent) |
 | `doctor.py` | `sipath doctor`: the runtime a run would use, images, native tools, the PDK release and views, optional tools, each with its fix |
 | `toolchain.py`, `native.py` | probing the locked images' tools (`toolchain --check`); the locked ORFS image's tools without Docker (`install-tools`) |
 
@@ -95,6 +98,7 @@ on any import that crosses these rules.
 | `datapath.py`, `congestion.py`, `minarea.py` | structured placement and re-abut; congestion reports; post-route minimum-area safety net |
 | `eco.py`, `equiv.py`, `liberty.py`, `wires.py` | ECOs and post-route repair; structural equivalence on Liberty functions; Liberty models; wire re-encoding and restore after RCX |
 | `signoff.py`, `lvs_full.py`, `precheck.py`, `klayout/` | signoff checks; full-device LVS; ChipFoundry's cf-precheck; GDS stream-out, chip check, seal ring and XOR scripts |
+| `macro_export.py`, `timing_views.py` | publishing a verified hard-macro directory in one operation (`harden`); checks of the per-corner Liberty timing models the `views` step writes |
 | `harness.py`, `harnesses/`, `templates.py`, `templates/` | frames (OpenFrame, Caravel) and their pinned sources; design templates |
 | `schema.py`, `reference.py`, `limits.py`, `viz.py`, `demo.py` | design-file schema; the generated reference; regression limits; pictures; stand-in steps for scheduler tests |
 

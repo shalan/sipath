@@ -61,7 +61,7 @@ mounted into the container.
   `dont_use`.
 - **High-speed library.** `pdk: sky130A_hs` (extends sky130A) runs on
   `sky130_fd_sc_hs` (unit site 0.48 × 3.33 µm, its own tracks, special cells
-  and boundary defaults). Example: `examples/dp8_hs.yaml`.
+  and boundary defaults). Example: `sipath/examples/dp8_hs.yaml`.
 
 `sky130hd` (the ORFS platform copy inside the image) remains a fallback when
 no open_pdks tree is installed. The PDKs read from ORFS platform files
@@ -70,7 +70,7 @@ binary set `$SIPATH_PLATFORMS` to an ORFS `flow/platforms` directory.
 
 **IHP SG13G2** (`pdk: ihp-sg13g2`): standard cells and sg13g2 IO pads from the
 ORFS platform tree; routes to a DEF and three-corner SPEF and closes a pad ring
-(`examples/ihp_ring.py`), without signoff decks.
+(`sipath/examples/ihp_ring.py`), without signoff decks.
 
 ## Setup
 
@@ -93,10 +93,12 @@ docker pull "$(python3 -c 'from sipath.config import Config; print(Config.load()
 python3 -m sipath doctor
 ```
 
-With an explicit `image` (or on a platform without a qualified record) the
-split images are used instead: the ORFS image, and Magic and the precheck built
-on it (`docker build --platform linux/amd64 -t sipath/orfs-magic:8.3.685
-docker/magic`, then `docker/precheck`). A locally built image has another
+`image`, `magic_image` and `precheck_image` are each overridden on their own:
+setting `image` alone leaves Magic and the precheck on the SiPath tools image.
+On a platform without a qualified record all three fall back to the split
+images: the ORFS image, and Magic and the precheck built on it (`docker build
+--platform linux/amd64 -t sipath/orfs-magic:8.3.685 docker/magic`, then
+`docker/precheck`). A locally built image has another
 digest than the lock's: name it as
 [recipe 8](examples.md#8-an-openframe-chip-prechecked-with-its-seal-ring)
 shows (`SIPATH_MAGIC_IMAGE`, `SIPATH_PRECHECK_IMAGE`).
@@ -120,7 +122,8 @@ the Linux native path in its first cells.
 **Which runtime.** `runtime` (`SIPATH_RUNTIME`) chooses: `auto` (the
 default), `native` or `docker`. `auto` takes the first of `$SIPATH_OPENROAD`,
 `openroad` on PATH, the locked tools unpacked by `install-tools` (below), and
-the locked ORFS image if it is pulled. `native` stops before the image, and
+the configured image (by default the qualified SiPath tools image) if it is
+pulled. `native` stops before the image, and
 `docker` takes only the image. So on Linux, once `install-tools` has run, runs
 use the native tools with nothing else to set; elsewhere, or without it, they
 use Docker. Both run the same builds: the tree is the locked image's own

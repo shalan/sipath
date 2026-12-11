@@ -137,7 +137,8 @@ annotation counts or pin lists and report path in `annotation_by_corner`. The to
 unannotated pin lists combine the corners.
 
 `signoff.json` holds every result; a failed required check fails the attempt.
-Measured:
+Measured (gcd8, dp8 and dp8_hs are signed off by the nightly live tests; mcu8's
+figures are from 2026-10-19):
 - gcd8, dp8 and dp8_hs: DRC 0, density clean, LVS match, antennas 0, timing
   met on nine corners.
 - mcu8 (ChipFoundry macros signed off as abstracts, their GDS merged into the
@@ -213,9 +214,10 @@ counts), into MCP's `run_step` result, and as the CLI's last line.
   failure that did not fail its step, a check that failed but was not
   required.
 
-The aes benchmark run, for example, reads `execution completed; verification
-FAILED; failed: setup, drv; inconclusive: equivalence`, with the note that
-its signoff ran with `fail_on_violation: false`.
+The aes benchmark run of 2026-10-21, for example, read `execution completed;
+verification FAILED; failed: setup, drv; inconclusive: equivalence`, with the
+note that its signoff ran with `fail_on_violation: false` (aes's equivalence
+has been proven since [#135](https://github.com/shalan/sipath/issues/135)).
 
 A completed attempt that recorded signoff needs its readable `signoff.json` to verify.
 If the report is lost or damaged, the verdict is inconclusive. Resume reruns the check
@@ -228,8 +230,9 @@ The `precheck` step runs ChipFoundry's own tapeout precheck,
 harness design (OpenFrame today). SiPath does not re-implement it: it runs the
 tool itself, pinned, and reads its results.
 
-- **Pinned:** cf-precheck 1.3.7 in the precheck image (`docker/precheck`:
-  KLayout, Magic, Netgen 1.5.325, CVC 1.1.7, GNU awk), locked by digest in
+- **Pinned:** cf-precheck 1.3.7, in the SiPath tools image by default (on a
+  platform without a qualified image, in the separate precheck image,
+  `docker/precheck`: KLayout, Magic, Netgen 1.5.325, CVC 1.1.7, GNU awk), locked by digest in
   `sipath/toolchain.json` and verified by `toolchain --check`; the golden files
   it compares against (the frame's top netlist, the empty wrapper GDS, the
   Makefile) are fetched at the frame's pinned commit

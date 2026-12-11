@@ -198,10 +198,10 @@ YAML or JSON; relative paths are relative to the file. Keys not listed are error
 | `memory_gb` | number |  | memory budget in GB (0: none): fewer attempts at once when the step's recorded peak memory says they would not fit |
 | `container_cpus` | number |  | CPU limit per container |
 | `container_memory` | str |  | memory limit per container (e.g. 8g) |
-| `image` | str |  | ORFS image (name@sha256:... pins it) |
+| `image` | str |  | physical-design image (default the qualified SiPath tools image locked in toolchain.json, else the ORFS image; name@sha256:... pins it) |
 | `placer_python` | str |  | Python with PyTorch for the macros method cdlns (sipath setup-placer) |
 | `magic_image` | str |  | image with Magic for the signoff checks magic_drc and xor (docker/magic) |
-| `openroad_binary` | str |  | OpenROAD inside the image (default the ORFS path; openroad for an image with it on PATH) |
+| `openroad_binary` | str |  | OpenROAD inside the image (default the ORFS install path, which the SiPath tools image keeps; openroad for an image with it on PATH) |
 | `platform` | str |  | image platform: linux/amd64, or linux/arm64 for a native arm64 image |
 | `native_tools` | list[str] |  | tools run on the host instead of the image (klayout, yosys, magic): faster than emulation |
 | `runtime` | str |  | where OpenROAD, Yosys and KLayout run: auto ($SIPATH_OPENROAD, then openroad on PATH, then the locked tools unpacked by install-tools, else the locked image), native, or docker (one of: auto, native, docker) |
@@ -552,10 +552,10 @@ Design file `config:`, a `--config` file, or the environment variable each key n
 | `memory_gb` | `SIPATH_MEMORY_BUDGET` | number | memory budget in GB (0: none): fewer attempts at once when the step's recorded peak memory says they would not fit |
 | `container_cpus` | `SIPATH_CPUS` | number | CPU limit per container |
 | `container_memory` | `SIPATH_MEMORY` | str | memory limit per container (e.g. 8g) |
-| `image` | `SIPATH_OPENROAD_IMAGE` | str | ORFS image (name@sha256:... pins it) |
+| `image` | `SIPATH_OPENROAD_IMAGE` | str | physical-design image (default the qualified SiPath tools image locked in toolchain.json, else the ORFS image; name@sha256:... pins it) |
 | `placer_python` | `SIPATH_PLACER_PYTHON` | str | Python with PyTorch for the macros method cdlns (sipath setup-placer) |
 | `magic_image` | `SIPATH_MAGIC_IMAGE` | str | image with Magic for the signoff checks magic_drc and xor (docker/magic) |
-| `openroad_binary` | `SIPATH_OPENROAD_BINARY` | str | OpenROAD inside the image (default the ORFS path; openroad for an image with it on PATH) |
+| `openroad_binary` | `SIPATH_OPENROAD_BINARY` | str | OpenROAD inside the image (default the ORFS install path, which the SiPath tools image keeps; openroad for an image with it on PATH) |
 | `platform` | `SIPATH_PLATFORM` | str | image platform: linux/amd64, or linux/arm64 for a native arm64 image |
 | `native_tools` | `SIPATH_NATIVE_TOOLS` | list[str] | tools run on the host instead of the image (klayout, yosys, magic): faster than emulation |
 | `runtime` | `SIPATH_RUNTIME` | str | where OpenROAD, Yosys and KLayout run: auto ($SIPATH_OPENROAD, then openroad on PATH, then the locked tools unpacked by install-tools, else the locked image), native, or docker |

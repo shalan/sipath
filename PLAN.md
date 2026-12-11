@@ -1,5 +1,15 @@
 # Plan: completing the SiPath flow library
 
+> **Status (2026-12-11): historical.** This plan was last updated around
+> 2026-10-22 and its item states are not maintained. Of the review batches
+> below, B1.1–B1.4, B2.1–B2.3, B3.1–B3.4 and B4.1 are in the code (fingerprints,
+> stage prerequisites, the verdict, `sipath doctor`, one process manager,
+> budgets, `fork_run`, benchmark records, bounded search, the strategy
+> benchmark, library operations, sequential equivalence); B4.3's versioned
+> plugin contract is not; B2.4 and B4.2 were not re-checked. Paths such as
+> `flow/` and `examples/` are now under `sipath/`. The live backlog is the
+> [issue tracker](https://github.com/shalan/sipath/issues).
+
 (The library was called `flow` until 2026-10-15; renamed SiPath, package `sipath`.)
 
 Starting point (2026-10-13): netlist → routed DEF + SPEF works for two Sky130 designs (dp8 soft macro, mcu8 die
