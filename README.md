@@ -43,6 +43,8 @@ steps from the CLI or Python.
 
 ## Quick start
 
+Follow an eight-bit circuit from RTL to a routed layout in [Introducing SiPath](docs/blog/introducing-sipath.md).
+
 To try it without installing anything, open the
 [tutorial notebook](notebooks/sipath_tutorial.ipynb) in Colab or Codespaces
 (the badges above): it runs the example flows (the full mcu8 and OpenFrame runs,
