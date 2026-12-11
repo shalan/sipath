@@ -966,5 +966,25 @@ class Settings(unittest.TestCase):
             config.settings(types.SimpleNamespace(extensions={"sift": {"constraints": {"hold": {"x": 2}}}}))
 
 
+
+class Scores(unittest.TestCase):
+    def test_least_test_time_uses_the_estimate_on_stitch_attempts(self):
+        from sipath_sift.steps import sift_least_test_time as f
+        self.assertIsNone(f({"sift_chain_max_length": 100}))  # a stitch attempt without an estimate
+        four, sixteen = {"sift_chain_max_length": 399}, {"sift_chain_max_length": 100}
+        for m in (four, sixteen):
+            m["sift_patterns_estimate"] = 3000
+        self.assertGreater(f(sixteen), f(four))  # more chains, fewer shift cycles
+        self.assertEqual(f({"sift_chain_max_length": 9, "sift_patterns": 5, "sift_patterns_estimate": 50}), -50)
+
+
+class Reference(unittest.TestCase):
+    def test_reference_is_current(self):
+        from sipath_sift import reference
+        doc = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "docs", "reference.md")
+        with open(doc) as f:
+            self.assertEqual(f.read(), reference.text(), "docs/reference.md is stale: run python3 -m sipath_sift docs")
+
+
 if __name__ == "__main__":
     unittest.main()

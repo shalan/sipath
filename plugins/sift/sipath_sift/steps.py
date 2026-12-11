@@ -213,7 +213,7 @@ def sift_prep(ctx):
         sdb.save(ctx, sdb_)
         lines = "\n  ".join(f"[{f['rule']}] {f['what']}" + (f" ({f['fix']})" if f["fix"] else "") for f in errors[:20])
         raise RuntimeError(f"sift_prep: {len(errors)} DFT design-rule error(s):\n  {lines}")
-    if s["chains"].get("test_time_ms"):  # patterns do not depend on chaining: estimate them now
+    if s["chains"].get("test_time_ms") or s["atpg"].get("estimate"):  # patterns hardly depend on chaining
         sdb_["estimate"] = estimate_patterns(ctx, new, d.top, lib, sdb_)
         ctx.metrics.update(sift_patterns_estimate=sdb_["estimate"]["patterns"])
     out = ctx.path(f"{d.top}.sift.v")
@@ -531,6 +531,8 @@ def sift_stitch(ctx):
                        sift_chain_cells=sum(lengths), sift_scan_wl_um=round(total, 1), sift_scan_buffers=buffers,
                        sift_lockups=len(lockups),
                        sift_se_max_fanout=tree_fanout(g, se))
+    if (db_.get("estimate") or {}).get("patterns"):  # for sift_least_test_time among this step's variants
+        ctx.metrics["sift_patterns_estimate"] = int(db_["estimate"]["patterns"])
     if problems["errors"]:
         raise RuntimeError("sift_stitch: " + "; ".join(problems["errors"][:10]))
     flops = db_.get("flops", {}).get("scannable")
@@ -761,10 +763,15 @@ def sift_best_coverage(m):
 
 @registry.score
 def sift_least_test_time(m):
-    """Fewest shift cycles: (longest chain + 1) x patterns."""
-    if m.get("sift_patterns") is None or m.get("sift_chain_max_length") is None:
+    """Fewest shift cycles: (longest chain + 1) x patterns. On sift_atpg attempts the patterns are ATPG's; on
+    sift_stitch attempts sift_prep's estimate (extensions.sift.atpg.estimate or chains.test_time_ms), without
+    which they have no score."""
+    pats = m.get("sift_patterns")
+    if pats is None:
+        pats = m.get("sift_patterns_estimate")
+    if pats is None or m.get("sift_chain_max_length") is None:
         return None
-    return -(m["sift_chain_max_length"] + 1) * m["sift_patterns"]
+    return -(m["sift_chain_max_length"] + 1) * pats
 
 
 

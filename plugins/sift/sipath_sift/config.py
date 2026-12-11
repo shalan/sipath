@@ -29,6 +29,9 @@ CONSTRAINTS = {
 ATPG = {
     "min_coverage": F("number", "fail sift_atpg below this test coverage (%)"),
     "timeout": F("number", "Quaigh time limit (s); default the run's tool timeout"),
+    "estimate": F("bool", "estimate the pattern count in sift_prep (Quaigh on the prepared netlist, every flop "
+                  "scanned), so sift_least_test_time can rank sift_stitch variants; always on with "
+                  "chains.test_time_ms (default false)"),
 }
 REPLAY = {
     "sample": F("int", "patterns replayed on the gate-level netlist (0: all); default 0"),
@@ -88,7 +91,7 @@ DEFAULTS = {
     "pins": {"se": "scan_en", "tm": "test_mode", "si": "scan_in_{}", "so": "scan_out_{}", "test_clock": None},
     "fix": True,
     "constraints": {"hold": {}, "mask_outputs": []},
-    "atpg": {"min_coverage": None, "timeout": None},
+    "atpg": {"min_coverage": None, "timeout": None, "estimate": False},
     "replay": {"sample": 0, "jobs": None, "simulator": "verilator", "icarus_sample": 64, "period": 100, "jtag_sample": 8},
     "timing": {"shift_period": None, "io_delay": 0.2, "modes": ["shift", "capture"]},
     "boundary_scan": {"enable": False, "exclude": [], "include": None},
