@@ -14,7 +14,7 @@ import fnmatch
 import re
 from dataclasses import dataclass, field
 
-from sipath.liberty import parse_function
+from sipath.liberty import parse_function, variables
 
 from .netgraph import Graph
 
@@ -29,9 +29,13 @@ class CutMap:
     ff: list = field(default_factory=list)  # [instance] for sift_ppi_<k> / sift_ppo_<k>
     held: dict = field(default_factory=dict)  # {port bit: value}
     masked: list = field(default_factory=list)
+    mi: list = field(default_factory=list)  # [inst.pin] macro outputs cut to sift_mi_<k> (macros="cut")
+    mo: list = field(default_factory=list)  # [inst.pin] macro inputs cut to sift_mo_<k>
+    gated: int = 0  # flip-flops behind a clock gate (next state folded with the gate's enable)
 
     def to_json(self) -> dict:
-        return {"pi": self.pi, "po": self.po, "ff": self.ff, "held": self.held, "masked": self.masked}
+        return {"pi": self.pi, "po": self.po, "ff": self.ff, "held": self.held, "masked": self.masked,
+                "mi": self.mi, "mo": self.mo, "gated": self.gated}
 
 
 def _ident(name: str) -> str:
@@ -63,11 +67,29 @@ def _verilog_expr(tree, pin_ref) -> str:
     return "(" + f" {sym} ".join(_verilog_expr(t, pin_ref) for t in tree[1:]) + ")"
 
 
-def build(g: Graph, ff_order: list[str], holds: dict[str, int], masks: list[str], top: str = "sift_cut") -> tuple[str, CutMap]:
-    """The cut netlist text and its map. ``ff_order``: the scan flip-flops (chain order); any other flip-flop,
-    latch or black box is an error (no X handling in this release)."""
+def build(g: Graph, ff_order: list[str], holds: dict[str, int], masks: list[str], top: str = "sift_cut",
+          sort_ports: bool = False, async_outputs: bool = False, latches: str = "transparent",
+          macros: str = "zero") -> tuple[str, CutMap]:
+    """The cut netlist text and its map. ``ff_order``: the scan flip-flops (chain order); any other flip-flop or
+    black box is an error. A flip-flop behind clock gates keeps its state unless every gate's enable (or test
+    enable) is on. ``latches``: "transparent" (test mode: each latch's enable must be constant-active with
+    ``holds``, its output is its data) or "state" (latches listed in ``ff_order`` are cut like flip-flops: the next
+    state is the data while enabled). ``macros``: "zero" (outputs 0: blocked in test mode) or "cut" (outputs become
+    inputs ``sift_mi_<k>``, inputs outputs ``sift_mo_<k>``). ``sort_ports``: primary inputs and outputs numbered in
+    name order (two netlists whose ports were reordered line up). ``async_outputs``: each flop's asynchronous
+    clear and preset functions as outputs ``sift_clr_<k>`` / ``sift_pre_<k>`` (constant 0 when the cell has none),
+    for equivalence."""
+    from .drc import clock_root, is_macro, propagate
     mod, lib = g.mod, g.lib
     cmap = CutMap()
+    _vals = {}
+
+    def vals():
+        if "v" not in _vals:
+            _vals["v"] = propagate(g, holds)
+        return _vals["v"]
+    macro_in: list[tuple[str, str]] = []
+    has_gates = any((c := lib.get(i.cell)) is not None and c.clock_gate for i in mod.instances)
     order = {n: k for k, n in enumerate(ff_order)}
     # nets and buses to declare
     buses: dict[str, set[int]] = {}
@@ -105,12 +127,43 @@ def build(g: Graph, ff_order: list[str], holds: dict[str, int], masks: list[str]
             if i.conns:
                 problems.append(f"{i.name}: {i.cell} has no Liberty view")
             continue
-        if c.physical:
+        if c.physical or c.clock_gate:
+            continue  # a clock gate's output is a clock: folded into its flip-flops' next state
+        if is_macro(c):
+            for pin in c.outputs:
+                net = i.conns.get(pin)
+                if net is None:
+                    continue
+                if macros == "cut":
+                    k = len(cmap.mi)
+                    cmap.mi.append(f"{i.name}.{pin}")
+                    assigns.append(f"assign {nm.ref(net)} = sift_mi_{k};")
+                else:
+                    assigns.append(f"assign {nm.ref(net)} = 1'b0;")
+            macro_in += [(f"{i.name}.{pin}", i.conns[pin]) for pin in c.inputs if i.conns.get(pin) is not None]
             continue
-        if c.is_latch or c.clock_gate:
-            problems.append(f"{i.name}: {i.cell} is a latch or clock gate")
+        if c.is_latch and latches == "transparent":
+            def lat_ref(pin, _i=i):
+                net = _i.conns.get(pin)
+                if net is None:
+                    raise ValueError(f"{_i.name}.{pin} is unconnected")
+                return nm.ref(net)
+
+            def lat_val(pin, _i=i):
+                net = _i.conns.get(pin)
+                return vals().get(g.net(net)) if net is not None else None
+            from .drc import _value_of
+            if _value_of(c.seq.clock, lat_val) != 1:
+                problems.append(f"{i.name}: latch not transparent in test mode")
+                continue
+            data = _verilog_expr(parse_function(c.seq.next_state), lat_ref)
+            for pin in c.outputs:
+                net = i.conns.get(pin)
+                kind = c.output_kind(pin)
+                if net is not None and kind:
+                    assigns.append(f"assign {nm.ref(net)} = {data if kind == 'q' else f'~({data})'};")
             continue
-        if c.is_flop:
+        if c.is_flop or c.is_latch:
             if i.name not in order:
                 problems.append(f"{i.name}: flip-flop not in a scan chain")
                 continue
@@ -137,7 +190,31 @@ def build(g: Graph, ff_order: list[str], holds: dict[str, int], masks: list[str]
                 if net is None:
                     raise ValueError(f"{_i.name}.{pin} is unconnected")
                 return nm.ref(net)
-            assigns.append(f"assign sift_ppo_{k} = {_verilog_expr(parse_function(c.seq.next_state), pin_ref)};")
+            nxt = _verilog_expr(parse_function(c.seq.next_state), pin_ref)
+            if c.is_latch:
+                en = _verilog_expr(parse_function(c.seq.clock), pin_ref)
+                nxt = f"(({en}) ? ({nxt}) : sift_ppi_{k})"
+            else:
+                clk_pins = sorted(variables(parse_function(c.seq.clock)))
+                gates = []
+                for cp in clk_pins:
+                    cn = i.conns.get(cp)
+                    if cn is not None and has_gates:
+                        gates += clock_root(g, cn, vals())[3]
+                if gates:
+                    cmap.gated += 1
+                    ens = []
+                    for gname in gates:
+                        gi = g.insts[gname]
+                        cg = lib.get(gi.cell).cg_pins
+                        terms = [nm.ref(gi.conns[p]) for p in cg["enable"] + cg["test"] if gi.conns.get(p) is not None]
+                        ens.append("(" + (" | ".join(terms) or "1'b0") + ")")
+                    nxt = f"(({' & '.join(ens)}) ? ({nxt}) : sift_ppi_{k})"
+            assigns.append(f"assign sift_ppo_{k} = {nxt};")
+            if async_outputs:
+                for name, fn in (("clr", c.seq.clear), ("pre", c.seq.preset)):
+                    rhs = _verilog_expr(parse_function(fn), pin_ref) if fn else "1'b0"
+                    assigns.append(f"assign sift_{name}_{k} = {rhs};")
             continue
         if any("[" in pin for pin in i.conns):
             problems.append(f"{i.name}: bus pins are not supported")
@@ -151,31 +228,41 @@ def build(g: Graph, ff_order: list[str], holds: dict[str, int], masks: list[str]
         raise ValueError("cannot build the test view: " + "; ".join(problems[:10]))
     for lhs, rhs in mod.assigns:
         assigns.append(f"assign {nm.ref(lhs)} = {nm.ref(rhs)};")
+    if macros == "cut":
+        for name, net in macro_in:
+            cmap.mo.append(name)
+            assigns.append(f"assign sift_mo_{len(cmap.mo) - 1} = {nm.ref(net)};")
     ports = []
-    for p in mod.ports:
-        for b in p.bits():
-            if p.direction == "input":
-                if b in holds:
-                    cmap.held[b] = holds[b]
-                    assigns.append(f"assign {nm.ref(b)} = 1'b{holds[b]};")
-                else:
-                    k = len(cmap.pi)
-                    cmap.pi.append(b)
-                    ports.append(("input", f"sift_pi_{k}"))
-                    assigns.append(f"assign {nm.ref(b)} = sift_pi_{k};")
-            elif p.direction == "output":
-                if any(fnmatch.fnmatchcase(b, m) or fnmatch.fnmatchcase(p.name, m) for m in masks):
-                    cmap.masked.append(b)
-                    continue
-                k = len(cmap.po)
-                cmap.po.append(b)
-                ports.append(("output", f"sift_po_{k}"))
-                assigns.append(f"assign sift_po_{k} = {nm.ref(b)};")
+    bits = [(p, b) for p in mod.ports for b in p.bits()]
+    if sort_ports:
+        bits.sort(key=lambda pb: pb[1])
+    for p, b in bits:
+        if p.direction == "input":
+            if b in holds:
+                cmap.held[b] = holds[b]
+                assigns.append(f"assign {nm.ref(b)} = 1'b{holds[b]};")
             else:
-                raise ValueError(f"inout port {b}: not supported in this release")
+                k = len(cmap.pi)
+                cmap.pi.append(b)
+                ports.append(("input", f"sift_pi_{k}"))
+                assigns.append(f"assign {nm.ref(b)} = sift_pi_{k};")
+        elif p.direction == "output":
+            if any(fnmatch.fnmatchcase(b, m) or fnmatch.fnmatchcase(p.name, m) for m in masks):
+                cmap.masked.append(b)
+                continue
+            k = len(cmap.po)
+            cmap.po.append(b)
+            ports.append(("output", f"sift_po_{k}"))
+            assigns.append(f"assign sift_po_{k} = {nm.ref(b)};")
+        else:
+            raise ValueError(f"inout port {b}: not supported in this release")
     cmap.ff = list(ff_order)
     ports += [("input", f"sift_ppi_{k}") for k in range(len(ff_order))]
     ports += [("output", f"sift_ppo_{k}") for k in range(len(ff_order))]
+    if async_outputs:
+        ports += [("output", f"sift_{name}_{k}") for name in ("clr", "pre") for k in range(len(ff_order))]
+    ports += [("input", f"sift_mi_{k}") for k in range(len(cmap.mi))]
+    ports += [("output", f"sift_mo_{k}") for k in range(len(cmap.mo))]
     out = [f"module {top} ({', '.join(n for _, n in ports)});"]
     out += [f"  {d} {n};" for d, n in ports]
     for b, idx in sorted(buses.items()):
