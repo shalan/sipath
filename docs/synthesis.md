@@ -305,7 +305,8 @@ Two larger designs (sky130A, measured 2026-12-10):
 | DRC, LVS, max cap/slew/fanout | clean | clean | – | – |
 | Equivalence | 10 cycles from reset | 10 cycles from reset | equivalent by induction over undefined values | equivalent by induction over undefined values (ICGs as enables) |
 
-aes's equivalence was inconclusive in these runs, gated or not. Since
+aes's equivalence was inconclusive in the runs that measured the rest of this
+table, gated or not; the equivalence row is the rerun described next. Since
 [#135](https://github.com/shalan/sipath/issues/135) both are proven
 (synthesis-only reruns at 3.6 ns, 2026-12-10: 388 s ungated, 387 s with its
 2 ICGs checked as enables). The uart_fifo ICG enable checks were not

@@ -122,10 +122,10 @@ CONFIG = {
                              "memory says they would not fit"),
     "container_cpus": F("number", "CPU limit per container"),
     "container_memory": F("str", "memory limit per container (e.g. 8g)"),
-    "image": F("str", "ORFS image (name@sha256:... pins it)"),
+    "image": F("str", "physical-design image (default the qualified SiPath tools image locked in toolchain.json, else the ORFS image; name@sha256:... pins it)"),
     "placer_python": F("str", "Python with PyTorch for the macros method cdlns (sipath setup-placer)"),
     "magic_image": F("str", "image with Magic for the signoff checks magic_drc and xor (docker/magic)"),
-    "openroad_binary": F("str", "OpenROAD inside the image (default the ORFS path; openroad for an image with it on PATH)"),
+    "openroad_binary": F("str", "OpenROAD inside the image (default the ORFS install path, which the SiPath tools image keeps; openroad for an image with it on PATH)"),
     "platform": F("str", "image platform: linux/amd64, or linux/arm64 for a native arm64 image"),
     "native_tools": F("list[str]", "tools run on the host instead of the image (klayout, yosys, magic): faster than emulation"),
     "runtime": F("str", "where OpenROAD, Yosys and KLayout run: auto ($SIPATH_OPENROAD, then openroad on PATH, "

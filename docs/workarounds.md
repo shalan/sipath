@@ -9,7 +9,8 @@ Found by running it:
   clock-to-output and input-to-output delays from every corner, not from
   `<c>` alone. It also writes the first library's process, voltage and
   temperature in every model's header. The ff model came out about equal to ss
-  (#54; OpenSTA fixed this upstream after this build). The `views` step
+  (#54, found on 26Q3; OpenSTA fixed it upstream later. The workaround stays:
+it is correct on every build). The `views` step
   writes each corner's model in a fresh session with that corner alone, sets
   the header from the corner's Liberty, and fails when a faster corner is
   slower than a slower one on any arc (`check_corner_order`).
@@ -68,7 +69,8 @@ Found by running it:
   iteration: with fences, `-keep_resize_below_overflow 0`.
 - `dbWireDecoder` segfaults from Tcl, so analog routing is read back from a
   DEF written by the same process.
-- KLayout 0.30.7 crashes on `connect_implicit` for the gpiov2 pad: LVS joins
+- KLayout 0.30.7 (where it was found; not rechecked on the tools image's
+  0.30.13) crashes on `connect_implicit` for the gpiov2 pad: LVS joins
   pin pieces through private per-pin layers; its SPICE reader upcases names,
   so black boxes are blanked under both spellings.
 - The sky130 pads need `-rotation_vertical R180 -rotation_horizontal R90`; a
@@ -106,7 +108,8 @@ by electrical/timing repair and incremental rerouting.
 ## OpenROAD 26Q4
 
 The SiPath tools image ([PDKs and runtimes](pdks-and-runtimes.md#the-sipath-tools-image))
-carries 26Q4-2853; the ORFS image locked for amd64 carries 26Q3-1867. The flow
+carries 26Q4-2853, the default on both platforms; the locked ORFS image
+(`install-tools` and the fallback runtime) carries 26Q3-1867. The flow
 runs on both: each difference below is handled by asking the build, not by its
 version.
 - **Scenes replace corners in OpenSTA.** 26Q4 has no `define_corners` or

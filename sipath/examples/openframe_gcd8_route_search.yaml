@@ -1,6 +1,6 @@
 # Route-aware placement search in the existing OpenFrame template (recipe 17).
 # python3 -m sipath run sipath/examples/openframe_gcd8_route_search.yaml runs/openframe-search
-# Requires the Magic and cf-precheck images; see docs/pdks-and-runtimes.md.
+# Requires Magic and cf-precheck (in the default SiPath tools image); see docs/pdks-and-runtimes.md.
 name: openframe_gcd8_route_search
 top: openframe_project_wrapper
 mode: macro

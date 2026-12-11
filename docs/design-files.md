@@ -6,7 +6,7 @@ Part of the [SiPath documentation](../README.md#documentation).
 
 A design is one YAML (or JSON) file; relative paths are relative to it. Three
 ways to run it:
-- CLI: `python3 -m sipath run my.yaml [workdir] [--resume] [--explore] [--config cfg.yaml]`.
+- CLI: `python3 -m sipath run my.yaml [workdir] [--resume|--fresh] [--explore] [--config cfg.yaml]`.
 - Python: `sipath.designfile.run("my.yaml", workdir)`, or build a
   `sipath.design.Design` and pass `flow_steps=[...]`.
 - MCP: `open_run` with the file's path.

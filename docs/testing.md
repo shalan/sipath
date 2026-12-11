@@ -108,17 +108,20 @@ Netgen LVS, for the same source commit and child digest on each platform.
   3.12 and 3.14: the unit tests, a check that the generated reference is
   current, and a check of the wheel's contents (what it must carry and what it
   must not). Tests that need an open_pdks tree skip there, with the reason.
+  Alongside it, `fabulous-plugin` and `bambu-plugin` test those plugins, and
+  the Python 3.12 entry also runs the SiFT plugin's tests.
 - **`live`** runs nightly and on demand (a dispatch may name classes; each runs
-  in its own group's job): the locked ORFS image and the locked open_pdks
+  in its own group's job): the configured image (the qualified SiPath tools
+  image, which carries Magic and cf-precheck) and the locked open_pdks
   release (fetched by `sipath install-pdk`), in three parallel design jobs, with the
   regression limits except wall time, keeping the logs of any run that does
   not pass (failed, timed out or cancelled):
   - **chip**: mcu8 (`LiveMcuDie`);
-  - **openframe**: builds the Magic image and the precheck image on the
-    locked ORFS image, then `LiveOpenFrame` (signoff, cf-precheck, chip
-    integration with the seal ring) and `LiveMagic`. Dispatch input
+  - **openframe**: `LiveOpenFrame` (signoff, cf-precheck, chip integration
+    with the seal ring) and `LiveMagic`. On a platform without a qualified
+    image it first builds the legacy split Magic and precheck images. Dispatch input
     `openframe_extra` selects `none` (default), `uart` (`LiveOpenFrameUart`)
-    or `search` (`LiveRouteSearchOpenFrame`), sharing the image builds.
+    or `search` (`LiveRouteSearchOpenFrame`).
     Explicit `classes` overrides this choice; for example, select only
     `LiveOpenFrameUart` to run that class alone. OpenFrame classes always run
     serially (`-j 1`) to avoid concurrent full wrappers on the 4-core runner.
@@ -131,11 +134,18 @@ Netgen LVS, for the same source commit and child digest on each platform.
   fails too. What may skip, with the reason in the log: a test of a tool the
   job does not have (cdlns without PyTorch, `LiveMagic` without the Magic
   image); `LiveOpenFrame` leaves its precheck step out when the precheck image
-  is missing, which the openframe job builds.
+  is missing, which the default image makes unlikely: check its log for the
+  step.
 - **`tutorial`** (with `live`) runs the tutorial notebook's first part on the
   native path, no Docker (`install-tools`, `install-pdk`, gcd8 to signoff,
   explore mode) through `notebooks/smoke.py`: a cell fails when it raises or
-  when any of its `!` commands exits non-zero.
+  when any of its `!` commands exits non-zero. It is the only nightly job on
+  the locked ORFS image's OpenROAD (26Q3-1867, natively), where the others use
+  the SiPath tools image's 26Q4.
+- **`nightly-alert`** (scheduled runs only) keeps one open issue, "Nightly live
+  run failing": opened when a scheduled `live` or `tutorial` does not pass,
+  commented on while it keeps failing, and closed by the next scheduled run
+  that passes.
 - `test_unit.RouteSearchPlans` checks both example plans and caller-provided
   thread budgets in every Python matrix entry, without a simulator. Only the
   Python 3.12 entry installs Icarus and runs `test_route_search.RouteSearchRtl`:

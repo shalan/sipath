@@ -186,3 +186,38 @@ jobs:
           for corner, result in reports.items():
               assert Path(result["report"]).is_file() and not result["unannotated_loaded"], corner
           PY
+
+  # A scheduled run's result in one open issue, so a failing nightly is seen: the issue is opened (or commented on)
+  # when a scheduled run does not pass, and closed by the next one that does. Dispatched runs are left alone.
+  nightly-alert:
+    if: ${{ always() && github.event_name == 'schedule' }}
+    needs: [live, tutorial]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open, update or close the nightly-failure issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          LIVE: ${{ needs.live.result }}
+          TUTORIAL: ${{ needs.tutorial.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SHA: ${{ github.sha }}
+        run: |
+          title="Nightly live run failing"
+          number=$(gh issue list --state open --search "\"$title\" in:title" --json number,title \
+                   --jq "map(select(.title == \"$title\")) | .[0].number // empty")
+          if [ "$LIVE" = success ] && [ "$TUTORIAL" = success ]; then
+            if [ -n "$number" ]; then
+              gh issue close "$number" --comment "Passing again at $SHA: $RUN_URL"
+            fi
+            exit 0
+          fi
+          body="live: $LIVE, tutorial: $TUTORIAL, at $SHA: $RUN_URL"
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body "Still failing. $body"
+          else
+            gh issue create --title "$title" --body "The scheduled live run did not pass. $body"
+          fi

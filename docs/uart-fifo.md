@@ -50,8 +50,8 @@ python3 -m sipath report runs/uart
 
 ## OpenFrame echo
 
-Install/configure the locked Magic and cf-precheck images first and check
-`python3 -m sipath doctor`. `--plan` does not check image availability.
+Check `python3 -m sipath doctor` first: the default SiPath tools image carries
+Magic and cf-precheck, which the wrapper needs. `--plan` does not check image availability.
 `openframe_uart.yaml` uses the pinned OpenFrame template and existing pad
 loopback controls. GPIO0 is the clock, GPIO1 RX, GPIO2 TX, and GPIO3 toggles
 when the echo controller writes a received byte into TX. Reset comes from
@@ -95,7 +95,7 @@ Acceptance requires all configured macro signoff checks and reusable views;
 the wrapper additionally requires cf-precheck (including LVS) and chip checks.
 Runtime figures are observations, not acceptance thresholds across machines.
 The macro live test runs nightly in blocks; OpenFrame UART is dispatch-only
-and shares image builds with other OpenFrame tests. Choose dispatch input
+and runs in the OpenFrame job with the other OpenFrame tests. Choose dispatch input
 `openframe_extra: uart`, or `classes: LiveOpenFrameUart` for only that class.
 OpenFrame classes run serially. Both UART live tests enforce the measured
 2026-10-26 timing, DRC, wirelength and instance limits in `limits.yaml`, using

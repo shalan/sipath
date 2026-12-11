@@ -28,13 +28,15 @@ are its 2026-10-15 runs (same image), measured again.
 when signoff fails. The last column is the verdict of the run's
 `signoff.json` (every required check: DRC, density, LVS, antennas, setup and
 hold on all nine corners, slew/cap/fanout, annotation). ORFS has no signoff
-step to compare. The generated tables (above) are written from the benchmark
+step to compare. The generated tables in this page are written from the benchmark
 records in `bench/results/` (`python3 bench/tables.py`; a test fails when a
 table and its records disagree): each record holds the run's metrics, its
 verdict, its step times, the SiPath commit (null for runs from before
 commits were recorded), the image digest and open_pdks release, the machine,
 the inputs' hashes, the overrides and the run directory it came from. The
-SiPath rows are the current default configuration's runs from
+SiPath rows are the default configuration's runs as of 2026-10-20 and 21
+(`drv_sizing` and undoing a post-route setup repair that worsens slack became
+defaults later, so the current defaults are not measured here), from
 `bench/repeat_compare.py`, measured by the same code as ORFS's: how many
 completed, and the median of those that did. A row counts a run only when it
 recorded exit status 0, its own verdict does not say it failed, and it was
@@ -172,10 +174,16 @@ Each record (`record.json`) holds:
 A timeout or a missing final GDS or database is a failed run.
 `--repeat N` gives the pass count and the wall-time spread, and
 `--config tuned` adds what each flow's own reference configuration sets
-(`tuned:` in the workload). `--summary` prints the scorecard: `python3 bench/flow_compare.py --summary --out bench/results/flows`
-prints the one below from its committed records.
+(`tuned:` in the workload). `--summary` prints the scorecard from the committed records: `python3 bench/flow_compare.py --summary --out bench/results/flows`.
+The table below adds columns from the runs' reports, and its DRC column
+counts the delivered GDS, where the records hold the judge's count (see below).
 
-Two workloads, measured 2026-12-08, one run each:
+Two workloads, measured 2026-12-08, one run each. The SiPath code was not
+committed: the records name `2af748ef76dc-dirty` (gcd8, and the ORFS and
+LibreLane runs) and `f20dc67f5304-dirty` (SiPath's aes). The tool versions
+differ by flow: SiPath and ORFS ran in the SiPath tools image (OpenROAD
+26Q4-2853, Yosys 0.68+, KLayout 0.30.13), LibreLane in its own (OpenROAD
+dcf3613, Yosys 0.62, KLayout 0.30.7).
 
 - **`gcd8`**: SiPath's example, 10 ns clock, routed to met4, no core ring.
 - **`aes`**: ORFS's sky130hd reference design with its SDC (3.6 ns clock), routed to met5, with the top-level power grid: met1 rails, met4 and met5 straps, no core ring. That is what each flow built: none of the six aes layouts (both workloads) has a ring.
@@ -196,12 +204,12 @@ cores, so wall times are indicative only.
 
 How to read the table:
 
-- **DRC is counted on the GDS each flow delivered** (the PDK's KLayout deck: FEOL, BEOL and off-grid). ORFS's aes layout has 18 errors, all `m3.6` (metal-3 area below 0.240 µm²). ORFS's aes_8ns layout has 23 (below), and the other seven delivered layouts have none. The records say 0 for ORFS too: the judge checks a GDS it writes itself from the flow's routed database, and that copy has none of these errors. It is the GDS ORFS delivers that has them. The judge should check the delivered file ([#113](https://github.com/shalan/sipath/issues/113)). ORFS failed on other checks anyway, so no verdict changes.
+- **DRC is counted on the GDS each flow delivered** (the PDK's KLayout deck: FEOL, BEOL and off-grid). ORFS's aes layout has 18 errors (counted on the delivered GDS by a separate KLayout run, not recorded), all `m3.6` (metal-3 area below 0.240 µm²). ORFS's aes_8ns layout has 23 (below), and the other seven delivered layouts have none. The records say 0 for ORFS too: the judge checks a GDS it writes itself from the flow's routed database, and that copy has none of these errors. It is the GDS ORFS delivers that has them. The judge should check the delivered file ([#113](https://github.com/shalan/sipath/issues/113)). ORFS failed on other checks anyway, so no verdict changes.
 - **The judge agrees with each flow's own timing** wherever both analyse the same corner. SiPath's own signoff and the judge's, which reloads SiPath's routed database, give the same slack to the last digit, so starting from a database loses nothing. ORFS reports only the typical corner: on aes it reports −0.167 ns where the judge measures −0.153 at nominal RC (−0.31 is the worst RC corner). LibreLane reports nine corners, all within 30 ps of the judge. The differences in the table are therefore the layouts', not the measurement's.
 - **On `gcd8`, ORFS and LibreLane fail only on slew at the slow corner.** Checked per corner with OpenSTA: ORFS has 38 violations at ss and none at tt or ff; LibreLane has 33 at ss and none at tt or ff. Both repair design rules at the typical corner, and the judge checks all nine. Before the limits were added to the common SDC, ORFS also had 8 fanout violations and LibreLane 5; with the limits, both have none.
 - **On `aes`, no flow meets the slow corner at ORFS's 3.6 ns clock.** SiPath meets the typical and fast corners, and is 2.32 ns short at ss. ORFS misses typical by 0.17 ns by its own report, and LibreLane by 1.98 ns. SiPath got there with 17% more cell area and 3 times the wall time (its row was rerun on 2026-12-09 with the two changes below, at a load of 4 to 10):
   - Most of the extra area buys slow-corner slack: SiPath repairs timing at all corners, ORFS at the typical corner only, and ends 1.7 ns further from the slow corner.
-  - Its formal equivalence check of synthesis, which the other flows do not run, took 72 s in this run, by induction over all 562 register and output pairs. That was the induction step alone, which is no proof ([#124](https://github.com/shalan/sipath/issues/124)): the check now also requires every pair to be equal after reset, which fails on the 160 S-box registers synthesis moved. The induction over undefined values ([#135](https://github.com/shalan/sipath/issues/135)) then proves it: a synthesis-only rerun at 3.6 ns (2026-12-10) is equivalent, the check taking 388 s, about 5 minutes more than the wall time in the table.
+  - Its formal equivalence check of synthesis, which the other flows do not run, took 72 s in this run (its step log; records hold no equivalence time), by induction over all 562 register and output pairs. That was the induction step alone, which is no proof ([#124](https://github.com/shalan/sipath/issues/124)): the check now also requires every pair to be equal after reset, which fails on the 160 S-box registers synthesis moved. The induction over undefined values ([#135](https://github.com/shalan/sipath/issues/135)) then proves it: a synthesis-only rerun at 3.6 ns (2026-12-10) is equivalent, the check taking 388 s, about 5 minutes more than the wall time in the table.
   - Routing takes 13.5 minutes and post-route repair 16. Of those 16, 11 went to a setup repair that left the worst slack worse after its re-route (−2.32 to −2.35 ns). That attempt was retried without setup repair (see [flow](flow.md)). The first run kept such a repair: 3,280 cells upsized, 21,000 µm² more cell area, −2.67 ns at ss, and 109 slew violations, with driver sizing not yet on by default.
 - **KLayout LVS fails on cells, not wiring.** On the ORFS and LibreLane aes layouts (and LibreLane's gcd8), KLayout's deck cannot compare some PDK-excluded cells those flows map to (`a2111oi_2`, `a21oi_2`, and others). Netgen, the open sky130 sign-off LVS, matches all six layouts. The judge's LVS passes when either engine matches, and a layout with one rewired pin fails Netgen (see [signoff](signoff.md)).
 - **LibreLane's aes fails metal density.** Its li1 covers 61.8% of the die, where the density deck allows at most 60%; LibreLane fills the empty rows with decaps. SiPath caps li1 at 58% when it places fill.
@@ -273,7 +281,7 @@ Timing is met with similar slack everywhere (TNS 0). SiPath uses 2–18% less
 cell area: ORFS buffers every port (49 port buffers on dp8, which ends with 40
 more cells than SiPath's) and SiPath does not for an embedded macro.
 On gcd8 (plain placement) SiPath's wire is 18% shorter; on the datapath designs
-it is 22–30% longer, the cost of the structured placement the design file asks
+it is 26–30% longer, the cost of the structured placement the design file asks
 for (slices and arrays at a fixed origin, a cluster) and of the analog nets on
 a wider non-default rule. ORFS's wall time is mostly per-stage process start-up
 under Rosetta (its own stage times, from its logs, add up to 28–66 s); SiPath's includes
@@ -397,8 +405,9 @@ after the other on an idle 18-core Apple M5 Max, 12 threads (wall seconds):
   timeout (inconclusive).
 - LibreLane's OpenROAD segfaults in post-route `repair_timing` on aes
   (`grt::GlobalRouter::addDirtyNet` from a cell swap), the same family as its
-  crash on the OpenFrame example: a bug of that build. The amd64 image stays
-  the default.
+  crash on the OpenFrame example: a bug of that build. The amd64 image stayed
+  the default then; the default is now the SiPath tools image, native on
+  arm64 ([PDKs and runtimes](pdks-and-runtimes.md)).
 - Threads: with all 18 cores, Docker's VM leaves the host none; LibreLane's
   arm64 OpenROAD then takes 50 s for an aes global placement it does in 1.9 s
   at 12 threads (amd64: 3.2 s against 1.2 s), and detailed routing gains under
@@ -420,7 +429,10 @@ from the final DEF), plus the worst signoff corner's slack, slew violations,
 DRC, wall time and the core-seconds the scheduler allocated. Runs went one at
 a time; gcd8_crowded is gcd8 at 65% core utilization and placement density
 0.8, the setting the adaptive rounds were first measured on; aes is the ORFS
-benchmark's aes (one run each; the sweep twice). The last column names the
+benchmark's aes at its 3.6 ns clock (one run each, the sweep twice, measured
+2026-10-22 and 23). Since 2026-10-26 (f0cdd4f) the script runs aes at 6.5 ns
+(`bench/constraints/aes_6p5ns.sdc`), which no strategy's rows here measure:
+rerunning the command gives 6.5 ns rows. The last column names the
 code each row's runs ran; a cost ratio marked † is against defaults runs of
 other code.
 

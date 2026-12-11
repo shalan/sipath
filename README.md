@@ -72,7 +72,7 @@ Run a design (more in [example flows](docs/examples.md)):
 
 ```bash
 python3 -m sipath run sipath/examples/gcd8.yaml               # RTL to signoff (soft macro, sky130A)
-python3 -m sipath run sipath/examples/gcd8.yaml runs/x --explore   # first-cut PPA in a minute
+python3 -m sipath run sipath/examples/gcd8.yaml runs/x --explore   # first-cut PPA in under a minute
 python3 -m sipath run mcu8                                     # a die: pad ring, hard macros, analog
 python3 -m sipath run mcu8 runs/mcu8 --resume                  # continue an interrupted run (--fresh: start over)
 python3 -m sipath report runs/gcd8 --render                    # the run's report page
@@ -100,7 +100,7 @@ Other commands:
 | `sipath limits <run> <design>` | a run against its regression limits |
 | `sipath validate`, `sipath docs`, `sipath schema` | check the shipped examples (your own file: `sipath run <file> --plan`); regenerate the reference; JSON Schema |
 | `sipath qualify --image <ref> [--platform linux/arm64] [--suite quick\|full]` | judge a tools image: the locked tool versions, then live designs through the flow ([testing](docs/testing.md#qualifying-a-tools-image)) |
-| `docker build ... docker/magic`, then `docker build ... docker/precheck` | the Magic image, then the precheck image built on it (ChipFoundry's cf-precheck, Netgen, CVC): the commands are in [PDKs and runtimes](docs/pdks-and-runtimes.md#setup) |
+| `docker build ... docker/magic`, then `docker build ... docker/precheck` | only on a platform without a qualified SiPath tools image (which carries them): the Magic image, then the precheck image built on it (ChipFoundry's cf-precheck, Netgen, CVC); the commands are in [PDKs and runtimes](docs/pdks-and-runtimes.md#setup) |
 | `sipath mcp` | the MCP server, on stdio |
 | `python3 -m unittest sipath.tests.test_unit` | unit tests (no tools, seconds) |
 | `python3 -m sipath.tests.run_live -j 4` | live tests: real runs, in parallel |
@@ -113,20 +113,20 @@ Other commands:
 | area | what SiPath does |
 |---|---|
 | **Inputs** | Design files checked against a schema before anything runs; typed step parameters (variant > design > PDK > default); PDKs as data; images locked by digest and the open_pdks release by commit; plugins, and steps named by import path ([design files](docs/design-files.md)) |
-| **Synthesis** | Verilog or SystemVerilog (slang), linted by Yosys and Verilator; ABC with 20 measured recipes at the slow corner, the netlist picked by least area meeting timing; Booth and prefix-adder variants; optional clock gating (Yosys `clockgate`); RTL-to-netlist equivalence, by induction then bounded ([synthesis](docs/synthesis.md)) |
+| **Synthesis** | Verilog or SystemVerilog (slang), linted by Yosys (and Verilator when found); ABC with 20 recipes (18 measured in synth_flow) at the slow corner, the netlist picked by least area meeting timing; Booth and prefix-adder variants; optional clock gating (Yosys `clockgate`); RTL-to-netlist equivalence, by induction then bounded ([synthesis](docs/synthesis.md)) |
 | **Floorplan and chip** | Soft macro (from a DEF, a die box or a utilization) or full die with a pad ring generated from rules; the OpenFrame harness with the wrapper checked pin by pin, assembled into the frame's chip (optional seal ring); Caravel's wrapper checks only (experimental: no chip assembly, its power stripes not verified) |
 | **Hard macros** | Fixed, or placed by a random search with orientation search, OpenROAD's mpl, or the CD-LNS placer from the Macro Placement Challenge 2026; halo, channel, pin-clearance and analog-guard rules; scored by a quick place and route |
 | **Power** | Power grid (rings, straps scaled to the design), straps to supply pins the grid cannot reach, 3.3 V analog supplies routed with a wide rule; grid and IR checks |
 | **Placement and CTS** | Timing- and routability-driven placement; fences, clusters and structured datapaths (column, array, bit-slice) kept intact through sizing; cells and nets frozen by `dont_touch`; clock gates (AND gates, integrated clock gates) and ring oscillators through CTS |
 | **Analog nets** | Routed first with a non-default rule and frozen; guarded against later digital wiring; optional grounded shields and adjacent-layer keep-away; coupling to digital nets reported and bounded |
 | **Routing and repair** | Digital routing with repair and antenna loops; post-route timing repair on extracted parasitics that re-routes only the changed nets (a full re-route, in a fresh attempt, when a patch fails); metal fill ([flow](docs/flow.md)) |
-| **Signoff** | KLayout DRC and density, standard-cell LVS, antennas, nine-corner STA (combinational loops fail it unless cut at named pins or declared intended), harness conformance; opt-in Magic DRC, XOR and full-device LVS; every check also a step of its own; every run states its execution and verification status apart, with what was not checked ([signoff](docs/signoff.md)) |
+| **Signoff** | KLayout DRC and density, standard-cell LVS, antennas, nine-corner STA (combinational loops fail it unless cut at named pins or declared intended), harness conformance; opt-in Magic DRC, XOR, full-device LVS and Netgen LVS; every check also a step of its own; every run states its execution and verification status apart, with what was not checked ([signoff](docs/signoff.md)) |
 | **Tapeout precheck** | ChipFoundry's own precheck (cf-precheck, pinned) on a signed-off OpenFrame design: the project exported in its layout, run in a pinned image with Magic, Netgen and CVC, its results per check ([signoff](docs/signoff.md#tapeout-precheck)) |
-| **Exploration** | Variants of a step in parallel, chosen by named scores; resume and cancel; an explore mode that gives PPA and a suggested clock in about a minute; adaptive rounds that turn a placement's hotspots into the next attempts ([flow](docs/flow.md#adaptive-rounds)); ECOs checked for equivalence |
-| **Metrics** | Every attempt's metrics in `graph.json`, with power and peak memory per step; `metrics.json` and `metrics.csv` in METRICS2.1 names, as ORFS and LibreLane write them ([flow](docs/flow.md#metrics)) |
-| **Heatmaps** | Placement density, RUDY, routing congestion, pin density, power and IR drop after place, CTS, routing and extraction (OpenROAD's own maps, taken after the checkpoint is saved); peak, p95, hot share and the hotspots with the instances or nets inside; in the run report and over MCP ([flow](docs/flow.md#heatmaps)) |
+| **Exploration** | Variants of a step in parallel, chosen by named scores; resume and cancel; an explore mode that gives PPA and a suggested clock in under a minute; adaptive rounds that turn a placement's hotspots into the next attempts ([flow](docs/flow.md#adaptive-rounds)); ECOs checked for equivalence |
+| **Metrics** | Every attempt's metrics in `graph.json`, with power and peak memory per step; `metrics.json` and `metrics.csv` following METRICS2.1 naming ([flow](docs/flow.md#metrics)) |
+| **Heatmaps** | Placement density, RUDY, routing congestion, pin density, power after place, CTS, routing and extraction, IR drop after extraction (OpenROAD's own maps, taken after the checkpoint is saved); peak, p95, hot share and the hotspots with the instances or nets inside; in the run report and over MCP ([flow](docs/flow.md#heatmaps)) |
 | **Agents** | MCP server: runs, steps, adaptive rounds, ECOs, background jobs with progress, checkpoint queries, heatmaps and pictures ([agents](docs/agents.md)) |
-| **Quality** | Regression limits per design; unit and live tests; CI on GitHub Actions (unit tests on every push, live tests nightly) |
+| **Quality** | Regression limits per design; unit and live tests; CI on GitHub Actions (unit tests on pushes to `main` and on pull requests, live tests nightly) |
 
 ## The reference flow
 
@@ -206,13 +206,13 @@ the last column). The table is written from the records in `bench/results/`
 
 | benchmark | result |
 |---|---|
-| Three flows, one judge: SiPath, ORFS, LibreLane (gcd8, aes) | gcd8: only SiPath passes all-corner signoff, the others fail slew at the slow corner. aes at ORFS's 3.6 ns: none passes; SiPath meets the typical and fast corners with 17% more cell area and 3× the wall time. aes at 8 ns: only SiPath passes, with the least area, wire and power |
+| Three flows, one judge: SiPath, ORFS, LibreLane (gcd8, aes) | gcd8: only SiPath passes all-corner signoff, the others fail slew at the slow corner. aes at ORFS's 3.6 ns: none passes; SiPath meets the typical and fast corners with 17% more cell area and 3× the wall time. aes at 8 ns: only SiPath passes, with the least area, wire and power. Single runs, gcd8 and aes from uncommitted SiPath trees; a rerun on clean main is pending |
 | SiPath's designs through ORFS (gcd8, dp8, dp8_hs, ihp_add8) | timing met in both flows; SiPath 2–18% less cell area |
 | Synthesis, shalan/synth_flow's 16 designs | 12 meet timing with the defaults, 13 with the front-end sweep (synth_flow before repair: 6) |
 | Analog coupling, mcu8 `vref_lo` | 31.2 fF from a digital net → 0.09 fF with the guard and shields; signoff clean |
 | Macro placement, sram8 (eight SRAMs) | random search beats CD-LNS on the quick placement's HPWL and global-route overflow (574k vs 628k µm, 7 vs 39; HPWL, not routed wirelength) |
 | ChipFoundry precheck, OpenFrame example | 12 of 12 checks pass (LVS with Netgen, OEB with CVC, XOR, KLayout DRC); Magic DRC optional |
-| Explore mode, gcd8 | 20 s from RTL to a PPA first cut and a suggested clock |
+| Explore mode, gcd8 | 20 s from RTL to a PPA first cut and a suggested clock (2026-10-19, amd64 image under Rosetta) |
 
 ## Known limits
 
@@ -238,8 +238,6 @@ the last column). The table is written from the records in `bench/results/`
 - The amd64 image's KLayout does not finish the OpenFrame wrapper's LVS
   (under Rosetta, and on CI's native runners); the arm64 runtime matches it in
   843 s, and ChipFoundry's precheck (Netgen LVS) passes it.
-- The arm64 image's OpenROAD crashes in post-route repair on the OpenFrame
-  wrapper and on aes.
 - On mcu8, `vref_hi` keeps 9.7 fF of coupling from digital wires on the layers
   below it.
 - dp8's Magic-vs-KLayout XOR shows two sub-0.1 µm² differences on wide analog
@@ -273,7 +271,7 @@ the last column). The table is written from the records in `bench/results/`
 | `scripts/` | the CI checks run locally (`ci_local.sh`) and the wheel check the unit workflow shares |
 | `docker/` | recipes for the images SiPath builds itself: the SiPath tools image (`docker/sipath`, amd64 and arm64), Magic, the precheck image |
 | `docs/` | the documentation above |
-| `PLAN.md` | the plan and backlog |
+| `PLAN.md` | the original plan and its review items (history); the live backlog is the [issue tracker](https://github.com/shalan/sipath/issues) |
 
 ## License
 

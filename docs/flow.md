@@ -6,8 +6,8 @@ Part of the [SiPath documentation](../README.md#documentation).
 `route_analog` → `route_digital` → `route_repair` → (`fill`) → `extract` →
 `signoff` → (`views`, `integrate`). `ppa` ends an exploration run that stops
 before routing; `drc`,
-`density`, `lvs`, `lvs_full`, `antenna`, `timing`, `magic_drc`, `xor` and
-`harness` run single signoff checks.
+`density`, `lvs`, `lvs_full`, `lvs_netgen`, `antenna`, `timing`, `magic_drc`,
+`xor` and `harness` run single signoff checks.
 
 ## What each step needs
 
@@ -168,7 +168,8 @@ else (a PDK's Verilog models, the plugin's data) is mounted first, with
   instances, 7 nets): after placement, CTS and post-route repair the seven
   inverters and the mux keep their masters and every delay-line net still has
   only its driver and load; DRC 0, LVS match, setup +1.28 ns and hold
-  +0.10 ns over nine corners.
+  +0.10 ns over nine corners (2026-12-04; `LiveClkmix` checks the frozen
+  masters and nets nightly).
 
 ## Placement and CTS
 - `global_placement -timing_driven -routability_driven`,
@@ -213,7 +214,8 @@ else (a PDK's Verilog models, the plugin's data) is mounted first, with
   characterization (`configure_cts_characterization`), set as a pair:
   OpenROAD ignores either one alone and takes both from the buffer's Liberty.
   Given, they change the tree beyond the ceiling itself, because OpenROAD
-  then also skips sizing its sink-buffer input capacitance: on aes, the
+  then also skips sizing its sink-buffer input capacitance: on aes (measured
+  2026-12-04), the
   Liberty's own values (1.5 ns, 0.909 pF) build 806 clock buffers instead of
   190, worst sink slew 0.029 ns instead of 0.080 and skew 0.09 ns instead of
   0.07. The slew only binds below what the segments reach anyway: 0.2, 0.8
@@ -222,7 +224,8 @@ else (a PDK's Verilog models, the plugin's data) is mounted first, with
 - Optional `sink_clustering_size` and `sink_clustering_levels` control the
   sink clustering passed to OpenROAD; `distance_between_buffers` sets buffer
   spacing in micrometres. sky130A sets `distance_between_buffers: 100` in its
-  `step_defaults`: without it CTS left aes's upper H-tree levels unbuffered and
+  `step_defaults`: without it CTS left aes's upper H-tree levels unbuffered
+  (measured 2026-11-16) and
   its root drove 16 level-4 buffers (fanout 17 against 10, 0.31 against
   0.2 pF at signoff); with it the root is clean for 6 more buffers and the
   same skew. Clustering settings only shape the leaves: three of them built

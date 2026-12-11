@@ -61,7 +61,7 @@ its flow spelled out (at 0.35 utilization).
 ## 2. A first cut at PPA, then the clock
 
 Before a full run, `--explore` runs the design's flow to global routing in
-about a minute and suggests a clock.
+under a minute and suggests a clock.
 
 ```bash
 python3 -m sipath run sipath/examples/gcd8.yaml runs/gcd8_explore --explore
@@ -224,14 +224,23 @@ with the seal ring:
 
 ```bash
 python3 -m sipath new myproj --template openframe --set inputs=8 --set outputs=6
-# once: the Magic image first (integrate and the precheck image use it), then the precheck image on it
+python3 -m sipath doctor   # the image, Magic and cf-precheck are ready
+```
+
+The default image, the qualified SiPath tools image locked in
+`sipath/toolchain.json` (`images.sipath`), carries Magic, Netgen and
+cf-precheck, so integration and precheck need nothing more. Only on a
+platform with no qualified record does SiPath fall back to separate Magic and
+precheck images (`images.magic`, `images.precheck`). Build those once, the
+Magic image first (the precheck image builds on it):
+
+```bash
 docker build --platform linux/amd64 -t sipath/orfs-magic:8.3.685 docker/magic
 docker build --platform linux/amd64 -t sipath/precheck:1.3.7 docker/precheck
 ```
 
-The defaults name these images by the digests locked in
-`sipath/toolchain.json` (`images.magic`, `images.precheck`). An image built
-on another machine gets another digest, so point the configuration at yours.
+An image built on another machine gets another digest, so point the
+configuration at yours.
 Where Docker gives a local build a repository digest (Docker Desktop's
 containerd store: `docker image inspect --format '{{json .RepoDigests}}'
 sipath/orfs-magic:8.3.685` lists one), pin it:
@@ -490,8 +499,9 @@ python3 -m sipath run sipath/examples/gcd8_explore.yaml runs/gcd8_full          
 python3 -m sipath report runs/gcd8_full                                         # every attempt, why it lost
 ```
 
-Measured (Apple-silicon Mac, amd64 image, 12 threads, while another long run
-shared the machine):
+Measured 2026-10-20 to 23 (Apple-silicon Mac, the amd64 ORFS image under
+Rosetta, 12 threads; the step table and the explore run while another long
+run shared the machine):
 
 | step | variant | full flow: result | selected |
 |---|---|---|---|
@@ -561,7 +571,7 @@ flow:
 - step: signoff
 ```
 
-On gcd8 (measured):
+On gcd8 (measured 2026-10-21, the amd64 ORFS image under Rosetta):
 
 | attempt | from | parameters | hot share (placement) | setup WNS |
 |---|---|---|---|---|
@@ -590,10 +600,11 @@ adapt_step    {"run_id": R, "step": "place", "rounds": 1, "options": {"max_densi
 
 ## 17. Route-aware search: an OpenFrame wrapper and a reusable macro
 
-**Before running OpenFrame:** install/configure both the Magic and cf-precheck
-images as described in [PDKs and runtimes](pdks-and-runtimes.md). They are
-required for precheck and chip integration. `--plan` does not check image
-availability; run `python3 -m sipath doctor` and confirm both images are ready
+**Before running OpenFrame:** precheck and chip integration need Magic and
+cf-precheck, which the default SiPath tools image carries (a platform without
+a qualified image uses the separate images in
+[PDKs and runtimes](pdks-and-runtimes.md)). `--plan` does not check image
+availability; run `python3 -m sipath doctor` and confirm the images are ready
 before starting the physical flow.
 
 The **route-aware search** recipe keeps multiple placements until their
@@ -693,8 +704,9 @@ variant and remove `keep`, `decide_at` and `decide_score`; keep all other
 inputs, parameters and final checks identical.
 
 **Validation status.** Functional simulation and plan tests accompany these
-examples. Both live classes passed locally on 2026-10-24 with the locked
-toolchain, including budget/resume and completed-run reuse checks. The macro
+examples. Both live classes passed locally on 2026-10-24 with the toolchain
+locked then (the amd64 ORFS image; not yet rerun on the SiPath tools image),
+including budget/resume and completed-run reuse checks. The macro
 passed configured signoff and exported its views; it passed again on
 2026-10-26 with a caller-provided two-thread budget. OpenFrame passed required
 wrapper signoff, cf-precheck (including Netgen LVS and OEB), and chip/seal-ring
@@ -703,7 +715,7 @@ above. This is a local validation result, not a PPA regression guarantee or
 full-chip DRC claim. `LiveRouteSearchMacro` and `LiveRouteSearchOpenFrame`
 run the complete YAMLs with real tools. The macro runs in the nightly blocks
 job; the OpenFrame search runs only on dispatch within the existing OpenFrame
-job, sharing its image builds. Plan tests run in every unit matrix entry;
+job. Plan tests run in every unit matrix entry;
 Icarus simulations run only in the Python 3.12 entry. Local fast checks:
 
 ```bash

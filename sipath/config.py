@@ -23,7 +23,7 @@ memory_gb                SIPATH_MEMORY_BUDGET          memory budget, in GB (0: 
                                                          step's recorded peak memory says they would not fit
 container_cpus           SIPATH_CPUS                   docker ``--cpus`` per process
 container_memory         SIPATH_MEMORY                 docker ``--memory`` per process (e.g. 8g)
-image                    SIPATH_OPENROAD_IMAGE         ORFS image (default: the locked digest, toolchain.json)
+image                    SIPATH_OPENROAD_IMAGE         physical-design image (default: the qualified SiPath tools image, toolchain.json)
 openroad_binary          SIPATH_OPENROAD_BINARY        OpenROAD inside the image (default the ORFS path; "openroad" for
                                                          an image with it on PATH, e.g. LibreLane's)
 platform                 SIPATH_PLATFORM               image platform (linux/amd64; linux/arm64 for a native arm64 image)
@@ -96,7 +96,7 @@ class Config:
     container_cpus: float | None = None
     container_memory: str | None = None
     image: str | None = None
-    openroad_binary: str = ""  # empty: the ORFS image's path
+    openroad_binary: str = ""  # empty: the ORFS install path (kept by the SiPath tools image)
     platform: str | None = None
     magic_image: str | None = None
     precheck_image: str | None = None
