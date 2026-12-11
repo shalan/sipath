@@ -37,7 +37,8 @@ def _check(signoff: dict | None, name: str) -> tuple[str, str, dict]:
     return "passed", "", r
 
 
-def verdict(db_: dict, signoff: dict | None, replay: dict | None, min_coverage, atpg_log: str = "") -> dict:
+def verdict(db_: dict, signoff: dict | None, replay: dict | None, min_coverage, atpg_log: str = "",
+            vol: dict | None = None) -> dict:
     items, notes = [], []
     # design rules
     drc = db_.get("drc") or []
@@ -88,6 +89,40 @@ def verdict(db_: dict, signoff: dict | None, replay: dict | None, min_coverage, 
         else:
             ok = cov["coverage_pct"] >= float(min_coverage)
             items.append(("stuck-at coverage", "passed" if ok else "failed", det + f"; minimum {min_coverage} %"))
+    # boundary scan
+    if db_.get("jtag"):
+        jt = (replay or {}).get("jtag")
+        if not jt:
+            items.append(("boundary scan", "omitted", "the JTAG self-test did not run"))
+        else:
+            ok = jt["checks"] > 0 and not jt["failed"]
+            items.append(("boundary scan", "passed" if ok else "failed",
+                          f"{jt['checks'] - jt['failed']} of {jt['checks']} JTAG self-test checks through the TAP pins "
+                          f"({jt['cells']} cells; IDCODE, BYPASS, SAMPLE, PRELOAD, EXTEST, INTEST) on the final "
+                          "netlist with the PDK's models" + (f"; first: {jt['fails'][0]}" if jt["fails"] else "")))
+    # the chains through JTAG
+    if (db_.get("stitch") or {}).get("jtag_scan"):
+        js = (replay or {}).get("jtag_scan")
+        if not js:
+            items.append(("patterns through JTAG", "omitted", "not replayed"))
+        elif not js.get("replayed"):
+            items.append(("patterns through JTAG", "failed", js.get("reason") or "nothing replayed"))
+        else:
+            ok = not js["failed"]
+            items.append(("patterns through JTAG", "passed" if ok else "failed",
+                          f"{js['replayed'] - js['failed']} of {js['replayed']} patterns (of {js['of']}) through "
+                          f"the TAP's SCAN instruction on the final netlist with the PDK's models; {js['length']}-bit "
+                          f"data register; the SVF takes {js['time_ms']} ms at tap.tck_period"
+                          + (f"; first: {js['fails'][0]}" if js["fails"] else "")))
+    # test-time target
+    tgt = (db_.get("stitch") or {}).get("target")
+    if tgt and vol:
+        ok = vol["cycles"] * vol["period_ns"] * 1e-6 <= tgt["target_ms"]  # unrounded
+        items.append(("test time", "passed" if ok else "failed",
+                      f"{vol['time_ms']} ms with {vol['chains']} chain(s) of up to {vol['shift_length']} "
+                      f"(target {tgt['target_ms']:g} ms; chosen for {tgt['patterns']} patterns, the estimate plus 10 %, "
+                      f"{tgt['estimate_ms']} ms" + ("" if tgt["met"] else "; no chain count up to chains.max met it")
+                      + ")"))
     # replay
     if not replay:
         items.append(("pattern replay", "omitted", "no replay in the run"))
@@ -109,14 +144,24 @@ def verdict(db_: dict, signoff: dict | None, replay: dict | None, min_coverage, 
             notes.append(f"replay: {replay['fallback']}")
     # limits from the design
     fl = db_.get("flops") or {}
-    if fl.get("excluded"):
-        notes.append(f"{fl['excluded']} flip-flop(s) excluded from scan (extensions.sift.exclude)")
+    tap = int(fl.get("tap_flops") or 0)
+    if fl.get("excluded", 0) - tap:
+        notes.append(f"{fl['excluded'] - tap} flip-flop(s) excluded from scan (extensions.sift.exclude)")
+    if db_.get("jtag"):
+        j = db_["jtag"]
+        notes.append(f"boundary scan: {len(j['cells'])} cells and the TAP ({tap} flip-flops, kept out of the chains "
+                     f"and held in reset by {j['pins']['trst_n']} = 0 during scan test, so ATPG does not test them)")
     blocked = [f for f in fixes if f.get("fix") == "xblk"]
     if blocked:
         notes.append(f"{len(blocked)} macro output net(s) blocked in test mode: the macros' own logic is not tested")
     lat = [f for f in drc if f["rule"] == "latch" and f["severity"] == "info"]
     if lat:
         notes.append(f"{len(lat)} latch(es) transparent in test mode: tested as wires, not as storage")
+    if atpg and atpg.get("trailing"):
+        notes.append(f"coverage: {atpg['trailing']} falling-edge flip-flop(s) capture after the rising-edge ones in "
+                     "the same clock pulse; the test view repeats the logic between them for that second phase, and "
+                     "faults on the repeated gates count as faults of their own (coverage is approximate; the "
+                     "patterns and expected values are exact)")
     if atpg:
         notes.append("coverage: stuck-at faults of the test view (one capture cycle, scan enable 0, held inputs at "
                      "their values); Quaigh lists no undetected faults, so no breakdown by hierarchy")

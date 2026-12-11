@@ -1,0 +1,8 @@
+create_clock -name clk -period {{clock_ns}} [get_ports {gpio_in[0]}]
+create_clock -name tck -period {{tck_ns}} [get_ports {gpio_in[{{tck}}]}]
+set_clock_groups -asynchronous -group clk -group tck
+set_clock_uncertainty 0.2 [get_clocks {clk tck}]
+set_input_delay 2.0 -clock clk [get_ports {{{in_ports}} resetb_l}]
+set_output_delay 2.0 -clock clk [get_ports {{{out_ports}}}]
+set_input_delay 10.0 -clock tck [get_ports {gpio_in[{{tms}}] gpio_in[{{tdi}}] gpio_in[{{trst}}]}]
+set_output_delay 10.0 -clock tck -clock_fall [get_ports {gpio_out[{{tdo}}] gpio_oeb[{{tdo}}]}]

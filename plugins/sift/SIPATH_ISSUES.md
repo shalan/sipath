@@ -1,7 +1,7 @@
 # sipath issues found while building SiFT
 
-Filed on 2026-12-10 as shalan/sipath#157 to #161, #190, #194 and #195. All but #190 are fixed in sipath (as of
-2026-12-11); each section says by which pull request.
+Filed on 2026-12-10 as shalan/sipath#157 to #161, #190, #194 and #195 (all but #190 fixed in sipath as of
+2026-12-11; each section says by which pull request). Items 9 to 12 filed on 2026-12-11 as #219 to #222.
 
 Ordered by how much they cost a plugin author or a user today.
 
@@ -121,7 +121,7 @@ referenced in module `\dftbad' ... is not part of the design", so the step fails
 **Proposal:** read the standard-cell Liberty (`read_liberty -lib`) in the equivalence scripts, as synthesis does, so
 instantiated cells are known.
 
-## 9. (not filed) A plugin cannot add a section to the run report or a line to the verdict
+## 9. [#219](https://github.com/shalan/sipath/issues/219) A plugin cannot add a section to the run report or a line to the verdict
 
 **Seen on:** SiFT's report (F6).
 
@@ -134,7 +134,7 @@ and lists it under the attempt's reports, so the run report links it under Files
 and a way for a step to add a check to the verdict (for example `ctx.outputs["checks"] = {name: {status,
 required, detail}}` read by `verify` along the chain), so a plugin's failed check fails the run's verification.
 
-## 10. (not filed) A re-run step with byte-identical outputs still makes every later step run again
+## 10. [#220](https://github.com/shalan/sipath/issues/220) A re-run step with byte-identical outputs still makes every later step run again
 
 **Seen on:** picorv32 after a change to SiFT's report code: `sift_prep` ran again (its fingerprint changed), wrote
 exactly the same files, and placement, CTS, routing and signoff all ran again (about 25 minutes).
@@ -146,7 +146,7 @@ exactly the same files, and placement, CTS, routing and signoff all ran again (a
 recorded children (their parent is equivalent), and note it in the run's stale list as "reused: parent re-ran
 with identical outputs".
 
-## 11. (not filed) `from . import x` makes a step depend on its whole package
+## 11. [#221](https://github.com/shalan/sipath/issues/221) `from . import x` makes a step depend on its whole package
 
 **Seen on:** SiFT, whose `__init__.py` imports every module to register the steps.
 
@@ -158,3 +158,18 @@ fingerprint is computed before they are imported, so a change to them does not r
 **Proposal:** for `from . import x`, record `pkg.x` and follow `pkg/__init__.py` as a file without its imports;
 and read lazy imports from the AST whether or not the module is loaded yet. SiFT works around both: its
 `__init__.py` loads the step modules by name, and it has no lazy imports of its own modules.
+
+## 12. [#222](https://github.com/shalan/sipath/issues/222) A clock tree cannot start behind a clock mux unless the design names the net
+
+**Seen on:** SiFT with `access: both`, where each core clock goes through a mux (the functional clock or the
+TAP's gated TCK) before its flip-flops.
+
+**What happens:** `cts` builds trees on `design.clock_nets`, else on the nets of the clock ports. From the port,
+TritonCTS finds one sink (the mux), prints "Net clk has 1 sinks. Skipping" and builds nothing, and the mux then
+drives every flip-flop: signoff fails max fanout (gcd8: 29 on a `mux2_1`). A plugin that adds the mux cannot
+change where the tree starts, so SiFT asks the user to set `clock_nets: [sift_c_clk]`.
+
+**Proposal:** let a step record clock-tree roots for later steps (a checkpoint field, say `cts_roots`, that
+`clock_nets()` reads before the clock ports), or follow a clock port through a single combinational cell whose
+output carries the clock to the sinks.
+

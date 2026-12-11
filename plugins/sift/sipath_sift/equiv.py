@@ -25,7 +25,8 @@ import re
 from sipath.liberty import parse_function, variables
 
 from .cut import build
-from .netgraph import Graph
+from .jtag import PREFIX as JTAG
+from .netgraph import LOCKUP, Graph
 
 SCRIPT = """read_liberty -ignore_miss_func {lib}
 read_verilog -noblackbox {gold}
@@ -57,8 +58,19 @@ UNPROVEN = re.compile(r"Unproven \$equiv .*?: (\S+) (\S+)")
 
 
 def flops(g: Graph) -> list[str]:
-    """Flip-flops and latches: the state elements both netlists are cut at."""
-    return sorted(i.name for i in g.mod.instances if (c := g.lib.get(i.cell)) is not None and c.seq is not None)
+    """Flip-flops and latches: the state elements both netlists are cut at (not SiFT's lockup latches, on the scan
+    path only, nor the TAP's flops, constant while trst_n holds it in reset)."""
+    return sorted(i.name for i in g.mod.instances if (c := g.lib.get(i.cell)) is not None and c.seq is not None
+                  and not i.name.startswith((LOCKUP, JTAG)))
+
+
+SPLIT_GATE = re.compile(r"splitgate_(.+)_\d+")  # OpenROAD's clone of a clock gate (CTS)
+
+
+def _gate_name(name: str) -> str:
+    """A clock gate's name, a clone under its original's (its enable is still proven with the next state)."""
+    m = SPLIT_GATE.fullmatch(name)
+    return m.group(1) if m else name
 
 
 def clock_sources(g: Graph, names: list[str], holds: dict[str, int] | None = None) -> dict[str, str]:
@@ -87,7 +99,7 @@ def clock_sources(g: Graph, names: list[str], holds: dict[str, int] | None = Non
                 w = f"{what.inst}.{what.pin}"  # a divider or other logic
             else:
                 w = "undriven"
-            w += "".join(f"@{x}" for x in gates)
+            w += "".join(f"@{_gate_name(x)}" for x in gates)
             expr = re.sub(rf"\b{re.escape(pin)}\b", ("!" if inv else "") + w, expr)
         out[name] = expr
     return out
@@ -104,7 +116,11 @@ def prepare(gold: Graph, gate: Graph, gate_holds: dict[str, int], gate_masks: li
                                f"{len(only_gate)} only after (e.g. {only_gate[:3]})")
         return res
     kw = dict(sort_ports=True, async_outputs=True, latches="state", macros="cut")
-    t0, m0 = build(gold, f0, {}, [], top="sift_gold", **kw)
+    # pins the gate holds or masks that exist before DFT but did nothing there (TAP pins on a harness's pads):
+    # the same on both sides. An input nothing used is held; an output (TDO, its enable) drove a constant
+    gold_holds = {b: v for b, v in gate_holds.items() if b in gold.port_dir and gold.floating(b)}
+    gold_masks = [b for b in gate_masks if gold.port_dir.get(b) == "output"]
+    t0, m0 = build(gold, f0, gold_holds, gold_masks, top="sift_gold", **kw)
     t1, m1 = build(gate, f0, gate_holds, gate_masks, top="sift_gate", **kw)
     if m0.pi != m1.pi:
         res["problems"].append(f"inputs differ: {sorted(set(m0.pi) ^ set(m1.pi))[:6]}")

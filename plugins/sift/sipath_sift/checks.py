@@ -5,7 +5,7 @@ import os
 
 from sipath import registry
 
-from . import config, db as sdb, equiv, ops, testsdc
+from . import access, config, db as sdb, equiv, ops, testsdc
 from .netgraph import Graph
 from .steps import library, liberty_files, trace_all
 
@@ -26,6 +26,11 @@ def final_netlist(ctx) -> str:
     return path
 
 
+def view_netlist(ctx, db_: dict, path: str | None = None) -> str:
+    """The final netlist as SiFT's analyses read it (sipath_sift.access): itself, or its access view."""
+    return access.view(path or final_netlist(ctx), ctx.design.top, library(ctx), db_, ctx.path("sift_access.v"))
+
+
 @registry.check("sift_chain", required=True)
 def sift_chain(ctx, summary):
     """Every scan chain traced on the final netlist from its scan-in to its scan-out port, cell for cell as
@@ -35,7 +40,7 @@ def sift_chain(ctx, summary):
         return {"pass": True, "skipped": "no SiFT steps in this flow"}
     if not db_.get("chains"):
         return {"pass": True, "skipped": "no chains stitched"}
-    g = Graph.read(final_netlist(ctx), ctx.design.top, library(ctx))
+    g = Graph.read(view_netlist(ctx, db_), ctx.design.top, library(ctx))
     chains, problems = trace_all(g, db_)
     if problems["errors"]:
         return {"pass": False, "reason": "; ".join(problems["errors"][:5]), "chains": len(chains)}
@@ -62,11 +67,18 @@ def sift_equiv(ctx, summary):
         return {"pass": False, "reason": f"the netlist before DFT is missing ({before})"}
     ports = db_["ports"]
     created = set(ports.get("created") or [])
+    if access.virtual(db_):  # internal test ports: ports of the access view, held as created ones
+        created |= {ports["se"], *ports["si"], *ports["so"]}
     holds = {p: 0 for p in [ports["se"], *ports["si"]] if p in created}
     if ports.get("tm"):
         holds[ports["tm"]] = 0  # test-mode logic transparent
     masks = [p for p in ports["so"] if p in created]
-    return equiv.run(ctx, before, final_netlist(ctx), ctx.design.top, library(ctx), liberty_files(ctx)[0], holds,
+    if db_.get("jtag"):  # functional mode: the TAP in reset, every boundary cell passes its pin through
+        from .jtag import TEST_HOLDS
+        pins = db_["jtag"]["pins"]
+        holds.update({pins[k]: v for k, v in TEST_HOLDS.items()})
+        masks += [pins["tdo"]] + ([pins["tdo_oeb"]] if pins.get("tdo_oeb") else [])
+    return equiv.run(ctx, before, view_netlist(ctx, db_), ctx.design.top, library(ctx), liberty_files(ctx)[0], holds,
                      masks)
 
 
@@ -111,6 +123,7 @@ def sift_timing(ctx, summary):
     verilog = ctx.path(f"{d.top}.v")
     if not os.path.isfile(verilog):
         verilog = final_netlist(ctx)
+    verilog = view_netlist(ctx, db_, verilog)
     g = Graph.read(verilog, d.top, library(ctx))
     inputs = [p.name for p in g.mod.ports if p.direction == "input"]
     outputs = [p.name for p in g.mod.ports if p.direction == "output"]

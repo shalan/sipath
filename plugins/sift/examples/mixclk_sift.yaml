@@ -1,0 +1,40 @@
+# mixclk with SiFT: two clocks and both edges in one scan chain.
+#   python3 -m sipath run plugins/sift/examples/mixclk_sift.yaml runs/mixclk_sift   (from the repository root)
+# clock_mix lets OpenROAD put all 24 flops in one chain: the falling-edge flops
+# first (a rising-edge flop feeding a falling-edge one would lose a bit on every
+# shift), and sift_stitch adds a lockup latch where the chain passes from one
+# clock to the other on the same edge. Capture is modelled in two phases: the
+# falling-edge flops see the rising-edge flops' new state.
+name: mixclk_sift
+top: mixclk
+mode: macro
+pdk: sky130A
+rtl: [rtl/mixclk.v]
+sdc: rtl/mixclk.sdc
+core_utilization: 0.35
+core_margin: 6.0
+is_core: false
+plugins: [sipath_sift]
+extensions:
+  sift:
+    chains: {max: 1, clock_mixing: clock_mix}
+flow:
+- step: synth
+- step: sift_prep
+  score: sift_done
+- step: floorplan
+- step: sift_scan
+- step: physical
+- step: place
+- step: sift_stitch
+- step: cts
+- step: route_analog
+- step: route_digital
+- step: route_repair
+- step: fill
+- step: extract
+- step: signoff
+- step: sift_atpg
+  score: sift_done
+- step: sift_replay
+  score: sift_done

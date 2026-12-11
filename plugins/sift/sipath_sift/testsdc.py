@@ -3,7 +3,8 @@
 Shift: scan enable 1; every clock port that clocks a scan flop gets a clock at
 the shift period; scan-in and scan-out ports carry input and output delays;
 other ports are false paths (they do not take part in shifting); held inputs
-(asynchronous resets, ``constraints.hold``) are constants.
+(asynchronous resets, ``constraints.hold``) are constants; port loads, drivers,
+transitions and design-rule limits are the design SDC's.
 
 Capture: the design's own SDC, then scan enable 0, held inputs constant, and
 the scan ports constrained against the design's first clock.
@@ -19,6 +20,14 @@ _PERIOD = re.compile(r"-period\s+([\d.eE+-]+)")
 _NAME = re.compile(r"-name\s+(\{[^}]*\}|\"[^\"]*\"|\S+)")
 _PORTS = re.compile(r"get_ports\s+(\{[^}]*\}|\"[^\"]*\"|[^\]\s]+)")
 _UNCERTAINTY = re.compile(r"set_clock_uncertainty\s+(?:-\w+\s+)*([\d.eE+-]+)")
+# the design's port environment and design-rule limits: the same in shift mode as in function
+_ENVIRONMENT = re.compile(r"^[ \t]*(set_load|set_driving_cell|set_input_transition|set_max_transition|"
+                          r"set_max_capacitance|set_max_fanout)\b[^\n]*", re.M)
+
+
+def environment(sdc_text: str) -> list[str]:
+    """The design SDC's one-line port-environment and design-rule statements (loads, drivers, transitions, limits)."""
+    return [m.group(0).strip() for m in _ENVIRONMENT.finditer(sdc_text)]
 
 
 def design_clocks(sdc_text: str) -> list[dict]:
@@ -84,6 +93,9 @@ def shift(db_: dict, inputs: list[str], outputs: list[str], design_sdc: str, per
         lines.append(f"create_clock -name {name} -period {period:g} [get_ports {q(c)}]")
     if unc:
         lines.append(f"set_clock_uncertainty {unc.group(1)} [all_clocks]")
+    env = environment(design_sdc)
+    if env:
+        lines += ["# the design's port environment and limits", *env]
     lines.append(f"set_case_analysis 1 [get_ports {q(ports['se'])}]")
     lines += [f"set_case_analysis {v} [get_ports {q(p)}]" for p, v in sorted(holds.items())]
     d = io_delay * period
