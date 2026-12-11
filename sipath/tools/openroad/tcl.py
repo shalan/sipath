@@ -137,6 +137,13 @@ proc ::flow_report_annotation {corner path} {
   if {[::flow_sta_scenes]} {
     if {[llength $::flow_corners] > 1} { set_scene $corner }
     report_parasitic_annotation -report_unannotated > $path
+  } elseif {![llength [info commands sta::cmd_corner]]} {
+    # define_corners over scenes (OpenROAD 26Q3, the tutorial's, #170): each corner is a scene, its SPEF read
+    # with -corner (a -name read is reported, but the corner's timing ignores it). Select the corner's scene for
+    # the report, then the command scene the session had.
+    set previous [sta::cmd_scene]
+    if {[llength $::flow_corners] > 1} { set_scene $corner }
+    try { report_parasitic_annotation -report_unannotated > $path } finally { sta::set_cmd_scene $previous }
   } else {
     set selected [sta::cmd_corner]
     if {[llength $::flow_corners] > 1} { set selected [sta::find_corner $corner] }
