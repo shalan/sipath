@@ -139,7 +139,7 @@ def main():
     build.add_argument("--pack-control-columns", action="store_true")
     build.add_argument("--compact-read-drivers", action="store_true")
     build.add_argument("--balance-mux-rows", action="store_true")
-    build.add_argument("--word-rows", choices=("edge", "byte"))
+    build.add_argument("--word-rows", choices=("edge", "byte", "paired"))
     args = parser.parse_args()
     try:
         run = build_child(args) if args.action == "build" else args.run

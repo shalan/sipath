@@ -30,7 +30,8 @@ SKY130A. This example builds a 1 KiB macro with four byte-write enables.
 With the experimental DFFRAM placer, add
 `--word-rows byte --compact-read-drivers` to the build command to put
 one word per row and its controls beside the corresponding byte. Use
-`--word-rows edge` to put controls at the bank edge. The compiler also
+`--word-rows edge` to put controls at the bank edge, or
+`--word-rows paired` to place two words side by side. The compiler also
 supports `--pack-control-columns` and `--balance-mux-rows` with its
 hierarchical placer. These options require the corresponding DFFRAM branch.
 [DFFRAM compiler changes](https://github.com/AUCOHL/DFFRAM/pull/206)
@@ -46,6 +47,14 @@ Pass the directory of a run that reached detailed routing. DFFRAM's shared
 storage modes. The generated design records absolute paths to this run and
 maps the DFFRAM power and ground names into siPath. Keep the run directory
 available while siPath uses it.
+
+The `dffram_density` attempt in `graph.json` records word count, data width,
+physical storage bits, die dimensions and stored bits/mm². To read its result,
+run the following command on the child build.
+
+```sh
+jq '.. | objects | select(has("dffram_bits_per_mm2")) | {dffram_storage_bits, dffram_bits_per_mm2}' runs/dffram-child/graph.json
+```
 
 ## Use a child in a parent
 
@@ -81,7 +90,12 @@ violations. The parent run ended at macro placement. The DFFRAM comparison
 records the physical checks and the registered-read test.
 [Measured results](https://github.com/shalan/DFFRAM/blob/3b44021f912a2f3cc0a40a918148426d9d72d80f/benchmarks/orram/README.md#sipath-hard-macro-integration)
 
-A separate import of the released 256 × 32 latch macro counted 8,192
-storage bits and measured 809.60 × 533.12 µm, or 18,980 bits/mm². The
-compiler comparison records the routed-footprint and placement experiments
-at 128 and 256 words. [32-bit measurements and placement](https://github.com/shalan/DFFRAM/blob/shalan/orram-density-baseline/benchmarks/orram/x32.md)
+The plugin counted 8,192 storage bits in both the released and the
+registered word-row 256 × 32 macros. The released die measured
+809.60 × 533.12 µm, or 18,980 bits/mm². The word-row die measured
+366.62 × 701.76 µm, or 31,841 bits/mm². At 128 × 32 the plugin counted
+4,096 bits and measured 31,636 bits/mm². Both word-row children passed
+independent KLayout DRC and Netgen LVS. The nine-corner checks reported
+worst setup slacks of −0.005 and −1.725 ns for 128 and 256 words,
+with 24 and 55 antenna violations and electrical violations.
+[32-bit measurements and placement](https://github.com/shalan/DFFRAM/blob/shalan/orram-density-baseline/benchmarks/orram/x32.md)
