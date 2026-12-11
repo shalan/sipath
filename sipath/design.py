@@ -189,6 +189,9 @@ class Design:
     dont_touch: dict = field(default_factory=dict)  # {instances, nets_driven_by, nets}: glob patterns frozen after physical
     timing_loops: str = "fail"  # combinational timing loops at signoff: fail, or accept (intended, e.g. a ring oscillator)
     timing_loop_cuts: list = field(default_factory=list)  # instance pins lifted for timing analysis (#44): inst/pin
+    rtl_generator: str | None = None  # registered step which produces Verilog for synthesis
+    generator_inputs: list[str] = field(default_factory=list)
+    generator_tool: dict = field(default_factory=dict)  # resolved tool identity used in this run
 
     def resolve(self, pdk) -> "Design":
         """Fill every field left unset from the PDK's defaults (idempotent)."""
@@ -244,12 +247,13 @@ class Design:
         return {"netlist"} if (self.netlist and not self.rtl) else set()
 
     def input_files(self) -> list[str]:
-        files = [self.sdc, *self.extra_lefs, *self.extra_libs, *self.rtl, *self.rtl_verilog, *self.rtl_blackboxes]
+        files = [self.sdc, *self.extra_lefs, *self.extra_libs, *self.rtl, *self.rtl_verilog, *self.rtl_blackboxes,
+                 *self.generator_inputs]
         if self.layout:
             files.append(self.layout)
         if self.signoff_sdc:
             files.append(self.signoff_sdc)
-        if self.netlist or not self.rtl:
+        if self.netlist or not (self.rtl or self.rtl_generator):
             files.append(self.netlist)
         if self.mode == "macro" and self.floorplan_def:
             files.append(self.floorplan_def)
@@ -296,7 +300,7 @@ class Design:
             problems.append(f"unknown mode {self.mode!r}")
         if self.mode == "macro" and not (self.floorplan_def or self.die or self.core_utilization or self.harness):
             problems.append("macro mode needs floorplan_def, die or core_utilization")
-        if not self.netlist and not self.rtl:
+        if not self.netlist and not self.rtl and not self.rtl_generator:
             problems.append("needs netlist (gate level) or rtl (synthesized by the synth step)")
         if self.layout and self.rtl:
             problems.append("layout starts from a routed database: give its netlist, not rtl")

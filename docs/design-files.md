@@ -140,6 +140,12 @@ utilization, a 6 µm core margin and `is_core: false`. Field notes:
   a black box, the written GDS still merges its layout, and `signoff.json`
   lists it under `drc.abstract_macros`.
 
+## Generated RTL
+
+A plugin can supply the input to synthesis. The reference flow then runs the generator followed by `synth`. For a custom flow, put the generator before the synthesis step. The Bambu example declares a C file and its project headers in `extensions.bambu`. Its synthesis equivalence check compares the selected generated Verilog with the mapped netlist. [CRC design file](../plugins/bambu/examples/crc8.yaml)
+
+Plugin authors register an extension namespace, a step that provides `generated_rtl`, and `register_rtl_generator(namespace, step, inputs, tool_identity)`. The `inputs(settings, design_dir)` callback lists the source files that affect the result. The `tool_identity(settings, runner)` callback identifies the tool used for this run. SiPath checks both on resume. The selected attempt publishes an ordered list of Verilog paths in `ctx.outputs["generated_rtl"]` and a checkpoint in its attempt directory. [Bambu registration](../plugins/bambu/sipath_bambu/__init__.py)
+
 ## Examples
 
 Each example is a design file in `sipath/examples/`; an `inputs.generate` hook

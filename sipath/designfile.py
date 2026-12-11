@@ -56,7 +56,8 @@ def default_flow(d: Design, pdk=None) -> list[dict]:
     so = (getattr(pdk, "signoff", None) or {}) if pdk is not None else {}
     if d.layout:  # another flow's routed database: extraction and signoff judge it
         return [{"step": s} for s in ["extract"] + (["signoff"] if so else [])]
-    chain = (["synth"] if d.rtl else []) + ["floorplan"] + (["macros"] if d.macros else []) + [
+    frontend = [d.rtl_generator, "synth"] if d.rtl_generator else (["synth"] if d.rtl else [])
+    chain = frontend + ["floorplan"] + (["macros"] if d.macros else []) + [
         "physical", "place", "cts", "route_analog", "route_digital", "route_repair"]
     chain += (["fill"] if so.get("fill_rules") else []) + ["extract"] + (["signoff"] if so else [])
     return [{"step": s} for s in chain]
@@ -92,6 +93,13 @@ def design_from_dict(data: dict, base: str) -> Design:
     from . import params
     params.check_defaults("design file", data.get("step_defaults"))
     kw = {k: data[k] for k in SIMPLE if k in data}
+    generator = registry.rtl_generator(data.get("extensions"))
+    if generator:
+        source = registry.RTL_GENERATORS[generator]
+        kw["rtl_generator"] = source.step
+        kw["generator_inputs"] = [_path(base, p) for p in source.inputs(data["extensions"][generator], base)]
+        if not kw["generator_inputs"]:
+            raise ValueError(f"extensions.{generator}: the RTL generator declared no source files")
     if isinstance(kw.get("pdk"), str) and kw["pdk"].endswith((".yaml", ".yml", ".json")):
         kw["pdk"] = _path(base, kw["pdk"])
     for k in PATH_FIELDS:
@@ -281,6 +289,10 @@ def build(d: Design, workdir: str, runner, config=None, resume: bool = False, ex
     if harness_info:
         prov = dict(prov, harness=harness_info)
     from . import registry
+    if d.rtl_generator:
+        ns = registry.rtl_generator(d.extensions)
+        d.generator_tool = registry.RTL_GENERATORS[ns].tool_identity(d.extensions[ns], runner)
+        prov["rtl_generator"] = d.generator_tool
     ext = registry.loaded()
     if any(ext.values()):
         prov = dict(prov, plugins=ext)
@@ -373,7 +385,7 @@ def run(path_or_design, workdir: str, runner=None, overrides: dict | None = None
     flow.progress = progress
     items = resolve_steps(spec, overrides)
     problems = chain_problems(flow.root_capabilities, [(name, fn, item.get("variants")) for name, _, fn, item in items],
-                              resolve=flow._resolve)  # the parameters each step will run with
+                              resolve=flow._resolve, design=d)  # the parameters each step will run with
     if problems:  # before any step runs
         from .scheduler import MissingPrerequisite
         raise MissingPrerequisite("the flow cannot run as listed:\n  " + "\n  ".join(problems))
@@ -738,7 +750,7 @@ def plan(path_or_design, workdir: str | None = None, config=None, flow_steps=Non
             row["recorded_peak_mb"] = mem
         rows.append(row)
     root = d.root_capabilities()
-    problems = chain_problems(root, [(n, f, i.get("variants")) for n, _, f, i in items], resolve=resolve)
+    problems = chain_problems(root, [(n, f, i.get("variants")) for n, _, f, i in items], resolve=resolve, design=d)
     problems += [f"input file missing: {f}" for f in missing]
     budget = {k: getattr(cfg, k) for k in ("threads", "parallel_cap", "budget_s", "step_budget_s", "max_attempts",
                                            "memory_gb")}
@@ -778,7 +790,8 @@ def plan_text(p: dict) -> str:
 def flow_problems(d: Design, spec) -> list[str]:
     """What keeps a flow list from running on design ``d`` (steps whose chain lacks what they need)."""
     root = d.root_capabilities()
-    return chain_problems(root, [(name, fn, item.get("variants")) for name, _, fn, item in resolve_steps(spec)])
+    return chain_problems(root, [(name, fn, item.get("variants")) for name, _, fn, item in resolve_steps(spec)],
+                          design=d)
 
 
 def snapshot(flow, run, which: str = "selected") -> list[str]:

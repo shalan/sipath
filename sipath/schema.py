@@ -262,7 +262,7 @@ DESIGN = {
 
 # design-file key -> dataclass field, where they differ (no difference today)
 FILE_ONLY = {"description", "config", "inputs", "flow", "views", "allow_failed_signoff"}  # not Design fields (views: read into a Macro)
-INTERNAL = {"straps_from_pdk"}  # dataclass fields set by the flow, not in a design file
+INTERNAL = {"straps_from_pdk", "rtl_generator", "generator_inputs", "generator_tool"}  # resolved by the flow
 
 
 def _num(v):
@@ -341,10 +341,14 @@ def validate(data: dict, required: bool = True) -> None:
     for k, m in enumerate(data.get("macros") or []):
         if isinstance(m, dict) and not m.get("lef") and not m.get("views") and not m.get("sram"):
             errors.append(f"macros[{k}]: lef, views or sram is required")
-    if required and not data.get("netlist") and not data.get("rtl"):
-        errors.append("netlist or rtl: one is required")
     from . import registry
-    for ns, val in (data.get("extensions") or {}).items():
+    extensions = data.get("extensions") if isinstance(data.get("extensions"), dict) else {}
+    generator = registry.rtl_generator(extensions)
+    if generator and (data.get("rtl") or data.get("netlist") or data.get("layout")):
+        errors.append(f"extensions.{generator}: an RTL generator supplies the design's RTL; choose one input source")
+    if required and not (data.get("netlist") or data.get("rtl") or generator):
+        errors.append("netlist or rtl: one is required unless a plugin generates RTL")
+    for ns, val in extensions.items():
         if ns not in registry.EXTENSIONS:
             errors.append(f"extensions.{ns}: no plugin registered this namespace (known: {sorted(registry.EXTENSIONS)})")
         elif not isinstance(val, dict):

@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sipath-bambu"
+version = "0.1.0"
+description = "Bambu C high-level synthesis as a SiPath RTL generator"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.10"
+dependencies = ["sipath"]
+
+[project.entry-points."sipath.plugins"]
+bambu = "sipath_bambu"
+
+[tool.setuptools]
+packages = ["sipath_bambu"]

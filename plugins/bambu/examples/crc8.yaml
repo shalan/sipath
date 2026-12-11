@@ -1,0 +1,14 @@
+name: crc8_byte
+top: crc8_byte
+mode: macro
+pdk: sky130A
+plugins: [sipath_bambu]
+extensions:
+  bambu:
+    source: src/crc8_byte.c
+    headers: [src/crc8.h]
+sdc: crc8.sdc
+clock_ports: [clk]
+core_utilization: 0.30
+core_margin: 8.0
+is_core: false
