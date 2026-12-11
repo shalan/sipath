@@ -24,7 +24,10 @@ at the slow corner with the Liberty wire-load model).
    `keep_names`). With `clock_gating: true` (off by default), integrated
    clock-gating cells next ([clock gating](#clock-gating)).
 4. **Mapping at the slow corner** (`map_corner`, default the timing corner):
-   flops by `dfflibmap`, logic by ABC with a recipe and the boundary model, the
+   flops by `dfflibmap`, latches to the Liberty's smallest plain latch of each
+   enable polarity (sky130 hd: `dlxtp_1`, `dlxtn_1`; a latch with a reset gets
+   it as logic on its data and enable; [#194](https://github.com/shalan/sipath/issues/194)),
+   logic by ABC with a recipe and the boundary model, the
    SDC's driving cell and output load (else the PDK's defaults for a macro),
    written as ABC's two-line constraint file in fF. ABC's reader knows only
    those two statements; an SDC handed to it as is loses the load
@@ -40,9 +43,16 @@ at the slow corner with the Liberty wire-load model).
    front, `least_area`). `abc:
    <recipe>` maps with one recipe. No ABC delay target by default
    (`abc_target: none|period|<ps>`).
-6. **Checks and proof.** An unmapped cell (e.g. a latch) or an excluded cell
-   fails the step. The selected netlist is then checked against the RTL
-   (Yosys, cell functions from the Liberty file):
+6. **Checks and proof.** An unmapped cell (e.g. a latch in a Liberty with no
+   plain latch) or an excluded cell fails the step. The selected netlist is
+   then checked against the RTL (Yosys, cell functions from the Liberty file,
+   on both sides: a standard cell the RTL instantiates is its function there
+   too, unless the RTL defines a module of that name;
+   [#195](https://github.com/shalan/sipath/issues/195)). A latch, on either
+   side, is a register that holds its value while its enable is off, and
+   starts as a flop does in each proof below. The base check does not pair
+   latches, so a design with latches is proven by the induction over
+   undefined values or the bounded check:
    - **clocks first**: the SAT checks below step every flop at once,
      whatever clocks it, so they cannot see a flop on the wrong clock or
      edge. Each flop's clock is followed back through buffers and inverters

@@ -1913,6 +1913,70 @@ class RtlEquivalence(unittest.TestCase):
         self.assertEqual(synth.find_reset(["clk", "RST"]), ("RST", 1))
         self.assertIsNone(synth.find_reset(["clk", "en"]))
 
+    def test_latches_and_instantiated_cells(self):
+        """#194: synthesis maps latches to the Liberty's smallest plain latch of each enable polarity (dfflibmap
+        does not). #195: the RTL side of every proof reads the standard cells' functions, after the RTL for
+        read_verilog (the RTL's own module of a cell's name wins) and before it for slang (which resolves an
+        instance only to a module already read). Latches on both sides become registers before the miter, so
+        their state starts as the flops' does."""
+        from unittest import mock
+        from sipath import synth
+        td = tempfile.mkdtemp()
+        self.addCleanup(_rmtree, td)
+        lib = os.path.join(td, "s.lib")
+
+        def latch(name, area, group, en_pin="GATE"):
+            return (f'cell ("{name}") {{ area : {area};\n  pin ("D") {{ direction : "input"; }}\n'
+                    f'  pin ("{en_pin}") {{ direction : "input"; }}\n'
+                    f'  pin ("Q") {{ direction : "output"; function : "IQ"; }}\n'
+                    f'  latch ("IQ","IQ_N") {{ {group} }}\n}}\n')
+        with open(lib, "w") as fh:
+            fh.write("library (s) {\n"
+                     + latch("lat_big", 20, 'data_in : "D"; enable : "GATE";')
+                     + latch("lat_small", 15, 'data_in : "D"; enable : "GATE";')
+                     + latch("lat_tiny_dont_use", 9, 'data_in : "D"; enable : "GATE";')
+                     + latch("lat_rst", 12, 'clear : "!RESET_B"; data_in : "D"; enable : "GATE";')
+                     + latch("lat_n", 16, 'data_in : "D"; enable : "!GATE_N";', "GATE_N")
+                     + 'cell ("ff") { area : 5; ff ("IQ","IQ_N") { clocked_on : "CLK"; next_state : "D"; } }\n}\n')
+        self.assertEqual(synth.latch_cells(lib, ["*_dont_use"]),
+                         {"P": ("lat_small", "GATE", "D", "Q"), "N": ("lat_n", "GATE_N", "D", "Q")})
+        lines = synth.latch_lines(lib, ["*_dont_use"])
+        self.assertEqual(lines[0], "dfflegalize -cell $_DLATCH_N_ x -cell $_DLATCH_P_ x t:$_DLATCH*")
+        self.assertIn("module \\$_DLATCH_P_ (input E, input D, output Q);\n"
+                      "  lat_small _TECHMAP_REPLACE_ (.GATE(E), .D(D), .Q(Q));\nendmodule", lines[2])
+        self.assertIn("lat_n _TECHMAP_REPLACE_ (.GATE_N(E), .D(D), .Q(Q))", lines[2])
+        self.assertEqual(lines[-1], "techmap -map %sipath_latches t:$_DLATCH_N_ t:$_DLATCH_P_")
+        self.assertEqual(synth.latch_lines(lib, ["lat_*"]), [])  # none to map to: left for the unmapped check
+        self.assertEqual(synth.latch_lines(os.path.join(td, "missing.lib")), [])
+        pdk = load_pdk("sky130A") if SKY130A else None
+        if pdk is None:
+            self.skipTest("no sky130A")
+        d = Design("t", "t", None, "s.sdc", "macro", rtl=["/r/t.v"])
+        with mock.patch.object(synth, "_libs", lambda *a: (lib, [])):
+            sc = synth.synth_script(pdk, d, "/o/t.v", "/o/r.abc").splitlines()
+            self.assertLess(sc.index(next(x for x in sc if x.startswith("dfflibmap"))),
+                            sc.index(next(x for x in sc if x.startswith("dfflegalize -cell $_DLATCH"))))
+            self.assertLess(sc.index("design -save sipath_latches"), sc.index(next(x for x in sc if x.startswith("abc "))))
+            cell_fns = f"read_liberty -ignore_miss_func -ignore_redef {lib}"
+            for fe, before in (("yosys", False), ("slang", True)):
+                gold, gate, _ = synth._proof_sides(pdk, d, "/n/t.v", fe)
+                rtl = next(i for i, x in enumerate(gold) if x.startswith(("read_verilog", "read_slang")))
+                self.assertEqual(gold.index(cell_fns) < rtl, before, fe)
+                self.assertIn(f"read_liberty -ignore_miss_func {lib}", gate)
+            for script in (synth.equiv_script(pdk, d, "/n/t.v", "/w/m.il", "/w/m.json"),
+                           synth.induct_script(pdk, d, "/n/t.v"), synth.base_script(pdk, d, "/n/t.v", "/w/b.il", "/w/b.json"),
+                           synth.undef_induct_script(pdk, d, "/n/t.v", "/w/u.il", "/w/u.json")):
+                lines = script.splitlines()
+                conv = [i for i, x in enumerate(lines) if x == synth.LATCHES_TO_STATE[-1]]
+                self.assertEqual(len(conv), 2)  # each side, before the two are joined
+                self.assertLess(conv[0], lines.index("rename t gold"))
+                self.assertLess(lines.index("rename t gold"), conv[1])
+                self.assertLess(conv[1], lines.index("rename t gate"))
+                for x in synth.LATCHES_TO_STATE:
+                    self.assertEqual(lines.count(x), 2)
+                if "select -set ff" in script:  # a latch's state starts as a flop's (flop_bits)
+                    self.assertIn("miter/t:$_FF_", script)
+
     def test_reset_level_comes_from_the_rtl_over_the_name(self):
         """The AES of #113 names its active-low reset rst (if(!rst) dcnt <= 4'h0): RESET_NAMES takes rst as
         active high, so the check held the design out of reset. How the RTL uses the port decides; a name the

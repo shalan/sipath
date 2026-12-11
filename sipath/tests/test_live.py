@@ -339,6 +339,64 @@ endmodule
             designfile.run(d, os.path.join(wd, "run"), RUNNER, flow_steps=[{"step": "synth"}])
         self.assertIn("bb", str(cm.exception))  # the implicit net is named in the error
 
+    def test_latches_and_instantiated_cells(self):
+        """#194: inferred latches (either enable polarity, one with a reset) are mapped to the PDK's latches.
+        #195: standard cells the RTL instantiates (a latch and a NAND) are known to the proofs. The step proves
+        the netlist equivalent; a mapped latch with its enable inverted, or the reset latch without its
+        reset, is found."""
+        import types
+        from sipath import designfile, synth
+        wd = _workdir("rtl_latches")
+        if not KEEP:
+            self.addCleanup(_rmtree, wd)
+        os.makedirs(wd, exist_ok=True)
+        rtl = os.path.join(wd, "lat.v")
+        with open(rtl, "w") as fh:
+            fh.write("module lat(input clk, input rst_n, input [3:0] a, input en, input enn, output [3:0] y,\n"
+                     "           output [3:0] z, output [3:0] w, output [3:0] v, output n);\n"
+                     "  reg [3:0] r, l, m, k;\n"
+                     "  always @(posedge clk or negedge rst_n) if (!rst_n) r <= 4'd0; else r <= r + a;\n"
+                     "  always @* if (en) l = a;\n"
+                     "  always @* if (!enn) m = a + 4'd1;\n"
+                     "  always @* if (!rst_n) k = 4'd0; else if (en) k = r;\n"
+                     "  genvar i;\n  generate for (i = 0; i < 4; i = i + 1) begin : g\n"
+                     "    sky130_fd_sc_hd__dlxtp_1 u (.D(r[i]), .GATE(en), .Q(v[i]));\n  end endgenerate\n"
+                     "  sky130_fd_sc_hd__nand2_1 g0 (.A(v[0]), .B(l[0]), .Y(n));\n"
+                     "  assign y = l; assign z = m; assign w = k;\nendmodule\n")
+        sdc = os.path.join(wd, "lat.sdc")
+        with open(sdc, "w") as fh:
+            fh.write("create_clock -name clk -period 10 [get_ports clk]\n")
+        d = designfile.design_from_dict({"name": "lat", "top": "lat", "mode": "macro", "pdk": "sky130A",
+                                         "rtl": [rtl], "sdc": sdc, "core_utilization": 0.3}, wd)
+        f = designfile.run(d, os.path.join(wd, "run"), RUNNER, flow_steps=[{"step": "synth"}])
+        sel = f.steps["synth"].selected
+        self.assertTrue(sel.metrics["equiv"].startswith("equivalent"), sel.metrics["equiv"])
+        with open(sel.checkpoint) as fh:
+            good = fh.read()
+        cells = re.findall(r"sky130_fd_sc_hd__(dl\w+)", good)
+        self.assertEqual((cells.count("dlxtp_1"), cells.count("dlxtn_1")), (12, 4), cells)  # 4 instantiated
+        pdk = load_pdk("sky130A")
+        d.resolve(pdk)
+        flipped = re.sub(r"sky130_fd_sc_hd__dlxtp_1 (\\l\[1\]\S*\s+\(.*?)\.GATE\(", r"sky130_fd_sc_hd__dlxtn_1 \1.GATE_N(",
+                         good, count=1, flags=re.S)
+        k0 = re.search(r"sky130_fd_sc_hd__dlxtp_1 \\k\[0\]\S*\s+\((.*?)\);", good, re.S)
+        self.assertIn("wire \\r[0] ;", good)  # the register bit k loads, by its netlist name
+        pins = re.sub(r"\.GATE\([^)]*\)", lambda _: ".GATE(en)", k0.group(1))
+        unreset = good.replace(k0.group(1), re.sub(r"\.D\([^)]*\)", lambda _: ".D(\\r[0] )", pins))
+        for name, bad in (("flipped", flipped), ("unreset", unreset)):
+            with self.subTest(name=name):
+                self.assertNotEqual(bad, good)
+                run = os.path.join(wd, name)
+                os.makedirs(run, exist_ok=True)
+                bad_v = os.path.join(run, "lat.v")
+                with open(bad_v, "w") as fh:
+                    fh.write(bad)
+                RUNNER.mount(run, *pdk.files())
+                ctx = types.SimpleNamespace(design=d, pdk=pdk, params={}, outputs={}, dir=run, runner=RUNNER,
+                                            config=None, path=lambda n, run=run: os.path.join(run, n))
+                with self.assertRaisesRegex(RuntimeError, "differs from the RTL"):
+                    synth.equivalence(ctx, bad_v)
+
 
 @LIVE
 class LiveEquivalence(unittest.TestCase):

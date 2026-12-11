@@ -6,12 +6,12 @@ OpenROAD process; its result is the netlist the next step loads).
    combinational loops are errors). Warnings are counted; with
    ``lint_strict`` any warning fails.
 2. Synthesis on the PDK's typical Liberty: generic synthesis flattened, flops
-   mapped (dfflibmap), logic mapped by ABC (with the SDC clock period as the
+   mapped (dfflibmap), latches mapped (``latch_lines``), logic mapped by ABC (with the SDC clock period as the
    delay target unless ``abc: area``), constants on tie cells, port assigns
    buffered. Every cell the PDK or the design excludes is dont_use for both
    mappers.
 3. Checks on the written netlist: every instance is a Liberty cell or a macro
-   (a latch or other unmapped cell fails), no excluded cell.
+   (an unmapped cell fails), no excluded cell.
 
 Front ends (param ``frontend``): Yosys's own Verilog reader, or slang
 (``read_slang``: full SystemVerilog) when the image's Yosys has it, built in
@@ -317,6 +317,60 @@ def clock_gating_lines(liberty: str, min_flops: int, dont_use_patterns=()) -> li
             f"clockgate -liberty {liberty} -min_net_size {int(min_flops)}{du}", "opt_clean"]
 
 
+def latch_cells(liberty: str, dont_use_patterns=()) -> dict:
+    """{"P" | "N": (cell, enable pin, data pin, output pin)}: for each enable polarity, the smallest plain latch of
+    the Liberty (a ``latch`` group with ``data_in`` and ``enable``, no ``clear`` or ``preset``, an output pin whose
+    function is its state) not on the dont-use list (#194)."""
+    from fnmatch import fnmatchcase
+    best = {}
+    if not os.path.isfile(liberty):  # a script written without the PDK installed (Yosys then reports the file)
+        return best
+    for name, body in _liberty_groups([liberty]):
+        if any(fnmatchcase(name, p) for p in dont_use_patterns):
+            continue
+        group = re.search(r'\blatch\s*\(\s*"?(\w+)"?[^)]*\)\s*\{([^}]*)\}', body)
+        if not group:
+            continue
+        attrs = {k: v.strip() for k, v in re.findall(r'(\w+)\s*:\s*"?([^";]+?)"?\s*;', group[2])}
+        enable, data = attrs.get("enable", ""), attrs.get("data_in", "")
+        if "clear" in attrs or "preset" in attrs or not re.fullmatch(r"!?\s*\w+", enable) \
+                or not re.fullmatch(r"\w+", data):
+            continue
+        pins = list(re.finditer(r'\bpin\s*\(\s*"?(\w+)"?\s*\)\s*\{', body))
+        out = None
+        for k, pm in enumerate(pins):
+            seg = body[pm.end():pins[k + 1].start() if k + 1 < len(pins) else len(body)]
+            if re.search(r"direction\s*:\s*\"?output", seg) and \
+                    re.search(r'function\s*:\s*"\s*' + re.escape(group[1]) + r'\s*"', seg):
+                out = pm[1]
+                break
+        area = re.search(r"\barea\s*:\s*([0-9.eE+-]+)", body)
+        if out is None or area is None:
+            continue
+        pol = "N" if enable.startswith("!") else "P"
+        cand = (float(area[1]), name, enable.lstrip("!").strip(), data, out)
+        if pol not in best or cand < best[pol]:
+            best[pol] = cand
+    return {pol: c[1:] for pol, c in best.items()}
+
+
+def latch_lines(liberty: str, dont_use_patterns=()) -> list[str]:
+    """Yosys lines mapping latches to the Liberty's plain latches (``latch_cells``), which dfflibmap does not do
+    (#194): other latch types are first made plain ones (a reset by logic on the data and enable, an enable of
+    the other polarity by an inverter, ``dfflegalize``), then each is the cell (``techmap`` with a map defined in
+    the script). None when the Liberty has no plain latch: one is then left unmapped and synthesis says so."""
+    cells = latch_cells(liberty, dont_use_patterns)
+    if not cells:
+        return []
+    mods = "".join(f"module \\$_DLATCH_{pol}_ (input E, input D, output Q);\n"
+                   f"  {cell} _TECHMAP_REPLACE_ (.{en}(E), .{data}(D), .{q}(Q));\nendmodule\n"
+                   for pol, (cell, en, data, q) in sorted(cells.items()))
+    legal = " ".join(f"-cell $_DLATCH_{pol}_ x" for pol in sorted(cells))
+    return [f"dfflegalize {legal} t:$_DLATCH*", "design -push", f"read_verilog <<EOT\n{mods}EOT",
+            "design -save sipath_latches", "design -pop",
+            "techmap -map %sipath_latches " + " ".join(f"t:$_DLATCH_{pol}_" for pol in sorted(cells))]
+
+
 def yosys_version(text: str) -> tuple[int, int] | None:
     """(major, minor) of a ``yosys -V`` line, e.g. ``Yosys 0.68+ (git sha1 ...)``."""
     m = re.search(r"Yosys\s+(\d+)\.(\d+)", text or "")
@@ -345,6 +399,7 @@ def synth_script(pdk, d, out: str, abc_script: str, port_buffers: bool = True, f
               *([f"rename -wire -suffix _reg {' '.join('t:' + x for x in FF_TYPES)}"] if keep_names else []),
               "opt -purge",
               f"dfflibmap -liberty {std} {du}",
+              *latch_lines(std, dont_use(pdk, d)),
               "opt",
               f"abc -liberty {std} {du}" + (f" -constr {constr}" if constr else "") + f" -script {abc_script}",
               "setundef -zero",
@@ -410,13 +465,28 @@ def _proof_sides(pdk, d, netlist, fe, interface_json=None):
     libs = _macro_libs(others)
     stubs = [f"read_verilog -lib -overwrite {path}" for path in d.rtl_blackboxes]
     top = [f"hierarchy -check -top {d.top}", *_keep_macros(cells), "proc"]
-    gold = [*libs, *_read_rtl(d, True, fe), *top, "memory", "flatten", "opt_clean"]
+    # A standard cell the RTL instantiates is its Liberty function on both sides (#195), as synthesis keeps it.
+    # read_verilog: read after the RTL, so the RTL's own module of that name (a behavioural model) wins, as it does
+    # in synthesis; slang resolves an instance only to a module already read, so the Liberty comes first.
+    cell_fns = f"read_liberty -ignore_miss_func -ignore_redef {std}"
+    rtl = [cell_fns, *_read_rtl(d, True, fe)] if fe.startswith("slang") else [*_read_rtl(d, True, fe), cell_fns]
+    gold = [*libs, *rtl, *top, "memory", "flatten", "opt_clean"]
     # Only HDL can declare parameters. Preserve the independent Liberty interface for preflight
     # before loading HDL declarations, which the mapped Verilog needs to elaborate explicit overrides.
     inventory = [f"write_json {interface_json}"] if interface_json and stubs and others else []
     gate = [*libs, *inventory, *stubs, f"read_liberty -ignore_miss_func {std}", f"read_verilog -icells {netlist}",
             *top, "flatten", "opt_clean"]
     return gold, gate, cells
+
+
+# A latch as the SAT check models it: a register holding its value between steps (async2sync), made on each side
+# before the miter joins them, so its state is named the RTL's or the netlist's (``flop_bits``) and starts as their
+# flops do, the RTL's undefined, the netlist's at any value (#194, #195). A latch with a reset or set is first a
+# plain one with logic (dfflegalize): async2sync keeps a reset latch's data, not its reset value, as the value it
+# holds once the reset is released. The clock check (``clocks_script``) keeps latches: they have no clock edge.
+LATCHES_TO_STATE = ("simplemap t:$dlatch t:$adlatch t:$dlatchsr",
+                    "dfflegalize -cell $_DLATCH_P_ 01 -cell $_DLATCH_N_ 01 t:$_DLATCH*",
+                    "async2sync t:$_DLATCH_P_ t:$_DLATCH_N_")
 
 
 def equiv_script(pdk, d, netlist: str, rtlil: str, json_path: str, fe: str = "yosys", macro_sep: str = "__") -> str:
@@ -427,13 +497,13 @@ def equiv_script(pdk, d, netlist: str, rtlil: str, json_path: str, fe: str = "yo
     gold, gate, cells = _proof_sides(pdk, d, netlist, fe)
     cut = _cut_macros(cells, macro_sep)
     return "\n".join([
-        *gold, *cut, f"rename {d.top} gold", "design -stash gold",
-        *gate, *cut, f"rename {d.top} gate",
+        *gold, *cut, *LATCHES_TO_STATE, f"rename {d.top} gold", "design -stash gold",
+        *gate, *cut, *LATCHES_TO_STATE, f"rename {d.top} gate",
         "design -stash gate",
         "design -copy-from gold -as gold gold", "design -copy-from gate -as gate gate",
         "miter -equiv -flatten -make_assert -ignore_gold_x gold gate miter", "hierarchy -top miter",
         "async2sync", "opt_clean",
-        "select -set ff miter/t:*dff* miter/t:*DFF* %u miter/t:$ff %u", "select -set ffw @ff %co:+[Q] w:* %i",
+        "select -set ff miter/t:*dff* miter/t:*DFF* %u miter/t:$ff %u miter/t:$_FF_ %u", "select -set ffw @ff %co:+[Q] w:* %i",
         "select @ff @ffw %u", f"write_json -selected {json_path}", "select -clear", f"write_rtlil {rtlil}", ""])
 
 
@@ -466,8 +536,8 @@ def _paired_designs(pdk, d, netlist: str, fe: str, macro_sep: str = "__") -> lis
     gold, gate, cells = _proof_sides(pdk, d, netlist, fe)
     cut = _cut_macros(cells, macro_sep)
     return [
-        *gold, *cut, "splitnets", f"rename {d.top} gold", "design -stash gold",
-        *gate, *cut, f"rename {d.top} gate",
+        *gold, *cut, *LATCHES_TO_STATE, "splitnets", f"rename {d.top} gold", "design -stash gold",
+        *gate, *cut, *LATCHES_TO_STATE, f"rename {d.top} gate",
         "design -stash gate",
         "design -copy-from gold -as gold gold", "design -copy-from gate -as gate gate"]
 
@@ -567,7 +637,7 @@ def undef_induct_script(pdk, d, netlist: str, rtlil: str, json_path: str, fe: st
         *_paired_designs(pdk, d, netlist, fe, macro_sep), "expose -shared gold gate",
         "miter -equiv -flatten -make_assert -ignore_gold_x gold gate miter", "hierarchy -top miter",
         "async2sync", "opt_clean",
-        "select -set ff miter/t:*dff* miter/t:*DFF* %u miter/t:$ff %u", "select -set ffw @ff %co:+[Q] w:* %i",
+        "select -set ff miter/t:*dff* miter/t:*DFF* %u miter/t:$ff %u miter/t:$_FF_ %u", "select -set ffw @ff %co:+[Q] w:* %i",
         "select @ff @ffw %u", f"write_json -selected {json_path}", "select -clear", f"write_rtlil {rtlil}", ""])
 
 
@@ -1778,7 +1848,9 @@ def _synth_one(ctx, recipe: str, wdir: str, fe: str, target, constr, period):
         insts = read_verilog(out, d.top).instances
         unmapped = sorted({i.cell for i in insts if i.cell not in known})
         if unmapped:
-            raise RuntimeError(f"cells left unmapped (no Liberty cell: latches or unsupported logic?): {unmapped[:10]}")
+            why = ("the Liberty has no plain latch to map them to" if any("DLATCH" in c for c in unmapped) else
+                   "no Liberty cell for them")
+            raise RuntimeError(f"cells left unmapped ({why}): {unmapped[:10]}")
         bad = d.excluded_in(out, pdk)
         if bad:
             raise RuntimeError(f"netlist uses excluded cells {bad}")
