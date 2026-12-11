@@ -287,3 +287,6 @@ The [UART/FIFO example](docs/uart-fifo.md) exercises a single-clock serial perip
 
 The [FABulous plugin](plugins/fabulous/README.md) hardens two eFPGA tile types and assembles them into a
 four-tile SKY130 fabric. Its example checks the serial configuration chain and the final placement of each tile.
+
+The DFFRAM plugin builds a SKY130 standard-cell RAM or imports an existing routed run for extraction,
+signoff and use as a hard macro in a parent design. [DFFRAM plugin](plugins/dffram/README.md)
