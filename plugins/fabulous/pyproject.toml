@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sipath-fabulous"
+version = "0.1.0"
+description = "Hardening FABulous tiles and assembling a SKY130 fabric with SiPath"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.12"
+dependencies = ["sipath", "FABulous-FPGA==2.3.1"]
+
+[project.scripts]
+sipath-fabulous = "sipath_fabulous.cli:main"
+
+[project.entry-points."sipath.plugins"]
+fabulous = "sipath_fabulous"
+
+[tool.setuptools]
+packages = ["sipath_fabulous"]

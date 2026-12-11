@@ -1,0 +1,11 @@
+name: tiny_fabric
+pdk: sky130A
+project: tiny
+fabric_csv: fabric.csv
+models: [config_cells.v]
+tile_sdc: tiny.sdc
+fabric_sdc: tiny.sdc
+tile_size_um: [66.24, 65.28]
+channel_um: 44.0
+halo_um: 5.0
+margin_um: 48.0

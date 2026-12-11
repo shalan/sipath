@@ -15,6 +15,21 @@ concurrency:  # a newer push supersedes a run still going on the same ref
   cancel-in-progress: true
 
 jobs:
+  fabulous-plugin:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install FABulous and HDL tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y yosys iverilog
+          python -m pip install . ./plugins/fabulous
+      - name: Test the installed plugin and simulate the generated fabric
+        run: python -m unittest discover -v -s plugins/fabulous/tests -p test_unit.py
+
   unit:
     runs-on: ubuntu-latest
     strategy:

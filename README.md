@@ -281,3 +281,6 @@ SiPath is licensed under the [Apache License 2.0](LICENSE). Third-party files ke
   (Apache-2.0, unchanged; provenance in its `README.md`).
 
 The [UART/FIFO example](docs/uart-fifo.md) exercises a single-clock serial peripheral, reusable macro export, and OpenFrame echo integration.
+
+The [FABulous plugin](plugins/fabulous/README.md) hardens two eFPGA tile types and assembles them into a
+four-tile SKY130 fabric. Its example checks the serial configuration chain and the final placement of each tile.
