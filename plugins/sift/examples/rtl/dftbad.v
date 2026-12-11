@@ -37,7 +37,7 @@ module dftbad (
   always @(posedge div)
     r3 <= r2 + 8'd1;
 
-  // a latch (instantiated: sipath's synthesis does not map inferred latches)
+  // a latch, instantiated as a sky130 cell (written before sipath mapped inferred latches, shalan/sipath#194)
   wire [7:0] l;
   genvar i;
   generate
