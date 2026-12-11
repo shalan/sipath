@@ -1240,6 +1240,38 @@ puts [llength [::flow_corner_args tt]]
         out = subprocess.run(["tclsh"], input=script, capture_output=True, text=True, check=True)
         self.assertEqual(out.stdout.splitlines(), ["-corner {slow corner}", "-scene {slow corner}", "0"])
 
+    @unittest.skipUnless(shutil.which("tclsh"), "needs tclsh")
+    def test_corners_over_scenes_report_the_corner_and_time_with_its_spef(self):
+        """#170: OpenROAD 26Q3 has define_corners but no sta::cmd_corner; its corners are scenes. The SPEF is read
+        with -corner only (a -name read is what the report sees, while timing at that corner ignores it), and the
+        report selects the corner's scene, then gives the session its command scene back, error or not."""
+        import subprocess
+        from sipath.tools.openroad.tcl import HELPERS
+        script = HELPERS + """
+proc define_corners args {}
+proc read_spef args {puts "read $args"}
+proc set_scene c {puts "scene $c"}
+namespace eval sta {}
+proc sta::cmd_scene {} {return SCENE_tt}
+proc sta::set_cmd_scene s {puts "restore $s"}
+proc report_parasitic_annotation args {puts "report $args"; if {$::fail} {error broken}}
+set ::fail 0
+set ::flow_corners {tt ss}
+::flow_read_spef ss slow.spef
+::flow_report_annotation ss slow.rpt
+set ::fail 1
+catch {::flow_report_annotation ss bad.rpt}
+set ::fail 0
+set ::flow_corners {tt}
+::flow_report_annotation tt only.rpt
+"""
+        out = subprocess.run(["tclsh"], input=script, capture_output=True, text=True, check=True)
+        self.assertEqual(out.stderr, "")  # tclsh exits 0 on a script error read from stdin
+        self.assertEqual(out.stdout.splitlines(), [
+            "read -corner ss slow.spef", "scene ss", "report -report_unannotated > slow.rpt", "restore SCENE_tt",
+            "scene ss", "report -report_unannotated > bad.rpt", "restore SCENE_tt",
+            "report -report_unannotated > only.rpt", "restore SCENE_tt"])
+
 
 class Layers(unittest.TestCase):
     """The layers (docs/modules.md): core knows no tool, tools know no step, nothing below flows imports a
