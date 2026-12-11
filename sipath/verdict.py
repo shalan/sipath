@@ -76,6 +76,13 @@ def _chain(g: dict) -> tuple[list[dict], str, list[str]]:
     if execution == "completed" and loose & {"cancelled", "budget", "failed", "interrupted", "running", "pending"}:
         execution = ("cancelled" if "cancelled" in loose else "budget" if "budget" in loose and
                      not loose & {"failed", "interrupted"} else "failed")
+    # a search recorded incomplete (no finalist passed, or none could be ranked) ended the run, even when no
+    # attempt failed; a later run that decides it replaces the record (#107)
+    open_search = [d for d in g.get("decisions") or [] if d.get("complete") is False]
+    if execution == "completed" and open_search:
+        execution = "failed"
+        notes += [f"search at {d['at']}: no winner" + (f" ({d['reason']})" if d.get("reason") else "")
+                  for d in open_search]
     from .scheduler import run_chain
     return run_chain(g), execution, notes  # the run's head (graph.json "head") and its ancestry
 

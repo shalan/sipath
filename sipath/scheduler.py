@@ -1098,11 +1098,12 @@ class Flow:
                 [x for x in scored if x[0] is None])
 
     def record_verified(self, at: str, ranked_at: str, score: str, ranked: list[tuple], outcomes: dict,
-                        winner: "Attempt | None", failed: list[dict], spent: dict) -> "Attempt":
+                        winner: "Attempt | None", failed: list[dict], spent: dict, reason: str | None = None) -> "Attempt":
         """Record a verified bounded-search decision (designfile.verify_branches): the branches as ranked at
         ``ranked_at``, each one's outcome at ``at``, the winner (the check attempt that passed) and the compute
         spent verifying. The winner becomes the run's head. None passed: the decision is recorded incomplete and
-        StepFailed is raised (the failed checks are then the run's failure, not a handled branch)."""
+        StepFailed is raised (the failed checks are then the run's failure, not a handled branch); ``reason``, when
+        no branch could be ranked, is recorded and raised instead."""
         self._check_owner()
         self.decisions = [d for d in self.decisions if d["at"] != at]
         self.decisions.append({
@@ -1111,9 +1112,12 @@ class Flow:
             "candidates": [{"attempt": a.id, "score": v if isinstance(v, (int, float, type(None))) else list(v),
                             "fingerprint": a.fingerprint, "finished_at": a.finished_at, **outcomes.get(a.id, {})}
                            for v, a in ranked],
-            **({"failed_branches": failed} if failed else {}), "spent": spent})
+            **({"failed_branches": failed} if failed else {}), **({"reason": reason} if reason else {}),
+            "spent": spent})
         if winner is None:
             self.save_graph()
+            if reason:
+                raise StepFailed(f"verified search at {at}: {reason}")
             raise StepFailed(f"verified search at {at}: no finalist passed its checks ("
                              + "; ".join(f"{a.id}: {outcomes.get(a.id, {}).get('outcome')}" for _, a in ranked)
                              + f"; {spent.get('attempt_seconds')} attempt-seconds spent)")

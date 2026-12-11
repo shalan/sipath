@@ -555,13 +555,21 @@ for all, `box` for those in a box).
   (`passed`, `failed` with what failed, or `unverified`: not reached), and
   `spent` (the attempt seconds and wall time verifying took). A finalist that
   failed is a handled branch; when none passes, the decision is recorded
-  incomplete and the run fails with that list. `--plan` counts the steps
+  incomplete and the run fails with that list. With `verify_at` at
+  `decide_at` (both `signoff`), every branch has run its checks before the
+  ranking: each is recorded by its own verdict (one that passed after a
+  better-ranked one is `passed`, not chosen), their attempt seconds are
+  `spent`, and `finalists`, which could not cap anything there, is refused.
+  A value score that no branch has at `decide_at` (`min_power` where power
+  is not measured) fails the search before anything is verified, instead of
+  ranking on nothing (the decision is recorded incomplete, with the reason). `--plan` counts the steps
   after `decide_at` once per finalist (the most it can run). On resume the
   passing finalist and those before it are reused, but a failed signoff
   attempt runs again, as any failed attempt does. Objectives for the ranking:
   `min_area` (standard-cell area, `cell_area_um2`, recorded on every
-  checkpoint) and `min_power` (`power_total_w`, vectorless, which `cts`, the
-  routing steps and `route_repair` report: decide there, not at `extract`),
+  checkpoint) and `min_power` (`power_total_w`, vectorless, which `cts`,
+  `route_digital`, `route_repair` and `extract` report; `fill` and `signoff`
+  do not),
   next to the timing scores; the clock period comes from the SDC.
   Measured with `keep: 2` to `extract`: on gcd8 the selected placement
   (density 0.75) also won after extraction (setup slack 4.364 against 4.249
