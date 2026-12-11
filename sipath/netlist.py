@@ -28,6 +28,7 @@ class Instance:
     name: str
     cell: str
     conns: dict[str, str] = field(default_factory=dict)
+    parameters: str = ""  # original #(...) binding, including literal and escaped values
 
 
 @dataclass
@@ -81,7 +82,8 @@ class Module:
             out.append(f"  assign {vname(lhs)} = {vname(rhs)};")
         for i in self.instances:
             conns = ", ".join(f".{pin}({expr})" for pin, expr in _group_bus_pins(i))
-            out.append(f"  {i.cell} {vname(i.name)} ({conns});")
+            prefix = f"{i.cell} {i.parameters}" if i.parameters else i.cell
+            out.append(f"  {prefix} {vname(i.name)} ({conns});")
         out.append("endmodule")
         return "\n".join(out) + "\n"
 
@@ -119,20 +121,35 @@ _TOKEN = re.compile(
     r"|([A-Za-z_][A-Za-z0-9_$]*)"  # identifier
     r"|(\d+'[bBhHdD][0-9a-fA-FxXzZ_]+)"  # sized constant
     r"|(\d+)"
+    r'|("(?:[^"\\]|\\.)*")'  # quoted parameter value
     r"|(\S)"
 )
 
 
 def without_comments(text: str) -> str:
     """A comment is whitespace. Punctuation inside an escaped identifier is part of its name."""
-    return re.sub(r"\\\S+|//[^\n]*|/\*.*?\*/", lambda m: m[0] if m[0][0] == "\\" else " ", text, flags=re.S)
+    return re.sub(r'\\\S+|"(?:[^"\\]|\\.)*"|//[^\n]*|/\*.*?\*/',
+                  lambda m: " " if m[0].startswith("/") else m[0], text, flags=re.S)
 
 
 def _tokens(text: str, keep_escapes: bool = False):
     text = without_comments(text)
-    for m in _TOKEN.finditer(text + " "):
-        esc, ident, const, num, punct = m.groups()
-        if esc is not None:
+    matches = iter(_TOKEN.finditer(text + " "))
+    for m in matches:
+        esc, ident, const, num, quoted, punct = m.groups()
+        if punct == "#":
+            opening = next(matches, None)
+            if opening is None or opening[0] != "(":
+                raise ValueError("expected a parenthesized parameter override")
+            depth = 1
+            for part in matches:
+                depth += (part[0] == "(") - (part[0] == ")")
+                if depth == 0:
+                    yield ("parameters", text[m.start():part.end()])
+                    break
+            else:
+                raise ValueError("unterminated instance parameter override")
+        elif esc is not None:
             # An escaped scalar \bus[0] is a different object from bit 0 of bus.
             if keep_escapes and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_$]*", esc):
                 esc = "\\" + esc + " "
@@ -144,7 +161,7 @@ def _tokens(text: str, keep_escapes: bool = False):
         elif num is not None:
             yield ("num", num)
         else:
-            yield ("p", punct)
+            yield ("p", quoted or punct)
 
 
 def parse_verilog(text: str, top: str | None = None, *, keep_escapes: bool = False,
@@ -274,11 +291,10 @@ def parse_verilog(text: str, top: str | None = None, *, keep_escapes: bool = Fal
                 mod.assigns += list(zip(lhs, rhs))
             else:
                 cell = take()[1]
-                if peek()[1] == "#":
-                    raise ValueError("parameterised instances are not supported")
+                parameters = take()[1] if peek()[0] == "parameters" else ""
                 name = take()[1]
                 take("(")
-                inst = Instance(name, cell)
+                inst = Instance(name, cell, parameters=parameters)
                 while peek()[1] != ")":
                     take(".")
                     pin = take()[1]

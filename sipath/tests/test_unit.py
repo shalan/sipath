@@ -171,6 +171,14 @@ class LiveTestLauncher(unittest.TestCase):
 
 
 class Netlist(unittest.TestCase):
+    def test_instance_parameters_survive_a_structural_roundtrip(self):
+        from sipath.netlist import parse_verilog
+        binding = '#(.MODE(2), .TAG("a ) // b"), .VALUE((3 + 1)))'
+        source = f"module t(a,y); input a; output y; M {binding} u(.A(a),.Y(y)); endmodule"
+        module = parse_verilog(source)
+        self.assertEqual(module.instances[0].parameters, binding)
+        self.assertEqual(parse_verilog(module.to_verilog()).instances, module.instances)
+
     def test_roundtrip_and_function(self):
         m, meta = designs.dp8_netlist()
         m2 = parse_verilog(m.to_verilog())
@@ -1735,7 +1743,7 @@ class RtlEquivalence(unittest.TestCase):
         self.addCleanup(_rmtree, td)
         lib, bb = os.path.join(td, "m.lib"), os.path.join(td, "bb.v")
         with open(lib, "w") as fh:
-            fh.write('library (m) {\n  cell ("sram_a") {\n  }\n  cell (sram_b) {\n  }\n}\n')
+            fh.write('library (m) {\n  cell ("sram_a") {\n  }\n  /* cell(fake) { */ cell /* crossing tokens */ (sram_b) {} }\n')
         with open(bb, "w") as fh:
             fh.write("module dac (input [7:0] d, inout out);\nendmodule\n")
         d = Design("t", "t", None, "s.sdc", "macro", rtl=["/r/t.v"], rtl_blackboxes=[bb])
@@ -1756,19 +1764,26 @@ class RtlEquivalence(unittest.TestCase):
                     self.assertLess(cut[0], lines.index("rename t gold"))
                     self.assertLess(lines.index("rename t gold"), cut[1])
                     self.assertLess(cut[1], lines.index("rename t gate"))
-        ram = ("sram_a", {"clk": "input", "addr": "input", "dout": "output"})
+        def interface(cell, pins):
+            return {"type": cell, "pins": {p: (d, 1, 1) for p, d in pins.items()}, "parameters": {}, "defaults": {}}
+        directions = {"clk": "input", "addr": "input", "dout": "output"}
+        ram = interface("sram_a", directions)
         self.assertEqual(synth.compare_macros({}, {}), {})
         self.assertEqual(synth.compare_macros({"u0": ram, "u1": ram}, {"u0": ram, "u1": ram}), {"instances": 2, "pins": 6})
         with self.assertRaisesRegex(RuntimeError, "macro instance u1 is only in the RTL"):
             synth.compare_macros({"u0": ram, "u1": ram}, {"u0": ram})
         with self.assertRaisesRegex(RuntimeError, "u0 is a sram_a in the RTL and a sram_b in the netlist"):
-            synth.compare_macros({"u0": ram}, {"u0": ("sram_b", ram[1])})
-        dac = ("dac", {"d": "input", "out": "inout"})
-        r = synth.compare_macros({"x": dac}, {"x": dac})
-        self.assertEqual(r["result"], "inconclusive (macro boundary: 1 pin(s) neither input nor output, e.g. x.out: "
-                                      "the cut cannot compare or share them)")
-        module = {"cells": {"u0": {"type": "sram_a", "port_directions": ram[1]}, "g": {"type": "$and"}}}
-        self.assertEqual(synth.macro_instances(module, ["sram_a"]), {"u0": ram})
+            synth.compare_macros({"u0": ram}, {"u0": dict(ram, type="sram_b")})
+        dac = interface("dac", {"d": "input", "out": "inout"})
+        r = synth.compare_macros({"x": dac}, {"x": interface("dac", {"d": "input", "out": "output"})})
+        self.assertIn("x.out, RTL inout, netlist output", r["result"])
+        module = {"cells": {"u0": {"type": "sram_a", "port_directions": directions,
+                                   "connections": {p: [i] for i, p in enumerate(directions)}}, "g": {"type": "$and"}}}
+        self.assertEqual(synth.macro_instances(module, {"sram_a"}, {}), {"u0": ram})
+        self.assertEqual(synth._macro_separator({"u0": ram}, {"u0__addr"}), "__sipath1__")
+        with self.assertRaisesRegex(RuntimeError, "effective parameters"):
+            synth.compare_macros({"u0": dict(ram, parameters={"MODE": "1"})},
+                                 {"u0": dict(ram, defaults={"MODE": "0"})})
 
     def test_flop_clocks_are_compared_with_the_rtls(self):
         """#137: the SAT checks step every flop at once, so a netlist flop on another clock or edge passed them.
@@ -1867,7 +1882,7 @@ class RtlEquivalence(unittest.TestCase):
             ctx = SimpleNamespace(design=Design("t", "t", None, "s.sdc", "macro", rtl=rtl_files), pdk=None,
                                   params=params, outputs={}, path=lambda n: os.path.join(td, n))
 
-            def induct(ctx, netlist, timeout, reset):
+            def induct(ctx, netlist, timeout, reset, macro_sep):
                 used.append(reset)
                 return {"result": "equivalent by register correspondence", "reset": reset}
             with mock.patch.object(synth, "_induct", induct), \
