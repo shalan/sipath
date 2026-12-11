@@ -4,19 +4,21 @@
 plugin that adds scan insertion, test pattern generation and pattern replay to
 sipath's RTL-to-GDS flow. It lives in sipath's repository as its own
 package (`plugins/sift`, distribution `sipath-sift`): sipath does not depend
-on it, and it brings its own tools image. This is milestone M1 in progress (M0: one or more chains, stuck-at ATPG,
-replay on the routed netlist; M1 so far: equivalence and test-mode timing
-checks, Verilator replay, design rules with test-mode fixes).
+on it, and it brings its own tools image. M0 and M1 are done (scan, stuck-at
+ATPG, replay on the routed netlist; design rules with test-mode fixes,
+equivalence and test-mode timing checks, STIL, testbench and report). M2 is in
+progress: several chains, clock domains, a test-time target, boundary scan with
+a TAP, and the chains through JTAG with an SVF so far.
 
 ## Steps and checks
 
 | step | after | kind | does |
 |---|---|---|---|
-| `sift_prep` | `synth` | tool | DFT design rules and test-mode fixes (below); scan ports (`scan_en`, `scan_in_<k>`, `scan_out_<k>`, `test_mode` when a fix needs it); hold constraints; `sift.json` |
+| `sift_prep` | `synth` | tool | boundary scan and the TAP when enabled (below); DFT design rules and test-mode fixes (below); scan ports (`scan_en`, `scan_in_<k>`, `scan_out_<k>`, `test_mode` when a fix needs it); hold constraints; the pattern estimate for a test-time target; `sift.json` |
 | `sift_scan` | `floorplan` | OpenROAD | `scan_replace`; excluded and `dont_touch` instances keep their flip-flops |
-| `sift_stitch` | `place` | OpenROAD | `execute_dft_plan`, `scan_opt -rebalance_chains`; chains traced and recorded |
+| `sift_stitch` | `place` | OpenROAD | `execute_dft_plan`, `scan_opt -rebalance_chains`, lockup latches between clocks; chains traced and recorded (below) |
 | `sift_atpg` | `signoff` | tool | the routed netlist's capture cycle cut at the scan flops, BLIF by Yosys, Quaigh ATPG and simulation |
-| `sift_replay` | `sift_atpg` | tool | writes the patterns for a tester (`patterns/<top>.stil`) and a self-checking testbench (`patterns/sift_tb.v`, data in `patterns/data`), then runs that testbench on the routed netlist: every pattern on Verilator with cell models from Liberty, a sample on Icarus with the PDK's models |
+| `sift_replay` | `sift_atpg` | tool | writes the patterns for a tester (`patterns/<top>.stil`) and a self-checking testbench (`patterns/sift_tb.v`, data in `patterns/data`), then runs that testbench on the routed netlist: every pattern on Verilator with cell models from Liberty, a sample on Icarus with the PDK's models; with boundary scan, the JTAG self-test too |
 
 Signoff checks (required; skipped in a flow without SiFT): `sift_chain`, each
 chain traced on the final netlist cell for cell as stitched; `sift_equiv`, the
@@ -103,13 +105,139 @@ extensions:
 Quaigh runs in `sipath-sift-tools:0.1.0` when sipath uses Docker
 (`$SIFT_TOOLS_IMAGE` overrides it); with native tools it must be on `PATH`.
 
+## Chains and clock domains
+
+`sift_prep` makes scan ports for `chains.max` chains; a `sift_stitch` variant may
+use fewer (`max_chains`), and the scan-outs it leaves unused are driven low by a
+tie cell. OpenROAD's `-max_chains` is only a bound, so `sift_stitch` searches the
+shortest `-max_length` for which OpenROAD's own plan has at most that many
+chains (each clock domain is split on its own).
+
+Clock domains are a clock port and an edge. `clock_mixing: no_mix` (the
+default) keeps each in its own chains, so it needs at least as many chains as
+domains. `clock_mix` lets chains cross them: falling-edge flops must come first
+in a chain (a rising-edge flop feeding a falling-edge one loses a bit on every
+shift pulse; `sift_stitch` stops if OpenROAD's order has one), and where a chain
+passes between two clocks on the same edge, `sift_stitch` adds a lockup latch
+(`sift_lockup_<k>`): it closes on the launching flop's clock edge and opens half
+a cycle later, so the next flop gets the old value whatever the skew between the
+two clock pins. It adds no shift cycle; the chain check, equivalence and test
+view see through it. In mixclk's single chain, 5 ns of skew between the clocks
+breaks shifting without the latches and does not with them.
+
+With `chains.test_time_ms`, `sift_stitch` picks the chain count itself: the
+fewest chains (up to `chains.max`) whose test time at `replay.period` meets the
+target. The pattern count hardly depends on the chains (gcd8: 45 patterns with 1
+or 4), so `sift_prep` estimates it once, with Quaigh on the prepared netlist and
+every flop scanned, and `sift_stitch` adds 10 % to it. Test time is
+`(patterns × (L + 1) + L) × period` for a longest chain of L. The report compares
+the final test time with the target (gcd8, 0.05 ms: 4 chains of 7, 0.034 ms).
+Without a target, `sift_least_test_time` among `sift_stitch` variants always
+picks the most chains.
+
+In capture every clock pulses once (rising at 50 % of the cycle, falling at
+90 %), so falling-edge flops capture after the rising-edge ones have changed.
+The test view models this in two phases: the logic is repeated for the
+falling-edge flops with the rising-edge flops' next state. Patterns and
+expected values are exact; faults on the repeated gates count as their own,
+so coverage is approximate in such designs (the report says so).
+
+## Boundary scan
+
+`boundary_scan: {enable: true}` puts an IEEE 1149.1 boundary register and a TAP
+around the design in `sift_prep`:
+
+```yaml
+extensions:
+  sift:
+    boundary_scan: {enable: true, exclude: [dbg_*]}
+    tap: {idcode: '0x1234567f', pins: {tck: tck, tms: tms, tdi: tdi, tdo: tdo, trst_n: trst_n}}
+```
+
+Every functional pin gets a BC_1 cell, except clocks, inputs that drive
+asynchronous set/reset straight (scan test holds those at the pin), SiFT's test
+ports, the TAP's pins and `exclude`. The TAP (`sipath_sift/rtl/sift_jtag.v`,
+written for SiFT from the standard) has a 4-bit instruction register with
+EXTEST 0000, SAMPLE/PRELOAD 0001, IDCODE 0010 (selected after reset), INTEST
+0011 and BYPASS 1111. Yosys maps the TAP and the cells on the design's library
+with the core as a black box; the result is merged into the flat netlist
+(instances `sift_jtag_<n>`), and `sift_prep` writes `<top>.bsdl`.
+
+The TAP's flip-flops stay out of the scan chains. During scan test trst_n is
+held low, so the TAP sits in Test-Logic-Reset and every cell passes its pin
+straight through; the design rules and the test view treat a flop held in clear
+or preset as a constant. `sift_equiv` holds the TAP the same way, so it proves
+the functional design unchanged through the cells. `sift_replay` then runs a
+JTAG self-test through the TAP pins alone on the routed netlist with the PDK's
+cell models: IDCODE after reset, the instruction capture value, BYPASS, SAMPLE
+on every cell, PRELOAD then EXTEST (outputs hold while a new pattern shifts,
+change at Update-DR), and INTEST (the core's inputs come from the cells). The
+report has a line for it. gcd8 (`examples/gcd8_jtag_sift.yaml`): 26 cells, 111
+TAP and cell flip-flops, 73 of 73 checks; coverage and scan replay unchanged.
+
+### The chains through JTAG
+
+`access: both` (with boundary scan) adds a sixth instruction, SCAN 0100, which
+puts the chains behind the boundary register: TDI, the boundary cells, chain 0,
+..., the last chain, TDO. The chains keep their own ports as well. The BSDL
+lists SCAN as a private instruction.
+
+```yaml
+clock_nets: [sift_c_clk]          # the clock tree starts at the SCAN clock mux
+extensions:
+  sift:
+    access: both
+    boundary_scan: {enable: true}
+```
+
+Under SCAN the core's clocks come from TCK, gated by the TAP so they pulse only
+in Capture-DR and Shift-DR; inputs that drive a reset are forced inactive and
+test mode is on (an OR with the TAP's select). The input cells drive the core
+from their shift stage, so a pattern's input values shift in with it, and the
+output cells capture the core's outputs. `sift_stitch` adds the hookup after
+stitching: per chain a mux on the scan-in (the port, or the previous segment
+under SCAN) and a lockup latch open while TCK is low, an OR of the scan enable
+with the TAP's, and the TAP's return from the last chain's scan-out. Only
+rising-edge scan flops can sit behind the TAP; `sift_stitch` refuses others
+(mixclk: use `direct`).
+
+Each core clock goes through a library mux (`sift_jtag_scan_clkmux_<k>`) that
+drives `sift_c_<clock>`. sipath builds clock trees from the clock ports or the
+design's `clock_nets`, and a tree from the port would end at the mux, so
+`sift_prep` asks for `clock_nets: [sift_c_<clock>, ...]`.
+
+`sift_replay` writes `patterns/<top>.svf`: TRST, the TAP to Run-Test/Idle,
+`SIR 4 TDI (4)`, then one `SDR` per pattern with TDI, TDO and MASK. Each SDR
+unloads the previous pattern (its Capture-DR is that pattern's capture) and
+loads the next; the last one only unloads. The unload checks the chains and the
+output cells; input cells are masked. It also replays the first
+`replay.jtag_sample` patterns (default 8, 0 for all) through the TAP pins alone
+on the routed netlist with the PDK's models, and the report has a line for it.
+gcd8: a 54-bit register, 44 patterns, 0.27 ms at a 100 ns TCK. dftbad (5
+test-mode fixes): 52 bits, 17 patterns. An independent player that walks the
+TAP from the SVF text alone, with every input but the TAP pins at 0, matched
+all 1,628 and 714 checked bits; a flipped TDO bit failed.
+
+The STIL and the pattern testbench begin with a `test_setup` cycle that gives
+held inputs their opposite value first: a reset held from power-up, like
+trst_n, then has an edge a simulator sees.
+
 ## Limits of this release
 
-- Full scan only: unscanned flip-flops stop `sift_atpg`. Macro outputs are
-  blocked in test mode, not tested through; a macro's own logic is not tested.
+- Full scan only: a flip-flop outside the chains must be held in clear or preset
+  during test (the TAP's are), else `sift_atpg` stops. The TAP itself is not
+  covered by ATPG; the JTAG self-test checks it. Macro outputs are blocked in
+  test mode, not tested through; a macro's own logic is not tested.
 - Verilator replay models macros by their pins (outputs 0) and refuses macros
   with bus pins and three-state cells (Icarus then replays everything).
-- One clock domain in replay; no boundary scan or TAP.
+- Every clock pulses together in capture (no per-clock capture).
+- Boundary scan: no cells on inout pins (refused), no observe-only cells, and
+  TCK is not in the design's SDC: add a `create_clock` for it to time the TAP.
+  Behind the TAP (`access: both`) only rising-edge scan flops, and
+  `clock_nets` must name the SCAN clock muxes' outputs. `access: jtag` (no scan
+  ports) is not in this release.
+- OpenROAD fills chains to the length limit: chains can differ by more than
+  one flop (dftbad: 7, 7, 7, 5), with the longest chain as short as possible.
 
 ## Tests
 

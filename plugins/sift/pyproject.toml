@@ -16,3 +16,6 @@ sift = "sipath_sift"
 
 [tool.setuptools]
 packages = ["sipath_sift"]
+
+[tool.setuptools.package-data]
+sipath_sift = ["rtl/*.v"]
