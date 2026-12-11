@@ -18,7 +18,7 @@ environment with the DFFRAM compiler's LibreLane dependencies.
 ```sh
 python -m pip install . ./plugins/dffram
 sipath plugins
-sipath-dffram build 32x32 runs/ram32-compiler --dffram-root "$DFFRAM_ROOT" --pdk-root "$PDK_ROOT" > child.yaml
+sipath-dffram build 256x32 runs/ram256-compiler --dffram-root "$DFFRAM_ROOT" --pdk-root "$PDK_ROOT" > child.yaml
 sipath run child.yaml runs/dffram-child
 ```
 
@@ -26,18 +26,23 @@ Set `DFFRAM_ROOT` to the compiler checkout and `PDK_ROOT` to the directory
 containing `sky130A`. The compiler job creates a new directory with its own
 build and products. Pass `--compiler-python /path/to/python` to select a
 separate LibreLane Python environment. The default is latch storage on
-SKY130A. The optional `--pack-control-columns` and `--compact-read-drivers`
-require a compiler checkout containing the corresponding experiments.
+SKY130A. This example builds a 1 KiB macro with four byte-write enables.
+With the experimental DFFRAM placer, add
+`--word-rows byte --compact-read-drivers` to the build command to put
+one word per row and its controls beside the corresponding byte. Use
+`--word-rows edge` to put controls at the bank edge. The compiler also
+supports `--pack-control-columns` and `--balance-mux-rows` with its
+hierarchical placer. These options require the corresponding DFFRAM branch.
 [DFFRAM compiler changes](https://github.com/AUCOHL/DFFRAM/pull/206)
 
 To use an existing run, the equivalent import command is
 
 ```sh
-sipath-dffram import runs/ram32-compiler/build/sky130A-sky130_fd_sc_hd-latch/RAM32/runs/child > child.yaml
+sipath-dffram import runs/ram256-compiler/build/sky130A-sky130_fd_sc_hd-latch/RAM256/runs/child > child.yaml
 ```
 
 Pass the directory of a run that reached detailed routing. DFFRAM's shared
-`products/RAM32` directory can be overwritten by other word widths and
+`products/RAM256` directory can be overwritten by other word widths and
 storage modes. The generated design records absolute paths to this run and
 maps the DFFRAM power and ground names into siPath. Keep the run directory
 available while siPath uses it.
@@ -49,13 +54,13 @@ After qualifying the RTL interface and the routed child, use siPath's
 Verilog master, then binds that instance to the exported directory.
 
 ```sh
-sipath harden child.yaml views/ram32x32-latch
+sipath harden child.yaml views/ram256x32-latch
 ```
 
 ```yaml
 macros:
   - inst: u_ram
-    views: views/ram32x32-latch
+    views: views/ram256x32-latch
 ```
 
 siPath resolves child views when loading the parent design. This makes macro
@@ -75,3 +80,8 @@ GDS and extracted SPICE, and placed the instance. The parent's
 violations. The parent run ended at macro placement. The DFFRAM comparison
 records the physical checks and the registered-read test.
 [Measured results](https://github.com/shalan/DFFRAM/blob/3b44021f912a2f3cc0a40a918148426d9d72d80f/benchmarks/orram/README.md#sipath-hard-macro-integration)
+
+A separate import of the released 256 × 32 latch macro counted 8,192
+storage bits and measured 809.60 × 533.12 µm, or 18,980 bits/mm². The
+compiler comparison records the routed-footprint and placement experiments
+at 128 and 256 words. [32-bit measurements and placement](https://github.com/shalan/DFFRAM/blob/shalan/orram-density-baseline/benchmarks/orram/x32.md)

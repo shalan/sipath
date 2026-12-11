@@ -76,7 +76,7 @@ class DfframPluginTest(unittest.TestCase):
         (pdk_root / "sky130A").mkdir(parents=True)
         workdir = self.run_dir / "new-job"
         args = SimpleNamespace(
-            size="128x64",
+            size="256x32",
             dffram_root=compiler,
             pdk_root=pdk_root,
             pdk="sky130A",
@@ -84,15 +84,19 @@ class DfframPluginTest(unittest.TestCase):
             compiler_python=sys.executable,
             storage="dff",
             pack_control_columns=False,
-            compact_read_drivers=False,
+            compact_read_drivers=True,
+            balance_mux_rows=False,
+            word_rows="byte",
         )
         with patch("sipath_dffram.import_run.subprocess.run") as invoke:
             run_dir = build_child(args)
             self.assertEqual(invoke.call_args.kwargs["cwd"], workdir)
             self.assertIn("--dff", invoke.call_args.args[0])
-            self.assertEqual(invoke.call_args.args[0][-1], "128x64")
+            self.assertIn("--compact-read-drivers", invoke.call_args.args[0])
+            self.assertEqual(invoke.call_args.args[0][-3:-1], ["--word-rows", "byte"])
+            self.assertEqual(invoke.call_args.args[0][-1], "256x32")
             self.assertEqual(
-                run_dir, workdir / "build/sky130A-sky130_fd_sc_hd-dff/RAM128/runs/child"
+                run_dir, workdir / "build/sky130A-sky130_fd_sc_hd-dff/RAM256/runs/child"
             )
             self.assertTrue((workdir / "models").samefile(compiler / "models"))
             with self.assertRaises(FileExistsError):

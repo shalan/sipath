@@ -55,6 +55,8 @@ def child_design(run):
 def build_child(args):
     if not re.fullmatch(r"[1-9]\d*x[1-9]\d*", args.size):
         raise ValueError("expected a size in words x bits, such as 32x32")
+    if args.word_rows and (args.pack_control_columns or args.balance_mux_rows):
+        raise ValueError("--word-rows selects the placement strategy for this build")
     root = args.dffram_root.resolve()
     pdk_root = args.pdk_root.resolve()
     inputs = ("models", "platforms", "librelane_plugin_dffram")
@@ -90,6 +92,10 @@ def build_child(args):
         command.append("--pack-control-columns")
     if args.compact_read_drivers:
         command.append("--compact-read-drivers")
+    if args.balance_mux_rows:
+        command.append("--balance-mux-rows")
+    if args.word_rows:
+        command.extend(["--word-rows", args.word_rows])
     subprocess.run([*command, args.size], cwd=work, stdout=sys.stderr, check=True)
     words = args.size.split("x")[0]
     return (
@@ -132,6 +138,8 @@ def main():
     build.add_argument("--storage", choices=("latch", "dff"), default="latch")
     build.add_argument("--pack-control-columns", action="store_true")
     build.add_argument("--compact-read-drivers", action="store_true")
+    build.add_argument("--balance-mux-rows", action="store_true")
+    build.add_argument("--word-rows", choices=("edge", "byte"))
     args = parser.parse_args()
     try:
         run = build_child(args) if args.action == "build" else args.run
