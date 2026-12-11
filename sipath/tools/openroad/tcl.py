@@ -18,7 +18,8 @@ HELPERS = r"""
 # Timing-loop cuts (#44): the design's timing_loop_cuts pins (::flow_loop_cuts,
 # set by the timing setup) lifted from their nets while timing runs, so OpenSTA
 # sees no loop there (set_disable_timing does not move where it breaks one).
-# Each lifted pin's largest Liberty capacitance stays on its net as a load.
+# A temporary, timing-disabled copy of the receiver keeps its actual corner-specific pin load
+# on the net. The design's explicit wire loads and SPEF annotations stay untouched.
 # ::flow_restore_loops connects them again; nested cuts count. Every caller
 # wraps: ::flow_cut_loops; try {...} finally {::flow_restore_loops}.
 if {![info exists ::flow_loop_cuts]} { set ::flow_loop_cuts {} }
@@ -39,24 +40,30 @@ proc ::flow_cut_loops {} {
   set ::flow_cut_state {}
   # a failure part way connects the pins already lifted again before it is raised
   if {[catch {
-    set load [dict create]
+    set block [ord::get_db_block]
+    set index 0
     foreach p $::flow_loop_cuts {
       set pin [get_pins -quiet $p]
       if {[llength $pin] != 1} { error "timing_loop_cuts: no pin $p" }
       set net [get_nets -quiet -of_objects $pin]
       if {[llength $net] == 0} { continue }
       set name [get_full_name $net]
-      set cap 0.0
-      set ref [get_property [get_cells [file dirname $p]] ref_name]
-      foreach lp [get_lib_pins -quiet */$ref/[file tail $p]] {
-        set c [get_property $lp capacitance]
-        if {$c ne "" && $c > $cap} { set cap $c }
+      set receiver [$block findInst [file dirname $p]]
+      while {1} {
+        set proxy_name "__sipath_loop_load_[incr index]"
+        if {[$block findInst $proxy_name] eq "NULL"} break
       }
+      set proxy [odb::dbInst_create $block [$receiver getMaster] $proxy_name]
+      if {$proxy eq "NULL"} { error "timing_loop_cuts: could not create load for $p" }
+      lappend ::flow_cut_state [list $p $name $proxy_name]
+      $proxy setOrient [$receiver getOrient]
+      $proxy setLocation {*}[$receiver getLocation]
+      $proxy setPlacementStatus [$receiver getPlacementStatus]
+      ::flow_loop_pin_edit connect_pin "$proxy_name/[file tail $p]" $name
+      set_disable_timing [get_cells $proxy_name]
+      $proxy setDoNotTouch 1
       ::flow_loop_pin_edit disconnect_pin $p $name
-      lappend ::flow_cut_state [list $p $name]
-      dict set load $name [expr {[dict exists $load $name] ? [dict get $load $name] + $cap : $cap}]
     }
-    dict for {name cap} $load { set_load $cap [get_nets $name] }
   } msg]} {
     ::flow_restore_loops
     error $msg
@@ -66,10 +73,20 @@ proc ::flow_restore_loops {} {
   if {$::flow_cut_depth == 0 || [incr ::flow_cut_depth -1] > 0} { return }
   set lost {}
   foreach c $::flow_cut_state {
-    lassign $c p name
+    lassign $c p name proxy_name
+    set proxy [[ord::get_db_block] findInst $proxy_name]
+    if {$proxy ne "NULL"} {
+      $proxy setDoNotTouch 0
+      set pin "$proxy_name/[file tail $p]"
+      set net [[$proxy findITerm [file tail $p]] getNet]
+      if {$net ne "NULL"} { ::flow_loop_pin_edit disconnect_pin $pin [$net getName] }
+      odb::dbInst_destroy $proxy
+    }
     if {[llength [get_nets -quiet $name]] == 0} { lappend lost "$p ($name)"; continue }
-    set_load 0 [get_nets $name]
-    ::flow_loop_pin_edit connect_pin $p $name
+    set receiver [[ord::get_db_block] findInst [file dirname $p]]
+    if {[[$receiver findITerm [file tail $p]] getNet] eq "NULL"} {
+      ::flow_loop_pin_edit connect_pin $p $name
+    }
   }
   set ::flow_cut_state {}
   if {[llength $lost]} { error "timing_loop_cuts: the nets of $lost were removed while cut; the pins stay unconnected" }

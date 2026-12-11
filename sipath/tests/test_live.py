@@ -2263,6 +2263,52 @@ class LiveClkmix(unittest.TestCase):
     CTS and signoff: the loop pin is kept out of the tree (lift_clock_gates) and the loop is cut for timing at
     the mux's feedback pin (timing_loop_cuts, #44), so signoff passes with the default timing_loops: fail."""
 
+    def test_hardened_ring_preserves_the_parent_path_across_two_muxes(self):
+        from pathlib import Path
+        import yaml
+        from sipath import designfile, timing_views
+        root = Path(_workdir("ring_parent"))
+        if not KEEP:
+            self.addCleanup(_rmtree, str(root))
+        net, sdc, desc = (root / name for name in ("ringdemo.v", "timing.sdc", "ring.yaml"))
+        net.write_text("""module ringdemo(input clk,a,b,sela,selb, output tap_a,tap_b,q);
+          wire n0,n1;
+          sky130_fd_sc_hd__mux2_1 u_m0 (.A0(a), .A1(n1), .S(sela), .X(n0));
+          sky130_fd_sc_hd__mux2_1 u_m1 (.A0(b), .A1(n0), .S(selb), .X(n1));
+          sky130_fd_sc_hd__buf_1 u_t0 (.A(n0), .X(tap_a));
+          sky130_fd_sc_hd__buf_1 u_t1 (.A(n1), .X(tap_b));
+          sky130_fd_sc_hd__dfxtp_1 u_f (.CLK(clk), .D(n1), .Q(q));
+        endmodule
+""")
+        sdc.write_text("create_clock -name clk -period 20 [get_ports clk]\n"
+                       "set_input_delay 1 -clock clk [get_ports {a b sela selb}]\n"
+                       "set_output_delay 1 -clock clk [get_ports {tap_a tap_b q}]\n")
+        desc.write_text(yaml.safe_dump({"name": "ringdemo", "top": "ringdemo", "pdk": "sky130A", "mode": "macro",
+            "netlist": net.name, "sdc": sdc.name, "core_utilization": 0.012, "core_margin": 10,
+            "is_core": False, "timing_loop_cuts": ["u_m0/A1"], "dont_touch": {"instances": ["u_m0","u_m1","u_t0","u_t1"]},
+            "flow": [{"step": step} for step in ("floorplan", "physical", "place", "cts", "route_digital",
+                                                 "route_repair", "fill", "extract")]}))
+        views = root / "views"
+        designfile.harden(str(desc), str(views), str(root / "run"), runner=RUNNER)
+        entry = yaml.safe_load((views / "macro.yaml").read_text())["macros"][0]
+        lib = views / entry["lib"]["tt_nom"]
+        arcs = timing_views.delay_arcs(lib.read_text())
+        self.assertTrue(any(key[:2] == ("tap_b", "a") for key in arcs), list(arcs))
+        parent = root / "parent.v"
+        parent.write_text("module parent(input clk,a,b,sela,selb, output tap_a,tap_b,q);\n"
+                          "ringdemo u (.clk(clk), .a(a), .b(b), .sela(sela), .selb(selb), "
+                          ".tap_a(tap_a), .tap_b(tap_b), .q(q));\nendmodule\n")
+        pdk = load_pdk("sky130A")
+        RUNNER.mount(str(root), *pdk.files())
+        with OpenRoadSession(str(root / "parent"), RUNNER) as sta:
+            sta.run(f"read_lef {tcl.q(pdk.tech_lef)}\nread_lef {tcl.q(str(views / entry['lef']))}")
+            sta.run(f"read_liberty {tcl.q(str(lib))}\nread_verilog {tcl.q(str(parent))}\nlink_design parent")
+            sta.run(f"read_sdc {tcl.q(str(sdc))}")
+            path = sta.value("sta::redirect_string_begin; report_checks -from [get_ports a] "
+                             "-to [get_ports tap_b]; sta::redirect_string_end")
+            self.assertIn("Startpoint: a", path)
+            self.assertIn("Endpoint: tap_b", path)
+
     def test_clock_gates_and_ring_through_signoff(self):
         from sipath import designfile
         path = os.path.join(os.path.dirname(__file__), "..", "examples", "clkmix.yaml")
@@ -2288,10 +2334,26 @@ class LiveClkmix(unittest.TestCase):
             fanout = "llength [[[ord::get_db_block] findNet ring_fb] getITerms]"
             self.assertIn("combinational loop", s.value(loops))
             before = s.value(fanout)
+            def loads():
+                file = os.path.join(wd, "loads.sdc")
+                s.run("write_sdc -no_timestamp -digits 6 " + tcl.q(file))
+                with open(file) as stream:
+                    return [line for line in stream if "set_load" in line and "ring_fb" in line]
+            original = loads()
+            s.run("::flow_cut_loops")
+            self.assertEqual(loads(), original)
+            s.run("::flow_restore_loops")
+            self.assertEqual(loads(), original)
+            s.run("set_load -wire_load -min 0.15 [get_nets ring_fb]")
+            s.run("set_load -wire_load -max 0.25 [get_nets ring_fb]")
+            constrained = loads()
+            self.assertTrue(constrained)
             s.run("::flow_cut_loops")
             self.assertNotIn("combinational loop", s.value(loops))
-            self.assertEqual(int(s.value(fanout)), int(before) - 1)
-            self.assertEqual(s.value("set ::flow_cut_state"), "{u_ring_mux/A0 ring_fb}")
+            self.assertEqual(loads(), constrained)
+            self.assertEqual(s.value(fanout), before)  # the proxy has the cut pin's library load
+            self.assertEqual(s.value("lrange [lindex $::flow_cut_state 0] 0 1"), "u_ring_mux/A0 ring_fb")
+            self.assertEqual(s.value("[[[ord::get_db_block] findInst u_ring_mux] findITerm A0] getNet"), "NULL")
             with self.assertRaises(TclError):
                 s.run(tcl.loop_cuts("error boom"))  # restored after the error: still one level cut
             self.assertNotIn("combinational loop", s.value(loops))
@@ -2299,6 +2361,7 @@ class LiveClkmix(unittest.TestCase):
             self.assertIn("combinational loop", s.value(loops))
             self.assertEqual(s.value(fanout), before)
             self.assertEqual(int(s.value("set ::flow_cut_depth")), 0)
+            self.assertEqual(loads(), constrained)
             s.run("set ::flow_loop_cuts {u_ring_mux/A0 u_gone/A}")  # the second pin fails: the first is put back
             with self.assertRaisesRegex(TclError, "no pin u_gone/A"):
                 s.run("::flow_cut_loops")

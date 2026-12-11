@@ -82,14 +82,17 @@ check can also run as a step of its own.
     (a ring oscillator) and the verdict notes them.
   - **Timing-loop cuts.** `timing_loop_cuts` names instance pins
     (`u_ring_mux/A0`, no patterns) where the design's loops are opened for
-    timing instead of where OpenSTA picks. Each pin is disconnected from its
-    net and its largest Liberty pin capacitance is added to the net as a load
-    (`set_load`), for every timing report, the repairs before routing
+    timing analysis. A temporary instance of the same receiver presents the
+    same library pin on the original net while the real feedback pin is
+    disconnected. The temporary instance has timing disabled. This preserves
+    the receiver's corner-specific capacitance and the SDC's wire loads.
+    SiPath applies the cut for every timing report, the repairs before routing
     (`repair_design` and `repair_timing` after placement and after the clock
     tree), the routed design-rule sizing and its violator reports, and the
-    whole signoff analysis (`loop_cuts` in the timing section). The pins are
-    connected again after each use, error or not, so no database is written
-    with a pin lifted; signoff's own session writes none. The clock tree, the
+    whole signoff analysis (`loop_cuts` in the timing section). Liberty
+    characterization applies the same cuts in each corner before reading
+    the extracted SPEF. Implementation restores the pins and removes the
+    temporary instances before saving its database. The clock tree, the
     loop list CTS works from (`lift_clock_gates`) and the repairs that run
     while global routing (a lifted pin would get no route) see the design
     connected. A `dont_touch` instance or net is released for the two pin
