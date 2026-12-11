@@ -1594,6 +1594,15 @@ def synth(ctx):
     recipe of ``abc_sweep`` (or ``abc`` alone) and ``synth_select`` keeps one.
     params: see sipath.params (synth)."""
     from .netlist import read_verilog
+    if getattr(ctx.design, "rtl_generator", None):
+        from dataclasses import replace
+        try:
+            generated = ctx.ancestor_output("generated_rtl")
+        except KeyError as exc:
+            raise ValueError(f"synth needs the output of {ctx.design.rtl_generator} in its ancestry") from exc
+        if not isinstance(generated, list) or not generated or not all(isinstance(p, str) for p in generated):
+            raise ValueError("generated_rtl must be a nonempty list of Verilog paths")
+        ctx = replace(ctx, design=replace(ctx.design, rtl=generated))
     d, pdk, p = ctx.design, ctx.pdk, ctx.params
     if not d.rtl:
         raise ValueError("synth: the design has no rtl files")
@@ -1680,6 +1689,7 @@ def synth(ctx):
 
 
 synth.tool = True  # the scheduler runs it without an OpenROAD process
+synth.design_requires = lambda design: {"generated_rtl"} if getattr(design, "rtl_generator", None) else set()
 
 
 def _require_clockgate(ctx) -> None:

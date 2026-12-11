@@ -46,6 +46,7 @@ checked as the generic straps are (sipath.powerconnect.SupplyRequest).
 from __future__ import annotations
 
 import importlib
+from dataclasses import dataclass
 from typing import Callable
 
 from . import params as _params
@@ -58,6 +59,16 @@ CHECKS: dict[str, Callable] = {}  # signoff check name -> fn(ctx, summary) -> {"
 ADAPTERS: dict[str, Callable] = {}
 HARNESSES: dict[str, type] = {}  # harness name -> Harness subclass
 EXTENSIONS: dict[str, dict] = {}  # design-file extensions namespace -> {key: schema.Field}
+
+
+@dataclass(frozen=True)
+class RtlGenerator:
+    step: str
+    inputs: Callable
+    tool_identity: Callable
+
+
+RTL_GENERATORS: dict[str, RtlGenerator] = {}
 TEMPLATES: dict[str, str] = {}  # design template name -> its directory (sipath.templates)
 # supply adapter name -> fn(req: sipath.powerconnect.SupplyRequest) -> {"ok": bool, "why": [...], ...}: a macro's own
 # hookup of a supply pin pdngen left off the grid (``supply_adapter`` on the macro)
@@ -282,6 +293,23 @@ def register_template(name: str, directory: str, replace: bool = False):
 
 
 # ------------------------------------------------------------------ extensions
+def register_rtl_generator(namespace: str, step: str, inputs: Callable, tool_identity: Callable):
+    """An extension which supplies RTL. inputs(settings, design_dir) returns material source paths.
+    The step returns generated_rtl (an ordered list of Verilog paths inside its attempt)."""
+    if namespace not in EXTENSIONS or namespace in RTL_GENERATORS:
+        raise RegistryError(f"RTL generator requires a registered, unused extension: {namespace}")
+    if step not in STEPS or "generated_rtl" not in getattr(STEPS[step], "provides", ()):
+        raise RegistryError(f"{step}: RTL generator step must provide generated_rtl")
+    RTL_GENERATORS[namespace] = RtlGenerator(step, inputs, tool_identity)
+
+
+def rtl_generator(extensions):
+    names = [name for name in (extensions or {}) if name in RTL_GENERATORS]
+    if len(names) > 1:
+        raise RegistryError(f"multiple RTL generators selected: {', '.join(names)}")
+    return names[0] if names else None
+
+
 def register_extension(namespace: str, fields: dict, replace: bool = False):
     """Keys a plugin reads from the design file's ``extensions: {namespace: {...}}``,
     as sipath.schema.Field declarations (checked like the design file's own keys)."""

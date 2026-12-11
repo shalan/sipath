@@ -187,12 +187,15 @@ def resolve_step_params(fn, name: str, params, pdk=None, design=None) -> dict:
         return dict(params or {})
 
 
-def needs(fn, params: dict) -> set | None:
+def needs(fn, params: dict, design=None) -> set | None:
     """What ``fn`` requires of its parent chain for ``params``; None when it declares nothing."""
     req = getattr(fn, "requires", None)
     if req is None:
         return None
-    return set(req(params or {}) if callable(req) else req)
+    required = set(req(params or {}) if callable(req) else req)
+    if design is not None and hasattr(fn, "design_requires"):
+        required.update(fn.design_requires(design))
+    return required
 
 
 def missing_text(name: str, missing, have) -> str:
@@ -202,7 +205,7 @@ def missing_text(name: str, missing, have) -> str:
             f"(it has: {', '.join(sorted(have)) or 'nothing'})")
 
 
-def chain_problems(root: set, chain, resolve=None) -> list[str]:
+def chain_problems(root: set, chain, resolve=None, design=None) -> list[str]:
     """Check a whole flow before it runs: ``chain`` is [(name, fn, variants)], each continuing from the one
     before; the problems (a step whose chain lacks what it needs), in order. ``resolve(fn, name, variant)``:
     the parameters the step will run with (step_defaults too), as Flow._resolve gives them."""
@@ -210,7 +213,7 @@ def chain_problems(root: set, chain, resolve=None) -> list[str]:
     for name, fn, variants in chain:
         miss = set()
         for v in variants or [{}]:
-            n = needs(fn, resolve(fn, name, v) if resolve else v)
+            n = needs(fn, resolve(fn, name, v) if resolve else v, design)
             if n is not None:
                 miss |= n - have
         if miss:
@@ -666,7 +669,7 @@ class Flow:
             None if parent is not None else set(self.root_capabilities))
         miss, declared = set(), False
         for v in variants or [{}]:
-            n = needs(fn, self._resolve(fn, name, v))  # the parameters execution will see (step_defaults too)
+            n = needs(fn, self._resolve(fn, name, v), self.design)
             if n is None:
                 continue
             declared = True
