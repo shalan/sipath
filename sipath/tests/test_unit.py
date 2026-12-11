@@ -3335,6 +3335,32 @@ class MacroPublication(unittest.TestCase):
                 self.assertEqual([x["step"] for x in steps], want)
                 self.assertEqual(steps[-1].get("fn", steps[-1]["step"]), "views")
 
+    def test_invalid_signoff_evidence_regenerates_both_reports_and_metrics(self):
+        from pathlib import Path
+        from sipath import report
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            path = root / "signoff.json"
+            a = {"id": "audit.0", "step": "audit", "status": "selected", "params": {}, "seconds": 1,
+                 "parent": None, "outputs": {"check_only": "signoff", "signoff": str(path)},
+                 "metrics": {"signoff_pass": True}}
+            _write_json(root / "graph.json", {"head": a["id"], "attempts": [a],
+                        "steps": {"audit": {"selected": a["id"]}}})
+            from sipath.verdict import SIGNOFF_REQUIRED
+            good = {"pass": True, "checks": list(SIGNOFF_REQUIRED), "required": list(SIGNOFF_REQUIRED), "failures": []}
+            for data, status in [(json.dumps(good), "PASS"), ("{", "INCONCLUSIVE"),
+                                 (json.dumps(dict(good, failures=["drc: marker"])), "INCONCLUSIVE"),
+                                 (None, "INCONCLUSIVE")]:
+                if data is None:
+                    path.unlink()
+                else:
+                    path.write_text(data)
+                report.write(td)
+                for file in ("report.md", "report.html"):
+                    self.assertIn("Signoff: " + status, (root / file).read_text())
+                self.assertEqual(_read_json(root / "metrics.json")["flow__verification__status"],
+                                 "passed" if status == "PASS" else "inconclusive")
+
     def test_the_views_verdict_is_every_check_on_the_layout(self):
         """#104: a DRC-only pass after a full signoff that failed setup keeps the setup failure; a later full
         result for a check replaces an earlier one; a step that changed the layout ends what counts."""
