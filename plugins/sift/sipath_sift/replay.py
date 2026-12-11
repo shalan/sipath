@@ -1,0 +1,231 @@
+"""sift_replay: every pattern through the routed gate-level netlist, shifted in and out of the real chains.
+
+One testbench (Verilator with two-state cell models from Liberty for every
+pattern, Icarus Verilog with the PDK's functional cell models for a sample)
+loads pattern p through the scan-in ports while unloading pattern
+p-1's captured response, applies the primary inputs, compares the primary
+outputs, and pulses the clock once with scan enable low. Patterns are split
+over several simulator processes. Chains are traced again on the final
+netlist, so buffers or inverters added after stitching are accounted for.
+"""
+from __future__ import annotations
+
+import concurrent.futures as cf
+import glob
+import json
+import logging
+import os
+import re
+import time
+
+from sipath import registry
+from sipath.params import Param
+from sipath.tools.run import run_tool
+
+from sipath.report import to_html
+
+from . import config, db as sdb, patterns, report, simmodels
+from .atpg import final_netlist
+from .netgraph import Graph
+from .steps import library, liberty_files, trace_all
+
+RESULT = re.compile(r"SIFT_RESULT patterns=(\d+) failed=(\d+) mismatches=(\d+)")
+FAIL = re.compile(r"SIFT_FAIL (.*)")
+
+
+def cell_models(ctx) -> list[str]:
+    """The standard cells' functional Verilog: <lib>/../verilog/*.v next to the Liberty (open_pdks layout)."""
+    std = liberty_files(ctx)[0]
+    vdir = os.path.join(os.path.dirname(os.path.dirname(std)), "verilog")
+    files = sorted(f for f in glob.glob(os.path.join(vdir, "*.v")) if "blackbox" not in os.path.basename(f))
+    prim = [f for f in files if os.path.basename(f) == "primitives.v"]
+    rest = [f for f in files if f not in prim]
+    if not rest:
+        raise RuntimeError(f"no cell models found in {vdir}")
+    from sipath.tools.run import runner
+    try:
+        r = runner(ctx, RuntimeError)
+    except RuntimeError:
+        r = None
+    if r is not None and hasattr(r, "mount"):  # visible inside the tools container
+        r.mount(vdir)
+    return prim + rest
+
+
+def _write_mem(path: str, words: list[str]):
+    with open(path, "w") as fh:
+        fh.write("\n".join(words) + "\n")
+
+
+def _write_data(d: str, files: dict[str, str]):
+    os.makedirs(d, exist_ok=True)
+    for name, text in files.items():
+        with open(os.path.join(d, f"{name}.mem"), "w") as fh:
+            fh.write(text)
+
+
+def _chunks(n: int, jobs: int) -> list[tuple[int, int]]:
+    """(first pattern, count) for ``jobs`` simulator processes over the first ``n`` patterns."""
+    jobs = max(1, min(jobs, n))
+    return [(k * n // jobs, (k + 1) * n // jobs - k * n // jobs) for k in range(jobs)]
+
+
+def _simulate(ctx, cmd: list[str], data: str, chunks: list[tuple[int, int]], tag: str) -> dict:
+    """One simulator process per chunk of patterns, in parallel; the summed SIFT_RESULT lines."""
+    def log_of(k):
+        return ctx.path(f"{tag}_{k}.log")
+
+    def one(arg):
+        k, (start, count) = arg
+        return run_tool(ctx, [*cmd, f"+dir={data}", f"+start={start}", f"+np={count}"], log_of(k))
+
+    t = time.time()
+    with cf.ThreadPoolExecutor(len(chunks)) as ex:
+        logs = list(ex.map(one, enumerate(chunks)))
+    out = {"replayed": 0, "failed": 0, "mismatches": 0, "jobs": len(chunks), "first_failures": []}
+    for k, log in enumerate(logs):
+        r = RESULT.search(log)
+        if not r:
+            raise RuntimeError(f"sift_replay: no result from the simulator ({log_of(k)})")
+        out["replayed"] += int(r.group(1))
+        out["failed"] += int(r.group(2))
+        out["mismatches"] += int(r.group(3))
+        out["first_failures"] += FAIL.findall(log)[:10]
+    out["first_failures"] = out["first_failures"][:20]
+    out["sim_s"] = round(time.time() - t, 1)
+    return out
+
+
+def _icarus(ctx, tb: str, net: str) -> list[str]:
+    vvp = ctx.path("sift_tb.vvp")
+    run_tool(ctx, ["iverilog", "-g2012", "-DFUNCTIONAL", "-DUNIT_DELAY=#1", "-o", vvp, "-s", "sift_tb", tb, net,
+                   *cell_models(ctx)], ctx.path("iverilog.log"))
+    return ["vvp", "-n", vvp]
+
+
+def _verilator(ctx, tb: str, net: str, g: Graph, jobs: int) -> list[str]:
+    models = ctx.path("sift_models.v")
+    with open(models, "w") as fh:
+        fh.write(simmodels.models(g))
+    mdir = ctx.path("verilator")
+    # -fno-life*: Verilator 5.032 drops counter updates made before a delay in a timed initial block
+    run_tool(ctx, ["verilator", "--binary", "--timing", "-O3", "-fno-life", "-fno-life-post", "-j", str(jobs), "-Wno-fatal", "-Wno-lint",
+                   "-Wno-style", "-Wno-MULTITOP", "--top-module", "sift_tb", "--Mdir", mdir, "-o", "sift_tb", tb, net,
+                   models], ctx.path("verilator.log"))
+    return [os.path.join(mdir, "sift_tb")]
+
+
+def _report(ctx, db_: dict, res: dict, mdl, files: dict) -> dict:
+    """sift_report.md / .html next to the replay, and the DFT verdict line."""
+    signoff = None
+    try:
+        sp = ctx.ancestor_output("signoff")
+    except KeyError:
+        sp = None
+    if sp and os.path.isfile(sp):
+        with open(sp) as fh:
+            signoff = json.load(fh)
+    log = ""
+    atpg = db_.get("atpg") or {}
+    if atpg.get("file"):
+        lp = os.path.join(os.path.dirname(atpg["file"]), "quaigh_atpg.log")
+        if os.path.isfile(lp):
+            with open(lp, errors="replace") as fh:
+                log = fh.read()
+    v = report.verdict(db_, signoff, res, config.settings(ctx.design)["atpg"].get("min_coverage"), log)
+    vol = report.volume(mdl)
+    md = report.markdown(ctx.design.top, v, db_, signoff, vol, files)
+    mpath, hpath = ctx.path("sift_report.md"), ctx.path("sift_report.html")
+    with open(mpath, "w") as fh:
+        fh.write(md)
+    with open(hpath, "w") as fh:
+        fh.write(to_html(md, f"SiFT report: {ctx.design.top}"))
+    ln = report.line(v)
+    logging.getLogger("sipath").log(logging.INFO if v["verdict"] == "passed" else logging.WARNING,
+                                    "%s: %s (%s)", ctx.design.top, ln, mpath)
+    ctx.metrics.update(sift_dft_pass=v["verdict"] == "passed", sift_test_cycles=vol["cycles"],
+                       sift_test_time_ms=vol["time_ms"], sift_data_bits=vol["data_bits"])
+    return {"md": mpath, "html": hpath, "line": ln, "verdict": v}
+
+
+@registry.step("sift_replay", tool=True, requires={"test_patterns"}, params=[
+    Param("jobs", "int", None, "simulator processes (default extensions.sift.replay.jobs, else 8)", min=1),
+    Param("sample", "int", None, "replay only the first N patterns (default extensions.sift.replay.sample; 0: all)",
+          min=0),
+    Param("simulator", "str", None, "verilator (two-state models from Liberty, every pattern) or icarus (the PDK's "
+          "Verilog models); default extensions.sift.replay.simulator", choices=("verilator", "icarus")),
+    Param("icarus_sample", "int", None, "with verilator: also replay the first N patterns on Icarus with the PDK's "
+          "own cell models (default extensions.sift.replay.icarus_sample; 0: none)", min=0),
+])
+def sift_replay(ctx):
+    """Replay the patterns through the routed gate-level netlist: shift in and out of the real chains, compare
+    outputs and scan-outs. Every pattern on Verilator (cell models from Liberty), a sample on Icarus (the PDK's
+    cell models); or every pattern on Icarus. Fails on any mismatch."""
+    s = config.settings(ctx.design)
+    pats_path = ctx.ancestor_output("patterns") if s["enable"] else None
+    if not pats_path:
+        ctx.outputs["checkpoint"] = final_netlist(ctx)
+        return
+    db_ = sdb.from_ctx(ctx)
+    with open(pats_path) as fh:
+        pat = json.load(fh)
+    top = ctx.design.top
+    net = final_netlist(ctx)
+    g = Graph.read(net, top, library(ctx))
+    chains, problems = trace_all(g, db_)
+    if problems["errors"]:
+        raise RuntimeError("sift_replay: chains broken on the final netlist: " + "; ".join(problems["errors"][:5]))
+    want = [c["cells"] for c in db_["chains"]]
+    if [c["cells"] for c in chains] != want:
+        raise RuntimeError("sift_replay: the final netlist's chains differ from sift.json's")
+    p, r = ctx.params, s["replay"]
+    sample = r["sample"] if p.get("sample") is None else p["sample"]
+    total = len(pat["patterns"])
+    jobs = int(p.get("jobs") or r["jobs"] or 8)
+    sim = p.get("simulator") or r["simulator"]
+    isample = r["icarus_sample"] if p.get("icarus_sample") is None else p["icarus_sample"]
+    # the deliverables, for every pattern: STIL, the testbench and its data; then replay with exactly these
+    mdl = patterns.model(g, db_, pat, chains, float(r.get("period") or 100))
+    out_dir = ctx.path("patterns")
+    data = os.path.join(out_dir, "data")
+    _write_data(data, patterns.mem_files(mdl))
+    tb = os.path.join(out_dir, "sift_tb.v")
+    with open(tb, "w") as fh:
+        fh.write(patterns.testbench(mdl, g))
+    stil_path = os.path.join(out_dir, f"{top}.stil")
+    with open(stil_path, "w") as fh:
+        fh.write(patterns.stil(mdl))
+    n = min(sample, total) if sample else total
+    res = {"of": total, "simulator": sim}
+    t0 = time.time()
+    if sim == "verilator":
+        try:
+            cmd = _verilator(ctx, tb, net, g, jobs)
+        except simmodels.Unsupported as e:  # a cell two-state models cannot describe: Icarus for everything
+            res["fallback"] = f"icarus: {e}"
+            sim = res["simulator"] = "icarus"
+    if sim == "icarus":
+        cmd = _icarus(ctx, tb, net)
+    res["compile_s"] = round(time.time() - t0, 1)
+    res.update(_simulate(ctx, cmd, data, _chunks(n, jobs), "replay"))
+    failed, fails = res["failed"], list(res["first_failures"])
+    if sim == "verilator" and isample:
+        t1 = time.time()
+        icmd = _icarus(ctx, tb, net)
+        ic = _simulate(ctx, icmd, data, _chunks(min(isample, n), jobs), "icarus")
+        ic["compile_s"] = round(time.time() - t1 - ic["sim_s"], 1)
+        res["icarus_sample"] = ic
+        failed += ic["failed"]
+        fails += [f"icarus: {f}" for f in ic["first_failures"]]
+    rpath = ctx.path("sift_replay.json")
+    with open(rpath, "w") as fh:
+        json.dump(res, fh, indent=1)
+    rep = _report(ctx, db_, res, mdl, {"STIL": stil_path, "testbench": tb, "testbench data": data,
+                                        "replay": rpath})
+    ctx.metrics.update(sift_replayed=res["replayed"], sift_replay_failed=failed,
+                       sift_replay_s=round(time.time() - t0, 1),
+                       sift_replay_icarus=(res.get("icarus_sample") or {}).get("replayed", 0))
+    ctx.outputs.update(checkpoint=rpath, sift_replay=rpath, stil=stil_path, testbench=tb, sift_verdict=rep["line"],
+                       reports={"sift": rep["md"], "sift_html": rep["html"]})
+    if failed:
+        raise RuntimeError(f"sift_replay: {failed} pattern replay(s) failed ({rpath}); e.g. {fails[:3]}")

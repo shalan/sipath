@@ -1,0 +1,42 @@
+# picorv32 with SiFT: the comparison point is difetto's picorv32 run
+# (98.52 % stuck-at, 2,447 patterns, one 2,003-bit chain that included
+# boundary scan). SiFT has no boundary scan yet, so its chain holds the
+# core's own flip-flops only.
+#   python3 -m sipath run plugins/sift/examples/picorv32_sift.yaml runs/picorv32_sift   (from the repository root)
+name: picorv32_sift
+top: picorv32
+mode: macro
+pdk: sky130A
+rtl: [rtl/picorv32.v]
+sdc: rtl/picorv32.sdc
+core_utilization: 0.40
+core_margin: 6.0
+is_core: false
+plugins: [sipath_sift]
+extensions:
+  sift:
+    chains: {max: 1}
+flow:
+# sipath's bounded RTL-vs-netlist check fails falsely on picorv32: its RTL assigns 'bx on purpose (25 places)
+# and leaves registers unreset, so outputs differ only in X (e.g. pcpi_rs1 = reg_op1 during reset). Induction
+# leaves the register file unproven, so the verdict is inconclusive, not passed.
+- step: synth
+  variants: [{equiv: induct, equiv_on_timeout: warn}]
+- step: sift_prep
+  score: sift_done
+- step: floorplan
+- step: sift_scan
+- step: physical
+- step: place
+- step: sift_stitch
+- step: cts
+- step: route_analog
+- step: route_digital
+- step: route_repair
+- step: fill
+- step: extract
+- step: signoff
+- step: sift_atpg
+  score: sift_done
+- step: sift_replay
+  score: sift_done

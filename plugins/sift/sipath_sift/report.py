@@ -1,0 +1,217 @@
+"""SiFT's report: what scan test of this run established, in the shape of sipath's verdict.
+
+``verdict`` judges each DFT item (design rules, the three signoff checks,
+coverage, replay) as passed, failed, inconclusive, omitted or reported, and
+the run's DFT result from them the way sipath judges its own (any failure
+fails it; otherwise anything undecided makes it inconclusive; otherwise
+anything not run makes it omitted). ``notes`` says what limits the result.
+``markdown`` writes the section: verdict lines, notes, design rules and fixes,
+chains, test-mode timing, coverage, test time and data volume, files.
+
+sipath has no hook for a plugin's report section yet, so sift_replay writes
+``sift_report.md`` / ``.html`` and lists them in its outputs (sipath's report
+links them under Files).
+"""
+from __future__ import annotations
+
+import os
+import re
+
+UNOBSERVABLE = re.compile(r"unobservable=(\d+)")
+
+
+def _check(signoff: dict | None, name: str) -> tuple[str, str, dict]:
+    """(status, detail, result) of a SiFT signoff check in signoff.json."""
+    if signoff is None:
+        return "omitted", "no signoff in the run", {}
+    r = signoff.get(name)
+    if not isinstance(r, dict) or name not in (signoff.get("checks") or []):
+        return "omitted", "not among the signoff checks", {}
+    if r.get("skipped"):
+        return "omitted", f"skipped: {r['skipped']}", r
+    if r.get("inconclusive"):
+        return "inconclusive", r.get("reason", ""), r
+    if not r.get("pass"):
+        req = name in (signoff.get("required") or [])
+        return ("failed" if req else "reported"), r.get("reason", "failed") + ("" if req else " (not required)"), r
+    return "passed", "", r
+
+
+def verdict(db_: dict, signoff: dict | None, replay: dict | None, min_coverage, atpg_log: str = "") -> dict:
+    items, notes = [], []
+    # design rules
+    drc = db_.get("drc") or []
+    errs = [f for f in drc if f["severity"] == "error"]
+    warns = [f for f in drc if f["severity"] == "warning"]
+    fixes = db_.get("fixes") or []
+    items.append(("design rules", "failed" if errs else "passed",
+                  f"{len(errs)} errors, {len(warns)} warnings, {len(fixes)} test-mode fixes"
+                  + (f" (test mode {db_['ports']['tm']} = 1 in test)" if fixes else "")))
+    # signoff checks
+    st, det, r = _check(signoff, "sift_chain")
+    if r.get("pass"):
+        det = f"{r['chains']} chain(s), lengths {r['lengths']}"
+    items.append(("scan chains (sift_chain)", st, det))
+    st, det, r = _check(signoff, "sift_equiv")
+    if r.get("pass"):
+        det = f"{r.get('flops')} state elements, {r.get('method')}; clocks {', '.join(r.get('clocks') or [])}"
+    items.append(("equivalence (sift_equiv)", st, det))
+    st, det, r = _check(signoff, "sift_timing")
+    if r.get("pass") or r.get("shift"):
+        modes = [m for m in ("shift", "capture") if isinstance(r.get(m), dict)]
+        det = (det + "; " if det else "") + "; ".join(
+            f"{m} setup {r[m]['wns']} ns, hold {r[m]['whs']} ns" for m in modes) + (
+            f" ({r[modes[0]]['corners']} corners)" if modes else "")
+        if r.get("judged") and "drv" not in r["judged"]:
+            notes.append("sift_timing: slew, capacitance and fanout reported, not judged (signoff does not require "
+                         "drv)")
+    items.append(("test-mode timing (sift_timing)", st, det))
+    # coverage
+    atpg = db_.get("atpg")
+    if not atpg:
+        items.append(("stuck-at coverage", "omitted", "no ATPG in the run"))
+    else:
+        cov = atpg["coverage"]
+        und = cov["faults"] - cov["detected"]
+        m = UNOBSERVABLE.findall(atpg_log)
+        k = int(m[-1]) if m else None
+        det = f"{cov['coverage_pct']} % ({cov['detected']} of {cov['faults']} faults), {atpg['patterns']} patterns"
+        if und and k == und:
+            det += f"; {und} undetected, proven untestable in the test view"
+        elif und and k is not None and k < und:
+            det += (f"; {und} undetected: {k} proven untestable (Quaigh's last progress line), {und - k} not shown "
+                    "as proven")
+        elif und:
+            det += f"; {und} undetected"
+        if min_coverage is None:
+            items.append(("stuck-at coverage", "reported", det + "; no minimum set (extensions.sift.atpg)"))
+        else:
+            ok = cov["coverage_pct"] >= float(min_coverage)
+            items.append(("stuck-at coverage", "passed" if ok else "failed", det + f"; minimum {min_coverage} %"))
+    # replay
+    if not replay:
+        items.append(("pattern replay", "omitted", "no replay in the run"))
+    else:
+        n, of = replay["replayed"], replay["of"]
+        ic = replay.get("icarus_sample") or {}
+        bad = replay["failed"] + ic.get("failed", 0)
+        det = (f"{n} of {of} patterns on {replay['simulator'].capitalize()}" + (f", {ic['replayed']} on Icarus with the PDK's models"
+                                                                   if ic else "")
+               + (f"; {bad} failed" if bad else ""))
+        items.append(("pattern replay", "failed" if bad else "passed", det))
+        if n < of:
+            notes.append(f"replay: {n} of {of} patterns simulated (extensions.sift.replay.sample)")
+        if replay.get("simulator") == "verilator":
+            notes.append("replay: Verilator runs cell models made from the Liberty functions ATPG also used; "
+                         + (f"the {ic['replayed']} patterns on Icarus use the PDK's own models"
+                            if ic else "no Icarus sample checked them against the PDK's models"))
+        if replay.get("fallback"):
+            notes.append(f"replay: {replay['fallback']}")
+    # limits from the design
+    fl = db_.get("flops") or {}
+    if fl.get("excluded"):
+        notes.append(f"{fl['excluded']} flip-flop(s) excluded from scan (extensions.sift.exclude)")
+    blocked = [f for f in fixes if f.get("fix") == "xblk"]
+    if blocked:
+        notes.append(f"{len(blocked)} macro output net(s) blocked in test mode: the macros' own logic is not tested")
+    lat = [f for f in drc if f["rule"] == "latch" and f["severity"] == "info"]
+    if lat:
+        notes.append(f"{len(lat)} latch(es) transparent in test mode: tested as wires, not as storage")
+    if atpg:
+        notes.append("coverage: stuck-at faults of the test view (one capture cycle, scan enable 0, held inputs at "
+                     "their values); Quaigh lists no undetected faults, so no breakdown by hierarchy")
+    sts = [s for _, s, _ in items]
+    overall = ("failed" if "failed" in sts else "inconclusive" if "inconclusive" in sts
+               else "omitted" if "omitted" in sts else "passed")
+    return {"verdict": overall, "items": items, "notes": notes}
+
+
+def line(v: dict) -> str:
+    """One line: the DFT verdict and what it rests on."""
+    bad = [n for n, s, _ in v["items"] if s in ("failed", "inconclusive", "omitted")]
+    return f"DFT {v['verdict'].upper()}" + (f" ({', '.join(bad)})" if bad else "") + (
+        f"; {len(v['notes'])} notes" if v["notes"] else "")
+
+
+def volume(model) -> dict:
+    """Test time and data volume of the pattern model."""
+    n, nc, L = len(model.patterns), len(model.chains), model.L
+    cycles = n * (L + 1) + L  # each pattern a load (overlapped with the last unload) and a capture; a final unload
+    bits = care = 0
+    for pt in model.patterns:
+        for s in pt["load"] + pt["unload"] + [pt["pi"], pt["po"]]:
+            bits += len(s)
+            care += sum(ch != "X" for ch in s)
+    return {"patterns": n, "chains": nc, "shift_length": L, "cycles": cycles, "period_ns": model.period,
+            "time_ms": round(cycles * model.period * 1e-6, 3), "data_bits": bits, "care_bits": care}
+
+
+def _f(x):
+    return f"{x:g}" if isinstance(x, float) else str(x)
+
+
+def markdown(top: str, v: dict, db_: dict, signoff: dict | None, vol: dict | None, files: dict) -> str:
+    out = [f"# SiFT report: {top}", "", f"## DFT verification: {v['verdict'].upper()}", "",
+           "| item | status | detail |", "|---|---|---|"]
+    out += [f"| {n} | {s} | {d.replace('|', '/')} |" for n, s, d in v["items"]]
+    if v["notes"]:
+        out += ["", "Limits of what was checked:", ""] + [f"- {x}" for x in v["notes"]]
+    fixes = db_.get("fixes") or []
+    drc = [f for f in db_.get("drc") or [] if f["severity"] in ("error", "warning")]
+    out += ["", "## Design rules and test-mode fixes", ""]
+    if fixes:
+        out += ["| fix | what | cells added |", "|---|---|---|"]
+        out += [f"| {f['fix']} | {f['what']} | {', '.join(f['added']) or '-'} |" for f in fixes]
+    else:
+        out.append("No test-mode logic was needed.")
+    if drc:
+        out += ["", "| rule | severity | finding |", "|---|---|---|"]
+        out += [f"| {f['rule']} | {f['severity']} | {f['what'].replace('|', '/')} |" for f in drc[:30]]
+        if len(drc) > 30:
+            out.append(f"| ... | | {len(drc) - 30} more in sift.json |")
+    hold = (db_.get("constraints") or {}).get("hold") or {}
+    if hold:
+        out += ["", "Held during test: " + ", ".join(f"`{p}` = {v_}" for p, v_ in sorted(hold.items())) + "."]
+    chains = db_.get("chains") or []
+    if chains:
+        out += ["", "## Scan chains", "", "| chain | scan in | scan out | length | inverting links | wirelength |",
+                "|---|---|---|---|---|---|"]
+        out += [f"| {k} | {c['si']} | {c['so']} | {c['length']} | {len(c['inverted'])} | "
+                f"{_f(c.get('wirelength_um', '-'))} um |" for k, c in enumerate(chains)]
+        sc = db_.get("scan_cells") or {}
+        if sc.get("skipped"):
+            out.append(f"\nNot scanned: {len(sc['skipped'])} flip-flop(s), e.g. "
+                       + ", ".join(f"{x['instance']} ({x['reason']})" for x in sc["skipped"][:4]) + ".")
+    t = (signoff or {}).get("sift_timing") or {}
+    modes = [m for m in ("shift", "capture") if isinstance(t.get(m), dict)]
+    if modes:
+        out += ["", "## Test-mode timing", "", "| mode | worst setup | worst hold | slew / cap / fanout violations | corners | SDC |",
+                "|---|---|---|---|---|---|"]
+        for m in modes:
+            x = t[m]
+            drv = x.get("drv") or {}
+            out.append(f"| {m}{' (' + _f(x['period']) + ' ns)' if x.get('period') else ''} | {x['wns']} ns | "
+                       f"{x['whs']} ns | {drv.get('slew')} / {drv.get('cap')} / {drv.get('fanout')} | {x['corners']} | "
+                       f"{os.path.basename(x['sdc'])} |")
+    atpg = db_.get("atpg")
+    if atpg:
+        cov = atpg["coverage"]
+        net = cov.get("network") or {}
+        und = cov["faults"] - cov["detected"]
+        out += ["", "## Coverage", "", "| fault class | faults | share |", "|---|---|---|",
+                f"| detected | {cov['detected']} | {cov['detected'] / max(cov['faults'], 1):.2%} |",
+                f"| undetected (see the verdict: proven untestable when Quaigh's count agrees) | {und} | "
+                f"{und / max(cov['faults'], 1):.2%} |",
+                f"| all (collapsed stuck-at faults of the test view) | {cov['faults']} | |", "",
+                f"Test view: {net.get('inputs', '?')} inputs, {net.get('outputs', '?')} outputs, {net.get('gates', '?')} "
+                f"gates, {net.get('faults', '?')} faults before collapsing. ATPG {_f(atpg.get('seconds'))} s."]
+    if vol:
+        out += ["", "## Test time and data volume", "", "| quantity | value |", "|---|---|",
+                f"| patterns | {vol['patterns']} |",
+                f"| chains, longest | {vol['chains']}, {vol['shift_length']} |",
+                f"| tester cycles | {vol['cycles']} ({vol['period_ns']:g} ns each) |",
+                f"| test time | {vol['time_ms']} ms |",
+                f"| data | {vol['data_bits']} bits, {vol['care_bits']} compared or applied (rest X) |"]
+    if files:
+        out += ["", "## Files", ""] + [f"- {k}: `{p}`" for k, p in files.items()]
+    return "\n".join(out) + "\n"
