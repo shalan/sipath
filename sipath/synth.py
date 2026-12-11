@@ -418,15 +418,13 @@ def _proof_sides(pdk, d, netlist, fe, interface_json=None):
     return gold, gate, cells
 
 
-def equiv_script(pdk, d, netlist: str, depth: int, reset: tuple[str, int] | None, timeout: int,
-                 fe: str = "yosys", macro_sep: str = "__") -> str:
-    """Yosys script: the RTL (as synthesis reads it) against the gate-level
-    netlist (cell functions from the Liberty file), as a miter checked from
-    reset for ``depth`` clock cycles (bounded: equal outputs in every cycle of
-    every input sequence from reset)."""
+def equiv_script(pdk, d, netlist: str, rtlil: str, json_path: str, fe: str = "yosys", macro_sep: str = "__") -> str:
+    """Yosys script: the RTL (as synthesis reads it) against the gate-level netlist (cell functions from the
+    Liberty file) as a miter of their outputs, the RTL's undefined bits as don't-cares (``-ignore_gold_x``),
+    written as RTLIL, and its flops with the wires on their outputs as JSON (``flop_bits``), for
+    ``bounded_sat_script``."""
     gold, gate, cells = _proof_sides(pdk, d, netlist, fe)
     cut = _cut_macros(cells, macro_sep)
-    rst = f" -set-at 1 in_{reset[0]} {reset[1]}" if reset else ""
     return "\n".join([
         *gold, *cut, f"rename {d.top} gold", "design -stash gold",
         *gate, *cut, f"rename {d.top} gate",
@@ -434,8 +432,27 @@ def equiv_script(pdk, d, netlist: str, depth: int, reset: tuple[str, int] | None
         "design -copy-from gold -as gold gold", "design -copy-from gate -as gate gate",
         "miter -equiv -flatten -make_assert -ignore_gold_x gold gate miter", "hierarchy -top miter",
         "async2sync", "opt_clean",
-        f"sat -verify -prove-asserts -set-init-undef -set-def-inputs{rst} -seq {depth} "
-        f"-timeout {timeout} miter", ""])
+        "select -set ff miter/t:*dff* miter/t:*DFF* %u miter/t:$ff %u", "select -set ffw @ff %co:+[Q] w:* %i",
+        "select @ff @ffw %u", f"write_json -selected {json_path}", "select -clear", f"write_rtlil {rtlil}", ""])
+
+
+def bounded_sat_script(rtlil: str, flops: dict, depth: int, reset: tuple[str, int] | None, timeout: int) -> str:
+    """Yosys script: the miter of ``equiv_script`` checked from power-up for ``depth`` clock cycles, reset held
+    in the first: equal outputs in every cycle of every input sequence, wherever the RTL's are defined. The
+    RTL's flops start undefined (``-set-all-undef-at 1``: a register it never set is a don't-care); the
+    netlist's start at any defined value (``-set-def-at 1``), as hardware powers up: every power-up state is
+    covered, without the netlist's gates spreading an undefined value further than the RTL's muxes do (#157:
+    picorv32's unreset registers failed falsely when both sides started undefined). A netlist register that
+    should have been reset still differs: some power-up value shows it. An RTL register bit with an initial
+    value is left out of ``flops`` (#163) and starts at it. The first command finds a power-up state the
+    assumptions admit: without one the proof holds of nothing (``_bounded`` refuses it)."""
+    rst = f" -set-at 1 in_{reset[0]} {reset[1]}" if reset else ""
+    und = "".join(f" -set-all-undef-at 1 {b}" for b in flops["gold"])
+    dfn = "".join(f" -set-def-at 1 {b}" for b in flops["gate"])
+    assume = f"-enable_undef -set-def-inputs{rst}{und}{dfn}"
+    return (f"read_rtlil {rtlil}\nhierarchy -top miter\n"
+            f"sat -seq 1 {assume} -timeout {timeout} miter\n"
+            f"sat -verify -prove-asserts {assume} -seq {depth} -timeout {timeout} miter\n")
 
 
 # equiv_induct and equiv_simple look back this many cycles; the base check from reset covers as many
@@ -1099,27 +1116,52 @@ def _equivalence(ctx, netlist: str, macro_sep: str = "__") -> dict:
 
 
 def _bounded(ctx, netlist: str, depth: int, reset: tuple[str, int] | None, timeout: int, macro_sep: str = "__") -> dict:
-    """The miter from reset for ``depth`` cycles: equivalent, or inconclusive (timeout); a counterexample raises."""
+    """The miter from reset for ``depth`` cycles: equivalent, or inconclusive (timeout); a counterexample raises.
+    The miter is built first (equiv_miter.*: its RTLIL and flop names), then checked (equiv.*)."""
+    import json
     d, pdk = ctx.design, ctx.pdk
+    rtlil, js = ctx.path("equiv_miter.il"), ctx.path("equiv_miter.json")
+    build = ctx.path("equiv_miter.ys")
+    with open(build, "w") as f:
+        f.write(equiv_script(pdk, d, netlist, rtlil, js, ctx.outputs.get("frontend", "yosys"), macro_sep))
+    try:
+        yosys.script(ctx, build, ctx.path("equiv_miter.log"), ctx.path("equiv_miter.out"))
+        with open(js) as fh:
+            miter = json.load(fh)["modules"].get("miter")
+        if miter is None and not os.path.getsize(rtlil):
+            raise ValueError("no miter in its RTLIL or JSON")
+        # a miter with no flops writes no module (an empty selection): its difference, if any, is combinational
+        flops = flop_bits(miter) if miter is not None else {"gold": [], "gate": []}
+    except Exception as e:  # noqa: BLE001
+        raise RuntimeError(f"synth: equivalence check did not run to a result: the miter was not built "
+                           f"(log {ctx.path('equiv_miter.log')}): {str(e)[:300]}") from e
     script = ctx.path("equiv.ys")
     with open(script, "w") as f:
-        f.write(equiv_script(pdk, d, netlist, depth, reset, timeout, ctx.outputs.get("frontend", "yosys"), macro_sep))
+        f.write(bounded_sat_script(rtlil, flops, depth, reset, timeout))
     log = ctx.path("equiv.log")
     try:
         yosys.script(ctx, script, log, ctx.path("equiv.out"))
     except Exception:
         pass  # the log tells: a counterexample (FAIL) or a timeout
+    finally:
+        for f in (rtlil, js):  # large (picorv32: 18 MB of RTLIL), and the scripts rebuild them
+            if os.path.isfile(f):
+                os.remove(f)
     text = ""
     if os.path.isfile(log):
         with open(log, errors="replace") as fh:
             text = fh.read()
-    res = {"depth": depth, "reset": f"{reset[0]}={reset[1]}" if reset else None, "log": log}
+    res = {"depth": depth, "reset": f"{reset[0]}={reset[1]}" if reset else None, "log": log,
+           "flops": {k: len(v) for k, v in flops.items()}}
     if "SAT proof finished - no model found: SUCCESS" in text:
+        if "SAT solving finished - model found:" not in text:  # the assumptions contradict: a proof of nothing
+            raise RuntimeError(f"synth: equivalence check did not run to a result: no power-up state satisfies "
+                               f"its assumptions (log {log})")
         res["result"] = f"equivalent for {depth} cycles from reset"
     elif "FAIL" in text and "model found" in text:
         tail = text[text.rfind("Time Signal Name"):][:3000] if "Time Signal Name" in text else text[-3000:]
-        hint = "" if reset else (" (no reset port recognised, so the registers start undefined; name it with "
-                                 "equiv_reset, e.g. PRESETn:0)")
+        hint = "" if reset else (" (no reset port recognised, so the RTL's registers start undefined and the "
+                                 "netlist's at any value; name it with equiv_reset, e.g. PRESETn:0)")
         raise RuntimeError(f"synth: the netlist differs from the RTL within {depth} cycles from reset{hint} "
                            f"(log {log}):\n{tail}")
     elif "timeout" in text.lower() or "Interrupted" in text:

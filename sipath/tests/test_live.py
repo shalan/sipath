@@ -40,7 +40,6 @@ class LiveRtl(unittest.TestCase):
         self.assertIn("state[0]", sy.outputs["equiv"]["induction"]["unproven"])
         # a netlist with one gate changed is refused
         from sipath import synth
-        from sipath.signoff import run_tool
         with open(sy.outputs["netlist"]) as fh:
             good = fh.read()
         bad = re.sub(r"sky130_fd_sc_hd__nand2_1 ", "sky130_fd_sc_hd__nor2_1 ", good, count=1)
@@ -48,17 +47,12 @@ class LiveRtl(unittest.TestCase):
         bad_v = os.path.join(sy.dir, "bad.v")
         with open(bad_v, "w") as fh:
             fh.write(bad)
-        script = os.path.join(sy.dir, "bad_equiv.ys")
-        with open(script, "w") as fh:
-            fh.write(synth.equiv_script(f.pdk, f.design, bad_v, 10, ("rst_n", 0), 600))
-        ctx = types.SimpleNamespace(dir=sy.dir, runner=f.runner, config=None, path=lambda n: os.path.join(sy.dir, n))
-        try:
-            run_tool(ctx, ["yosys", "-q", "-l", os.path.join(sy.dir, "bad_equiv.log"), "-s", script],
-                     os.path.join(sy.dir, "bad_equiv.out"))
-        except Exception:
-            pass
-        with open(os.path.join(sy.dir, "bad_equiv.log")) as fh:
-            self.assertIn("FAIL", fh.read())
+        bad_dir = os.path.join(sy.dir, "bad")
+        os.makedirs(bad_dir, exist_ok=True)
+        ctx = types.SimpleNamespace(dir=bad_dir, runner=f.runner, config=None, design=f.design, pdk=f.pdk,
+                                    outputs={}, path=lambda n: os.path.join(bad_dir, n))
+        with self.assertRaisesRegex(RuntimeError, "differs from the RTL within 10 cycles"):
+            synth._bounded(ctx, bad_v, 10, ("rst_n", 0), 600)
         self.assertEqual((sy.metrics["synth_period_ns"], sy.metrics["abc_target_ps"]), (10.0, None))  # no -D target
         sweep = sy.outputs["abc_sweep"]  # abc_sweep auto: the delay set plus area_map, one picked
         self.assertEqual(len(sweep["results"]), 6)
@@ -357,7 +351,15 @@ class LiveEquivalence(unittest.TestCase):
         "t5": "module t5(clk, ld, k, o, alarm);\n  input clk, ld;\n  input [1:0] k;\n  output [1:0] o;\n  output alarm;\n"
               "  reg [1:0] w, outr;\n  wire [1:0] s = {w[0], w[1]};\n"
               "  always @(posedge clk) begin w <= ld ? k : (w ^ s); outr <= s ^ w; end\n"
-              "  assign o = outr;\n  assign alarm = 1'b0;\nendmodule\n"}
+              "  assign o = outr;\n  assign alarm = 1'b0;\nendmodule\n",
+        # #157 in small: an unreset register selecting between equal values. With s undefined the RTL's mux is
+        # defined (both inputs d); the netlist's mux2 cell, a function of S, is not.
+        "t7": "module t7(clk, en, din, d, o, q2);\n  input clk, en, din, d;\n  output o, q2;\n  reg s;\n"
+              "  always @(posedge clk) if (en) s <= din;\n  assign o = s ? d : d;\n  assign q2 = s;\nendmodule\n"}
+    T7 = ("module t7(clk, en, din, d, o, q2);\n  input clk;\n  input en;\n  input din;\n  input d;\n  output o;\n"
+          "  output q2;\n  wire sn;\n  %s\n"
+          "  sky130_fd_sc_hd__dfxtp_1 s_reg (.CLK(clk), .D(sn), .Q(q2));\n"
+          "  sky130_fd_sc_hd__mux2_1 m (.A0(d), .A1(d), .S(q2), .X(o));\nendmodule\n")
     # t5 as synthesis may move it (#135): s, a one-to-one function of w, registered from w's next value, and
     # w kept. At power-up the netlist's s need not be that function of its w, which no RTL state matches.
     T5 = ("module t5(clk, ld, k, o, alarm);\n  input clk;\n  input ld;\n  input [1:0] k;\n  output [1:0] o;\n"
@@ -419,6 +421,17 @@ class LiveEquivalence(unittest.TestCase):
                     self.check("initq", mapped, {"equiv": mode})
         with unittest.mock.patch.dict(self.RTL, initq=rtl.replace(" = 1'b1", "")):
             self.assertTrue(self.check("initq", mapped, {})["result"].startswith("equivalent"))
+
+    def test_an_unreset_register_is_not_a_false_difference(self):
+        """#157: the netlist's registers start at any defined value, the RTL's undefined. Both undefined, the
+        netlist's mux2 spread s's X to o where the RTL's mux was defined, and the bounded check failed falsely.
+        A netlist that loads s every cycle (its enable dropped) still differs."""
+        good = self.T7 % "sky130_fd_sc_hd__mux2_1 e (.A0(q2), .A1(din), .S(en), .X(sn));"
+        r = self.check("t7", good, {"equiv": "bounded"})
+        self.assertEqual(r["result"], "equivalent for 10 cycles from reset")
+        self.assertEqual(r["flops"], {"gold": 1, "gate": 1})
+        with self.assertRaisesRegex(RuntimeError, "differs from the RTL within 10 cycles"):
+            self.check("t7", self.T7 % "sky130_fd_sc_hd__buf_1 e (.A(din), .X(sn));", {"equiv": "bounded"})
 
     def test_a_wrong_reset_value_is_found(self):
         gate = ("module t3(clk, rst_n, d, q);\n  input clk;\n  input rst_n;\n  input d;\n  output q;\n"
