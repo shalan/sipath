@@ -1730,15 +1730,18 @@ class LiveMacroPlacers(unittest.TestCase):
 
 
 def _precheck_image():
-    """The precheck image the configuration names (SIPATH_PRECHECK_IMAGE: CI builds one), else the locked one,
-    when it is present here (it is built locally: docker/precheck)."""
+    """The precheck image the configuration names (by default the SiPath tools image; SIPATH_PRECHECK_IMAGE),
+    else the locked split one, when Docker has it here; None without it or without Docker."""
     import subprocess
     from sipath import toolchain
     from sipath.config import Config
     ref = Config.load().precheck_image or toolchain.lock()["images"].get("precheck", {}).get("ref")
     if not ref:
         return None
-    r = subprocess.run(["docker", "image", "inspect", ref], capture_output=True)
+    try:
+        r = subprocess.run(["docker", "image", "inspect", ref], capture_output=True)
+    except FileNotFoundError:  # no Docker (the native runtime): the precheck cannot run
+        return None
     return ref if r.returncode == 0 else None
 
 
@@ -1961,9 +1964,10 @@ class LiveMagic(unittest.TestCase):
 class LiveOpenFrame(unittest.TestCase):
     """A design in the OpenFrame harness end to end: the wrapper signed off
     (DRC, density, antennas, timing, harness conformance), integrated into the
-    frame's layout with the seal ring, the chip GDS checked, and (with the
-    precheck image) ChipFoundry's cf-precheck, whose Netgen LVS stands in for
-    the KLayout LVS (the amd64 image's KLayout does not finish it)."""
+    frame's layout with the seal ring, the chip GDS checked, and ChipFoundry's
+    cf-precheck, whose Netgen LVS stands in for the KLayout LVS (the amd64
+    image's KLayout does not finish it). The precheck is required: without its
+    image the test fails, since a run that left it out would pass with no LVS."""
 
     def test_openframe_gcd8_to_chip(self):
         from sipath import designfile
@@ -1977,12 +1981,12 @@ class LiveOpenFrame(unittest.TestCase):
         flow = [s for s in spec if s["step"] not in ("signoff", "integrate")]
         flow += [{"step": "signoff", "variants": [{"checks": checks, "require": checks}]}]
         image = _precheck_image()
+        self.assertTrue(image, "the cf-precheck image is missing (the default SiPath tools image carries it; "
+                               "see sipath doctor): its Netgen LVS is this test's only LVS")
         evidence = os.environ.get("SIPATH_QUALIFY_PRECHECK_REPORT")
         if evidence:
-            self.assertTrue(image, "full qualification requires the candidate cf-precheck image")
             self.assertEqual(image, os.environ["SIPATH_PRECHECK_IMAGE"])
-        if image:
-            flow.append({"step": "precheck"})
+        flow.append({"step": "precheck"})
         flow.append({"step": "integrate", "variants": [{"seal_ring": True}]})
         f = designfile.run(d, wd, RUNNER, flow_steps=flow)
         s = _read_json(f.steps["signoff"].selected.outputs["signoff"])
@@ -1991,14 +1995,13 @@ class LiveOpenFrame(unittest.TestCase):
         self.assertTrue(s["harness"]["pass"])
         self.assertEqual((s["timing"]["drv_slew"], s["timing"]["drv_cap"], s["timing"]["drv_fanout"]), (0, 0, 0))
         self.assertEqual([c["pin"] for c in f.steps["place"].selected.outputs["pin_repeaters"]], ["resetb_l"])
-        if image:
-            pc = f.steps["precheck"].selected.outputs["precheck"]
-            self.assertTrue(pc["pass"], pc.get("failed"))
-            self.assertIn("lvs", pc["passed"])
-            if evidence:
-                self.assertNotIn("precheck_exit", f.steps["precheck"].selected.outputs)
-                _write_json(evidence, {"image": image, "pass": pc["pass"], "passed": pc["passed"],
-                                       "skipped": pc["skipped"], "version": pc["version"]})
+        pc = f.steps["precheck"].selected.outputs["precheck"]
+        self.assertTrue(pc["pass"], pc.get("failed"))
+        self.assertIn("lvs", pc["passed"])
+        if evidence:
+            self.assertNotIn("precheck_exit", f.steps["precheck"].selected.outputs)
+            _write_json(evidence, {"image": image, "pass": pc["pass"], "passed": pc["passed"],
+                                   "skipped": pc["skipped"], "version": pc["version"]})
         it = f.steps["integrate"].selected
         chk = it.outputs["chipcheck"]
         self.assertTrue(chk["pass"], chk)
