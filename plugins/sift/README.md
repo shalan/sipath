@@ -7,8 +7,8 @@ package (`plugins/sift`, distribution `sipath-sift`): sipath does not depend
 on it, and it brings its own tools image. M0 and M1 are done (scan, stuck-at
 ATPG, replay on the routed netlist; design rules with test-mode fixes,
 equivalence and test-mode timing checks, STIL, testbench and report). M2 is in
-progress: several chains, clock domains, a test-time target, and boundary scan
-with a TAP so far; SVF and access to the chains through JTAG next.
+progress: several chains, clock domains, a test-time target, boundary scan with
+a TAP, and the chains through JTAG with an SVF so far.
 
 ## Steps and checks
 
@@ -175,6 +175,49 @@ change at Update-DR), and INTEST (the core's inputs come from the cells). The
 report has a line for it. gcd8 (`examples/gcd8_jtag_sift.yaml`): 26 cells, 111
 TAP and cell flip-flops, 73 of 73 checks; coverage and scan replay unchanged.
 
+### The chains through JTAG
+
+`access: both` (with boundary scan) adds a sixth instruction, SCAN 0100, which
+puts the chains behind the boundary register: TDI, the boundary cells, chain 0,
+..., the last chain, TDO. The chains keep their own ports as well. The BSDL
+lists SCAN as a private instruction.
+
+```yaml
+clock_nets: [sift_c_clk]          # the clock tree starts at the SCAN clock mux
+extensions:
+  sift:
+    access: both
+    boundary_scan: {enable: true}
+```
+
+Under SCAN the core's clocks come from TCK, gated by the TAP so they pulse only
+in Capture-DR and Shift-DR; inputs that drive a reset are forced inactive and
+test mode is on (an OR with the TAP's select). The input cells drive the core
+from their shift stage, so a pattern's input values shift in with it, and the
+output cells capture the core's outputs. `sift_stitch` adds the hookup after
+stitching: per chain a mux on the scan-in (the port, or the previous segment
+under SCAN) and a lockup latch open while TCK is low, an OR of the scan enable
+with the TAP's, and the TAP's return from the last chain's scan-out. Only
+rising-edge scan flops can sit behind the TAP; `sift_stitch` refuses others
+(mixclk: use `direct`).
+
+Each core clock goes through a library mux (`sift_jtag_scan_clkmux_<k>`) that
+drives `sift_c_<clock>`. sipath builds clock trees from the clock ports or the
+design's `clock_nets`, and a tree from the port would end at the mux, so
+`sift_prep` asks for `clock_nets: [sift_c_<clock>, ...]`.
+
+`sift_replay` writes `patterns/<top>.svf`: TRST, the TAP to Run-Test/Idle,
+`SIR 4 TDI (4)`, then one `SDR` per pattern with TDI, TDO and MASK. Each SDR
+unloads the previous pattern (its Capture-DR is that pattern's capture) and
+loads the next; the last one only unloads. The unload checks the chains and the
+output cells; input cells are masked. It also replays the first
+`replay.jtag_sample` patterns (default 8, 0 for all) through the TAP pins alone
+on the routed netlist with the PDK's models, and the report has a line for it.
+gcd8: a 54-bit register, 44 patterns, 0.27 ms at a 100 ns TCK. dftbad (5
+test-mode fixes): 52 bits, 17 patterns. An independent player that walks the
+TAP from the SVF text alone, with every input but the TAP pins at 0, matched
+all 1,628 and 714 checked bits; a flipped TDO bit failed.
+
 The STIL and the pattern testbench begin with a `test_setup` cycle that gives
 held inputs their opposite value first: a reset held from power-up, like
 trst_n, then has an edge a simulator sees.
@@ -190,7 +233,9 @@ trst_n, then has an edge a simulator sees.
 - Every clock pulses together in capture (no per-clock capture).
 - Boundary scan: no cells on inout pins (refused), no observe-only cells, and
   TCK is not in the design's SDC: add a `create_clock` for it to time the TAP.
-  The scan chains are reached through their own ports, not through the TAP yet.
+  Behind the TAP (`access: both`) only rising-edge scan flops, and
+  `clock_nets` must name the SCAN clock muxes' outputs. `access: jtag` (no scan
+  ports) is not in this release.
 - OpenROAD fills chains to the length limit: chains can differ by more than
   one flop (dftbad: 7, 7, 7, 5), with the longest chain as short as possible.
 

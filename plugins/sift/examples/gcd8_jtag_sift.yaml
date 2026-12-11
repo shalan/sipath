@@ -1,7 +1,10 @@
 # gcd8 with SiFT and boundary scan: a BC_1 cell on every pin but clk and rst_n,
 # SiFT's TAP (tck, tms, tdi, tdo, trst_n), a BSDL from sift_prep, and the JTAG
 # self-test on the routed netlist in sift_replay. Two scan chains, reached through
-# their own ports; trst_n is held low during scan test.
+# their own ports and through the TAP's SCAN instruction (access: both): sift_replay
+# writes patterns/gcd8.svf and replays patterns through the TAP pins alone.
+# trst_n is held low during scan test through the ports. Under SCAN the core's clock
+# comes from a mux, so the clock tree starts at its output (clock_nets).
 #   python3 -m sipath run plugins/sift/examples/gcd8_jtag_sift.yaml runs/gcd8_jtag   (from the repository root)
 name: gcd8_jtag_sift
 top: gcd8
@@ -12,10 +15,12 @@ sdc: ../../../sipath/examples/rtl/gcd8.sdc
 core_utilization: 0.35
 core_margin: 6.0
 is_core: false
+clock_nets: [sift_c_clk]   # the SCAN clock mux's output: the clock tree starts there
 plugins: [sipath_sift]
 extensions:
   sift:
     chains: {max: 2}
+    access: both
     boundary_scan: {enable: true}
     tap: {idcode: '0x1234567f'}
 flow:

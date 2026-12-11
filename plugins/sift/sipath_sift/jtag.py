@@ -17,6 +17,9 @@ import re
 
 RTL = os.path.join(os.path.dirname(__file__), "rtl", "sift_jtag.v")
 PREFIX = "sift_jtag_"  # every instance the TAP and the cells add
+SCAN_PREFIX = "sift_jtag_scan_"  # the chains' hookup to the TAP (sift_stitch): muxes, lockup latches, OR, return
+SCAN_RET = SCAN_PREFIX + "ret_buf"
+SCAN_IR = "0100"  # the chains through JTAG (a private instruction in the BSDL)
 TEST_HOLDS = {"trst_n": 0, "tck": 0, "tms": 1, "tdi": 0}  # during scan test (keys: tap.pins)
 IR = {"EXTEST": "0000", "SAMPLE": "0001", "PRELOAD": "0001", "IDCODE": "0010", "INTEST": "0011",
       "BYPASS": "1111"}
@@ -56,10 +59,15 @@ def _ref(bit: str, prefix: str = "") -> str:
     return _ident(prefix + bit)
 
 
-def wrapper(top: str, core: str, ports, cells: list[dict], pins: dict, idcode: int) -> str:
+def wrapper(top: str, core: str, ports, cells: list[dict], pins: dict, idcode: int, scan: dict | None = None) -> str:
     """The new top: ``top``'s functional ports and the JTAG pins (``pins``: tck, tms, tdi, tdo, trst_n), the core
     (module ``core``, instance ``sift_core``), SiFT's TAP (``sift_jtag_tap``) and one cell per entry of ``cells``
-    (``sift_jtag_bsr_<k>``). Pins without a cell connect straight through."""
+    (``sift_jtag_bsr_<k>``). Pins without a cell connect straight through. ``scan``: the chains through JTAG:
+    {"clocks": [ports], "resets": {port: inactive value}, "buffer": (cell, in pin, out pin), "mux": (cell, a0, a1,
+    s, x)}: under SCAN the clocks are the TAP's gated TCK (one library mux per clock, ``<SCAN_PREFIX>clkmux_<k>``,
+    driving the core's clock net ``sift_c_<clock>``: the clock tree starts there) and the resets inactive; the TAP's scan-out return is the buffer ``SCAN_RET`` (on the
+    boundary register's end until sift_stitch moves it to the last chain's scan-out); the TAP's scan enable is the
+    net ``sift_scan_se`` (sift_stitch ORs it into the chains' scan enable)."""
     n = len(cells)
     names = [p.name for p in ports] + [pins[k] for k in ("tck", "tms", "tdi", "trst_n", "tdo")]
     out = [f"module {_ident(top)} ({', '.join(_ident(x) for x in names)});"]
@@ -70,37 +78,60 @@ def wrapper(top: str, core: str, ports, cells: list[dict], pins: dict, idcode: i
     for p in ports:
         out.append(f"  wire {_decl(p, 'sift_c_')};")
     out.append(f"  wire [{n}:0] sift_bs_chain;")
-    out.append("  wire sift_bs_shift, sift_bs_capture, sift_bs_update, sift_bs_mode_out, sift_bs_mode_in;")
+    out.append("  wire sift_bs_shift, sift_bs_capture, sift_bs_capture_in, sift_bs_update, sift_bs_mode_out, "
+               "sift_bs_mode_in;")
+    out.append("  wire sift_scan_clk, sift_scan_ret;")
+    keep = "  (* keep *) wire" if scan else "  wire"
+    out.append(f"{keep} sift_scan_se;")  # sift_stitch connects to these by name
+    out.append(f"{keep} sift_scan_sel;")
     out.append(f"  assign sift_bs_chain[0] = {_ident(pins['tdi'])};")
     tck, trst = _ident(pins["tck"]), _ident(pins["trst_n"])
-    out.append(f"  sift_tap #(.IDCODE(32'h{idcode:08x})) sift_jtag_tap (.tck({tck}), .tms({_ident(pins['tms'])}), "
-               f".tdi({_ident(pins['tdi'])}), .trst_n({trst}), .tdo({_ident(pins['tdo'])}), .tdo_en(), "
-               ".bsr_shift(sift_bs_shift), .bsr_capture(sift_bs_capture), .bsr_update(sift_bs_update), "
-               f".mode_out(sift_bs_mode_out), .mode_in(sift_bs_mode_in), .bsr_tdo(sift_bs_chain[{n}]));")
+    ret = "sift_scan_ret" if scan else "1'b0"
+    out.append(f"  sift_tap #(.IDCODE(32'h{idcode:08x}), .HAS_SCAN({1 if scan else 0})) sift_jtag_tap (.tck({tck}), "
+               f".tms({_ident(pins['tms'])}), .tdi({_ident(pins['tdi'])}), .trst_n({trst}), "
+               f".tdo({_ident(pins['tdo'])}), .tdo_en(), .bsr_shift(sift_bs_shift), .bsr_capture(sift_bs_capture), "
+               ".bsr_update(sift_bs_update), .mode_out(sift_bs_mode_out), .mode_in(sift_bs_mode_in), "
+               f".bsr_capture_in(sift_bs_capture_in), .bsr_tdo(sift_bs_chain[{n}]), .scan_sel(sift_scan_sel), "
+               f".scan_se(sift_scan_se), .scan_clk(sift_scan_clk), .scan_tdo({ret}));")
+    if scan:
+        cell, a, x = scan["buffer"]
+        out.append(f"  {cell} {SCAN_RET} (.{a}(sift_bs_chain[{n}]), .{x}(sift_scan_ret));")
     conns = ", ".join(f".{_ident(p.name)}({_ident('sift_c_' + p.name)})" for p in ports)
     out.append(f"  {_ident(core)} sift_core ({conns});")
     has = {c["bit"]: c for c in cells}
+    clocks = list((scan or {}).get("clocks") or [])
+    resets = dict((scan or {}).get("resets") or {})
     for p in ports:
         for b in p.bits():
             c = has.get(b)
             if c is None:
                 if p.direction == "input":
-                    out.append(f"  assign {_ref(b, 'sift_c_')} = {_ref(b)};")
+                    src = _ref(b)
+                    if b in clocks:
+                        mc, a0, a1, sp, xp = scan["mux"]
+                        out.append(f"  {mc} {SCAN_PREFIX}clkmux_{clocks.index(b)} (.{a0}({src}), .{a1}(sift_scan_clk), "
+                                   f".{sp}(sift_scan_sel), .{xp}({_ref(b, 'sift_c_')}));")
+                        continue
+                    if b in resets:
+                        src = f"sift_scan_sel ? 1'b{int(resets[b])} : {src}"
+                    out.append(f"  assign {_ref(b, 'sift_c_')} = {src};")
                 else:
                     out.append(f"  assign {_ref(b)} = {_ref(b, 'sift_c_')};")
                 continue
             k = c["cell"]
-            pi, po = (_ref(b), _ref(b, "sift_c_")) if p.direction == "input" else (_ref(b, "sift_c_"), _ref(b))
-            mode = "sift_bs_mode_in" if p.direction == "input" else "sift_bs_mode_out"
+            inp = p.direction == "input"
+            pi, po = (_ref(b), _ref(b, "sift_c_")) if inp else (_ref(b, "sift_c_"), _ref(b))
+            mode = "sift_bs_mode_in" if inp else "sift_bs_mode_out"
             out.append(f"  sift_bsr_cell sift_jtag_bsr_{k} (.tck({tck}), .trst_n({trst}), .shift(sift_bs_shift), "
-                       f".capture(sift_bs_capture), .update(sift_bs_update), .mode({mode}), "
+                       f".capture({'sift_bs_capture_in' if inp else 'sift_bs_capture'}), .update(sift_bs_update), "
+                       f".mode({mode}), .scan({'sift_scan_sel' if inp else '1' + chr(39) + 'b0'}), "
                        f".si(sift_bs_chain[{k}]), .pi({pi}), .so(sift_bs_chain[{k + 1}]), .po({po}));")
     out.append("endmodule")
     return "\n".join(out) + "\n"
 
 
 def bsdl(top: str, ports, cells: list[dict], pins: dict, idcode: int, tck_hz: float = 10e6,
-         linkage: list[tuple[str, str]] = ()) -> str:
+         linkage: list[tuple[str, str]] = (), scan: bool = False) -> str:
     """The BSDL (IEEE 1149.1-2001) of the wrapped design. Pins are numbered in port order (a macro has no
     package); cell 0 is the one next to TDO. ``linkage``: (name, direction) of other ports without a cell (scan
     test ports), listed as in or out bits."""
@@ -133,7 +164,7 @@ def bsdl(top: str, ports, cells: list[dict], pins: dict, idcode: int, tck_hz: fl
         func = "input" if c["dir"] == "input" else "output2"
         reg.append(f'    "{n - 1 - c["cell"]} (BC_1, {bsdl_bit(c["bit"])}, {func}, X)')
     idbits = f"{idcode:032b}"
-    ops_ = ", ".join(f"{k} ({v})" for k, v in IR.items())
+    ops_ = ", ".join(f"{k} ({v})" for k, v in [*IR.items(), *([("SCAN", SCAN_IR)] if scan else [])])
     lines = [
         f"-- BSDL for {top}, written by SiFT. Cell 0 is next to TDO.",
         f"entity {ent} is",
@@ -155,6 +186,8 @@ def bsdl(top: str, ports, cells: list[dict], pins: dict, idcode: int, tck_hz: fl
         f"  attribute INSTRUCTION_LENGTH of {ent} : entity is 4;",
         f'  attribute INSTRUCTION_OPCODE of {ent} : entity is "{ops_}";',
         f'  attribute INSTRUCTION_CAPTURE of {ent} : entity is "0001";',
+        # an opcode left out would mean BYPASS; SCAN selects the chains (private: not for board test)
+        *([f'  attribute INSTRUCTION_PRIVATE of {ent} : entity is "SCAN";'] if scan else []),
         f'  attribute IDCODE_REGISTER of {ent} : entity is "{idbits}";',
         f"  attribute REGISTER_ACCESS of {ent} : entity is",
         '    "BOUNDARY (EXTEST, SAMPLE, PRELOAD, INTEST), BYPASS (BYPASS), DEVICE_ID (IDCODE)";',
@@ -292,8 +325,8 @@ read_verilog {stub}
 read_verilog {wrapper} {rtl}
 hierarchy -check -top {top}
 synth -top {top} -flatten
-rename -hide w:* x:* %d w:sift_c_* %d
-rename -hide c:* c:sift_core %d
+rename -hide w:* x:* %d w:sift_c_* %d w:sift_scan_* %d w:sift_bs_chain %d
+rename -hide c:* c:sift_core %d c:sift_jtag_scan_* %d
 opt -purge
 dfflibmap -liberty {std} {du}
 opt
@@ -351,3 +384,150 @@ def merge(core_mod, wrap_mod, pins: dict):
         i.conns = {p: ren.get(n, n) for p, n in i.conns.items()}
         out.instances.append(i)
     return out
+
+
+def test_mode_or(mod, lib, tm: str, avoid) -> dict:
+    """Every load of the test-mode net moved to OR(test mode, the TAP's SCAN select): a fix record."""
+    from .edit import Editor
+    f = lib.find("a|b", ["a", "b"], avoid)
+    if f is None:
+        raise RuntimeError("sift_prep: no OR gate in the library for test mode under SCAN")
+    c, pins, o = f
+    ed = Editor(mod, prefix=SCAN_PREFIX)
+    loads = [(i, p) for i in mod.instances for p, n in i.conns.items()
+             if n == tm and not (lib.get(i.cell) and p in lib[i.cell].outputs)]
+    net = ed.net("tm")
+    inst = ed.cell("tm_or", c.name, {pins["a"]: tm, pins["b"]: "sift_scan_sel", o: net})
+    for i, p in loads:
+        i.conns[p] = net
+    return {"fix": "scan_tm", "what": f"test mode also on under the TAP's SCAN instruction ({len(loads)} pin(s))",
+            "added": [inst]}
+
+
+# ------------------------------------------------------------------ the chains through JTAG: SVF
+def scan_streams(mdl, cells: list[dict], ports) -> dict:
+    """The SCAN data register's bit streams for each pattern of the pattern model ``mdl`` (sipath_sift.patterns):
+    the register is the boundary cells (0 next to TDI) then chain 0 ... chain K-1 (TAP order = ``mdl.chains``).
+    Returns {"length", "tdi": [str per pattern], "tdo": [str per pattern + 1], "mask": [...]}: character t is the
+    bit shifted in (or out) at shift t, first shifted first. ``tdo[p]`` / ``mask[p]`` belong to the shift that loads
+    pattern p and unloads pattern p - 1 (all masked for p = 0); the last one unloads only."""
+    pis = {b: k for k, b in enumerate(mdl.pi)}
+    held = {n: v for n, r, v in mdl.inputs if r in ("held", "tie")}
+    pos = {b: k for k, b in enumerate(mdl.po)}
+    n = len(cells)
+    T = n + sum(ch["length"] for ch in mdl.chains)
+
+    def bsr_in(pt):  # shifted last: cell n-1 first ... cell 0 last
+        out = []
+        for c in reversed(cells):
+            b = c["bit"]
+            if c["dir"] == "input":
+                out.append(pt["pi"][pis[b]] if b in pis else str(held.get(b, 0)))
+            else:
+                out.append("0")
+        return "".join(out).replace("X", "0")
+
+    def bsr_out(pt):  # unloaded last: cell n-1 first
+        out = []
+        for c in reversed(cells):
+            b = c["bit"]
+            out.append(pt["po"][pos[b]] if c["dir"] == "output" and b in pos else "X")
+        return "".join(out)
+    tdi, tdo = [], []
+    for pt in mdl.patterns:
+        s = "".join(ld[len(ld) - ch["length"]:] for ld, ch in reversed(list(zip(pt["load"], mdl.chains))))
+        tdi.append((s + bsr_in(pt)).replace("X", "0"))
+    tdi.append("0" * T)
+    tdo.append("X" * T)
+    for pt in mdl.patterns:
+        s = "".join(ul[:ch["length"]] for ul, ch in reversed(list(zip(pt["unload"], mdl.chains))))
+        tdo.append(s + bsr_out(pt))
+    for v in tdi + tdo:
+        assert len(v) == T, (len(v), T)
+    return {"length": T, "tdi": tdi, "tdo": tdo}
+
+
+def _hex(bits: str, care: bool = False) -> str:
+    """SVF hex of a bit string, character t = bit t (shifted first = least significant); X as 0 (or as the mask)."""
+    v = 0
+    for t, ch in enumerate(bits):
+        if (ch != "X") if care else (ch == "1"):
+            v |= 1 << t
+    return f"{v:0{max(1, -(-len(bits) // 4))}x}"
+
+
+def svf(top: str, streams: dict, tck_period_ns: float = 100.0, title: str = "") -> str:
+    """Serial Vector Format: reset the TAP (TRST and five TMS), load SCAN, then one SDR per pattern (the last
+    unloads only): each SDR's Capture-DR is the capture of the pattern loaded before it."""
+    T = streams["length"]
+    L = [f"! {title or top}: stuck-at scan patterns through the TAP's SCAN instruction (SiFT)",
+         f"! {len(streams['tdi']) - 1} patterns, data register of {T} bits (boundary register then the chains)",
+         f"FREQUENCY {1e9 / tck_period_ns:.6g} HZ;", "TRST ON;", "TRST OFF;", "ENDIR IDLE;", "ENDDR IDLE;",
+         "STATE RESET;", "STATE IDLE;", f"SIR 4 TDI ({int(SCAN_IR, 2):x});"]
+    # SIR's TDI: bit 0 shifted first, as the TAP's instruction register takes it (SCAN_IR is written MSB first)
+    for p, (ti, to) in enumerate(zip(streams["tdi"], streams["tdo"])):
+        if p == 0:
+            L.append(f"SDR {T} TDI ({_hex(ti)});")
+        else:
+            L.append(f"! pattern {p - 1}" + (" unload" if p == len(streams["tdi"]) - 1 else f", load {p}"))
+            L.append(f"SDR {T} TDI ({_hex(ti)}) TDO ({_hex(to)}) MASK ({_hex(to, True)});")
+    L.append("STATE RESET;")
+    return "\n".join(L) + "\n"
+
+
+def scan_testbench(top: str, ports, pins: dict, streams: dict, holds: dict[str, int], period: float = 100.0,
+                   first: int = 0, count: int | None = None, extra=()) -> str:
+    """A self-checking testbench (module sift_jtag_scan_tb) doing what the SVF does through the TAP pins, for
+    patterns ``first`` .. ``first + count - 1`` (their loads and unloads): TRST, SCAN, then the SDRs. ``extra``:
+    the top's other ports (the scan ports), inputs held at ``holds``. Prints
+    SIFT_SCAN_FAIL lines and SIFT_SCAN_RESULT patterns=<n> failed=<n> mismatches=<n>."""
+    T = streams["length"]
+    np_ = len(streams["tdi"]) - 1
+    count = np_ - first if count is None else min(count, np_ - first)
+    tck, tms, tdi, tdo, trst = (_ident(pins[k]) for k in ("tck", "tms", "tdi", "tdo", "trst_n"))
+    h = period / 2
+    L = ["`timescale 1ns/1ps", f"// SiFT: scan patterns {first}..{first + count - 1} of {top} through the TAP "
+         f"(SCAN, {T}-bit data register)", "module sift_jtag_scan_tb;"]
+    ports = list(ports) + list(extra)
+    for p in ports:
+        kind = "reg" if p.direction == "input" else "wire"
+        L.append(f"  {kind} {_decl(p)};")
+    L.append(f"  reg {tck} = 0, {tms} = 1, {tdi} = 0, {trst} = 1;")
+    L.append(f"  wire {tdo};")
+    names = [p.name for p in ports] + [pins[k] for k in ("tck", "tms", "tdi", "trst_n", "tdo")]
+    L.append(f"  {_ident(top)} sift_dut ({', '.join(f'.{_ident(x)}({_ident(x)})' for x in names)});")
+    L += ["  integer sift_bad, sift_failed = 0, sift_mism = 0, sift_k;", "  reg sift_tdo;",
+          f"  reg [{T - 1}:0] sift_out, sift_in, sift_want, sift_care;",
+          "  task sift_clock(input t, input d); begin "
+          f"{tms} = t; {tdi} = d; #{h:g} sift_tdo = {tdo}; {tck} = 1; #{h:g} {tck} = 0; end endtask",
+          "  task sift_sdr; begin sift_clock(1, 0); sift_clock(0, 0); sift_clock(0, 0); "
+          f"for (sift_k = 0; sift_k < {T}; sift_k = sift_k + 1) begin sift_clock(sift_k == {T - 1}, sift_in[sift_k]); "
+          "sift_out[sift_k] = sift_tdo; end sift_clock(1, 0); sift_clock(0, 0); end endtask",
+          "  task sift_sir(input [3:0] v); integer k; begin sift_clock(1, 0); sift_clock(1, 0); sift_clock(0, 0); "
+          "sift_clock(0, 0); for (k = 0; k < 4; k = k + 1) sift_clock(k == 3, v[k]); sift_clock(1, 0); "
+          "sift_clock(0, 0); end endtask",
+          "  initial begin"]
+    for p in ports:
+        if p.direction == "input":
+            for b in p.bits():
+                L.append(f"    {_ref(b)} = 1'b{holds.get(b, 0)};")
+    L.append(f"    #{period:g} {trst} = 0; #{period:g} {trst} = 1; #{period:g};")
+    L.append("    repeat (5) sift_clock(1, 0); sift_clock(0, 0);")
+    L.append(f"    sift_sir(4'b{SCAN_IR});")
+
+    def lit(bits, care=False):
+        return f"{T}'h{_hex(bits, care)}"
+    for j in range(first, first + count + 1):  # SDR j loads pattern j (if any) and unloads pattern j - 1
+        ti = streams["tdi"][j] if j < first + count else "0" * T
+        L.append(f"    sift_in = {lit(ti)}; sift_sdr;")
+        if j > first:
+            to = streams["tdo"][j]
+            L.append(f"    sift_want = {lit(to)}; sift_care = {lit(to, True)};")
+            L.append("    sift_bad = 0; for (sift_k = 0; sift_k < " + str(T) + "; sift_k = sift_k + 1) "
+                     "if (sift_care[sift_k] && sift_out[sift_k] !== sift_want[sift_k]) sift_bad = sift_bad + 1;")
+            L.append(f"    if (sift_bad) begin sift_failed = sift_failed + 1; sift_mism = sift_mism + sift_bad; "
+                     f"$display(\"SIFT_SCAN_FAIL pattern=%0d mismatches=%0d\", {j - 1}, sift_bad); end")
+    L.append(f"    $display(\"SIFT_SCAN_RESULT patterns=%0d failed=%0d mismatches=%0d\", {count}, sift_failed, "
+             "sift_mism);")
+    L += ["    $finish;", "  end", "endmodule"]
+    return "\n".join(L) + "\n"

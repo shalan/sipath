@@ -100,6 +100,20 @@ def verdict(db_: dict, signoff: dict | None, replay: dict | None, min_coverage, 
                           f"{jt['checks'] - jt['failed']} of {jt['checks']} JTAG self-test checks through the TAP pins "
                           f"({jt['cells']} cells; IDCODE, BYPASS, SAMPLE, PRELOAD, EXTEST, INTEST) on the final "
                           "netlist with the PDK's models" + (f"; first: {jt['fails'][0]}" if jt["fails"] else "")))
+    # the chains through JTAG
+    if (db_.get("stitch") or {}).get("jtag_scan"):
+        js = (replay or {}).get("jtag_scan")
+        if not js:
+            items.append(("patterns through JTAG", "omitted", "not replayed"))
+        elif not js.get("replayed"):
+            items.append(("patterns through JTAG", "failed", js.get("reason") or "nothing replayed"))
+        else:
+            ok = not js["failed"]
+            items.append(("patterns through JTAG", "passed" if ok else "failed",
+                          f"{js['replayed'] - js['failed']} of {js['replayed']} patterns (of {js['of']}) through "
+                          f"the TAP's SCAN instruction on the final netlist with the PDK's models; {js['length']}-bit "
+                          f"data register; the SVF takes {js['time_ms']} ms at tap.tck_period"
+                          + (f"; first: {js['fails'][0]}" if js["fails"] else "")))
     # test-time target
     tgt = (db_.get("stitch") or {}).get("target")
     if tgt and vol:

@@ -141,3 +141,18 @@ fingerprint is computed before they are imported, so a change to them does not r
 **Proposal:** for `from . import x`, record `pkg.x` and follow `pkg/__init__.py` as a file without its imports;
 and read lazy imports from the AST whether or not the module is loaded yet. SiFT works around both: its
 `__init__.py` loads the step modules by name, and it has no lazy imports of its own modules.
+
+## 12. (not filed) A clock tree cannot start behind a clock mux unless the design names the net
+
+**Seen on:** SiFT with `access: both`, where each core clock goes through a mux (the functional clock or the
+TAP's gated TCK) before its flip-flops.
+
+**What happens:** `cts` builds trees on `design.clock_nets`, else on the nets of the clock ports. From the port,
+TritonCTS finds one sink (the mux), prints "Net clk has 1 sinks. Skipping" and builds nothing, and the mux then
+drives every flip-flop: signoff fails max fanout (gcd8: 29 on a `mux2_1`). A plugin that adds the mux cannot
+change where the tree starts, so SiFT asks the user to set `clock_nets: [sift_c_clk]`.
+
+**Proposal:** let a step record clock-tree roots for later steps (a checkpoint field, say `cts_roots`, that
+`clock_nets()` reads before the clock ports), or follow a clock port through a single combinational cell whose
+output carries the clock to the sinks.
+

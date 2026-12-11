@@ -138,6 +138,15 @@ class Tracing(unittest.TestCase):
         self.assertEqual(steps.tree_fanout(self.g, "scan_en"), 2)
         self.assertEqual(steps.tree_fanout(self.g, "rst_n"), 2)  # rst_n: ir1, f2; then one load per net
 
+    def test_chain_through_jtag_mux(self):
+        g = Graph(parse_verilog(SCANNED.replace(".SCD(scan_in_0)", ".SCD(si0)").replace(
+            "  INV ir1", "  wire si0, lq, sel;\n  MUX2 sift_jtag_scan_mux_0 (.A0(scan_in_0), .A1(lq), .S(sel), "
+            ".X(si0));\n  INV ir1"), "top"), lib())
+        self.assertIsNotNone(trace_chain(g, "scan_in_0", {"scan_out_0"})["error"])
+        r = trace_chain(g, "scan_in_0", {"scan_out_0"}, through={"sift_jtag_scan_mux_0": ("A0", "X")})
+        self.assertIsNone(r["error"])
+        self.assertEqual(r["cells"], ["f1", "f2"])
+
     def test_broken_chain(self):
         g = Graph(parse_verilog(SCANNED.replace(".SCD(q1b)", ".SCD(a)"), "top"), lib())
         r = trace_chain(g, "scan_in_0", {"scan_out_0"})
@@ -629,10 +638,17 @@ class BoundaryScan(unittest.TestCase):
         with self.assertRaises(ValueError):
             jtag.plan([Port("io", "inout")], set())
         w = jtag.wrapper("top", "top_core", self.PORTS, cells, self.PINS, 0x1234567F)
-        self.assertIn("sift_tap #(.IDCODE(32'h1234567f)) sift_jtag_tap", w)
+        self.assertIn("sift_tap #(.IDCODE(32'h1234567f), .HAS_SCAN(0)) sift_jtag_tap", w)
+        ws = jtag.wrapper("top", "top_core", self.PORTS, cells, self.PINS, 1,
+                          scan={"clocks": ["clk"], "resets": {}, "buffer": ("BUF", "A", "X"),
+                                "mux": ("MUX", "A0", "A1", "S", "X")})
+        self.assertIn(f"MUX {jtag.SCAN_PREFIX}clkmux_0 (.A0(clk), .A1(sift_scan_clk), .S(sift_scan_sel), "
+                      ".X(sift_c_clk));", ws)
+        self.assertIn(f"BUF {jtag.SCAN_RET} (.A(sift_bs_chain[3]), .X(sift_scan_ret));", ws)
+        self.assertIn(".scan(sift_scan_sel), .si(sift_bs_chain[0])", ws)
         self.assertIn("assign sift_c_clk = clk;", w)  # no cell: straight through
         self.assertIn(".si(sift_bs_chain[2]), .pi(sift_c_q), .so(sift_bs_chain[3]), .po(q)", w)
-        self.assertIn(".mode(sift_bs_mode_in), .si(sift_bs_chain[0]), .pi(d[0])", w)
+        self.assertIn(".mode(sift_bs_mode_in), .scan(sift_scan_sel), .si(sift_bs_chain[0]), .pi(d[0])", w)
         b = jtag.bsdl("top", self.PORTS, cells, self.PINS, 0x1234567F, linkage=[("scan_en", "input")])
         self.assertIn("BOUNDARY_LENGTH of top : entity is 3;", b)
         self.assertIn('"0 (BC_1, q, output2, X),"', b)  # cell 0 is next to TDO: the last one from TDI
@@ -689,6 +705,66 @@ class BoundaryScan(unittest.TestCase):
         rp = {**Report.REPLAY, "jtag": {"checks": 10, "failed": 1, "fails": ["IDCODE after reset"], "cells": 2}}
         v = report.verdict(db2, Report.SIGNOFF, rp, 95, "")
         self.assertEqual([st for n, st, _ in v["items"] if n == "boundary scan"], ["failed"])
+
+
+class JtagScan(unittest.TestCase):
+    CELLS = [{"cell": 0, "bit": "d[0]", "dir": "input"}, {"cell": 1, "bit": "d[1]", "dir": "input"},
+             {"cell": 2, "bit": "q", "dir": "output"}]
+
+    def model(self):
+        from types import SimpleNamespace
+        return SimpleNamespace(pi=["d[0]", "d[1]"], po=["q"], inputs=[], chains=[{"length": 2}, {"length": 1}],
+                               patterns=[{"load": ["10", "X1"], "pi": "01", "unload": ["11", "0X"], "po": "1"},
+                                         {"load": ["01", "X0"], "pi": "10", "unload": ["00", "1X"], "po": "0"}])
+
+    def test_streams(self):
+        from sipath_sift import jtag
+        st = jtag.scan_streams(self.model(), self.CELLS, [])
+        # shifted first: chain 1 (nearest TDO), chain 0, then the boundary cells from the far end (cell 2 first)
+        self.assertEqual(st["length"], 6)
+        self.assertEqual(st["tdi"], ["110010", "001001", "000000"])
+        self.assertEqual(st["tdo"], ["XXXXXX", "0111XX", "1000XX"])
+
+    def test_svf(self):
+        from sipath_sift import jtag
+        self.assertEqual(jtag._hex("110010"), "13")
+        self.assertEqual(jtag._hex("0111XX", True), "0f")
+        v = jtag.svf("top", jtag.scan_streams(self.model(), self.CELLS, []))
+        self.assertIn("SIR 4 TDI (4);", v)  # SCAN = 0100
+        self.assertIn("SDR 6 TDI (13);\n", v)
+        self.assertIn("SDR 6 TDI (24) TDO (0e) MASK (0f);", v)
+        self.assertIn("SDR 6 TDI (00) TDO (01) MASK (0f);", v)
+        self.assertEqual(v.count("SDR "), 3)
+
+    def test_bsdl_private_scan(self):
+        from sipath_sift import jtag
+        b = jtag.bsdl("top", BoundaryScan.PORTS, self.CELLS, BoundaryScan.PINS, 1, scan=True)
+        self.assertIn("SCAN (0100)", b)
+        self.assertIn('INSTRUCTION_PRIVATE of top : entity is "SCAN";', b)
+        self.assertNotIn("SCAN (0100)", jtag.bsdl("top", BoundaryScan.PORTS, self.CELLS, BoundaryScan.PINS, 1))
+
+    def test_testbench(self):
+        from sipath_sift import jtag
+        st = jtag.scan_streams(self.model(), self.CELLS, [])
+        tb = jtag.scan_testbench("top", BoundaryScan.PORTS, BoundaryScan.PINS, st, {}, 100, 0, None,
+                                 [Port("scan_en", "input")])
+        self.assertIn("reg scan_en;", tb)
+        self.assertIn(".scan_en(scan_en)", tb)
+        self.assertIn("sift_sir(4'b0100);", tb)
+        self.assertEqual(tb.count("; sift_sdr;"), 3)
+        self.assertIn("SIFT_SCAN_RESULT patterns=%0d", tb)
+
+    def test_test_mode_or(self):
+        from sipath_sift import jtag
+        m = parse_verilog("module top (tm, a, y);\n input tm; input a; output y;\n"
+                          "  AND2 g (.A(a), .B(tm), .X(y));\nendmodule\n", "top")
+        f = jtag.test_mode_or(m, lib(), "tm", ())
+        g = {i.name: i for i in m.instances}
+        orc = g[f["added"][0]]
+        self.assertEqual(orc.cell, "OR2")
+        self.assertEqual(sorted(orc.conns.values())[1:], sorted(["sift_scan_sel", "tm"]))
+        self.assertNotEqual(g["g"].conns["B"], "tm")
+        self.assertIn(g["g"].conns["B"], orc.conns.values())
 
 
 class SplitGate(unittest.TestCase):

@@ -311,6 +311,13 @@ def check(g: Graph, clock_ports: list[str], exclude: list[str], se: str = "scan_
                     "give the macro a Liberty model (its pin directions at least)")
         elif c.is_flop:
             flops.append((inst, c))
+    _pre = {}
+
+    def pre():  # constants from the user's holds alone (the TAP in reset)
+        if "v" not in _pre:
+            _pre["v"] = propagate(g, dict(user_holds or {}), fns)
+        return _pre["v"]
+
     def excluded_(inst):
         return any(fnmatch.fnmatchcase(inst.name, p) for p in exclude)
     # 1. asynchronous set/reset straight from an input: held inactive (not for flops kept out of the chains)
@@ -321,6 +328,11 @@ def check(g: Graph, clock_ports: list[str], exclude: list[str], se: str = "scan_
             for pin in sorted(_pins_of(expr)):
                 net = g.pin_net(inst.name, pin)
                 src, inv = g.source(net) if net else (None, False)
+                if net and not (isinstance(src, Pin) and not src.inst):
+                    # through cells that the user's constants make a buffer (the TAP's SCAN mux on a reset input)
+                    kind, what, inv2, gates = clock_root(g, net, pre(), fns)
+                    if kind == "port" and not gates:
+                        src, inv = Pin("", what), inv2
                 if isinstance(src, Pin) and not src.inst and src.pin != tm:
                     v = _forcing_value(expr, pin, False)
                     if v is None:

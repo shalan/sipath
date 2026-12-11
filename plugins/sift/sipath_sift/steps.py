@@ -133,7 +133,11 @@ def sift_prep(ctx):
         for direction, name in created:
             mod.ports.append(edit.Port(name, direction))
         test_clock = s["pins"].get("test_clock") or (clocks[0] if clocks else None)
+        if bscan and bscan["scan"] and test_clock in clocks:  # behind the SCAN clock mux, so TCK reaches it too
+            test_clock = f"sift_c_{test_clock}"
         fixes = drc.apply(mod, lib, todo, tm, se, test_clock, dont_use(ctx.pdk, d))
+        if bscan and bscan["scan"]:  # under SCAN the test-mode logic is on as well
+            fixes.append(jtag.test_mode_or(mod, lib, tm, dont_use(ctx.pdk, d)))
         new = edit.write(mod)
         g = Graph(parse_verilog(new, d.top, assign_constants=True), lib)
         findings, holds, summary, todo = drc.check(g, clocks, exclude, se, tm, user_holds)
@@ -174,7 +178,7 @@ def sift_prep(ctx):
         with open(bsdl, "w") as fh:
             fh.write(jtag.bsdl(d.top, [edit.Port(**p) for p in bscan["ports"]], bscan["cells"], bscan["pins"],
                                bscan["idcode"], 1e9 / float(s["tap"]["tck_period"]),
-                               linkage=[(nm, dr) for dr, nm in created]))
+                               linkage=[(nm, dr) for dr, nm in created], scan=bscan["scan"]))
         ctx.outputs["sift_bsdl"] = bsdl
         ctx.metrics.update(sift_bsr_cells=len(bscan["cells"]), sift_jtag_instances=bscan["instances"])
     sdb_["exclude"] = exclude  # extensions.sift.exclude and SiFT's own (the TAP's flops)
@@ -229,6 +233,24 @@ def boundary_scan(ctx, mod, s: dict, clocks: list[str], lib):
     skip |= {b for b in have if any(fnmatch.fnmatchcase(b, x) for x in pats)}
     ports = list(mod.ports)
     cells = jtag.plan(ports, skip)
+    scan = None
+    if s["access"] == "both":  # the chains through JTAG too: clocks from the TAP, resets inactive under SCAN
+        from sipath.synth import dont_use as du
+        buf = lib.find("a", ["a"], du(ctx.pdk, d))
+        if buf is None:
+            raise RuntimeError("sift_prep: no buffer in the library for the TAP's scan return")
+        mx = lib.find("(a&!s)|(b&s)", ["a", "b", "s"], du(ctx.pdk, d))
+        if mx is None:
+            raise RuntimeError("sift_prep: no mux in the library for the clocks under SCAN")
+        scan = {"clocks": [c for c in clocks if c in mod.port_bits()],
+                "resets": {p: int(v) for p, v in resets.items()},
+                "buffer": (buf[0].name, buf[1]["a"], buf[2]),
+                "mux": (mx[0].name, mx[1]["a"], mx[1]["b"], mx[1]["s"], mx[2])}
+        missing = [f"sift_c_{c}" for c in scan["clocks"] if f"sift_c_{c}" not in (d.clock_nets or [])]
+        if missing:
+            raise RuntimeError(
+                f"sift_prep: with the chains through JTAG the clock trees start at the SCAN clock muxes: add "
+                f"clock_nets: {[f'sift_c_{c}' for c in scan['clocks']]} to the design (missing {missing})")
     if not cells:
         raise RuntimeError("sift_prep: boundary scan has no pin to put a cell on")
     core = f"{d.top}_sift_core"
@@ -237,7 +259,7 @@ def boundary_scan(ctx, mod, s: dict, clocks: list[str], lib):
     with open(files["stub"], "w") as fh:
         fh.write(jtag.stub(core, ports))
     with open(files["wrapper"], "w") as fh:
-        fh.write(jtag.wrapper(d.top, core, ports, cells, pins, idcode))
+        fh.write(jtag.wrapper(d.top, core, ports, cells, pins, idcode, scan))
     with open(jtag.RTL) as src, open(files["rtl"], "w") as fh:
         fh.write(src.read())
     std = liberty_files(ctx)[0]
@@ -251,7 +273,7 @@ def boundary_scan(ctx, mod, s: dict, clocks: list[str], lib):
     added = sum(1 for i in merged.instances if i.name.startswith(jtag.PREFIX))
     rec = {"pins": pins, "idcode": idcode, "cells": cells, "instances": added,
            "ports": [{"name": p.name, "direction": p.direction, "width": p.width, "lsb": p.lsb} for p in ports],
-           "skipped": sorted(skip), "resets": sorted(resets)}
+           "skipped": sorted(skip), "resets": sorted(resets), "scan": bool(scan)}
     return merged, rec
 
 
@@ -311,6 +333,8 @@ def sift_scan(ctx):
     finally:
         if changed:
             ops.set_dont_touch(ctx.session, marked, False)
+    if (db_.get("jtag") or {}).get("scan"):  # sift_stitch moves the TAP's scan return: keep it until then
+        ops.set_dont_touch(ctx.session, [jtag.SCAN_RET], True)
     after = ops.masters(ctx.session)
     replaced, skipped = [], []
     for i, m in after.items():
@@ -387,14 +411,19 @@ def sift_stitch(ctx):
         if bad:
             raise RuntimeError("sift_stitch: " + "; ".join(bad[:5]))
         lockups = ops.insert_lockups(ctx.session, plan)
+    hook = None
+    if (db_.get("jtag") or {}).get("scan"):  # the chains behind the TAP's SCAN instruction too
+        hook = jtag_hookup(ctx, db_, vpath)
     buffers = 0
     if p.get("buffer_scan_nets", True):
         m = getattr(ctx.pdk, "repair_margins", None) or {}
-        port_nets = [se, *db_["ports"]["si"], *db_["ports"]["so"]]
+        port_nets = [se, *db_["ports"]["si"], *db_["ports"]["so"]] + ([hook["net_se"]] if hook else [])
         buffers = ops.repair_port_nets(ctx.session, port_nets, float(p.get("scan_max_wire") or 400.0),
                                        m.get("slew", 0), m.get("cap", 0))
     ops.write_verilog(ctx.session, vpath)
     g = Graph.read(vpath, ctx.design.top, library(ctx))
+    if hook:
+        db_.setdefault("stitch", {})["jtag_scan"] = hook
     chains, problems = trace_all(g, db_)
     tied = []
     if problems["unused"]:  # ports for chains this variant did not make: scan-outs driven low, scan-ins left open
@@ -417,6 +446,7 @@ def sift_stitch(ctx):
     db_["chains"] = chains
     db_["stitch"] = {"max_chains": n, "max_length": max_length, "clock_mixing": mixing, "rebalance": rebalance,
                      "unused_ports": problems["unused"], "tied": tied, "lockups": lockups,
+                     **({"jtag_scan": hook} if hook else {}),
                      **({"target": choice} if choice else {})}
     sdb.save(ctx, db_)
     lengths = [ch["length"] for ch in chains]
@@ -430,6 +460,40 @@ def sift_stitch(ctx):
     scan = sum(lengths)
     if flops is not None and scan < flops:
         ctx.outputs["sift_unchained"] = flops - scan
+
+
+def jtag_hookup(ctx, db_: dict, vpath: str) -> dict:
+    """Put the stitched chains behind the TAP (ops.jtag_hookup): rising-edge scan flops only, chains in port order
+    after the boundary register."""
+    from sipath.synth import dont_use
+    lib = library(ctx)
+    ops.write_verilog(ctx.session, vpath)
+    g = Graph.read(vpath, ctx.design.top, lib)
+    chains, problems = trace_all(g, db_)
+    if problems["errors"]:
+        raise RuntimeError("sift_stitch: " + "; ".join(problems["errors"][:5]))
+    clocks = set(db_["constraints"].get("clocks") or [])
+    holds = {p: v for p, v in (db_["constraints"].get("hold") or {}).items() if p not in clocks}
+    holds[db_["ports"]["se"]] = 1
+    vals = drc.propagate(g, holds)
+    falling = [x for ch in chains for x in ch["cells"] if flop_clock(g, x, vals)["trailing"]]
+    if falling:
+        raise RuntimeError(f"sift_stitch: the chains through JTAG (extensions.sift.access: both) need rising-edge "
+                           f"scan flops; {len(falling)} capture on the falling edge, e.g. {falling[:3]} (use direct)")
+    avoid = dont_use(ctx.pdk, ctx.design)
+    mx = lib.find("(a&!s)|(b&s)", ["a", "b", "s"], avoid)
+    orc = lib.find("a|b", ["a", "b"], avoid)
+    la = lib.latch(False, avoid)
+    if not (mx and orc and la):
+        raise RuntimeError("sift_stitch: the library lacks a mux, an OR or an active-low latch for the JTAG hookup")
+    ops.set_dont_touch(ctx.session, [jtag.SCAN_RET], False)  # sift_scan kept it for this
+    hook = ops.jtag_hookup(
+        ctx.session, [{"si": ch["si"], "so": ch["so"]} for ch in chains], db_["jtag"]["pins"]["tck"],
+        db_["ports"]["se"], jtag.SCAN_RET,
+        {"master": mx[0].name, "a0": mx[1]["a"], "a1": mx[1]["b"], "s": mx[1]["s"], "x": mx[2]},
+        {"master": la[0].name, "en": la[1], "d": la[2], "q": la[3]},
+        {"master": orc[0].name, "a": orc[1]["a"], "b": orc[1]["b"], "x": orc[2]}, jtag.SCAN_PREFIX)
+    return hook
 
 
 def flop_clock(g: Graph, inst: str, vals: dict) -> dict:
@@ -568,8 +632,10 @@ def trace_all(g: Graph, db_: dict) -> tuple[list[dict], dict]:
     """Every chain traced from its scan-in port; ports with nothing attached are reported as unused."""
     so = set(db_["ports"]["so"])
     chains, errors, unused = [], [], []
+    hook = (db_.get("stitch") or {}).get("jtag_scan") or {}
+    through = {m["inst"]: (m["a0"], m["x"]) for m in hook.get("muxes") or []}
     for k, si in enumerate(db_["ports"]["si"]):
-        r = trace_chain(g, si, so)
+        r = trace_chain(g, si, so, through=through)
         if r["error"] and not r["cells"] and not g.sinks(si):
             unused.append(si)
             continue

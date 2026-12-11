@@ -11,7 +11,8 @@ ChipFoundry precheck.
 | C2 clock domains, lockup latches | done on the new example mixclk (two clocks, both edges): no_mix one chain per domain; clock_mix one chain with falling-edge flops first and lockup latches between clocks on the same edge; capture modelled in two phases. Verilator, Icarus and the STIL check pass; 5 ns of skew between the clocks breaks shifting without lockups (159 and 162 mismatches) and not with them |
 | C2 test-time target | done: `chains.test_time_ms`. Patterns hardly depend on the chain count (gcd8 45 with 1 or 4 chains), so `sift_prep` estimates them once (Quaigh on the prepared netlist, every flop scanned) and `sift_stitch` takes the fewest chains whose estimate plus 10 % meets the target; the report judges the final test time. gcd8 at 0.05 ms: estimate 42, 4 chains of 7, 45 patterns, 0.034 ms. Without a target `sift_least_test_time` still means the most chains |
 | D1 boundary scan, D2 TAP | done: BC_1 cells on every functional pin but clocks, reset inputs and test pins; SiFT's own TAP (EXTEST, SAMPLE/PRELOAD, IDCODE, INTEST, BYPASS); Yosys maps it with the core as a black box and it is merged flat; BSDL. The TAP is held in reset during scan test (excluded from the chains, constant in the rules, the test view and sift_equiv). A JTAG self-test through the TAP pins runs in sift_replay on the routed netlist with the PDK's models. gcd8: 26 cells, 73/73 checks; dftbad: 26 cells, 87/87, with its test-mode fixes; equivalence, coverage, scan replay and the STIL check unchanged |
-| F4 SVF, chains through JTAG; D3 OpenFrame; docs/sift.md | not started |
+| F4 SVF, chains through JTAG | done: `access: both` adds a SCAN instruction (0100) with the chains behind the boundary register; TCK gated by the TAP clocks the core, resets forced inactive, test mode ORed with SCAN; `sift_stitch` adds per-chain muxes and TCK-low lockup latches, an OR on the scan enable and the TAP's return. `sift_replay` writes `<top>.svf` and replays patterns through the TAP pins on the routed netlist. gcd8: 54 bits, 44 patterns, 0.27 ms SVF; dftbad (test-mode fixes behind SCAN): 52 bits, 17 patterns; an independent SVF player with only the TAP pins driven: 1,628 and 714 bits, no mismatch; one flipped bit caught. mixclk refused (falling-edge flops). Needs `clock_nets` (CTS starts at the clock port otherwise) |
+| D3 OpenFrame; docs/sift.md | not started |
 
 ## M1 (signoff) — done 2026-12-11
 
@@ -60,6 +61,12 @@ Open in M0:
 - Explain difetto's +115 % power on picorv32.
 
 ## Found while building M2
+
+- The JTAG scan testbench first left SiFT's own scan ports open: the core's scan enable floated to X whenever the
+  TAP's own scan enable was 0. The test-clock bypass fix (dftbad's divided clock) took the raw clock port, which
+  TCK does not reach under SCAN; under `access: both` it takes the core clock net behind the SCAN mux.
+- CTS (TritonCTS) found one sink on the clock port (the SCAN clock mux) and built no tree; signoff then failed
+  max fanout (29 flops on the mux). A plugin cannot tell sipath's `cts` where a tree starts (SIPATH_ISSUES 12).
 
 - The plan said to port the TAP from Fault. Fault's TAP (`JTAGStrings.swift`, `tap_top`) is the OpenCores JTAG TAP,
   LGPL-2.1, inside an Apache-2.0 file. SiFT's TAP and cells are written from the standard instead

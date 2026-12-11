@@ -37,6 +37,7 @@ REPLAY = {
                    choices=("verilator", "icarus")),
     "icarus_sample": F("int", "with verilator: patterns also replayed on Icarus with the PDK's models; default 64"),
     "period": F("number", "tester cycle of the STIL and the testbench (ns); default 100"),
+    "jtag_sample": F("int", "with the chains through JTAG: patterns replayed through the TAP (0: all); default 8"),
 }
 TIMING = {
     "shift_period": F("number", "scan shift clock period (ns); default the design's longest clock period"),
@@ -57,7 +58,8 @@ TAP = {
 }
 FIELDS = {
     "enable": F("bool", "false turns every SiFT step into a no-op (default true)"),
-    "access": F("str", "how chains are reached: direct (scan ports); jtag and both come with the TAP",
+    "access": F("str", "how chains are reached: direct (scan ports), both (scan ports and the TAP's SCAN "
+                "instruction, with boundary scan); jtag alone is not in this release",
                 choices=("direct", "jtag", "both")),
     "chains": F("object", "scan chains", fields=CHAINS),
     "exclude": F("list[str]", "flip-flop instances never scanned (name patterns); dont_touch instances are also kept"),
@@ -81,7 +83,7 @@ DEFAULTS = {
     "fix": True,
     "constraints": {"hold": {}, "mask_outputs": []},
     "atpg": {"min_coverage": None, "timeout": None},
-    "replay": {"sample": 0, "jobs": None, "simulator": "verilator", "icarus_sample": 64, "period": 100},
+    "replay": {"sample": 0, "jobs": None, "simulator": "verilator", "icarus_sample": 64, "period": 100, "jtag_sample": 8},
     "timing": {"shift_period": None, "io_delay": 0.2, "modes": ["shift", "capture"]},
     "boundary_scan": {"enable": False, "exclude": []},
     "tap": {"pins": {k: k for k in ("tck", "tms", "tdi", "tdo", "trst_n")}, "idcode": "0x00000001",
@@ -104,9 +106,11 @@ def _merge(base, over):
 def settings(design) -> dict:
     """The design's ``extensions.sift`` over the defaults; refuses what this release does not do."""
     s = _merge(DEFAULTS, (getattr(design, "extensions", None) or {}).get("sift") or {})
-    if s["access"] != "direct":
-        raise ValueError(f"extensions.sift.access: {s['access']!r} needs the JTAG TAP, which this release does not "
-                         "have yet; use direct")
+    if s["access"] == "jtag":
+        raise ValueError("extensions.sift.access: jtag (no scan ports) is not in this release; use both (scan ports "
+                         "and the chains through the TAP's SCAN instruction) or direct")
+    if s["access"] == "both" and not s["boundary_scan"]["enable"]:
+        raise ValueError("extensions.sift.access: both needs the TAP: set boundary_scan.enable")
     try:
         idc = int(str(s["tap"]["idcode"]), 16)
     except ValueError:

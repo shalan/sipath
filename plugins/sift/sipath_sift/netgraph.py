@@ -130,11 +130,14 @@ class Graph:
 LOCKUP = "sift_lockup_"  # lockup latches SiFT inserts between clock domains of one chain
 
 
-def trace_chain(g: Graph, si_port: str, so_ports: set[str], limit: int = 1_000_000) -> dict:
+def trace_chain(g: Graph, si_port: str, so_ports: set[str], limit: int = 1_000_000,
+                through: dict[str, tuple[str, str]] | None = None) -> dict:
     """Follow one chain from the top-level input ``si_port``: scan-in pin of a scan flop, its scan-out pin, the
     next flop's scan-in pin, ... until a scan-out port, through SiFT's lockup latches (``LOCKUP``). Returns
     {"si", "so", "cells", "inverted": [...], "lockups": [{"before": k, "inst"}], "error"}; ``inverted[k]`` says
-    whether the path into cell k (or, last, into the port) inverts."""
+    whether the path into cell k (or, last, into the port) inverts. ``through``: {instance: (input pin, output
+    pin)} passed like a wire (the muxes that put the TAP in front of each chain: their scan-port input)."""
+    through = through or {}
     cells, inverted, lockups = [], [], []
     net = g.net(si_port)
     seen = set()
@@ -155,11 +158,22 @@ def trace_chain(g: Graph, si_port: str, so_ports: set[str], limit: int = 1_000_0
                 hits.append(("cell", ld.inst, inv))
             elif ld.inst.startswith(LOCKUP) and c is not None and c.is_latch and ld.pin == c.seq.next_state.strip():
                 hits.append(("lockup", ld.inst, inv))
+            elif ld.inst in through and ld.pin == through[ld.inst][0]:
+                hits.append(("through", ld.inst, inv))
         if len(hits) != 1:
             where = f"after {cells[-1]}" if cells else f"from {si_port}"
             what = "no scan-in pin or scan-out port" if not hits else f"{len(hits)} branches {[h[1] for h in hits][:4]}"
             return done(error=f"chain broken {where}: {what}")
         kind, name, inv = hits[0]
+        if kind == "through":
+            if name in seen:
+                return done(error=f"chain loops back to {name}")
+            seen.add(name)
+            net = g.pin_net(name, through[name][1])
+            if net is None:
+                return done(error=f"{name} has no output")
+            carry ^= inv
+            continue
         if kind == "lockup":
             if name in seen:
                 return done(error=f"chain loops back to {name}")

@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 
 from sipath.liberty import parse_function, variables
 
+from .jtag import SCAN_PREFIX as JTAG_SCAN
 from .netgraph import LOCKUP, Graph
 
 _SIMPLE = re.compile(r"[A-Za-z_][A-Za-z0-9_$]*")
@@ -183,6 +184,18 @@ def build(g: Graph, ff_order: list[str], holds: dict[str, int], masks: list[str]
                     assigns.append(f"assign {nm.ref(net)} = {data if kind == 'q' else f'~({data})'};")
             continue
         if c.is_flop or c.is_latch:
+            if i.name not in order and c.is_latch and i.name.startswith(JTAG_SCAN):
+                # the chains' JTAG lockup latch: transparent while the TAP is held (TCK low)
+                from .drc import _value_of
+                if _value_of(c.seq.clock, lambda p, _i=i: vals().get(g.net(_i.conns[p])) if _i.conns.get(p) else None) != 1:
+                    problems.append(f"{i.name}: latch not transparent in test mode")
+                    continue
+                d = i.conns.get(c.seq.next_state.strip())
+                for pin in c.outputs:
+                    net, kind = i.conns.get(pin), c.output_kind(pin)
+                    if net is not None and kind and d is not None:
+                        assigns.append(f"assign {nm.ref(net)} = {nm.ref(d) if kind == 'q' else f'~({nm.ref(d)})'};")
+                continue
             if i.name not in order:
                 held = None
                 if c.is_flop:
