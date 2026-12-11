@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 
 from sipath.liberty import parse_function, variables
 
-from .netgraph import Graph
+from .netgraph import LOCKUP, Graph
 
 _SIMPLE = re.compile(r"[A-Za-z_][A-Za-z0-9_$]*")
 _BIT = re.compile(r"^(.+)\[(\d+)\]$")
@@ -32,10 +32,11 @@ class CutMap:
     mi: list = field(default_factory=list)  # [inst.pin] macro outputs cut to sift_mi_<k> (macros="cut")
     mo: list = field(default_factory=list)  # [inst.pin] macro inputs cut to sift_mo_<k>
     gated: int = 0  # flip-flops behind a clock gate (next state folded with the gate's enable)
+    trailing: list = field(default_factory=list)  # [k]: flops capturing on the clock pulse's falling edge (edges)
 
     def to_json(self) -> dict:
         return {"pi": self.pi, "po": self.po, "ff": self.ff, "held": self.held, "masked": self.masked,
-                "mi": self.mi, "mo": self.mo, "gated": self.gated}
+                "mi": self.mi, "mo": self.mo, "gated": self.gated, "trailing": self.trailing}
 
 
 def _ident(name: str) -> str:
@@ -69,7 +70,7 @@ def _verilog_expr(tree, pin_ref) -> str:
 
 def build(g: Graph, ff_order: list[str], holds: dict[str, int], masks: list[str], top: str = "sift_cut",
           sort_ports: bool = False, async_outputs: bool = False, latches: str = "transparent",
-          macros: str = "zero") -> tuple[str, CutMap]:
+          macros: str = "zero", edges: bool = False, clocks=()) -> tuple[str, CutMap]:
     """The cut netlist text and its map. ``ff_order``: the scan flip-flops (chain order); any other flip-flop or
     black box is an error. A flip-flop behind clock gates keeps its state unless every gate's enable (or test
     enable) is on. ``latches``: "transparent" (test mode: each latch's enable must be constant-active with
@@ -78,7 +79,13 @@ def build(g: Graph, ff_order: list[str], holds: dict[str, int], masks: list[str]
     inputs ``sift_mi_<k>``, inputs outputs ``sift_mo_<k>``). ``sort_ports``: primary inputs and outputs numbered in
     name order (two netlists whose ports were reordered line up). ``async_outputs``: each flop's asynchronous
     clear and preset functions as outputs ``sift_clr_<k>`` / ``sift_pre_<k>`` (constant 0 when the cell has none),
-    for equivalence."""
+    for equivalence. ``edges``: the capture pulse as the tester applies it (clocks rise, then fall): flip-flops
+    that capture on the falling edge see the rising-edge flip-flops' new state. With both kinds the logic becomes
+    a module ``<top>_phase`` instantiated twice, the second with the rising-edge flops' next state as their
+    state; falling-edge flops take their next state from the second. ``clocks``: the clock ports, left out of
+    ``holds`` when tracing each flop's clock for its edge."""
+    if edges and async_outputs:
+        raise ValueError("edges and async_outputs do not go together")
     from .drc import clock_root, is_macro, propagate
     mod, lib = g.mod, g.lib
     cmap = CutMap()
@@ -88,6 +95,11 @@ def build(g: Graph, ff_order: list[str], holds: dict[str, int], masks: list[str]
         if "v" not in _vals:
             _vals["v"] = propagate(g, holds)
         return _vals["v"]
+
+    def clock_vals():  # clocks held at 0 would make every clock net a constant: trace without them
+        if "c" not in _vals:
+            _vals["c"] = propagate(g, {p: v for p, v in holds.items() if p not in set(clocks)})
+        return _vals["c"]
     macro_in: list[tuple[str, str]] = []
     has_gates = any((c := lib.get(i.cell)) is not None and c.clock_gate for i in mod.instances)
     order = {n: k for k, n in enumerate(ff_order)}
@@ -142,6 +154,13 @@ def build(g: Graph, ff_order: list[str], holds: dict[str, int], masks: list[str]
                     assigns.append(f"assign {nm.ref(net)} = 1'b0;")
             macro_in += [(f"{i.name}.{pin}", i.conns[pin]) for pin in c.inputs if i.conns.get(pin) is not None]
             continue
+        if c.is_latch and i.name.startswith(LOCKUP):  # on the scan path only: a wire for one capture cycle
+            data = nm.ref(i.conns[c.seq.next_state.strip()]) if i.conns.get(c.seq.next_state.strip()) else "1'b0"
+            for pin in c.outputs:
+                net, kind = i.conns.get(pin), c.output_kind(pin)
+                if net is not None and kind:
+                    assigns.append(f"assign {nm.ref(net)} = {data if kind == 'q' else f'~({data})'};")
+            continue
         if c.is_latch and latches == "transparent":
             def lat_ref(pin, _i=i):
                 net = _i.conns.get(pin)
@@ -165,7 +184,18 @@ def build(g: Graph, ff_order: list[str], holds: dict[str, int], masks: list[str]
             continue
         if c.is_flop or c.is_latch:
             if i.name not in order:
-                problems.append(f"{i.name}: flip-flop not in a scan chain")
+                held = None
+                if c.is_flop:
+                    from .drc import held_state
+                    v = vals()
+                    held = held_state(c.seq, lambda p, _i=i: v.get(g.net(_i.conns[p])) if _i.conns.get(p) else None)
+                if held is None:
+                    problems.append(f"{i.name}: flip-flop not in a scan chain")
+                    continue
+                for pin in c.outputs:  # held in clear or preset by the test constants
+                    net, kind = i.conns.get(pin), c.output_kind(pin)
+                    if net is not None and kind:
+                        assigns.append(f"assign {nm.ref(net)} = 1'b{held if kind == 'q' else 1 - held};")
                 continue
             k = order[i.name]
             seen_ff.add(i.name)
@@ -210,6 +240,8 @@ def build(g: Graph, ff_order: list[str], holds: dict[str, int], masks: list[str]
                         terms = [nm.ref(gi.conns[p]) for p in cg["enable"] + cg["test"] if gi.conns.get(p) is not None]
                         ens.append("(" + (" | ".join(terms) or "1'b0") + ")")
                     nxt = f"(({' & '.join(ens)}) ? ({nxt}) : sift_ppi_{k})"
+                if edges and _trailing(g, i, c, clock_vals()):
+                    cmap.trailing.append(k)
             assigns.append(f"assign sift_ppo_{k} = {nxt};")
             if async_outputs:
                 for name, fn in (("clr", c.seq.clear), ("pre", c.seq.preset)):
@@ -271,4 +303,49 @@ def build(g: Graph, ff_order: list[str], holds: dict[str, int], masks: list[str]
     out += ["  " + a for a in assigns]
     out += insts
     out.append("endmodule")
+    if cmap.trailing and len(cmap.trailing) < len(ff_order):
+        out[0] = out[0].replace(f"module {top} ", f"module {top}_phase ", 1)
+        out += _two_phase(top, ports, set(cmap.trailing))
     return "\n".join(out) + "\n", cmap
+
+
+def _trailing(g: Graph, inst, c, vals) -> bool:
+    """Whether a flip-flop captures on the falling edge of its clock port's pulse: its Liberty clock function
+    inverted, or an odd number of inversions in the clock tree."""
+    from .drc import clock_root
+    tree = parse_function(c.seq.clock)
+    neg = tree[0] == "not"
+    leaf = tree[1] if neg else tree
+    if leaf[0] != "var" or inst.conns.get(leaf[1]) is None:
+        return False
+    root = clock_root(g, inst.conns[leaf[1]], vals)
+    return neg != bool(root[2])
+
+
+def _two_phase(top: str, ports: list[tuple[str, str]], trailing: set[int]) -> list[str]:
+    """The wrapper: phase 1 from the loaded state; phase 2 with the rising-edge flops' next state."""
+    def k_of(name):
+        return int(name.rsplit("_", 1)[1])
+    out = [f"module {top} ({', '.join(n for _, n in ports)});"]
+    out += [f"  {d} {n};" for d, n in ports]
+    ppo = [n for d, n in ports if n.startswith("sift_ppo_")]
+    out += [f"  wire sift_p1_{n[5:]}, sift_p2_{n[5:]};" for n in ppo]
+    p1, p2 = [], []
+    for d, n in ports:
+        if n.startswith("sift_ppo_"):
+            p1.append(f".{n}(sift_p1_{n[5:]})")
+            p2.append(f".{n}(sift_p2_{n[5:]})")
+        elif n.startswith("sift_ppi_"):
+            k = k_of(n)
+            p1.append(f".{n}({n})")
+            p2.append(f".{n}({n if k in trailing else f'sift_p1_ppo_{k}'})")
+        elif d == "input":
+            p1.append(f".{n}({n})")
+            p2.append(f".{n}({n})")
+        else:  # primary outputs are strobed before the pulse: phase 1
+            p1.append(f".{n}({n})")
+    out.append(f"  {top}_phase sift_p1 ({', '.join(p1)});")
+    out.append(f"  {top}_phase sift_p2 ({', '.join(p2)});")
+    out += [f"  assign {n} = {'sift_p2_' if k_of(n) in trailing else 'sift_p1_'}{n[5:]};" for n in ppo]
+    out.append("endmodule")
+    return out

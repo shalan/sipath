@@ -66,6 +66,11 @@ def sift_equiv(ctx, summary):
     if ports.get("tm"):
         holds[ports["tm"]] = 0  # test-mode logic transparent
     masks = [p for p in ports["so"] if p in created]
+    if db_.get("jtag"):  # functional mode: the TAP in reset, every boundary cell passes its pin through
+        from .jtag import TEST_HOLDS
+        pins = db_["jtag"]["pins"]
+        holds.update({pins[k]: v for k, v in TEST_HOLDS.items()})
+        masks.append(pins["tdo"])
     return equiv.run(ctx, before, final_netlist(ctx), ctx.design.top, library(ctx), liberty_files(ctx)[0], holds,
                      masks)
 

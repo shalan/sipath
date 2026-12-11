@@ -103,6 +103,30 @@ def _icarus(ctx, tb: str, net: str) -> list[str]:
     return ["vvp", "-n", vvp]
 
 
+def _jtag_selftest(ctx, db_: dict, g: Graph, net: str, top: str, period: float) -> dict:
+    """The boundary scan through the JTAG pins alone (sipath_sift.jtag.testbench) on the final netlist with the
+    PDK's cell models (Icarus): IDCODE, the instruction capture, BYPASS, SAMPLE, PRELOAD, EXTEST, INTEST."""
+    from sipath.netlist import Port
+    from . import jtag
+    j = db_["jtag"]
+    ports = [Port(**p) for p in j["ports"]]
+    holds = {c: 0 for c in db_["constraints"].get("clocks") or []}
+    pt = db_["ports"]
+    holds.update({p: 0 for p in [pt["se"], *pt["si"], *([pt["tm"]] if pt.get("tm") else [])]})
+    known = set(g.drivers) | set(g.loads)
+    tb = ctx.path("sift_jtag_tb.v")
+    with open(tb, "w") as fh:
+        fh.write(jtag.testbench(top, ports, j["cells"], j["pins"], j["idcode"], holds, period,
+                                probe=lambda b: g.net("sift_c_" + b) in known))
+    vvp = ctx.path("sift_jtag_tb.vvp")
+    run_tool(ctx, ["iverilog", "-g2012", "-DFUNCTIONAL", "-DUNIT_DELAY=#1", "-o", vvp, "-s", "sift_jtag_tb", tb, net,
+                   *cell_models(ctx)], ctx.path("sift_jtag_iverilog.log"))
+    log = run_tool(ctx, ["vvp", "-n", vvp], ctx.path("sift_jtag_sim.log"))
+    m = re.search(r"SIFT_JTAG_RESULT checks=(\d+) failed=(\d+)", log)
+    return {"checks": int(m.group(1)) if m else 0, "failed": int(m.group(2)) if m else 0,
+            "fails": re.findall(r"SIFT_JTAG_FAIL (.*)", log)[:10], "testbench": tb, "cells": len(j["cells"])}
+
+
 def _verilator(ctx, tb: str, net: str, g: Graph, jobs: int) -> list[str]:
     models = ctx.path("sift_models.v")
     with open(models, "w") as fh:
@@ -132,8 +156,8 @@ def _report(ctx, db_: dict, res: dict, mdl, files: dict) -> dict:
         if os.path.isfile(lp):
             with open(lp, errors="replace") as fh:
                 log = fh.read()
-    v = report.verdict(db_, signoff, res, config.settings(ctx.design)["atpg"].get("min_coverage"), log)
     vol = report.volume(mdl)
+    v = report.verdict(db_, signoff, res, config.settings(ctx.design)["atpg"].get("min_coverage"), log, vol)
     md = report.markdown(ctx.design.top, v, db_, signoff, vol, files)
     mpath, hpath = ctx.path("sift_report.md"), ctx.path("sift_report.html")
     with open(mpath, "w") as fh:
@@ -217,6 +241,12 @@ def sift_replay(ctx):
         res["icarus_sample"] = ic
         failed += ic["failed"]
         fails += [f"icarus: {f}" for f in ic["first_failures"]]
+    if db_.get("jtag"):
+        res["jtag"] = _jtag_selftest(ctx, db_, g, net, top, float(r.get("period") or 100))
+        if res["jtag"]["failed"] or not res["jtag"]["checks"]:
+            failed += 1
+            fails.insert(0, f"JTAG self-test: {res['jtag']['failed']} of {res['jtag']['checks']} checks failed: "
+                            f"{res['jtag']['fails'][:3]}")
     rpath = ctx.path("sift_replay.json")
     with open(rpath, "w") as fh:
         json.dump(res, fh, indent=1)

@@ -1,0 +1,40 @@
+# gcd8 with SiFT and boundary scan: a BC_1 cell on every pin but clk and rst_n,
+# SiFT's TAP (tck, tms, tdi, tdo, trst_n), a BSDL from sift_prep, and the JTAG
+# self-test on the routed netlist in sift_replay. Two scan chains, reached through
+# their own ports; trst_n is held low during scan test.
+#   python3 -m sipath run plugins/sift/examples/gcd8_jtag_sift.yaml runs/gcd8_jtag   (from the repository root)
+name: gcd8_jtag_sift
+top: gcd8
+mode: macro
+pdk: sky130A
+rtl: [../../../sipath/examples/rtl/gcd8.v]   # sipath's own gcd8
+sdc: ../../../sipath/examples/rtl/gcd8.sdc
+core_utilization: 0.35
+core_margin: 6.0
+is_core: false
+plugins: [sipath_sift]
+extensions:
+  sift:
+    chains: {max: 2}
+    boundary_scan: {enable: true}
+    tap: {idcode: '0x1234567f'}
+flow:
+- step: synth
+- step: sift_prep
+  score: sift_done
+- step: floorplan
+- step: sift_scan
+- step: physical
+- step: place
+- step: sift_stitch
+- step: cts
+- step: route_analog
+- step: route_digital
+- step: route_repair
+- step: fill
+- step: extract
+- step: signoff
+- step: sift_atpg
+  score: sift_done
+- step: sift_replay
+  score: sift_done

@@ -77,6 +77,15 @@ def _const_eval(tree, names, val_of):
     return int(seen.pop())
 
 
+def held_state(seq, pin_val) -> int | None:
+    """A flip-flop's state when its clear or preset is held active by constants (clear wins when both are), else
+    None."""
+    for fn, q in ((seq.clear, 0), (seq.preset, 1)):
+        if fn and _const_eval(parse_function(fn), sorted(variables(parse_function(fn))), pin_val) == 1:
+            return q
+    return None
+
+
 def propagate(g: Graph, port_vals: dict[str, int], fns: _Fns | None = None) -> dict[str, int]:
     """{net: 0|1} for every net constant with the given input ports fixed (combinational cells and latches whose
     enable is constant-active; flip-flops, clock gates and macros are not looked through)."""
@@ -116,6 +125,14 @@ def propagate(g: Graph, port_vals: dict[str, int], fns: _Fns | None = None) -> d
                         k = c.output_kind(o)
                         if k and i.conns.get(o) is not None:
                             set_net(g.net(i.conns[o]), d if k == "q" else 1 - d)
+            continue
+        if c is not None and c.is_flop:  # held in clear or preset: a constant (the TAP while trst_n is low)
+            q = held_state(c.seq, pin_val)
+            if q is not None:
+                for o in c.outputs:
+                    k = c.output_kind(o)
+                    if k and i.conns.get(o) is not None:
+                        set_net(g.net(i.conns[o]), q if k == "q" else 1 - q)
             continue
         for o, tree, names in fns.outputs(i.cell):
             n = i.conns.get(o)
@@ -294,8 +311,12 @@ def check(g: Graph, clock_ports: list[str], exclude: list[str], se: str = "scan_
                     "give the macro a Liberty model (its pin directions at least)")
         elif c.is_flop:
             flops.append((inst, c))
-    # 1. asynchronous set/reset straight from an input: held inactive
+    def excluded_(inst):
+        return any(fnmatch.fnmatchcase(inst.name, p) for p in exclude)
+    # 1. asynchronous set/reset straight from an input: held inactive (not for flops kept out of the chains)
     for inst, c in flops:
+        if excluded_(inst):
+            continue
         for expr in (c.seq.clear, c.seq.preset):
             for pin in sorted(_pins_of(expr)):
                 net = g.pin_net(inst.name, pin)
@@ -326,9 +347,14 @@ def check(g: Graph, clock_ports: list[str], exclude: list[str], se: str = "scan_
     nflops = scannable = excluded = 0
     for inst, c in flops:
         nflops += 1
-        if any(fnmatch.fnmatchcase(inst.name, p) for p in exclude):
+        if excluded_(inst):
             excluded += 1
-        elif g.lib.scan_equivalent(inst.cell) is None:
+            # out of the chains: the test view needs it constant, held in clear or preset by the test constants
+            if held_state(c.seq, pin_val(shift, inst)) is None or held_state(c.seq, pin_val(capture, inst)) is None:
+                add("excluded", "warning", f"{inst.name} is excluded from scan but not held in clear or preset "
+                    "during test: sift_atpg cannot model it")
+            continue
+        if g.lib.scan_equivalent(inst.cell) is None:
             add("non_scannable", "warning", f"{inst.name} ({inst.cell}) has no scan equivalent in the library")
         else:
             scannable += 1
