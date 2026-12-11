@@ -1,0 +1,11 @@
+FabricBegin
+Driver,Logic
+Driver,Logic
+FabricEnd
+ParametersBegin
+ConfigBitMode,FlipFlopChain
+DisableUserCLK,TRUE
+MultiplexerStyle,generic
+Tile,Tile/Driver/Driver.csv
+Tile,Tile/Logic/Logic.csv
+ParametersEnd

@@ -301,6 +301,11 @@ proc ::flow_swire_signature {names} {
 """
 
 
+def design_lefs(pdk: Pdk, d: Design) -> list[str]:
+    """Load each library once, even if several instances share a macro master."""
+    return list(dict.fromkeys([pdk.tech_lef, *pdk.cell_lefs, *d.extra_lefs, *(m.lef for m in d.macros)]))
+
+
 def corner_libs(pdk: Pdk, d: Design, corner: str) -> list[str]:
     cs = [c for c in pdk.signoff_corners() if c.name == corner]
     libs = [c.liberty for c in cs] + list(d.extra_libs)
@@ -321,7 +326,7 @@ def corner_libs(pdk: Pdk, d: Design, corner: str) -> list[str]:
             libs.append(m.lib[key])
         elif m.lib:
             libs.append(m.lib)
-    return libs
+    return list(dict.fromkeys(libs))
 
 
 def _read_libs(pdk: Pdk, d: Design, corners=None) -> list[str]:
@@ -341,7 +346,7 @@ def _all_libs(pdk: Pdk, d: Design, corners=None) -> list[str]:
 def load_root(pdk: Pdk, d: Design, netlist: str | None = None) -> str:
     """The design from its netlist (``netlist``: e.g. the synth step's output)."""
     netlist = netlist or d.netlist
-    lefs = [pdk.tech_lef, *pdk.cell_lefs, *d.extra_lefs, *[m.lef for m in d.macros]]
+    lefs = design_lefs(pdk, d)
     files = lefs + _all_libs(pdk, d) + [netlist, d.sdc] + ([d.floorplan_def] if d.floorplan_def else [])
     out = [require_files(files)]
     out += [f"read_lef {q(f)}" for f in lefs]

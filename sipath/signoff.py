@@ -127,7 +127,7 @@ def stream_gds(ctx, def_path: str, out: str, abstract: tuple[str, ...] = ()) -> 
         else:
             missing_views.append(m.inst)
     cfg = {"tech": so["klayout_tech"], "map": so["klayout_map"],
-           "lefs": [pdk.tech_lef, *pdk.cell_lefs, *d.extra_lefs, *[m.lef for m in d.macros]],
+           "lefs": tcl.design_lefs(pdk, d),
            "def": def_path, "top": d.top, "gds": lib_gds, "macro_gds": macro_gds, "abstract": sorted(abstract),
            "out": out, "supplies": supplies(ctx), "label_layers": so.get("label_layers", {}),
            "fill_gds": so.get("fill_gds", {})}
@@ -834,7 +834,7 @@ def timing(ctx, verilog: str, spef_corners: dict | None) -> dict:
     out = [tcl.HELPERS]
     if getattr(ctx, "job_threads", None):
         out.append(f"set_thread_count {int(ctx.job_threads)}")
-    out += [f"read_lef {q(f)}" for f in [pdk.tech_lef, *pdk.cell_lefs, *d.extra_lefs, *[m.lef for m in d.macros]]]
+    out += [f"read_lef {q(f)}" for f in tcl.design_lefs(pdk, d)]
     out += tcl._read_libs(pdk, d, every)
     out += [f"read_verilog {q(verilog)}", f"link_design {d.top}"]
     impl_ports = None

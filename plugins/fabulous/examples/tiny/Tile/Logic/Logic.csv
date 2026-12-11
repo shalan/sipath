@@ -1,0 +1,5 @@
+TILE,Logic
+EAST,NULL,1,0,E1END,1,
+BEL,LogicBel.v,B_
+MATRIX,Logic_switch_matrix.list
+EndTILE
