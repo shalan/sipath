@@ -6,6 +6,9 @@ import re
 from sipath import registry
 
 
+RAM_TOP = re.compile(r"RAM([1-9]\d*)(_1RW1R)?")
+
+
 @registry.score
 def dffram_bit_density(metrics):
     return metrics.get("dffram_bits_per_mm2")
@@ -15,10 +18,10 @@ def dffram_bit_density(metrics):
     "dffram_density", requires={"routed"}, provides=(), score="dffram_bit_density"
 )
 def dffram_density(ctx):
-    """Count single-port storage bits and read the die outline from OpenDB."""
-    top = re.fullmatch(r"RAM([1-9]\d*)", ctx.design.top)
+    """Count storage cells, validate read-bus widths and measure the routed die."""
+    top = RAM_TOP.fullmatch(ctx.design.top)
     if top is None:
-        raise ValueError("dffram_density expects a single-port DFFRAM child")
+        raise ValueError("dffram_density expects a 1RW or 1RW1R DFFRAM child")
     counts = ctx.session.value(r"""
         set block [ord::get_db_block]
         set stored 0
@@ -26,15 +29,24 @@ def dffram_density(ctx):
             if {[string match *.STORAGE [$inst getName]]} {incr stored}
         }
         set bits 0
+        set q0 0
+        set q1 0
         foreach term [$block getBTerms] {
-            if {[regexp {^Di0\[[0-9]+\]$} [$term getName]]} {incr bits}
+            set name [$term getName]
+            if {[regexp {^Di0\[[0-9]+\]$} $name]} {incr bits}
+            if {[regexp {^Do0\[[0-9]+\]$} $name]} {incr q0}
+            if {[regexp {^Do1\[[0-9]+\]$} $name]} {incr q1}
         }
         set box [$block getDieArea]
-        list $stored $bits [ord::dbu_to_microns [$box dx]] [ord::dbu_to_microns [$box dy]]
+        list $stored $bits $q0 $q1 [ord::dbu_to_microns [$box dx]] [ord::dbu_to_microns [$box dy]]
         """)
-    storage_count, width, die_w, die_h = counts.split()
+    storage_count, width, q0, q1, die_w, die_h = counts.split()
     words, bits, stored = int(top[1]), int(width), int(storage_count)
     w, h = float(die_w), float(die_h)
+    if int(q0) != bits or int(q1) != (bits if top[2] else 0):
+        raise ValueError(
+            f"{ctx.design.top}: read-bus widths {q0} and {q1} for {bits}-bit words"
+        )
     if not bits or stored != words * bits or min(w, h) <= 0:
         raise ValueError(
             f"{ctx.design.top}: {stored} storage cells, expected {words} × {bits}, die {w} × {h} µm"

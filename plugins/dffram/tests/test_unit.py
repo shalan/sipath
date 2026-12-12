@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 
 from sipath import designfile
 from sipath_dffram import dffram_density
-from sipath_dffram.import_run import build_child, child_design
+from sipath_dffram.import_run import build_child, child_design, embedded_routing_limit
 
 
 class DfframPluginTest(unittest.TestCase):
@@ -62,6 +62,16 @@ class DfframPluginTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no detailed-routing result"):
             child_design(self.run_dir)
 
+    def test_embedded_layer_checks_routed_geometry(self):
+        routed = self.run_dir / "RAM32.def"
+        prefix = "TRACKS Y 1700 DO 17 STEP 3400 LAYER met5 ;\nNETS 1 ;\n"
+        routed.write_text(prefix + "- n + ROUTED met4 ( 0 0 ) ( 0 1000 ) ;\nEND NETS\nEND DESIGN\n")
+        self.assertEqual(embedded_routing_limit("met5", routed), "met4")
+        for geometry in ("met5", "M4M5_PR", "via4"):
+            routed.write_text(prefix + f"- n + ROUTED met4 ( 0 0 ) {geometry} ;\nEND NETS\nEND DESIGN\n")
+            with self.assertRaisesRegex(ValueError, "reserves met5"):
+                embedded_routing_limit("met5", routed)
+
     def test_missing_routed_view_is_rejected(self):
         (self.final / "nl/RAM32.nl.v").unlink()
         with self.assertRaisesRegex(ValueError, "missing or empty DFFRAM view"):
@@ -83,6 +93,8 @@ class DfframPluginTest(unittest.TestCase):
             workdir=workdir,
             compiler_python=sys.executable,
             storage="dff",
+            variant="1RW",
+            banked_dual_read=False,
             pack_control_columns=False,
             compact_read_drivers=True,
             balance_mux_rows=False,
@@ -103,13 +115,31 @@ class DfframPluginTest(unittest.TestCase):
                 build_child(args)
             invoke.assert_called_once()
 
+        args.workdir = self.run_dir / "dual-job"
+        args.variant = "1RW1R"
+        args.banked_dual_read = True
+        args.word_rows = None
+        with patch("sipath_dffram.import_run.subprocess.run") as invoke:
+            run_dir = build_child(args)
+            cmd = invoke.call_args.args[0]
+            self.assertEqual(cmd[cmd.index("-v") + 1], "1RW1R")
+            self.assertIn("--banked-dual-read", cmd)
+            self.assertEqual(run_dir.parents[1].name, "RAM256_1RW1R")
+
     def test_density_checks_physical_capacity(self):
         ctx = SimpleNamespace(
             design=SimpleNamespace(top="RAM32"), session=Mock(), metrics={}
         )
-        ctx.session.value.return_value = "1024 32 250 100"
+        ctx.session.value.return_value = "1024 32 32 0 250 100"
         dffram_density(ctx)
         self.assertEqual(ctx.metrics["dffram_bits_per_mm2"], 40_960)
-        ctx.session.value.return_value = "1023 32 250 100"
+        ctx.session.value.return_value = "1023 32 32 0 250 100"
         with self.assertRaisesRegex(ValueError, "1023 storage cells"):
+            dffram_density(ctx)
+        ctx.design.top = "RAM32_1RW1R"
+        ctx.session.value.return_value = "1024 32 32 32 250 100"
+        dffram_density(ctx)
+        self.assertEqual(ctx.metrics["dffram_storage_bits"], 1024)
+        ctx.session.value.return_value = "1024 32 32 31 250 100"
+        with self.assertRaisesRegex(ValueError, "read-bus widths"):
             dffram_density(ctx)

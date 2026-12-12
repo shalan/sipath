@@ -1,11 +1,11 @@
 # DFFRAM plugin for siPath
 
-This prototype builds a single-port SKY130 HD RAM from its word count and
+This plugin builds a SKY130 HD 1RW or 1RW1R RAM from its word count and
 width, or imports an existing routed run as a siPath child. DFFRAM owns
 elaboration, structured placement and routing.
 The plugin imports the exact run's OpenDB, gate netlist and SDC and registers
 a `dffram_density` step through `sipath.plugins`. The step counts physical
-storage cells, checks capacity against the top-level data pins and word count,
+storage cells, checks the width of each read bus against the input word width,
 and measures the die area. siPath then runs extraction and its normal signoff.
 
 ## Run a child
@@ -35,6 +35,22 @@ one word per row and its controls beside the corresponding byte. Use
 supports `--pack-control-columns` and `--balance-mux-rows` with its
 hierarchical placer. These options require the corresponding DFFRAM branch.
 [DFFRAM compiler changes](https://github.com/AUCOHL/DFFRAM/pull/206)
+
+For a 1 KiB memory with a read/write port and an independent read port,
+use the banked DFFRAM compiler from the companion draft.
+
+```sh
+sipath-dffram build 256x32 runs/dual-compiler --variant 1RW1R --banked-dual-read \
+    --dffram-root "$DFFRAM_ROOT" --pdk-root "$PDK_ROOT" > dual.yaml
+sipath run dual.yaml runs/dual-child
+```
+
+The top is `RAM256_1RW1R`. Both outputs are registered. For 512 bytes
+use `128x32`. Banked embedded builds reserve met5 for the parent by
+setting the signal routing ceiling to met4. If an older build allowed met5,
+the importer checks the routed DEF. An unused met5 track grid is accepted.
+Met5 wires, shapes or vias require a new embedded route.
+[DFFRAM dual-port PPA and gate verification](https://github.com/shalan/DFFRAM/blob/shalan/orram-density-baseline/benchmarks/orram/1rw1r.md)
 
 To use an existing run, the equivalent import command is
 
@@ -75,7 +91,7 @@ macros:
 siPath resolves child views when loading the parent design. This makes macro
 generation and qualification a separate child job. Its RTL-generator interface
 supplies Verilog to synthesis. The build command takes the shape and storage
-type of a byte-masked 1RW child. Reusing qualified builds across parents
+type of a byte-masked 1RW or 1RW1R child. Reusing qualified builds across parents
 would require keys for source, PDK, settings and tool revisions. Distinct
 shapes also need distinct Verilog/LEF/GDS master names to coexist in one
 parent. The current compiler uses the same `RAM32` master for multiple widths.
@@ -99,3 +115,11 @@ independent KLayout DRC and Netgen LVS. The nine-corner checks reported
 worst setup slacks of −0.005 and −1.725 ns for 128 and 256 words,
 with 24 and 55 antenna violations and electrical violations.
 [32-bit measurements and placement](https://github.com/shalan/DFFRAM/blob/shalan/orram-density-baseline/benchmarks/orram/x32.md)
+
+For 1RW1R, a real 32 × 32 build emitted a siPath child and passed the
+producer's detailed-routing DRC, Magic DRC, KLayout XOR and Netgen LVS.
+On 128 × 32 and 256 × 32 routed databases, the siPath step validated
+both 32-bit read buses and counted 4,096 and 8,192 storage bits. Its measured
+densities were 27,377.67 and 26,749.94 bits/mm². Both DFFRAM netlists passed
+the directed dual-read regression and the 512-cycle checked workload.
+[Dual-port physical checks, timing and power](https://github.com/shalan/DFFRAM/blob/shalan/orram-density-baseline/benchmarks/orram/1rw1r.md)

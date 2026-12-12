@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Create a siPath design for one routed single-port SKY130 HD DFFRAM run."""
+"""Create a siPath design for a routed SKY130 HD 1RW or 1RW1R DFFRAM run."""
 
 import argparse
 import json
@@ -11,6 +11,31 @@ from pathlib import Path
 
 import yaml
 
+from . import RAM_TOP
+
+
+def embedded_routing_limit(limit, routed_def):
+    if limit != "met5":
+        return limit
+    # DFFRAM can allow met5 during routing without putting a wire there.
+    # Its SKY130 DEF also records pin shapes, supply routes, via definitions
+    # and blockages. A met5 track grid alone has no physical geometry.
+    top_metal = re.compile(r"\b(?:met5|via4|M4M5\w*)\b", re.IGNORECASE)
+    has_nets = complete = False
+    with routed_def.open() as stream:
+        for line in stream:
+            if line.startswith("NETS "):
+                has_nets = True
+            if line.startswith("END DESIGN"):
+                complete = True
+            if not line.lstrip().startswith("TRACKS ") and top_metal.search(line):
+                raise ValueError(
+                    "SKY130 reserves met5 for the parent. Rebuild the embedded macro with RT_MAX_LAYER=met4."
+                )
+    if not has_nets or not complete:
+        raise ValueError(f"incomplete routed DEF {routed_def}")
+    return "met4"
+
 
 def child_design(run):
     run = run.resolve()
@@ -18,11 +43,11 @@ def child_design(run):
     top, pdk = config["DESIGN_NAME"], config["PDK"]
     if (
         config["BUILDING_BLOCKS"] != "ram"
-        or not re.fullmatch(r"RAM[1-9]\d*", top)
+        or not RAM_TOP.fullmatch(top)
         or pdk not in ("sky130A", "sky130B")
         or config["STD_CELL_LIBRARY"] != "sky130_fd_sc_hd"
     ):
-        raise ValueError("the adapter expects a single-port SKY130 HD RAM run")
+        raise ValueError("the adapter expects a SKY130 HD 1RW or 1RW1R RAM run")
 
     final = run / "final"
     metrics = json.loads((final / "metrics.json").read_text())
@@ -46,7 +71,9 @@ def child_design(run):
         "plugins": ["sipath_dffram"],
         **{key: str(path) for key, path in views.items()},
         "die": [float(x) for x in metrics["design__die__bbox"].split()],
-        "max_route_layer": config["RT_MAX_LAYER"],
+        "max_route_layer": embedded_routing_limit(
+            config["RT_MAX_LAYER"], final / "def" / f"{top}.def"
+        ),
         "supply_names": {"VDD": config["VDD_PIN"], "VSS": config["GND_PIN"]},
         "flow": [{"step": s} for s in ("dffram_density", "extract", "signoff")],
     }
@@ -57,6 +84,8 @@ def build_child(args):
         raise ValueError("expected a size in words x bits, such as 32x32")
     if args.word_rows and (args.pack_control_columns or args.balance_mux_rows):
         raise ValueError("--word-rows selects the placement strategy for this build")
+    if args.banked_dual_read and args.variant != "1RW1R":
+        raise ValueError("--banked-dual-read requires --variant 1RW1R")
     root = args.dffram_root.resolve()
     pdk_root = args.pdk_root.resolve()
     inputs = ("models", "platforms", "librelane_plugin_dffram")
@@ -96,13 +125,20 @@ def build_child(args):
         command.append("--balance-mux-rows")
     if args.word_rows:
         command.extend(["--word-rows", args.word_rows])
+    if args.variant == "1RW1R":
+        command.extend(["-v", "1RW1R"])
+    if args.banked_dual_read:
+        command.extend(
+            ["--banked-dual-read", "-c", "RT_MAX_LAYER=met4", "-c", "GRT_ADJUSTMENT=0"]
+        )
     subprocess.run([*command, args.size], cwd=work, stdout=sys.stderr, check=True)
     words = args.size.split("x")[0]
+    top = f"RAM{words}_1RW1R" if args.variant == "1RW1R" else f"RAM{words}"
     return (
         work
         / "build"
         / f"{args.pdk}-{scl}-{args.storage}"
-        / f"RAM{words}"
+        / top
         / "runs"
         / "child"
     )
@@ -136,10 +172,12 @@ def main():
     )
     build.add_argument("--pdk", choices=("sky130A", "sky130B"), default="sky130A")
     build.add_argument("--storage", choices=("latch", "dff"), default="latch")
+    build.add_argument("--variant", choices=("1RW", "1RW1R"), default="1RW")
+    build.add_argument("--banked-dual-read", action="store_true")
     build.add_argument("--pack-control-columns", action="store_true")
     build.add_argument("--compact-read-drivers", action="store_true")
     build.add_argument("--balance-mux-rows", action="store_true")
-    build.add_argument("--word-rows", choices=("edge", "byte", "paired"))
+    build.add_argument("--word-rows", choices=("edge", "byte", "paired", "columns"))
     args = parser.parse_args()
     try:
         run = build_child(args) if args.action == "build" else args.run
