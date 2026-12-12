@@ -204,12 +204,55 @@ def power_checks(ctx) -> dict:
     ctx.metrics["ir_worst_mV"] = max(worst) if worst else None
     return out
 
+def follow_clock_roots(nets, single_load, combinational, hops: int = 8) -> tuple[list[str], dict]:
+    """Each net followed through cells that are its only load and pass the clock on: a combinational standard
+    cell with one output net (a buffer, an inverter, a clock mux, an AND/OR gate). Clock tree synthesis skips a
+    net with one sink, so a port that reaches its flops only through a mux would get no tree at all (#222).
+    ``single_load(net)``: (instance, master, master type, output nets) or None; ``combinational(master)``.
+    Returns (roots in order, without repeats; {net: [instance (master), ...]} for the nets that moved)."""
+    roots, moved = [], {}
+    for start in nets:
+        n, seen, path = start, {start}, []
+        for _ in range(hops):
+            load = single_load(n)
+            if not load:
+                break
+            inst, master, typ, outs = load
+            if not typ.startswith("CORE") or len(outs) != 1 or outs[0] in seen or not combinational(master):
+                break
+            n = outs[0]
+            seen.add(n)
+            path.append(f"{inst} ({master})")
+        if path:
+            moved[start] = path + [n]
+        if n not in roots:
+            roots.append(n)
+    return roots, moved
+
+
 def clock_nets(ctx) -> list[str]:
+    """The nets clock tree synthesis builds trees on: ``clock_nets`` as given, else each clock port's net
+    followed to where its clock fans out (``follow_clock_roots``; recorded in ``cts_roots``)."""
     nets = list(ctx.design.clock_nets)
+    explicit = bool(nets)
     for p in ([] if nets else ctx.design.clock_ports):
         nets.append(db.clock_port_net(ctx.session, p))
     for n in nets:
         db.require_net(ctx.session, n)
+    if not explicit and nets:
+        from .. import liberty
+        lib = {}
+
+        def combinational(master):
+            if master not in lib:
+                cells = liberty.query(ctx.session, [master])
+                lib[master] = master in cells and cells[master].combinational
+            return lib[master]
+
+        nets, moved = follow_clock_roots(nets, lambda n: db.net_single_load(ctx.session, n), combinational)
+        if moved:
+            ctx.outputs["cts_roots"] = moved
+            log.info("cts: clock tree root(s) moved past single-load cells: %s", moved)
     bad = set(nets) & set(ctx.design.analog_nets)
     if bad:
         raise ValueError(f"analog nets cannot be clock nets: {sorted(bad)}")
