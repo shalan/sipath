@@ -9395,6 +9395,52 @@ class FrontEnd(unittest.TestCase):
             v = synth.liberty_stubs([p], ["mac"])
         self.assertEqual(v, "module mac(input CLK, input [2:0] D, output Q, inout VPWR);\nendmodule\n")
 
+    def test_verilator_lint_stubs_one_missing_cell_per_run(self):
+        """Verilator 5.032 (the tools image's) names one unresolved module per run: lint adds a stub
+        for each until none is missing (RTL with two instantiated cell types failed on the second)."""
+        from types import SimpleNamespace
+        from unittest import mock
+        from sipath import synth
+        lib = "library (l) {\n" + "".join(f'  cell ("c{i}") {{ pin ("A") {{ direction : input; }} }}\n'
+                                          for i in (1, 2, 3)) + "}\n"
+        with tempfile.TemporaryDirectory() as td:
+            p, rtl = os.path.join(td, "l.lib"), os.path.join(td, "t.v")
+            with open(p, "w") as fh:
+                fh.write(lib)
+            d = SimpleNamespace(rtl_defines={}, rtl_includes=[], rtl=[rtl], rtl_blackboxes=[], rtl_verilog=[],
+                                top="t", rtl_parameters={}, extra_libs=[], macros=[])
+            ctx = SimpleNamespace(design=d, pdk=SimpleNamespace(corners=[], liberty=p), dir=td,
+                                  path=lambda n: os.path.join(td, n))
+            calls = []
+
+            def one_at_a_time(need):
+                def run(_ctx, args, log, **_kw):
+                    calls.append(args)
+                    have = set()
+                    for a in args:
+                        if a.endswith("verilator_stubs.v"):
+                            with open(a) as fh:
+                                have |= set(re.findall(r"^module (\w+)", fh.read(), re.M))
+                    gone = [m for m in need if m not in have][:1]
+                    with open(log, "w") as fh:
+                        fh.write("".join(f"%Error: t.v:1:1: Can't resolve module reference: '{m}'\n" for m in gone))
+                    if gone:
+                        raise RuntimeError("exit 1")
+                    return ""
+                return run
+
+            with mock.patch.object(synth, "verilator_binary", return_value=["verilator"]), \
+                    mock.patch.object(synth, "run_tool", one_at_a_time(["c1", "c2", "c3"])):
+                r = synth.verilator_lint(ctx)
+            self.assertEqual(r["stubs"], ["c1", "c2", "c3"])
+            self.assertEqual(len(calls), 4)
+            calls.clear()
+            with mock.patch.object(synth, "verilator_binary", return_value=["verilator"]), \
+                    mock.patch.object(synth, "run_tool", one_at_a_time(["c1", "nowhere"])), \
+                    self.assertRaisesRegex(RuntimeError, "nowhere"):  # not a Liberty cell: an error
+                synth.verilator_lint(ctx)
+            self.assertEqual(len(calls), 2)
+
     def test_synth_scores(self):
         s = scores.get("synth_wns_then_area")
         met_small = {"synth_area_um2": 100.0, "synth_wns_ns": 0.1}

@@ -1327,8 +1327,11 @@ def verilator_lint(ctx) -> dict:
     incs = [f"-I{i}" for i in dirs]
     log, stubs = ctx.path("verilator.log"), ctx.path("verilator_stubs.v")
     std, others = _libs(pdk, d)
-    extra, out = [], ""
-    for _ in range(2):  # a second run with stubs for the library modules it could not find
+    known = _liberty_cells([std, *others])
+    extra, out, stubbed = [], "", set()
+    # again with stubs while each run names library modules it could not find: some Verilator
+    # releases (5.032, the tools image's) report one missing module per run, others all of them
+    while True:
         # an unknown /*verilator ...*/ comment (another tool version's pragma, e.g. ORFS's
         # "-xinit: zeros") is a counted warning, not a design error
         # -Wfuture allows older Verilator releases that do not define this diagnostic.
@@ -1350,10 +1353,10 @@ def verilator_lint(ctx) -> dict:
         # Verilator writes some characters as __0<hex> (a double underscore: ___05F)
         missing = sorted({re.sub(r"__0([0-9A-Fa-f]{2})", lambda h: chr(int(h.group(1), 16)), n)
                           for n in re.findall(r"(?:Cannot find file containing module|Can't resolve module reference): '([^']+)'", out)})
-        known = _liberty_cells([std, *others])
-        if missing and not extra and set(missing) <= set(known):
+        if missing and set(missing) <= set(known) and not set(missing) <= stubbed:
+            stubbed |= set(missing)  # grows every pass and is bounded by the Liberty's cells
             with open(stubs, "w") as f:
-                f.write(liberty_stubs([std, *others], missing))
+                f.write(liberty_stubs([std, *others], sorted(stubbed)))
             extra = [stubs]
             continue
         break
@@ -1363,7 +1366,7 @@ def verilator_lint(ctx) -> dict:
         by_code[code] = by_code.get(code, 0) + 1
     if errors or rc != 0:
         raise RuntimeError(f"synth: Verilator lint errors (log {log}):\n" + "\n".join(errors[:10] or out.splitlines()[-10:]))
-    return {"warnings": sum(by_code.values()), "by_code": by_code, "log": log, "stubs": sorted(extra and missing)}
+    return {"warnings": sum(by_code.values()), "by_code": by_code, "log": log, "stubs": sorted(stubbed)}
 
 
 STA_TCL = """{lefs}
