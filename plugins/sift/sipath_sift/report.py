@@ -38,7 +38,9 @@ def faults_section(fr: dict) -> list[str]:
            f"Every stuck-at fault on a pin of a cell of the test view ({fr['faults']}: both values on each input and "
            f"output pin), simulated against the patterns; the undetected ones classified. Test coverage "
            f"**{fr['test_coverage_pct']} %** (found / testable), fault coverage {fr['fault_coverage_pct']} % "
-           f"(found / all). {fr.get('seconds', '?')} s.", "",
+           f"(found / all). {fr.get('seconds', '?')} s." +
+           (f" Compaction kept {fr['compaction']['after']} of Quaigh's {fr['compaction']['before']} patterns, "
+            "detecting the same faults." if fr.get("compaction") else ""), "",
            "| class | faults | share | meaning |", "|---|---|---|---|"]
     out += [f"| {k} | {v} | {v / n:.2%} | {MEANING.get(k, '')} |" for k, v in fr["classes"].items() if v]
     if fr.get("by_reason"):
@@ -109,7 +111,8 @@ def verdict(db_: dict, signoff: dict | None, replay: dict | None, min_coverage, 
         und = cov["faults"] - cov["detected"]
         m = UNOBSERVABLE.findall(atpg_log)
         k = int(m[-1]) if m else None
-        det = f"{cov['coverage_pct']} % ({cov['detected']} of {cov['faults']} faults), {atpg['patterns']} patterns"
+        q = atpg.get("quaigh_patterns", atpg["patterns"])
+        det = f"{cov['coverage_pct']} % ({cov['detected']} of {cov['faults']} faults), {q} patterns"
         if und and k == und:
             det += f"; {und} undetected, proven untestable in the test view"
         elif und and k is not None and k < und:
@@ -120,12 +123,16 @@ def verdict(db_: dict, signoff: dict | None, replay: dict | None, min_coverage, 
         fr = atpg.get("faults")
         if fr:
             cl = fr["classes"]
-            det += (f"; graded by SiFT: test coverage {fr['test_coverage_pct']} % of {fr['faults']} faults on cell "
-                    f"pins, {sum(cl[x] for x in UNTESTABLE)} untestable, {cl['undetected'] + cl['aborted']} missed")
+            det = (f"test coverage {fr['test_coverage_pct']} % of {fr['faults']} faults on cell pins, "
+                   f"{sum(cl[x] for x in UNTESTABLE)} untestable, {cl['undetected'] + cl['aborted']} missed, "
+                   f"{atpg['patterns']} patterns" +
+                   (f" (compacted from {fr['compaction']['before']})" if fr.get("compaction") else "") +
+                   f"; Quaigh: {det}")
+        judged = fr["test_coverage_pct"] if fr else cov["coverage_pct"]
         if min_coverage is None:
             items.append(("stuck-at coverage", "reported", det + "; no minimum set (extensions.sift.atpg)"))
         else:
-            ok = cov["coverage_pct"] >= float(min_coverage)
+            ok = judged >= float(min_coverage)
             items.append(("stuck-at coverage", "passed" if ok else "failed", det + f"; minimum {min_coverage} %"))
     # boundary scan
     if db_.get("jtag"):
@@ -205,9 +212,9 @@ def verdict(db_: dict, signoff: dict | None, replay: dict | None, min_coverage, 
                      "their values); Quaigh lists no undetected faults, so no breakdown by class "
                      "(extensions.sift.atpg.faults)")
     elif atpg:
-        notes.append("coverage: Quaigh's figure counts the faults of its own network (collapsed); SiFT's counts both "
-                     "stuck-at values on every pin of every cell of the test view, so the two differ; the minimum "
-                     "(extensions.sift.atpg.min_coverage) is judged on Quaigh's")
+        notes.append("coverage: SiFT's test coverage counts both stuck-at values on every pin of every cell of the "
+                     "test view, and judges the minimum (extensions.sift.atpg.min_coverage); Quaigh's figure counts "
+                     "the faults of its own network for its own patterns, before compaction")
     sts = [s for _, s, _ in items]
     overall = ("failed" if "failed" in sts else "inconclusive" if "inconclusive" in sts
                else "omitted" if "omitted" in sts else "passed")

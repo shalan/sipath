@@ -61,6 +61,7 @@ Keys not listed are errors. Defaults are what `sipath_sift.config.settings` fill
 | `estimate` | bool | false | estimate the pattern count in sift_prep (Quaigh on the prepared netlist, every flop scanned), so sift_least_test_time can rank sift_stitch variants; always on with chains.test_time_ms (default false) |
 | `faults` | bool | true | grade every stuck-at fault on the cell pins of the test view and say why each undetected one is not (sift_faults.json, the report's Faults section); default true |
 | `sat_conflicts` | int | 100000 | ABC's conflict limit per fault proof (redundant or missed); default 100000 |
+| `compact` | bool | true | keep only the patterns needed to detect every fault the whole set detects (with faults); default true |
 
 ### extensions.sift.replay
 
@@ -144,7 +145,7 @@ Stitch the scan flip-flops into chains on the placed design (execute_dft_plan), 
 
 ### sift_atpg
 
-Stuck-at ATPG (Quaigh) on the routed netlist's capture cycle, every scan flip-flop controllable and observable, asynchronous resets, clocks and scan enable held; writes patterns.json and the coverage. With ``extensions.sift.atpg.faults`` (default on) every stuck-at fault on a cell pin of the test view is graded and each undetected one classified (chain test, tied, blocked, unused, redundant, missed): sift_faults.json.
+Stuck-at ATPG (Quaigh) on the routed netlist's capture cycle, every scan flip-flop controllable and observable, asynchronous resets, clocks and scan enable held; writes patterns.json and the coverage. With ``extensions.sift.atpg.faults`` (default on) every stuck-at fault on a cell pin of the test view is graded and each undetected one classified (chain test, tied, blocked, unused, redundant, missed): sift_faults.json. With ``atpg.compact`` (default on) the patterns are then reduced to a set that detects the same faults.
 
 | parameter | type | default | allowed | description |
 |---|---|---|---|---|
