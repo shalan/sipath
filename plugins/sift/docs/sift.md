@@ -526,9 +526,9 @@ transition faults, by launch-on-capture. Each pattern is:
 
 Inputs keep their values across both pulses and outputs are not strobed at
 speed, so only the flops are compared. The at-speed period is the clock's period
-in the design's SDC, or `at_speed.period`. In this release the tester gives the
-pulses on the clock port (`at_speed.mode: external`); on-chip clock control
-comes later.
+in the design's SDC, or `at_speed.period`. With `at_speed.mode: external` (the
+default) the tester gives the pulses on the clock port; with `occ` the chip
+makes them (see [On-chip clock control](#on-chip-clock-control)).
 
 The faults are slow-to-rise and slow-to-fall on every input and output pin of
 every cell, the same sites as stuck-at. A slow-to-rise fault is detected when
@@ -572,6 +572,70 @@ replays them like the stuck-at patterns. Replay checks each pattern's logic, not
 its timing. The timing they test is that of `sift_timing`'s capture mode: the
 design's SDC with scan enable 0, at the same period.
 
+### On-chip clock control
+
+A tester or a board often cannot pulse a clock pin twice at 10 or 24 ns. With
+
+```yaml
+clock_nets: [sift_occ_clk]      # one per clock: sift_occ_<clock port>
+extensions:
+  sift:
+    at_speed: {mode: occ}
+```
+
+`sift_prep` puts a small block at each clock port (`at_speed.domains`, default
+every SDC clock port that clocks scan flops), ahead of every load of the
+port's net:
+
+- the library's latch-based clock gate on the functional clock;
+- a mux that selects the slow test clock, a new port `pins.shift_clock`
+  (default `sift_shift_clk`), while `test_mode & (scan_en | ~at_speed)`, and
+  the gated functional clock otherwise;
+- a controller on the functional clock: two flops that synchronize scan
+  enable's fall, and a counter that then opens the gate for exactly two
+  cycles. It is cleared while scan enable is 1.
+
+A new port `pins.at_speed` (default `sift_at_speed`) chooses the capture: 0
+for stuck-at (the slow clock pulses once, as before), 1 for transition. On
+gcd8 the block is 14 cells, four of them flops. With test mode 0 the gate is
+open and the mux passes the functional clock, so the chip runs as before.
+
+What a tester does:
+
+| step | test_mode | at_speed | scan_en | clocks |
+|---|---|---|---|---|
+| shift | 1 | either | 1 | slow clock pulses; the functional clock may run |
+| stuck-at capture | 1 | 0 | 0 | one slow clock pulse |
+| transition capture | 1 | 1 | 0 | the functional clock running; wait 8 of its periods, the block pulses twice |
+| function | 0 | either | 0 | the functional clock |
+
+Change scan enable only while the slow clock is low: the block's mux then
+switches between two low clocks and cannot glitch. The block's output net
+(`sift_occ_<clock>`) is where the clock tree starts, so the design must name it
+in `clock_nets`; `sift_prep` stops with the names when it does not.
+
+The rest of the flow follows:
+
+- the block's flops are kept out of the chains and the test view (its
+  outputs reach clock pins only), and the design rules skip it;
+- `sift_equiv` holds the two new ports at 0 and test mode at 0, and treats the
+  block's gate as a buffer once it proves the gate's enable is 1 there;
+- `sift_timing`'s shift mode runs on the slow clock alone; its capture mode
+  sets `at_speed` to 1, so the design's clocks reach the flops through the gate
+  and the mux at their functional period, with the gate's clock-gating check;
+- the stuck-at testbench and STIL shift and capture on the slow clock with the
+  functional clock at 0. The transition testbench runs the functional clock
+  free at the at-speed period, asynchronous to the slow clock; the transition
+  STIL's capture is one vector with scan enable 0, then a `Loop 8` of
+  functional clock pulses;
+- `sift_replay` adds a pulse test on the final netlist with the PDK's models
+  (`sift_occ_tb.v`, Icarus): it counts the edges and the narrowest phase at
+  each block's output. Shift passes the slow clock only; each fall of scan
+  enable gives exactly two pulses at four different phases to the functional
+  clock, and none when scan enable rises; stuck-at capture is the slow pulse
+  alone; test mode 0 passes the functional clock. The report's "clock control"
+  item is its result.
+
 ## Troubleshooting
 
 | message or symptom | cause and what to do |
@@ -589,6 +653,8 @@ design's SDC with scan enable 0, at the same period.
 | replay mismatches | The patterns do not pass on the routed netlist. This is a real bug; the log names the pattern and the bit. Keep the run and report it. |
 | `no transition patterns: … clocks` or `… both clock edges` | Transition patterns are made for one clock domain with rising-edge (or only falling-edge) flops in this release; the stuck-at patterns are unaffected. The report lists transition coverage as omitted. |
 | `no clock period in the design's SDC` | Set `at_speed.period` (ns). |
+| `with at_speed.mode occ the clock trees start at the clock control's outputs` | Add the listed `sift_occ_<clock>` nets to the design's `clock_nets`. |
+| `at_speed.mode: occ works with access: direct for now` | The TAP has no at-speed instruction yet: use `access: direct`, or `at_speed.mode: external`. |
 | Quaigh not found | Build `sipath-sift-tools:0.1.0` (see [install](#install)), or put `quaigh` on `PATH` for native tools. |
 
 ## Limits
@@ -597,9 +663,11 @@ design's SDC with scan enable 0, at the same period.
   during test, as the TAP's flops are.
 - **Macros:** their outputs are blocked in test mode, and a macro's own logic is
   not tested.
-- **At speed:** launch-on-capture transition faults only, with the clock pulses
-  given by the tester (no on-chip clock control yet), one clock domain, and not
-  with flops on both clock edges. No launch-on-shift, path-delay or
+- **At speed:** launch-on-capture transition faults only, one clock domain,
+  and not with flops on both clock edges. On-chip clock control works with
+  `access: direct` only (no at-speed instruction in the TAP yet); clocks made
+  by logic behind a test clock mux take the source clock's pulses, so their
+  flops are tested at the source clock's period. No launch-on-shift, path-delay or
   small-delay patterns, and no compression yet.
 - **Fault classes:** "chain" is judged structurally (the net is on the shift
   path, or it drives clock or set/reset pins of chain flops); the chain test is
@@ -663,6 +731,20 @@ the rest, and each SAT pattern detects the fault it was made for. None of the
 Replayed with one capture pulse instead of two, 53 of gcd8's 57 patterns fail,
 so the expected values really are those of the second pulse. picorv32's
 transition test takes 14.96 ms at a 100 ns shift period.
+
+With on-chip clock control (`at_speed.mode: occ`, `clock_nets: [sift_occ_clk]`),
+same designs, 2026-12-12; every run's DFT verdict passed:
+
+| design | block | pulse test | transition patterns | transition test coverage | replay | at-speed capture timing |
+|---|---|---|---|---|---|---|
+| gcd8 | 14 cells on `clk` | 12/12 at 10 ns | 55 | 100 % | 55/55 on Verilator and Icarus; stuck-at 33/33 | +3.71 ns |
+| dftbad (divided clock, clock gate) | 14 cells on `clk` | 12/12 at 10 ns | 21 | 100 % | 21/21 on Verilator and Icarus; stuck-at 17/17 | +4.09 ns |
+| mixclk | 25 cells on `clk_a`, `clk_b` | 24/24 at 10 ns | refused: two clocks | | stuck-at 12/12 | +1.10 ns |
+| picorv32 | 14 cells on `clk` | 12/12 at 24 ns | 1,465 | 99.99 % | all 1,465 on Verilator, 64 on Icarus | +10.89 ns |
+
+On gcd8, holding `at_speed` at 0 or raising scan enable before the pulses
+makes all 20 replayed patterns fail, and a block whose gate never closes fails
+5 of the 12 pulse checks (6 pulses instead of 2) and 17 of 20 patterns.
 
 picorv32's 350 tied faults are on `eoi`, an output that is constant 0 with
 interrupts off. Its 3 missed faults are testable, and SAT found an input for

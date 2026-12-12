@@ -206,10 +206,32 @@ def verdict(db_: dict, signoff: dict | None, replay: dict | None, min_coverage, 
                               f"{tr['replayed']} of {tr['of']} patterns on {tr['simulator'].capitalize()}"
                               + (f", {ic['replayed']} on Icarus with the PDK's models" if ic else "")
                               + (f"; {bad} failed" if bad else "")))
+            how = ("the on-chip clock control makes them from the functional clock" if db_.get("occ")
+                   else "extensions.sift.at_speed: the tester pulses the clock port")
             notes.append(f"transition faults: the patterns assume launch and capture pulses {_f(t['period_ns'])} ns "
-                         "apart (extensions.sift.at_speed: the tester pulses the clock port); sift_timing's capture "
-                         "mode times the flip-flop-to-flip-flop paths they test at the design's clock period; "
-                         "replay checks the logic of every pattern, not its timing")
+                         f"apart ({how}); sift_timing's capture mode times the flip-flop-to-flip-flop paths they "
+                         "test at the design's clock period; replay checks the logic of every pattern, not its "
+                         "timing")
+    # on-chip clock control
+    oc_rec = db_.get("occ")
+    if oc_rec:
+        oc = (replay or {}).get("occ")
+        doms = ", ".join(f"{d['clock']} -> {d['out']}" for d in oc_rec["domains"])
+        if not oc:
+            items.append(("clock control", "omitted", "the pulse test did not run"))
+        else:
+            ok = oc["checks"] > 0 and not oc["failed"]
+            items.append(("clock control", "passed" if ok else "failed",
+                          f"{oc['checks'] - oc['failed']} of {oc['checks']} pulse-test checks ({doms}; functional "
+                          f"clock at {_f(oc['fast_period_ns'])} ns): {oc_rec['pulses']} pulses per at-speed capture "
+                          "at four phases, none on scan enable's rise, the slow clock alone in shift and stuck-at "
+                          "capture, the functional clock with test mode 0; on the final netlist with the PDK's models"
+                          + (f"; narrowest phase {min(oc['narrowest_ns'].values()):g} ns" if oc.get("narrowest_ns")
+                             else "")
+                          + (f"; first: {oc['fails'][0]}" if oc["fails"] else "")))
+        notes.append(f"clock control: {oc_rec['cells']} cells ({oc_rec['flops']} flip-flops) at {doms}; shift and "
+                     f"stuck-at capture on {oc_rec['slow']}, at-speed capture when {oc_rec['at_speed']} = 1; its "
+                     "cells are kept out of the chains and the test view (the pulse test checks them)")
     # boundary scan
     if db_.get("jtag"):
         jt = (replay or {}).get("jtag")
@@ -309,6 +331,8 @@ def volume(model) -> dict:
     n, nc, L = len(model.patterns), len(model.chains), model.L
     cycles = n * (L + 1) + L  # each pattern a load (overlapped with the last unload) and a capture; a final unload
     fast = n * 2 if getattr(model, "pulses", 1) == 2 else 0  # launch and capture at speed after the capture cycle
+    if getattr(model, "settle", 0):  # on-chip clock control: the tester waits while the block pulses
+        fast = n * model.settle
     bits = care = 0
     for pt in model.patterns:
         for s in pt["load"] + pt["unload"] + [pt["pi"], pt["po"]]:
@@ -336,8 +360,15 @@ def markdown(top: str, v: dict, db_: dict, signoff: dict | None, vol: dict | Non
     if fixes:
         out += ["| fix | what | cells added |", "|---|---|---|"]
         out += [f"| {f['fix']} | {f['what']} | {', '.join(f['added']) or '-'} |" for f in fixes]
-    else:
+    elif not db_.get("occ"):
         out.append("No test-mode logic was needed.")
+    if db_.get("occ"):
+        o = db_["occ"]
+        out += ["", f"On-chip clock control ({o['cells']} cells, {o['flops']} of them flip-flops): "
+                + "; ".join(f"`{d['clock']}` through `{d['icg']}` and `{d['mux']}` to `{d['out']}`"
+                            for d in o["domains"])
+                + f". Slow clock `{o['slow']}`, at-speed select `{o['at_speed']}`; {o['pulses']} pulses after "
+                f"scan enable falls, within {o['settle']} functional periods."]
     if drc:
         out += ["", "| rule | severity | finding |", "|---|---|---|"]
         out += [f"| {f['rule']} | {f['severity']} | {f['what'].replace('|', '/')} |" for f in drc[:30]]

@@ -6,7 +6,7 @@ import unittest
 
 from sipath.netlist import Port, parse_verilog
 
-from sipath_sift import config, cut, drc, edit, equiv, faults, faults_tdf, libmodel, patterns, replay, report, simmodels, steps, testsdc
+from sipath_sift import config, cut, drc, edit, equiv, faults, faults_tdf, libmodel, occ, patterns, replay, report, simmodels, steps, testsdc
 from sipath_sift.netgraph import Graph, Pin, trace_chain
 
 LIB = r'''
@@ -1220,6 +1220,167 @@ def _blif_eval(text: str, env: dict) -> int:
             rows.append(line.split()[0] if len(node) > 1 else "1")
     close()
     return v["m"]
+
+
+# the clock control for one domain as Yosys would map it on the tiny library (a one-flop controller)
+OCC_BLOCK = """
+module sift_occ (slow, tm, se, at_speed, fast_0, out_0);
+  input slow, tm, se, at_speed, fast_0; output out_0;
+  wire seb, q, tmb, en, asb, x, sel, g;
+  INV i0 (.A(se), .Y(seb));
+  DFR f0 (.CLK(fast_0), .D(tm), .RESET_B(seb), .Q(q));
+  INV i1 (.A(tm), .Y(tmb));
+  OR2 o0 (.A(q), .B(tmb), .X(en));
+  INV i2 (.A(at_speed), .Y(asb));
+  OR2 o1 (.A(se), .B(asb), .X(x));
+  AND2 a0 (.A(tm), .B(x), .X(sel));
+  ICG sift_occ_icg_0 (.CLK(fast_0), .GATE(en), .GCLK(g));
+  MUX2 sift_occ_mux_0 (.A0(g), .A1(slow), .S(sel), .X(out_0));
+endmodule
+"""
+
+
+class ClockControl(unittest.TestCase):
+    """at_speed.mode occ: the block at the clock port, and what the rules, test view, equivalence, SDC and
+    pattern writers make of it."""
+    PORTS = [("input", "test_mode"), ("input", "sift_shift_clk"), ("input", "sift_at_speed")]
+
+    def inserted(self):
+        L = lib()
+        mod = parse_verilog(steps.add_ports(SCANNED, "top", self.PORTS), "top")
+        rec = occ.insert(mod, parse_verilog(OCC_BLOCK, "sift_occ"), ["clk"], "sift_shift_clk", "test_mode",
+                         "scan_en", "sift_at_speed")
+        text = edit.write(mod)
+        return L, Graph(parse_verilog(text, "top"), L), rec, text
+
+    def test_cells_and_rtl(self):
+        L = lib()
+        c, pins = occ.find_icg(L)
+        self.assertEqual(c.name, "ICG")  # no test-enable pin first
+        v = occ.rtl(1, (c, pins), L.find("(a&!s)|(b&s)", ["a", "b", "s"]))
+        self.assertIn("ICG sift_occ_icg_0 (.CLK(fast_0), .GATE(en_0), .GCLK(gclk_0));", v)
+        self.assertIn("MUX2 sift_occ_mux_0 (.A0(gclk_0), .A1(slow), .S(sel), .X(out_0));", v)
+        self.assertIn("wire sel = tm & (se | ~at_speed);", v)
+        self.assertIn("cnt_0 != 2'd2", v)
+        v2 = occ.rtl(1, (L["SICG"], L["SICG"].cg_pins), L.find("(a&!s)|(b&s)", ["a", "b", "s"]))
+        self.assertIn(".SCE(1'b0)", v2)  # a gate with a test pin: tied off
+
+    def test_insert(self):
+        L, g, rec, text = self.inserted()
+        self.assertEqual(rec["domains"], [{"clock": "clk", "out": "sift_occ_clk", "icg": "sift_occ_icg_0",
+                                           "mux": "sift_occ_mux_0"}])
+        self.assertEqual(rec["cells"], 9)
+        self.assertEqual(occ.count_flops(g.mod, L), 1)
+        self.assertEqual(g.insts["f1"].conns["CLK"], "sift_occ_clk")  # the flops moved to the block's output
+        self.assertEqual(g.insts["sift_occ_icg_0"].conns["CLK"], "clk")
+        self.assertIn("sift_occ_0", g.insts)  # Yosys's names under the prefix
+        with self.assertRaises(RuntimeError):  # names already taken
+            occ.insert(parse_verilog(text, "top"), parse_verilog(OCC_BLOCK, "sift_occ"), ["clk"], "sift_shift_clk",
+                       "test_mode", "scan_en", "sift_at_speed")
+
+    def test_rules_and_view(self):
+        L, g, _, _ = self.inserted()
+        found, holds, summary, todo = drc.check(g, ["clk", "sift_shift_clk"], ["sift_occ_*"], "scan_en", "test_mode",
+                                                {"sift_at_speed": 0})
+        self.assertEqual(todo, [])  # the block's gate and flop are not the design's
+        self.assertEqual([f for f in found if f["severity"] != "info"], [])
+        self.assertEqual(summary["flops"], 2)
+        vals = drc.propagate(g, {"test_mode": 1, "scan_en": 1, "sift_at_speed": 0, "rst_n": 1})
+        self.assertEqual(steps.flop_clock(g, "f1", vals)["source"], "sift_shift_clk")
+        text, cm = cut.build(g, ["f1", "f2"], {"rst_n": 1, "clk": 0, "sift_shift_clk": 0, "scan_en": 0,
+                                               "test_mode": 1, "sift_at_speed": 0}, [])
+        self.assertIn("assign sift_occ_clk = 1'b0;", text)  # the block is out of the view
+        self.assertNotIn("ICG", text)
+        self.assertEqual(cm.gated, 0)
+
+    def test_equivalence(self):
+        L, g, _, _ = self.inserted()
+        r = equiv.prepare(Graph(parse_verilog(BEFORE, "top"), L), g,
+                          {"scan_en": 0, "scan_in_0": 0, "test_mode": 0, "sift_shift_clk": 0, "sift_at_speed": 0},
+                          ["scan_out_0"])
+        self.assertEqual(r["problems"], [])
+        self.assertEqual(r["clocks"], ["clk"])  # the open gate is a buffer in function
+        r = equiv.prepare(Graph(parse_verilog(BEFORE, "top"), L), g,  # test mode not held: the gate may close
+                          {"scan_en": 0, "scan_in_0": 0, "sift_shift_clk": 0, "sift_at_speed": 0}, ["scan_out_0"])
+        self.assertIn("clock(s) differ", " ".join(r["problems"]))
+
+    REC = {"domains": [{"clock": "clk", "out": "sift_occ_clk", "icg": "sift_occ_icg_0", "mux": "sift_occ_mux_0"}],
+           "slow": "sift_shift_clk", "at_speed": "sift_at_speed", "pulses": 2, "sync": 2, "settle": 8, "cells": 9,
+           "flops": 1}
+
+    def test_sdc(self):
+        db_ = {"ports": {"se": "scan_en", "si": ["scan_in_0"], "so": ["scan_out_0"]}, "occ": self.REC,
+               "constraints": {"hold": {"rst_n": 1, "test_mode": 1, "sift_at_speed": 0},
+                               "clocks": ["clk", "sift_shift_clk"]}}
+        text, _ = testsdc.shift(db_, [], [], TestModeSdc.SDC, 50, 0.2)
+        self.assertIn("create_clock -name sift_shift_sift_shift_clk -period 50 [get_ports sift_shift_clk]", text)
+        self.assertNotIn("[get_ports clk]", text)
+        self.assertIn("set_case_analysis 0 [get_ports sift_at_speed]", text)
+        cap = testsdc.capture(db_, TestModeSdc.SDC, 0.2)
+        self.assertIn("set_case_analysis 1 [get_ports sift_at_speed]", cap)
+        self.assertIn("sift_at_speed = 1 (at speed, through the clock control)", cap)
+
+    def test_writers(self):
+        L, g, _, _ = self.inserted()
+        chains = [{"si": "scan_in_0", "so": "scan_out_0", "length": 2, "cells": ["f1", "f2"], "inverted": [1]}]
+        pat = {"inputs": ["sift_pi_0", "sift_ppi_0", "sift_ppi_1"], "outputs": ["sift_ppo_0", "sift_ppo_1"],
+               "map": {"pi": ["a"], "po": [], "ff": ["f1", "f2"], "held": {"rst_n": 1, "test_mode": 1,
+                                                                         "sift_at_speed": 0}, "masked": []},
+               "patterns": ["101"], "responses": ["01"]}
+        db_ = {"ports": {"se": "scan_en"}, "constraints": {"clocks": ["clk", "sift_shift_clk"]}, "occ": self.REC}
+        m = patterns.model(g, db_, pat, chains, 50)  # stuck-at: the functional clock stays 0
+        roles = {n: (r, v) for n, r, v in m.inputs}
+        self.assertEqual(roles["clk"], ("tie", 0))
+        self.assertEqual(roles["sift_shift_clk"], ("clock", None))
+        self.assertEqual(roles["sift_at_speed"], ("held", 0))
+        tdf = patterns.model(g, db_, {**pat, "pulses": 2, "period_ns": 10}, chains, 50)
+        roles = {n: (r, v) for n, r, v in tdf.inputs}
+        self.assertEqual((roles["clk"], roles["sift_at_speed"], tdf.settle), (("fast", None), ("held", 1), 8))
+        tb = patterns.testbench(tdf, g)
+        self.assertIn("assign clk = sift_fast_r;", tb)
+        self.assertIn("always #(5) sift_fast_r = ~sift_fast_r;", tb)
+        self.assertIn("#(30); #(80);  // the clock control's launch and capture", tb)
+        self.assertNotIn("sift_fast_pulse; sift_fast_pulse;", tb)
+        st = patterns.stil(tdf, date="2026-12-12")
+        self.assertIn('Loop 8 { V { "_fast" = P; } }', st)
+        self.assertIn('"_fast" = \'"clk"\';', st)
+        self.assertEqual(st.count("{"), st.count("}"))
+        self.assertEqual(report.volume(tdf)["cycles"], 1 * (2 + 1) + 2 + 8)
+
+    def test_pulse_testbench(self):
+        L, g, rec, _ = self.inserted()
+        tb = occ.pulse_testbench("top", g.mod.ports, {**rec, "settle": 8}, "test_mode", "scan_en",
+                                 {"rst_n": 1, "test_mode": 1}, 10.0)
+        for x in ("assign clk = sift_fast;", "assign sift_shift_clk = sift_slow;", "assign rst_n = 1'b1;",
+                  "always @(posedge sift_dut.sift_occ_mux_0.X)", "always #(5) sift_fast = ~sift_fast;",
+                  "at-speed capture: %0d pulse(s) (want 2)", "functional clock (test mode 0)",
+                  "SIFT_OCC_RESULT checks=%0d failed=%0d"):
+            self.assertIn(x, tb)
+        self.assertEqual(tb.count("sift_checks = sift_checks + 1"), 6)
+
+    def test_report(self):
+        db2 = {**Report.DB, "occ": self.REC}
+        rep = {**Report.REPLAY, "occ": {"checks": 12, "failed": 0, "fails": [], "fast_period_ns": 10.0,
+                                         "domains": ["clk"], "cells": 9}}
+        v = report.verdict(db2, Report.SIGNOFF, rep, None)
+        items = {n: (s, x) for n, s, x in v["items"]}
+        self.assertEqual(items["clock control"][0], "passed")
+        self.assertIn("12 of 12 pulse-test checks (clk -> sift_occ_clk", items["clock control"][1])
+        self.assertTrue(any(n.startswith("clock control: 9 cells") for n in v["notes"]))
+        v = report.verdict(db2, Report.SIGNOFF, Report.REPLAY, None)
+        self.assertEqual({n: s for n, s, _ in v["items"]}["clock control"], "omitted")
+        md = report.markdown("top", v, db2, Report.SIGNOFF, None, {}, rep)
+        self.assertIn("On-chip clock control (9 cells, 1 of them flip-flops): `clk` through `sift_occ_icg_0`", md)
+        self.assertNotIn("No test-mode logic was needed.", md)
+
+    def test_settings(self):
+        d = types.SimpleNamespace(extensions={"sift": {"at_speed": {"mode": "occ"}}})
+        s = config.settings(d)
+        self.assertEqual((s["pins"]["shift_clock"], s["pins"]["at_speed"]), ("sift_shift_clk", "sift_at_speed"))
+        d = types.SimpleNamespace(extensions={"sift": {"at_speed": {"mode": "occ"}, "access": "jtag",
+                                                       "boundary_scan": {"enable": True}}})
+        with self.assertRaises(ValueError):
+            config.settings(d)
 
 
 class Scores(unittest.TestCase):

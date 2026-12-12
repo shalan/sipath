@@ -57,11 +57,13 @@ def transition(ctx, s: dict, lib, g, order, cmap, db_: dict, ins, outs, image) -
     """sift_atpg's launch-on-capture patterns (sipath_sift.faults_tdf): the summary for sift.json, or
     {"skipped": why} for a design they are not made for yet."""
     clocks = db_["constraints"].get("clocks") or []
+    occ = db_.get("occ")
+    domains = [x["clock"] for x in occ["domains"]] if occ else clocks  # not the clock control's shift clock
     try:
-        if len(clocks) > 1:
-            raise faults_tdf.Unsupported(f"{len(clocks)} clocks ({', '.join(clocks)}): launch-on-capture patterns "
+        if len(domains) > 1:
+            raise faults_tdf.Unsupported(f"{len(domains)} clocks ({', '.join(domains)}): launch-on-capture patterns "
                                          "are made for one clock domain for now")
-        period = at_speed_period(ctx, s, clocks)
+        period = at_speed_period(ctx, s, domains)
         t0 = time.time()
         res = faults_tdf.run(ctx, lib, g, order, cmap, db_["ports"]["se"], ins, outs, clocks, period, s["atpg"],
                              image=image, jobs=int(s["atpg"].get("jobs") or 8))

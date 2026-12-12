@@ -9,7 +9,7 @@ from sipath import registry
 from sipath.netlist import parse_verilog
 from sipath.params import Param
 
-from . import access, config, db as sdb, drc, edit, jtag, libmodel, ops
+from . import access, config, db as sdb, drc, edit, jtag, libmodel, occ, ops
 from .names import any_match
 from .netgraph import CONSTS as CONST_NETS, Graph, trace_chain
 
@@ -109,6 +109,20 @@ def sift_prep(ctx):
     virtual = s["access"] == "jtag"  # no test ports: internal nets the TAP drives (sipath_sift.access)
     findings, holds, summary, todo = drc.check(g, clocks, exclude, se, tm, user_holds)
     fix = s["fix"] if ctx.params.get("fix") is None else bool(ctx.params["fix"])
+    use_occ = s["at_speed"]["mode"] == "occ"
+    slow, asp = s["pins"]["shift_clock"], s["pins"]["at_speed"]
+    domains = []
+    if use_occ:
+        domains = list(s["at_speed"]["domains"] or clocks)
+        bad = [c for c in domains if c not in clocks]
+        if bad or not domains:
+            raise RuntimeError(f"sift_prep: at_speed.domains {bad or domains} are not SDC clock ports of the design "
+                               f"({clocks})")
+        missing = [occ.out_net(c) for c in domains if occ.out_net(c) not in (d.clock_nets or [])]
+        if missing:
+            raise RuntimeError(
+                f"sift_prep: with at_speed.mode occ the clock trees start at the clock control's outputs: add "
+                f"clock_nets: {[occ.out_net(c) for c in domains]} to the design (missing {missing})")
     # test ports
     have = g.mod.port_bits()
     nets = set(g.drivers) | set(g.loads) | set(have)
@@ -116,8 +130,10 @@ def sift_prep(ctx):
     want = [("input", se)]
     want += [("input", config.port_name(s["pins"]["si"], k)) for k in range(n)]
     want += [("output", config.port_name(s["pins"]["so"], k)) for k in range(n)]
-    if todo and fix:
+    if (todo and fix) or use_occ:
         want.append(("input", tm))
+    if use_occ:
+        want += [("input", slow), ("input", asp)]
     port_errors, created, used = [], [], []
     for direction, name in want:
         if virtual and name != tm:
@@ -151,21 +167,43 @@ def sift_prep(ctx):
         elif bscan and bscan["scan"]:  # under SCAN the test-mode logic is on as well
             fixes.append(jtag.test_mode_or(mod, lib, tm, dont_use(ctx.pdk, d)))
         new = edit.write(mod)
+    else:
+        new = add_ports(text, d.top, created)
+    occ_rec = None
+    if use_occ and not port_errors:
+        from sipath.synth import dont_use as du
+        m2 = parse_verilog(new, d.top, assign_constants=True)
+        icg = occ.find_icg(lib, du(ctx.pdk, d))
+        mux = lib.find("(a&!s)|(b&s)", ["a", "b", "s"], du(ctx.pdk, d))
+        if icg is None or mux is None:
+            raise RuntimeError("sift_prep: at_speed.mode occ needs a latch-based clock gate and a mux in the library")
+        block = occ.synthesize(ctx, len(domains), icg, mux, liberty_files(ctx)[0], du(ctx.pdk, d), ctx.pdk.tie_hi,
+                               ctx.pdk.tie_lo)
+        occ_rec = occ.insert(m2, block, domains, slow, tm, se, asp)
+        occ_rec["flops"] = occ.count_flops(m2, lib)
+        new = edit.write(m2)
+        clocks = clocks + [slow]
+        user_holds[asp] = 0  # capture on the slow clock: the test view and stuck-at patterns
+    if fixes or occ_rec:
         g = Graph(parse_verilog(new, d.top, assign_constants=True), lib)
         if virtual:  # test mode and scan enable (the clock-gate fixes load it) as ports, as the checks see them
             g = Graph(access.cut(g.mod, lib, [n for n in (tm, se) if access.has_net(g.mod, n)], []), lib)
         findings, holds, summary, todo = drc.check(g, clocks, exclude, se, tm, user_holds)
         for f in fixes:
             findings.append({"rule": "fixed", "severity": "info", "what": f["what"], "fix": ", ".join(f["added"])})
-        for f in findings:
-            if f["severity"] == "error" and f["fix"].startswith("fixable"):
+        if occ_rec:
+            findings.append({"rule": "fixed", "severity": "info", "what": "on-chip clock control on "
+                             f"{', '.join(domains)} (shift clock {slow}, at-speed select {asp})",
+                             "fix": f"{occ_rec['cells']} cells, clock trees from "
+                             f"{', '.join(x['out'] for x in occ_rec['domains'])}"})
+    for f in findings:
+        if f["severity"] == "error" and f["fix"].startswith("fixable"):
+            if not fix:
+                f["fix"] += " (extensions.sift.fix is false)"
+            elif port_errors:
+                f["fix"] += " (not applied: test port errors)"
+            else:
                 f["fix"] = "still failing after the test-mode fix"
-    else:
-        new = add_ports(text, d.top, created)
-        if todo:
-            for f in findings:
-                if f["fix"].startswith("fixable"):
-                    f["fix"] += " (extensions.sift.fix is false)" if not fix else " (not applied: test port errors)"
     findings += port_errors
     for p, v in holds.items():
         if p in user_holds and user_holds[p] != v:
@@ -177,11 +215,12 @@ def sift_prep(ctx):
                                    and (c := lib.get(i.cell)) is not None and c.is_flop)
     errors = [f for f in findings if f["severity"] == "error"]
     sdb_ = sdb.new(d)
-    tm_used = bool(fixes)
+    tm_used = bool(fixes) or bool(occ_rec)
     sdb_["ports"] = {"se": se, "si": [config.port_name(s["pins"]["si"], k) for k in range(n)],
                      "so": [config.port_name(s["pins"]["so"], k) for k in range(n)],
                      "tm": tm if tm_used else None,
-                     "created": [nm for _, nm in created], "used": used, **({"virtual": True} if virtual else {})}
+                     "created": [nm for _, nm in created], "used": used, **({"virtual": True} if virtual else {}),
+                     **({"shift_clock": slow, "at_speed": asp} if occ_rec else {})}
     if virtual and tm_used:  # the access view's test-mode port reconnects these (the buffer may not last)
         sdb_["ports"]["pins"] = {tm: access.sinks(Graph(parse_verilog(new, d.top, assign_constants=True), lib), tm)}
     hold = {**holds, **user_holds}
@@ -197,7 +236,11 @@ def sift_prep(ctx):
                                linkage=[(nm, dr) for dr, nm in created], scan=bscan["scan"]))
         ctx.outputs["sift_bsdl"] = bsdl
         ctx.metrics.update(sift_bsr_cells=len(bscan["cells"]), sift_jtag_instances=bscan["instances"])
-    sdb_["exclude"] = exclude  # extensions.sift.exclude and SiFT's own (the TAP's flops)
+    if occ_rec:
+        sdb_["occ"] = occ_rec
+        exclude.append(f"{occ.PREFIX}*")
+        ctx.metrics.update(sift_occ_domains=len(occ_rec["domains"]), sift_occ_cells=occ_rec["cells"])
+    sdb_["exclude"] = exclude  # extensions.sift.exclude and SiFT's own (the TAP's and the clock control's flops)
     sdb_["drc"] = findings
     sdb_["fixes"] = fixes
     sdb_["flops"] = summary
