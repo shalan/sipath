@@ -60,10 +60,24 @@ at the slow corner with the Liberty wire-load model).
      netlist. A netlist flop clocked from a port or edge no RTL flop uses,
      or other than the RTL register of its name, fails the step
      ([#137](https://github.com/shalan/sipath/issues/137)); the result
-     records the `clocks` it found. A clock made by logic or multiple
-     independent clock edges gives an inconclusive result. The verifier
-     supports one root clock edge for sequential proofs. Reading a previous
-     gated-clock result also requires a recorded clock-domain check.
+     records the `clocks` it found. A clock made by logic gives an
+     inconclusive result. Reading a previous gated-clock result also
+     requires a recorded clock-domain check.
+   - **several clocks**: with more than one clock domain (two clocks, or
+     both edges of one), stepping every flop at once would prove the netlist
+     only for clocks that always tick together, so a register moved across
+     a clock crossing would pass. Each flop instead loads only in the steps
+     where its clock is at its edge's level (high for a rising edge, low for
+     a falling one) and holds its value otherwise. The clocks are inputs,
+     free in every step, so every proof below covers every order of the
+     clocks' edges. Enables and synchronous resets act only in a step that
+     ticks; asynchronous resets act at once; latches stay transparent by
+     level. The result's `clocks` records `model: clocks tick independently`.
+     A result recorded without it, from before this model, stays
+     inconclusive. In the bounded check a clock may tick in fewer of the
+     `equiv_depth` steps, and the search grows faster with depth than with
+     one clock, so a design that induction does not prove may time out
+     there instead.
    - **macros**: a design with hard macros (or `rtl_blackboxes`) is checked
      at their boundary ([#14](https://github.com/shalan/sipath/issues/14)).
      SiPath retains each opaque instance through elaboration, including one

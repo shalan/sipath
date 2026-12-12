@@ -402,6 +402,13 @@ endmodule
 class LiveEquivalence(unittest.TestCase):
     """The RTL-to-netlist check on small hand-written sky130 netlists, run by Yosys."""
     RTL = {
+        # two clocks: a on clk_a, b on clk_b samples a; cdcl the same through a latch open while clk_a is low
+        "cdc": "module cdc(clk_a, clk_b, din, a_out, b_out);\n  input clk_a, clk_b, din;\n  output a_out, b_out;\n"
+               "  reg a, b;\n  always @(posedge clk_a) a <= din;\n  always @(posedge clk_b) b <= a;\n"
+               "  assign a_out = a;\n  assign b_out = b;\nendmodule\n",
+        "cdcl": "module cdcl(clk_a, clk_b, din, a_out, b_out);\n  input clk_a, clk_b, din;\n  output a_out, b_out;\n"
+                "  reg a, b, l;\n  always @(posedge clk_a) a <= din;\n  always @* if (!clk_a) l = a;\n"
+                "  always @(posedge clk_b) b <= l;\n  assign a_out = a;\n  assign b_out = b;\nendmodule\n",
         "t1": "module t1(clk, rst, d, q, alarm);\n  input clk, rst, d;\n  output q, alarm;\n  reg q;\n"
               "  always @(posedge clk) if (rst) q <= 1'b0; else q <= d;\n  assign alarm = 1'b0;\nendmodule\n",
         "t3": "module t3(clk, rst_n, d, q);\n  input clk, rst_n, d;\n  output q;\n  reg q;\n"
@@ -457,6 +464,31 @@ class LiveEquivalence(unittest.TestCase):
         ctx = types.SimpleNamespace(design=d, pdk=pdk, params=params, outputs={}, dir=wd, runner=RUNNER, config=None,
                                     path=lambda n: os.path.join(wd, n))
         return synth.equivalence(ctx, os.path.join(wd, "gate.v"))
+
+    CDC = ("module %s(clk_a, clk_b, din, a_out, b_out);\n  input clk_a;\n  input clk_b;\n  input din;\n"
+           "  output a_out;\n  output b_out;\n  wire l, t;\n"
+           "  sky130_fd_sc_hd__dfxtp_1 a_reg (.CLK(clk_a), .D(din), .Q(a_out));\n  %s\n"
+           "  sky130_fd_sc_hd__dfxtp_1 b_reg (.CLK(clk_b), .D(%s), .Q(b_out));\nendmodule\n")
+
+    def test_two_clocks_are_proven_with_each_ticking_on_its_own(self):
+        """Several clock domains were inconclusive: the SAT checks step every flop at once, which proves the
+        netlist only for clocks that always tick together. Each flop now loads only in the steps its clock
+        ticks, the clocks free in every step, so a full proof covers every order of their edges."""
+        res = self.check("cdc", self.CDC % ("cdc", "", "a_out"), {})
+        self.assertTrue(res["result"].startswith("equivalent by register correspondence"), res["result"])
+        self.assertEqual(res["clocks"]["model"], "clocks tick independently")
+        self.assertEqual(res["clocks"]["domains"], ["clk_a rise", "clk_b rise"])
+        res = self.check("cdcl", self.CDC % ("cdcl", "sky130_fd_sc_hd__dlxtn_1 l_reg (.GATE_N(clk_a), .D(a_out), "
+                                                       ".Q(l));", "l"), {})  # through a latch open on clk_a low
+        self.assertTrue(res["result"].startswith("equivalent"), res["result"])
+        self.assertEqual(res["clocks"]["model"], "clocks tick independently")
+
+    def test_a_register_moved_across_a_clock_crossing_is_found(self):
+        """b takes din through a register of its own clock instead of a: equal whenever both clocks tick
+        together (the old check proved it), different once clk_a stops while clk_b runs."""
+        bad = self.CDC % ("cdc", "sky130_fd_sc_hd__dfxtp_1 t_reg (.CLK(clk_b), .D(din), .Q(t));", "t")
+        with self.assertRaisesRegex(RuntimeError, "differs from the RTL"):
+            self.check("cdc", bad, {})
 
     def test_a_flop_on_another_clock_or_edge_is_refused(self):
         """#137 without clock gating: q's flop clocked from another input, or from an inverted clk."""
