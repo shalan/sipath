@@ -1877,7 +1877,9 @@ class RtlEquivalence(unittest.TestCase):
         self.assertEqual(synth.compare_clocks(synth.clock_domains(bus), synth.clock_domains(bus))["domains"],
                          ["gpio_in[0] rise"])
         two = synth.clock_domains(module([("a", "$dff", 10), ("b", "$dff", 12)]))  # two RTL clocks
-        self.assertIn("independent clock edges", synth.compare_clocks(two, two)["result"])
+        both = synth.compare_clocks(two, two)  # two clocks: proven with each ticking on its own (CLOCK_MODEL)
+        self.assertNotIn("result", both)
+        self.assertEqual(both["domains"], ["clk rise", "clk2 rise"])
         with self.assertRaisesRegex(RuntimeError, "netlist's a\\[0\\] is clocked by clk2 rise"):
             synth.compare_clocks(two, synth.clock_domains(module([("a", "$_DFF_P_", 12), ("b", "$_DFF_P_", 12)])))
 
@@ -2010,7 +2012,7 @@ class RtlEquivalence(unittest.TestCase):
             ctx = SimpleNamespace(design=Design("t", "t", None, "s.sdc", "macro", rtl=rtl_files), pdk=None,
                                   params=params, outputs={}, path=lambda n: os.path.join(td, n))
 
-            def induct(ctx, netlist, timeout, reset, macro_sep):
+            def induct(ctx, netlist, timeout, reset, macro_sep, ticks=None):
                 used.append(reset)
                 return {"result": "equivalent by register correspondence", "reset": reset}
             with mock.patch.object(synth, "_induct", induct), \
@@ -2300,11 +2302,31 @@ class RtlEquivalence(unittest.TestCase):
                                                                      "base": {"result": "equal"}}}}, checks, [], [])
         self.assertEqual(checks["equivalence"]["status"], "passed")
 
+    def test_clock_ticks_only_with_several_domains(self):
+        """CLOCK_MODEL: every bit-level flop type left after dffunmap and simplemap maps to its enable variant
+        with its own clock as the enable; the lines join each side only when a ticks map is given."""
+        import re
+        from sipath import synth
+        m = synth.clock_ticks_map()
+        rules = dict(re.findall(r'techmap_celltype = "(\S+)".*?\\(\S+) _TECHMAP_REPLACE_', m, re.S))
+        self.assertEqual(len(rules), 22)  # DFF 2, DFF with reset 8, DFFSR 8, ALDFF 4
+        self.assertEqual(rules["$_DFF_N_"], "$_DFFE_NN_")  # enabled while the clock is low
+        self.assertEqual(rules["$_DFF_PN0_"], "$_DFFE_PN0P_")
+        self.assertEqual(rules["$_DFFSR_NPN_"], "$_DFFSRE_NPNN_")
+        self.assertEqual(m.count(".E(C)"), 22)
+        self.assertEqual(synth.clock_tick_lines(None), [])
+        lines = synth.clock_tick_lines("/w/ticks.v")
+        self.assertEqual(lines[0], "dffunmap")
+        self.assertIn("techmap -map /w/ticks.v", lines[2])
+        self.assertTrue(lines[-1].startswith("select -assert-none"))
+
     def test_recorded_clock_assumptions(self):
         from sipath import verdict
         result = {"result": "equivalent for 10 cycles from reset", "clock_gates_as_enables": {"gates": 1}}
         for evidence, status in (({}, "inconclusive"), ({"domains": ["a rise", "b rise"]}, "inconclusive"),
-                                 ({"domains": ["clk rise"]}, "passed")):
+                                 ({"domains": ["clk rise"]}, "passed"),
+                                 ({"domains": ["a rise", "b rise"], "model": "clocks tick independently"}, "passed"),
+                                 ({"domains": ["a rise", "b rise"], "model": "something else"}, "inconclusive")):
             checks = {}
             verdict._equivalence({"id": "synth.0", "outputs": {"equiv": dict(result, clocks=evidence)}},
                                  checks, [], [])

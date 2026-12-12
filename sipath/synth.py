@@ -489,16 +489,58 @@ LATCHES_TO_STATE = ("simplemap t:$dlatch t:$adlatch t:$dlatchsr",
                     "async2sync t:$_DLATCH_P_ t:$_DLATCH_N_")
 
 
-def equiv_script(pdk, d, netlist: str, rtlil: str, json_path: str, fe: str = "yosys", macro_sep: str = "__") -> str:
+# Several clock domains: the SAT checks step every flop at once, so on their own they prove the netlist only for
+# clocks that always tick together; a difference that shows when one clock ticks and another does not (a register
+# moved to the other side of a crossing) would pass. With ``clock_ticks``, each flop is a register that loads in a
+# step where its clock is at its active edge's level (high for a rising-edge flop, low for a falling one) and holds
+# otherwise. The clock ports are inputs shared by both sides and free in every step, so the proofs cover every
+# order of the clocks' edges: any set of clocks ticks in a step, a clock's rising- and falling-edge flops never in
+# the same one (real clocks alternate their edges, so this is more than they can do: sound, never a missed case).
+# Enables and synchronous resets are made logic first (dffunmap), so they act only in a step that ticks;
+# asynchronous ones still act at once (async2sync, later). Latches stay transparent by level, as before.
+CLOCK_MODEL = "clocks tick independently"
+
+
+def clock_ticks_map() -> str:
+    """Yosys techmap: every bit-level flop type left after ``dffunmap`` and ``simplemap`` to its clock-enable
+    variant, enabled by its own clock at the active edge's level (``CLOCK_MODEL``)."""
+    def rule(src, dst, pins):
+        ins = ", ".join(p for p in pins if p != "Q")
+        conn = ", ".join(f".{p}({p})" for p in pins)
+        return (f'(* techmap_celltype = "{src}" *)\nmodule _sipath_tick{src[1:]} ({", ".join(pins)});\n'
+                f"  input {ins};\n  output Q;\n  \\{dst} _TECHMAP_REPLACE_ ({conn}, .E(C));\nendmodule\n")
+    out = []
+    for c in "PN":
+        out.append(rule(f"$_DFF_{c}_", f"$_DFFE_{c}{c}_", ["C", "D", "Q"]))
+        for r in "PN":
+            out += [rule(f"$_DFF_{c}{r}{v}_", f"$_DFFE_{c}{r}{v}{c}_", ["C", "R", "D", "Q"]) for v in "01"]
+            out += [rule(f"$_DFFSR_{c}{s}{r}_", f"$_DFFSRE_{c}{s}{r}{c}_", ["C", "S", "R", "D", "Q"]) for s in "PN"]
+            out.append(rule(f"$_ALDFF_{c}{r}_", f"$_ALDFFE_{c}{r}{c}_", ["C", "L", "AD", "D", "Q"]))
+    return "\n".join(out)
+
+
+def clock_tick_lines(ticks: str | None) -> list[str]:
+    """Script lines giving each flop of the current design its clock's ticks (``ticks``: the ``clock_ticks_map``
+    file; None: none, every flop steps every cycle). The last line fails the run if a clocked flop kept none."""
+    if not ticks:
+        return []
+    return ["dffunmap", "simplemap t:$dff t:$adff t:$dffsr t:$aldff",
+            f"techmap -map {ticks} t:$_DFF_* t:$_DFFSR_* t:$_ALDFF_*", "dffunmap",
+            "select -assert-none t:$dff t:$adff t:$dffsr t:$aldff t:$dffe t:$adffe t:$dffsre t:$aldffe t:$sdff "
+            "t:$sdffe t:$sdffce t:$_DFFE_* t:$_DFFSRE_* t:$_ALDFFE_* t:$_SDFF*"]
+
+
+def equiv_script(pdk, d, netlist: str, rtlil: str, json_path: str, fe: str = "yosys", macro_sep: str = "__",
+                 ticks: str | None = None) -> str:
     """Yosys script: the RTL (as synthesis reads it) against the gate-level netlist (cell functions from the
     Liberty file) as a miter of their outputs, the RTL's undefined bits as don't-cares (``-ignore_gold_x``),
     written as RTLIL, and its flops with the wires on their outputs as JSON (``flop_bits``), for
     ``bounded_sat_script``."""
     gold, gate, cells = _proof_sides(pdk, d, netlist, fe)
-    cut = _cut_macros(cells, macro_sep)
+    cut, tick = _cut_macros(cells, macro_sep), clock_tick_lines(ticks)
     return "\n".join([
-        *gold, *cut, *LATCHES_TO_STATE, f"rename {d.top} gold", "design -stash gold",
-        *gate, *cut, *LATCHES_TO_STATE, f"rename {d.top} gate",
+        *gold, *cut, *tick, *LATCHES_TO_STATE, f"rename {d.top} gold", "design -stash gold",
+        *gate, *cut, *tick, *LATCHES_TO_STATE, f"rename {d.top} gate",
         "design -stash gate",
         "design -copy-from gold -as gold gold", "design -copy-from gate -as gate gate",
         "miter -equiv -flatten -make_assert -ignore_gold_x gold gate miter", "hierarchy -top miter",
@@ -530,19 +572,19 @@ def bounded_sat_script(rtlil: str, flops: dict, depth: int, reset: tuple[str, in
 INDUCT_SEQ = 2
 
 
-def _paired_designs(pdk, d, netlist: str, fe: str, macro_sep: str = "__") -> list[str]:
+def _paired_designs(pdk, d, netlist: str, fe: str, macro_sep: str = "__", ticks: str | None = None) -> list[str]:
     """Script lines that leave the RTL (``gold``, split to single-bit wires, as the netlist names a register
     bit's output ``name[i]``) and the netlist (``gate``) side by side, for ``equiv_make``."""
     gold, gate, cells = _proof_sides(pdk, d, netlist, fe)
-    cut = _cut_macros(cells, macro_sep)
+    cut, tick = _cut_macros(cells, macro_sep), clock_tick_lines(ticks)
     return [
-        *gold, *cut, *LATCHES_TO_STATE, "splitnets", f"rename {d.top} gold", "design -stash gold",
-        *gate, *cut, *LATCHES_TO_STATE, f"rename {d.top} gate",
+        *gold, *cut, *tick, *LATCHES_TO_STATE, "splitnets", f"rename {d.top} gold", "design -stash gold",
+        *gate, *cut, *tick, *LATCHES_TO_STATE, f"rename {d.top} gate",
         "design -stash gate",
         "design -copy-from gold -as gold gold", "design -copy-from gate -as gate gate"]
 
 
-def induct_script(pdk, d, netlist: str, fe: str = "yosys", macro_sep: str = "__") -> str:
+def induct_script(pdk, d, netlist: str, fe: str = "yosys", macro_sep: str = "__", ticks: str | None = None) -> str:
     """Yosys script: the RTL against the gate-level netlist by register correspondence. Signals of the same
     name are paired (``equiv_make``) and proven by induction, every pair assumed equal in the previous
     cycles (``equiv_induct``); pairs it leaves get each one's cone proven up to the paired signals
@@ -553,17 +595,18 @@ def induct_script(pdk, d, netlist: str, fe: str = "yosys", macro_sep: str = "__"
     merged, duplicated or retimed has no partner) is not a counterexample: ``equiv_status -assert`` lists
     it."""
     return "\n".join([
-        *_paired_designs(pdk, d, netlist, fe, macro_sep), "equiv_make gold gate equiv", "hierarchy -top equiv", "async2sync",
+        *_paired_designs(pdk, d, netlist, fe, macro_sep, ticks), "equiv_make gold gate equiv", "hierarchy -top equiv", "async2sync",
         f"equiv_induct -seq {INDUCT_SEQ}", f"equiv_simple -seq {INDUCT_SEQ}", f"equiv_induct -seq {INDUCT_SEQ}",
         "equiv_status -assert", ""])
 
 
-def base_script(pdk, d, netlist: str, rtlil: str, json_path: str, fe: str = "yosys", macro_sep: str = "__") -> str:
+def base_script(pdk, d, netlist: str, rtlil: str, json_path: str, fe: str = "yosys", macro_sep: str = "__",
+                ticks: str | None = None) -> str:
     """Yosys script: the induction's pairs as assertions (``equiv_make -make_assert``: one per paired signal),
     written as RTLIL for the base check (``base_sat_script``) and as JSON for ``register_ties``. Names are
     made plain (``rename -unescape``) so the SAT command can name each bit."""
     return "\n".join([
-        *_paired_designs(pdk, d, netlist, fe, macro_sep),
+        *_paired_designs(pdk, d, netlist, fe, macro_sep, ticks),
         'setattr -set sipath_equiv_side "gold" gold/c:*', 'setattr -set sipath_equiv_side "gate" gate/c:*',
         "equiv_make -make_assert gold gate base", "hierarchy -top base",
         "async2sync", "rename -unescape", f"write_rtlil {rtlil}", f"write_json {json_path}", ""])
@@ -628,13 +671,14 @@ def base_sat_script(rtlil: str, ties, reset: tuple[str, int] | None, timeout: in
             f"sat -verify -prove-asserts{rst}{tie} -seq {INDUCT_SEQ} -timeout {timeout} base\n")
 
 
-def undef_induct_script(pdk, d, netlist: str, rtlil: str, json_path: str, fe: str = "yosys", macro_sep: str = "__") -> str:
+def undef_induct_script(pdk, d, netlist: str, rtlil: str, json_path: str, fe: str = "yosys", macro_sep: str = "__",
+                        ticks: str | None = None) -> str:
     """Yosys script: the miter for ``undef_induct_sat_script`` (#135). Every signal of the same name in the RTL
     and the netlist (the induction's pairs) is made an output (``expose -shared``), so the miter compares
     them every cycle, the RTL's undefined bits as don't-cares (``-ignore_gold_x``). Written as RTLIL, and the
     flops with the wires on their outputs as JSON for ``flop_bits``."""
     return "\n".join([
-        *_paired_designs(pdk, d, netlist, fe, macro_sep), "expose -shared gold gate",
+        *_paired_designs(pdk, d, netlist, fe, macro_sep, ticks), "expose -shared gold gate",
         "miter -equiv -flatten -make_assert -ignore_gold_x gold gate miter", "hierarchy -top miter",
         "async2sync", "opt_clean",
         "select -set ff miter/t:*dff* miter/t:*DFF* %u miter/t:$ff %u miter/t:$_FF_ %u", "select -set ffw @ff %co:+[Q] w:* %i",
@@ -739,11 +783,12 @@ def induct_result(text: str) -> dict:
     return {"total": int(totals[-1]), "proven": int(totals[-1]) - len(names), "unproven": names}
 
 
-def _induct(ctx, netlist: str, timeout: int, reset: tuple[str, int] | None = None, macro_sep: str = "__") -> dict:
+def _induct(ctx, netlist: str, timeout: int, reset: tuple[str, int] | None = None, macro_sep: str = "__",
+            ticks: str | None = None) -> dict:
     d, pdk = ctx.design, ctx.pdk
     script, log = ctx.path("equiv_induct.ys"), ctx.path("equiv_induct.log")
     with open(script, "w") as f:
-        f.write(induct_script(pdk, d, netlist, ctx.outputs.get("frontend", "yosys"), macro_sep))
+        f.write(induct_script(pdk, d, netlist, ctx.outputs.get("frontend", "yosys"), macro_sep, ticks))
     ok, timed_out = True, False
     try:
         yosys.script(ctx, script, log, ctx.path("equiv_induct.out"), timeout=timeout)
@@ -756,11 +801,11 @@ def _induct(ctx, netlist: str, timeout: int, reset: tuple[str, int] | None = Non
     r = induct_result(text)
     res = {"method": "induction", "log": log, **{k: r[k] for k in ("total", "proven") if k in r}}
     if ok and r and not r["unproven"]:
-        base = _base(ctx, netlist, reset, timeout, macro_sep)
+        base = _base(ctx, netlist, reset, timeout, macro_sep, ticks)
         res["base"] = base
         undef = None
         if base["result"] != "equal":  # #135: the same pairs, the RTL's never-set registers undefined
-            undef = res["undef_induction"] = _undef_induct(ctx, netlist, reset, timeout, macro_sep)
+            undef = res["undef_induction"] = _undef_induct(ctx, netlist, reset, timeout, macro_sep, ticks)
         if base["result"] == "equal":
             res["result"] = f"equivalent by register correspondence ({r['total']} signal pairs, induction from reset)"
         elif undef["result"] == "equal":
@@ -781,7 +826,8 @@ def _induct(ctx, netlist: str, timeout: int, reset: tuple[str, int] | None = Non
     return res
 
 
-def _base(ctx, netlist: str, reset: tuple[str, int] | None, timeout: int, macro_sep: str = "__") -> dict:
+def _base(ctx, netlist: str, reset: tuple[str, int] | None, timeout: int, macro_sep: str = "__",
+          ticks: str | None = None) -> dict:
     """The induction's base: every pair equal in the first ``INDUCT_SEQ`` cycles from reset, for every input
     sequence and power-up state. {result: equal | differs | timeout, ties, log}."""
     import json
@@ -789,7 +835,7 @@ def _base(ctx, netlist: str, reset: tuple[str, int] | None, timeout: int, macro_
     rtlil, js = ctx.path("equiv_base.il"), ctx.path("equiv_base.json")
     script, log = ctx.path("equiv_base.ys"), ctx.path("equiv_base.log")
     with open(script, "w") as f:
-        f.write(base_script(pdk, d, netlist, rtlil, js, ctx.outputs.get("frontend", "yosys"), macro_sep))
+        f.write(base_script(pdk, d, netlist, rtlil, js, ctx.outputs.get("frontend", "yosys"), macro_sep, ticks))
     try:
         yosys.script(ctx, script, log, ctx.path("equiv_base.out"), timeout=timeout)
         with open(js) as fh:
@@ -829,7 +875,8 @@ def _base(ctx, netlist: str, reset: tuple[str, int] | None, timeout: int, macro_
     return res
 
 
-def _undef_induct(ctx, netlist: str, reset: tuple[str, int] | None, timeout: int, macro_sep: str = "__") -> dict:
+def _undef_induct(ctx, netlist: str, reset: tuple[str, int] | None, timeout: int, macro_sep: str = "__",
+                  ticks: str | None = None) -> dict:
     """Temporal induction over undefined values (#135), when the base from reset does not hold:
     {result: equal | differs | open | timeout | skipped | error, length, log}. Not proven, the bounded check
     decides: ``error`` (the miter could not be built, ``reason``) included."""
@@ -839,7 +886,8 @@ def _undef_induct(ctx, netlist: str, reset: tuple[str, int] | None, timeout: int
     rtlil, js = ctx.path("equiv_undef.il"), ctx.path("equiv_undef.json")
     script, log = ctx.path("equiv_undef.ys"), ctx.path("equiv_undef.log")
     with open(script, "w") as f:
-        f.write(undef_induct_script(pdk, d, netlist, rtlil, js, ctx.outputs.get("frontend", "yosys"), macro_sep))
+        f.write(undef_induct_script(pdk, d, netlist, rtlil, js, ctx.outputs.get("frontend", "yosys"), macro_sep,
+                                    ticks))
     try:
         yosys.script(ctx, script, log, ctx.path("equiv_undef.out"), timeout=timeout)
         with open(js) as fh:
@@ -885,7 +933,9 @@ def equivalence(ctx, netlist: str) -> dict:
     (``ungate_for_equivalence``): Yosys has no function for them. The result then records
     ``clock_gates_as_enables`` (the ICG count and the netlist checked). First, every flop's clock source and
     edge against the RTL's (``check_clocks``, #137): the SAT checks step every flop at once, whatever its
-    clock, so a flop on another clock or edge would otherwise pass. A clock it cannot trace to a port (one
+    clock, so a flop on another clock or edge would otherwise pass. With more than one clock domain, each flop
+    loads only in the steps its clock ticks, every clock free in every step (``CLOCK_MODEL``), and the result's
+    ``clocks`` records ``model``. A clock it cannot trace to a port (one
     made by logic) gives an inconclusive result, not a proof. A design with macros is checked at their boundary
     (#14): both sides are cut at the same macro instances (``compare_macros``), each instance's outputs become
     inputs shared by both and its inputs outputs compared every cycle, so a wrong address, data or control
@@ -899,7 +949,13 @@ def equivalence(ctx, netlist: str) -> dict:
         res = _on_inconclusive({"result": clocks.pop("result"), "clocks": clocks}, p,
                                int(p.get("equiv_timeout", 600)))
     else:
-        res = _equivalence(ctx, checked, clocks.get("macro_boundary", {}).get("port_separator", "__"))
+        ticks = None
+        if len(clocks.get("domains") or []) > 1:  # each clock ticks on its own (CLOCK_MODEL)
+            ticks = ctx.path("equiv_ticks.v")
+            with open(ticks, "w") as f:
+                f.write(clock_ticks_map())
+            clocks["model"] = CLOCK_MODEL
+        res = _equivalence(ctx, checked, clocks.get("macro_boundary", {}).get("port_separator", "__"), ticks)
         res["clocks"] = clocks
     if gates:
         res["clock_gates_as_enables"] = {"gates": gates, "netlist": checked}
@@ -1003,9 +1059,6 @@ def compare_clocks(gold: tuple[dict, list], gate: tuple[dict, list]) -> dict:
                            f"{'register of that name' if want else 'registers'} by {expected}"
                            f"{f' ({more} more)' if more else ''}: a different clock or edge, which the SAT "
                            "check cannot see")
-    if len(domains) > 1:
-        res["result"] = ("inconclusive (clocks: the proof advances all flops together and cannot check "
-                         f"independent clock edges across {', '.join(res['domains'])})")
     return res
 
 
@@ -1134,7 +1187,7 @@ def _check_clocks(ctx, netlist: str) -> dict:
     return res
 
 
-def _equivalence(ctx, netlist: str, macro_sep: str = "__") -> dict:
+def _equivalence(ctx, netlist: str, macro_sep: str = "__", ticks: str | None = None) -> dict:
     """The synthesized netlist against the RTL. ``equiv: auto`` (default): register correspondence by
     induction first, and a full proof only with its base: the induction step (``induct_script``: once every
     pair is equal for ``INDUCT_SEQ`` cycles, they stay equal for every input sequence) and the base from reset
@@ -1169,27 +1222,28 @@ def _equivalence(ctx, netlist: str, macro_sep: str = "__") -> dict:
     depth, timeout = int(p.get("equiv_depth", 10)), int(p.get("equiv_timeout", 600))
     mode = p.get("equiv") or "auto"
     if mode == "induct":
-        return _on_inconclusive(_induct(ctx, netlist, timeout, reset, macro_sep), p, timeout)
+        return _on_inconclusive(_induct(ctx, netlist, timeout, reset, macro_sep, ticks), p, timeout)
     if mode == "auto":
-        ind = _induct(ctx, netlist, timeout, reset, macro_sep)
+        ind = _induct(ctx, netlist, timeout, reset, macro_sep, ticks)
         if not ind["result"].startswith("inconclusive"):
             return ind
-        res = _bounded(ctx, netlist, depth, reset, timeout, macro_sep)  # a counterexample raises
+        res = _bounded(ctx, netlist, depth, reset, timeout, macro_sep, ticks)  # a counterexample raises
         res["induction"] = {k: ind[k] for k in ("result", "total", "proven", "unproven", "base", "undef_induction",
                                                 "log") if k in ind}
         if res["result"].startswith("inconclusive"):
             res["result"] = f"inconclusive (induction: {ind['result'][len('inconclusive ('):-1]}; bounded: timeout)"
         return _on_inconclusive(res, p, timeout)
-    res = _bounded(ctx, netlist, depth, reset, timeout, macro_sep)
+    res = _bounded(ctx, netlist, depth, reset, timeout, macro_sep, ticks)
     if res["result"].startswith("inconclusive"):  # no counterexample within the time: prove it another way
-        ind = _induct(ctx, netlist, timeout, reset, macro_sep)
+        ind = _induct(ctx, netlist, timeout, reset, macro_sep, ticks)
         res = {**ind, "bounded": {"result": res["result"], "depth": depth, "log": res["log"]}, "depth": depth,
                "reset": res["reset"]}
         return _on_inconclusive(res, p, timeout)
     return res
 
 
-def _bounded(ctx, netlist: str, depth: int, reset: tuple[str, int] | None, timeout: int, macro_sep: str = "__") -> dict:
+def _bounded(ctx, netlist: str, depth: int, reset: tuple[str, int] | None, timeout: int, macro_sep: str = "__",
+             ticks: str | None = None) -> dict:
     """The miter from reset for ``depth`` cycles: equivalent, or inconclusive (timeout); a counterexample raises.
     The miter is built first (equiv_miter.*: its RTLIL and flop names), then checked (equiv.*)."""
     import json
@@ -1197,7 +1251,7 @@ def _bounded(ctx, netlist: str, depth: int, reset: tuple[str, int] | None, timeo
     rtlil, js = ctx.path("equiv_miter.il"), ctx.path("equiv_miter.json")
     build = ctx.path("equiv_miter.ys")
     with open(build, "w") as f:
-        f.write(equiv_script(pdk, d, netlist, rtlil, js, ctx.outputs.get("frontend", "yosys"), macro_sep))
+        f.write(equiv_script(pdk, d, netlist, rtlil, js, ctx.outputs.get("frontend", "yosys"), macro_sep, ticks))
     try:
         yosys.script(ctx, build, ctx.path("equiv_miter.log"), ctx.path("equiv_miter.out"))
         with open(js) as fh:
