@@ -70,7 +70,7 @@ def _metric_findings(ctx, findings):
 
 
 # ------------------------------------------------------------------ sift_prep
-@registry.step("sift_prep", tool=True, requires={"netlist"}, provides={"netlist", "sift_prepared"}, params=[
+@registry.step("sift_prep", tool=True, score="sift_done", requires={"netlist"}, provides={"netlist", "sift_prepared"}, params=[
     Param("strict", "bool", True, "stop on design-rule errors (false: report them and go on)"),
     Param("fix", "bool", None, "add test-mode logic for what the design rules find (default extensions.sift.fix)"),
 ])
@@ -777,6 +777,7 @@ def sift_least_test_time(m):
 
 @registry.score
 def sift_done(m):
-    """A SiFT tool step that finished (sipath's auto score knows only its own tool steps): fewer design-rule
-    errors first, then fewer replay failures, then higher coverage."""
+    """The default score of SiFT's tool steps (sift_prep, sift_atpg, sift_replay; sipath's auto score knows
+    only its own steps' metrics): fewer design-rule errors first, then fewer replay failures, then higher
+    coverage. A flow item's own score still wins."""
     return (-(m.get("sift_drc_errors") or 0), -(m.get("sift_replay_failed") or 0), m.get("sift_coverage") or 0.0)

@@ -1,5 +1,21 @@
 # SiFT status
 
+## After M2 — 2026-12-12
+
+- Upstream fixes used: SiFT's tool steps declare `score="sift_done"` (sipath #196, for #158), so design files no
+  longer need `score: sift_done` on them; the PDK's Verilog models are mounted with `sipath.tools.run.mount`
+  (#196, for #159).
+- IHP SG13G2, first run (gcd8, `access: direct`): design rules, `scan_replace` of all 28 flops (`dfrbpq_1` to
+  `sdfrbp_1`; the image's library has scan flops for every flop type), one chain of 28, CTS, routing and
+  extraction pass (setup +6.1 ns, hold +0.13 ns after CTS, 3 corners). Not further: sipath has no IHP signoff
+  (no decks), so the SiFT checks, ATPG and replay cannot run. Two more gaps: (1) in Docker mode the IHP files
+  exist only in the image, so sipath's RTL synthesis and `sift_prep`, which read the Liberty on the host, fail
+  (FileNotFoundError on `/OpenROAD-flow-scripts/...`; filed as shalan/sipath#226); the run used a host copy of the image's platform tree and
+  a PDK description pointing at it, and a netlist synthesized by Yosys in the image. (2) SiFT's JTAG hookup
+  needs an active-low latch without reset; IHP has only `dllr`/`dllrq` (with reset), so `access: both|jtag`
+  would stop in `sift_stitch` until SiFT accepts a latch with its reset tied off. An older IHP library (Fault's
+  copy) has no `sdfrbp`, only `sdfbbp` with set and reset, which SiFT does not match to `dfrbp`.
+
 ## M2 (test architecture) — done 2026-12-11
 
 Exit: picorv32 with chain count chosen by `sift_least_test_time`; an OpenFrame design with JTAG on GPIOs passes

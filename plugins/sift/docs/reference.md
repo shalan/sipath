@@ -177,7 +177,7 @@ For a flow step's `score:` (which attempt among its variants is selected).
 | score | prefers |
 |---|---|
 | `sift_best_coverage` | Highest stuck-at test coverage, then fewest patterns. |
-| `sift_done` | A SiFT tool step that finished (sipath's auto score knows only its own tool steps): fewer design-rule errors first, then fewer replay failures, then higher coverage. |
+| `sift_done` | The default score of SiFT's tool steps (sift_prep, sift_atpg, sift_replay; sipath's auto score knows only its own steps' metrics): fewer design-rule errors first, then fewer replay failures, then higher coverage. A flow item's own score still wins. |
 | `sift_least_test_time` | Fewest shift cycles: (longest chain + 1) x patterns. On sift_atpg attempts the patterns are ATPG's; on sift_stitch attempts sift_prep's estimate (extensions.sift.atpg.estimate or chains.test_time_ms), without which they have no score. |
 | `sift_shortest_chains` | Shortest longest chain (shift cycles per pattern), then least scan wiring. |
 
