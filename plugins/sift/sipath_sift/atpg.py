@@ -10,12 +10,13 @@ from __future__ import annotations
 
 import json
 import os
+import time
 
 from sipath import registry
 from sipath.params import Param
 from sipath.tools.run import run_tool
 
-from . import access, config, db as sdb
+from . import access, config, db as sdb, faults
 from .quaigh import (COVERAGE, NETWORK, TOOLS_IMAGE, YOSYS, atpg as run_atpg,  # noqa: F401
                      blif_ports, read_patterns, tools_image)
 from .netgraph import Graph
@@ -40,7 +41,9 @@ def final_netlist(ctx) -> str:
 ])
 def sift_atpg(ctx):
     """Stuck-at ATPG (Quaigh) on the routed netlist's capture cycle, every scan flip-flop controllable and
-    observable, asynchronous resets, clocks and scan enable held; writes patterns.json and the coverage."""
+    observable, asynchronous resets, clocks and scan enable held; writes patterns.json and the coverage. With
+    ``extensions.sift.atpg.faults`` (default on) every stuck-at fault on a cell pin of the test view is graded
+    and each undetected one classified (chain test, tied, blocked, unused, redundant, missed): sift_faults.json."""
     s = config.settings(ctx.design)
     if not s["enable"]:
         ctx.outputs["checkpoint"] = final_netlist(ctx)
@@ -81,6 +84,17 @@ def sift_atpg(ctx):
                                     map(int, netw.groups()))) if netw else None}
     db_["atpg"] = {"engine": "quaigh", "patterns": int(kept), "file": ppath, "coverage": coverage,
                    "seconds": round(t_atpg, 1), "trailing": len(cmap.trailing) if len(cmap.trailing) < len(order) else 0}
+    if s["atpg"].get("faults", True) and pats:
+        t0 = time.time()
+        fr = faults.grade(ctx, lib, g, order, cmap.held, db_["ports"]["se"], cmap.masked, ins, pats,
+                          clocks=db_["constraints"].get("clocks") or [], image=image,
+                          conflicts=int(s["atpg"].get("sat_conflicts") or 100000))
+        fr["seconds"] = round(time.time() - t0, 1)
+        db_["atpg"]["faults"] = fr
+        cl = fr["classes"]
+        ctx.metrics.update(sift_test_coverage=fr["test_coverage_pct"], sift_fault_coverage=fr["fault_coverage_pct"],
+                           sift_faults_untestable=sum(cl[x] for x in faults.UNTESTABLE),
+                           sift_faults_missed=cl["undetected"] + cl["aborted"])
     sdb.save(ctx, db_)
     lengths = [ch["length"] for ch in db_["chains"]]
     ctx.metrics.update(sift_coverage=float(pct), sift_patterns=int(kept), sift_faults=int(tot),

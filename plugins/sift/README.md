@@ -83,6 +83,9 @@ M0 (foundation), M1 (signoff) and M2 (test architecture) are done:
 - boundary scan, the chains through JTAG, and JTAG-only access;
 - an OpenFrame template that passes signoff and ChipFoundry's precheck.
 
+M3 has started: `sift_atpg` now grades every stuck-at fault and says why
+each missed one is missed ([fault classes](docs/sift.md#fault-classes)).
+
 It is tested on sky130 hd only. It supports full scan and stuck-at faults; it
 does not yet do at-speed patterns or compression. See
 [limits](docs/sift.md#limits).
