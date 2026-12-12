@@ -6922,6 +6922,42 @@ class TimingLoops(unittest.TestCase):
                          "netlist": "n.v", "timing_loops": "accept"})
 
 
+class ClockRoots(unittest.TestCase):
+    """#222: a clock port whose only load is a clock mux (or a buffer, an inverter, a gate) gets its tree on
+    the cell's output net, where the clock fans out; CTS skips a net with one sink."""
+
+    COMB = {"mux2_1", "buf_1", "inv_1", "and2_1"}
+
+    def follow(self, nets, graph):
+        from sipath.steps.common import follow_clock_roots
+        return follow_clock_roots(nets, graph.get, lambda m: m in self.COMB)
+
+    def test_through_a_mux_and_a_buffer(self):
+        graph = {"clk": ("u_mux", "mux2_1", "CORE", ["c_mux"]), "c_mux": ("u_buf", "buf_1", "CORE", ["c_core"])}
+        self.assertEqual(self.follow(["clk"], graph),
+                         (["c_core"], {"clk": ["u_mux (mux2_1)", "u_buf (buf_1)", "c_core"]}))
+
+    def test_stops_at_fanout_a_flop_a_macro_or_two_outputs(self):
+        self.assertEqual(self.follow(["clk"], {}), (["clk"], {}))  # several loads: no single load
+        for load in (("u_f", "dfxtp_1", "CORE", ["q"]),  # sequential: a sink of the tree
+                     ("u_m", "mux2_1", "BLOCK", ["x"]),  # a hard macro
+                     ("u_h", "mux2_1", "CORE", ["x", "y"]),  # two output nets
+                     ("u_o", "mux2_1", "CORE", [])):  # output unconnected
+            self.assertEqual(self.follow(["clk"], {"clk": load}), (["clk"], {}), load)
+
+    def test_two_ports_into_one_mux_give_one_root(self):
+        graph = {"clk": ("u_mux", "mux2_1", "CORE", ["c"]), "tck": ("u_mux", "mux2_1", "CORE", ["c"])}
+        roots, moved = self.follow(["clk", "tck"], graph)
+        self.assertEqual(roots, ["c"])
+        self.assertEqual(set(moved), {"clk", "tck"})
+
+    def test_a_loop_or_a_long_chain_ends(self):
+        loop = {"a": ("u1", "inv_1", "CORE", ["b"]), "b": ("u2", "inv_1", "CORE", ["a"])}
+        self.assertEqual(self.follow(["a"], loop)[0], ["b"])
+        chain = {f"n{i}": (f"u{i}", "buf_1", "CORE", [f"n{i + 1}"]) for i in range(20)}
+        self.assertEqual(self.follow(["n0"], chain)[0], ["n8"])  # at most 8 cells
+
+
 class LoopClockGates(unittest.TestCase):
     """#38: a combinational cell in a timing loop on a clock net is lifted off it for CTS, then joined to the root."""
 

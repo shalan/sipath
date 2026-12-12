@@ -195,6 +195,13 @@ else (a PDK's Verilog models, the plugin's data) is mounted first, with
   `PHYSICAL_CLUSTER` group shelf-packed at its centroid after placement.
 - CTS gets explicit `-clk_nets`; analog nets are refused as clock nets and
   their terminals must be unchanged after CTS.
+- The nets are `clock_nets` as given, else the clock ports' nets, each
+  followed through cells that are its only load and pass the clock on: a
+  combinational standard cell with one output (a clock mux, a buffer, an
+  inverter, an AND gate), up to eight in a row. TritonCTS skips a net with
+  one sink, so a port that reached its flops through a mux got no tree and
+  signoff failed max fanout on the mux (#222). The moved roots are in
+  `cts_roots` (`{port net: [instance (master), ..., root net]}`).
 - A clock-net pin on a combinational cell inside a timing loop (a ring
   oscillator's mux taking the reference clock) crashes TritonCTS; such pins
   are disconnected for `clock_tree_synthesis` and joined back to the net's
