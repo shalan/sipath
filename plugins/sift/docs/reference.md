@@ -20,6 +20,7 @@ Keys not listed are errors. Defaults are what `sipath_sift.config.settings` fill
 | `fix` | bool | true | add test-mode logic for what the design rules find: set/reset gating, clock-gate test enable, test clock mux, latch opening, macro output blocking (default true) |
 | `constraints` | object |  | test-mode constraints |
 | `atpg` | object |  | test pattern generation |
+| `at_speed` | object |  | at-speed (transition) test |
 | `replay` | object |  | pattern replay on the gate-level netlist |
 | `timing` | object |  | test-mode timing (sift_timing) |
 | `boundary_scan` | object |  | IEEE 1149.1 boundary scan |
@@ -62,6 +63,18 @@ Keys not listed are errors. Defaults are what `sipath_sift.config.settings` fill
 | `faults` | bool | true | grade every stuck-at fault on the cell pins of the test view and say why each undetected one is not (sift_faults.json, the report's Faults section); default true |
 | `sat_conflicts` | int | 100000 | ABC's conflict limit per fault proof (redundant or missed); default 100000 |
 | `compact` | bool | true | keep only the patterns needed to detect every fault the whole set detects (with faults); default true |
+| `transition` | bool | false | also make launch-on-capture transition-fault patterns (patterns_tdf.json, sift_faults_tdf.json; two clock pulses at the functional period after each load, see at_speed); default false |
+| `transition_min_coverage` | number | – | fail sift_atpg below this transition test coverage (%) |
+| `transition_random` | int | 8 | at most this many batches of 1,024 random transition patterns before SAT; default 8 |
+| `transition_sat_conflicts` | int | 10000 | ABC's conflict limit per transition fault; default 10000 |
+| `jobs` | int | – | ABC processes in parallel for transition patterns; default 8 |
+
+### extensions.sift.at_speed
+
+| key | type | default | description |
+|---|---|---|---|
+| `mode` | str | external | how the two capture pulses are made: external (the tester pulses the clock port at the functional period) (one of: external) |
+| `period` | number | – | the period of the launch and capture pulses (ns); default the clock's period in the design's SDC |
 
 ### extensions.sift.replay
 
@@ -145,7 +158,7 @@ Stitch the scan flip-flops into chains on the placed design (execute_dft_plan), 
 
 ### sift_atpg
 
-Stuck-at ATPG (Quaigh) on the routed netlist's capture cycle, every scan flip-flop controllable and observable, asynchronous resets, clocks and scan enable held; writes patterns.json and the coverage. With ``extensions.sift.atpg.faults`` (default on) every stuck-at fault on a cell pin of the test view is graded and each undetected one classified (chain test, tied, blocked, unused, redundant, missed): sift_faults.json. With ``atpg.compact`` (default on) the patterns are then reduced to a set that detects the same faults.
+Stuck-at ATPG (Quaigh) on the routed netlist's capture cycle, every scan flip-flop controllable and observable, asynchronous resets, clocks and scan enable held; writes patterns.json and the coverage. With ``extensions.sift.atpg.faults`` (default on) every stuck-at fault on a cell pin of the test view is graded and each undetected one classified (chain test, tied, blocked, unused, redundant, missed): sift_faults.json. With ``atpg.compact`` (default on) the patterns are then reduced to a set that detects the same faults. With ``atpg.transition`` also launch-on-capture transition-fault patterns: patterns_tdf.json and sift_faults_tdf.json.
 
 | parameter | type | default | allowed | description |
 |---|---|---|---|---|

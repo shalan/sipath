@@ -368,8 +368,9 @@ class Circuit:
 
 
 # --------------------------------------------------------------------------- fault simulation
-def detect(c: Circuit, good: list[int], width: int, where, fault) -> int:
-    """The patterns that show the fault on an output, one bit per pattern (0: none)."""
+def detect(c: Circuit, good: list[int], width: int, where, fault, outs=None) -> int:
+    """The patterns that show the fault on an output (``outs``: the nets observed, default every output), one
+    bit per pattern (0: none)."""
     site, _, pin, _, val = fault
     M = (1 << width) - 1
     forced = M if val else 0
@@ -416,8 +417,9 @@ def detect(c: Circuit, good: list[int], width: int, where, fault) -> int:
             for gj in c.fanout[g.out]:
                 queue(gj)
     out = 0
+    outs = c.out_nets if outs is None else outs
     for n, v in bad.items():
-        if n in c.out_nets:
+        if n in outs:
             out |= v ^ good[n]
     return out
 
@@ -550,6 +552,33 @@ def observable(c: Circuit, known: list, extra_outs=frozenset(), outs=None) -> li
 
 
 # --------------------------------------------------------------------------- SAT (ABC) on a miter
+_ROWS: dict = {}
+
+
+def blif_gate(lines: list, gate_ins: list[str], out: str, g: Gate, forced_args=None):
+    """Append ``g`` as a BLIF .names node with inputs ``gate_ins`` and output ``out``; ``forced_args``: {argument:
+    0/1} stuck arguments. Constant nodes have no fanins (ABC rejects a constant cover over inputs)."""
+    from sipath.liberty import evaluate
+    key = (id(g.tree), tuple(g.names), tuple(sorted((forced_args or {}).items())))
+    if key not in _ROWS:
+        rows = []
+        for bits in itertools.product((0, 1), repeat=len(g.names)):
+            env = dict(zip(g.names, [bool(b) for b in bits]))
+            for a, v in (forced_args or {}).items():
+                env[g.names[a]] = bool(v)
+            if evaluate(g.tree, env):
+                rows.append("".join(map(str, bits)))
+        _ROWS[key] = (g.tree, rows)  # the tree kept alive so its id is not reused
+    rows = _ROWS[key][1]
+    if not rows:  # constant 0
+        lines.append(f".names {out}")
+    elif len(rows) == 2 ** len(gate_ins):  # constant 1
+        lines.append(f".names {out}\n1")
+    else:
+        lines.append(".names " + " ".join(gate_ins + [out]))
+        lines.extend(r + " 1" for r in rows)
+
+
 def miter_blif(c: Circuit, where, fault) -> str:
     """A BLIF whose single output is 1 exactly for inputs that show ``fault`` on an output."""
     site, _, pin, _, val = fault
@@ -594,21 +623,7 @@ def miter_blif(c: Circuit, where, fault) -> str:
     lines += [f".names {nm(n)}" for n in sorted(leaves - set(ins))]  # undriven: 0, as in simulation
 
     def names(gate_ins, out, g, forced_args=None):
-        from sipath.liberty import evaluate
-        rows = []
-        for bits in itertools.product((0, 1), repeat=len(gate_ins)):
-            env = dict(zip(g.names, [bool(b) for b in bits]))
-            for a, v in (forced_args or {}).items():
-                env[g.names[a]] = bool(v)
-            if evaluate(g.tree, env):
-                rows.append("".join(map(str, bits)) + " 1" if gate_ins else "1")
-        if not rows:  # constant 0: ABC wants a node without fanins
-            lines.append(f".names {out}")
-        elif len(rows) == 2 ** len(gate_ins):  # constant 1
-            lines.append(f".names {out}\n1")
-        else:
-            lines.append(".names " + " ".join(gate_ins + [out]))
-            lines.extend(rows)
+        blif_gate(lines, gate_ins, out, g, forced_args)
     for gi in sorted(need):
         g = c.gates[gi]
         names([nm(n) for n in g.ins], nm(g.out), g)

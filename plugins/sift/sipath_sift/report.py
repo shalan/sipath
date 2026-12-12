@@ -55,6 +55,52 @@ def faults_section(fr: dict) -> list[str]:
     return out
 
 
+TDF_MEANING = {
+    "detected": "a pattern launches the transition and the capture pulse catches its effect in a flip-flop",
+    "scan_path": "excluded: on the shift path only; shifting exercises it at shift speed, not at speed",
+    "clock": "excluded: a clock or asynchronous set/reset net, not a data-path transition",
+    "tied": "untestable: the net never switches, or constants block it, by the design's own logic",
+    "blocked": "untestable in test mode: held inputs keep it constant or block it, or only outputs (not strobed at "
+               "speed) see it",
+    "unused": "untestable: no path to any output, or only to what the test view does not model",
+    "untestable": "untestable: SAT (ABC) proves no loaded state launches and captures it",
+    "undetected": "testable, but no pattern detects it",
+    "aborted": "SAT gave no answer within its conflict limit",
+}
+TDF_EXCLUDED = ("scan_path", "clock", "tied", "blocked", "unused", "untestable")
+
+
+def transition_section(t: dict, rep: dict | None = None) -> list[str]:
+    """The Transition faults section."""
+    if "skipped" in t:
+        return ["", "## Transition faults", "", f"No transition patterns: {t['skipped']}."]
+    n = max(t["faults"], 1)
+    st = t.get("stats") or {}
+    out = ["", "## Transition faults", "",
+           f"Launch-on-capture: after each load, scan enable 0, then two clock pulses {_f(t['period_ns'])} ns apart; "
+           f"the flip-flops are compared at the unload, outputs are not strobed and inputs do not change. Slow-to-rise "
+           f"and slow-to-fall on every pin of every cell ({t['faults']}). Test coverage "
+           f"**{t['test_coverage_pct']} %**, fault coverage {t['fault_coverage_pct']} %, {t['patterns']} patterns "
+           f"(compacted from {st.get('patterns_before_compaction', '?')}: {st.get('random_patterns', 0)} random tried, "
+           f"{st.get('sat_calls', 0)} SAT runs), {_f(t.get('seconds', '?'))} s.", "",
+           "| class | faults | share | meaning |", "|---|---|---|---|"]
+    out += [f"| {k} | {v} | {v / n:.2%} | {TDF_MEANING.get(k, '')} |" for k, v in t["classes"].items() if v]
+    if t.get("by_reason"):
+        out += ["", "Why faults are not detected:", "", "| reason | faults |", "|---|---|"]
+        out += [f"| {r} | {k} |" for r, k in t["by_reason"]]
+    if t.get("by_cell"):
+        out += ["", "Cells with the most faults not detected: " +
+                ", ".join(f"{c} ({k})" for c, k in t["by_cell"][:8]) + "."]
+    if t.get("missed"):
+        out += ["", "Testable faults no pattern detects (first 20): " + "; ".join(f"`{m}`" for m in t["missed"]) + "."]
+    vol = (rep or {}).get("volume")
+    if vol:
+        out += ["", f"Test time {vol['time_ms']} ms: {vol['patterns']} patterns, {vol['cycles']} tester cycles "
+                f"({vol['period_ns']:g} ns while shifting, two at {_f(t['period_ns'])} ns per capture)."]
+    out += ["", f"All faults with their class and reason: `{t.get('file', 'sift_faults_tdf.json')}`."]
+    return out
+
+
 def _check(signoff: dict | None, name: str) -> tuple[str, str, dict]:
     """(status, detail, result) of a SiFT signoff check in signoff.json."""
     if signoff is None:
@@ -73,7 +119,7 @@ def _check(signoff: dict | None, name: str) -> tuple[str, str, dict]:
 
 
 def verdict(db_: dict, signoff: dict | None, replay: dict | None, min_coverage, atpg_log: str = "",
-            vol: dict | None = None) -> dict:
+            vol: dict | None = None, min_transition=None) -> dict:
     items, notes = [], []
     # design rules
     drc = db_.get("drc") or []
@@ -134,6 +180,36 @@ def verdict(db_: dict, signoff: dict | None, replay: dict | None, min_coverage, 
         else:
             ok = judged >= float(min_coverage)
             items.append(("stuck-at coverage", "passed" if ok else "failed", det + f"; minimum {min_coverage} %"))
+    # transition faults
+    t = (atpg or {}).get("transition")
+    if t is not None:
+        if "skipped" in t:
+            items.append(("transition coverage", "omitted", f"no transition patterns: {t['skipped']}"))
+        else:
+            cl = t["classes"]
+            det = (f"test coverage {t['test_coverage_pct']} % of {t['faults']} faults on cell pins, launch-on-capture "
+                   f"at {_f(t['period_ns'])} ns, {sum(cl[x] for x in TDF_EXCLUDED)} untestable or excluded, "
+                   f"{cl['undetected'] + cl['aborted']} missed, {t['patterns']} patterns")
+            if min_transition is None:
+                items.append(("transition coverage", "reported", det + "; no minimum set "
+                              "(extensions.sift.atpg.transition_min_coverage)"))
+            else:
+                ok = t["test_coverage_pct"] >= float(min_transition)
+                items.append(("transition coverage", "passed" if ok else "failed", det + f"; minimum {min_transition} %"))
+            tr = (replay or {}).get("transition")
+            if replay and not tr:
+                items.append(("transition replay", "omitted", "not replayed"))
+            elif tr:
+                ic = tr.get("icarus_sample") or {}
+                bad = tr["failed"] + ic.get("failed", 0)
+                items.append(("transition replay", "failed" if bad else "passed",
+                              f"{tr['replayed']} of {tr['of']} patterns on {tr['simulator'].capitalize()}"
+                              + (f", {ic['replayed']} on Icarus with the PDK's models" if ic else "")
+                              + (f"; {bad} failed" if bad else "")))
+            notes.append(f"transition faults: the patterns assume launch and capture pulses {_f(t['period_ns'])} ns "
+                         "apart (extensions.sift.at_speed: the tester pulses the clock port); sift_timing's capture "
+                         "mode times the flip-flop-to-flip-flop paths they test at the design's clock period; "
+                         "replay checks the logic of every pattern, not its timing")
     # boundary scan
     if db_.get("jtag"):
         jt = (replay or {}).get("jtag")
@@ -232,20 +308,23 @@ def volume(model) -> dict:
     """Test time and data volume of the pattern model."""
     n, nc, L = len(model.patterns), len(model.chains), model.L
     cycles = n * (L + 1) + L  # each pattern a load (overlapped with the last unload) and a capture; a final unload
+    fast = n * 2 if getattr(model, "pulses", 1) == 2 else 0  # launch and capture at speed after the capture cycle
     bits = care = 0
     for pt in model.patterns:
         for s in pt["load"] + pt["unload"] + [pt["pi"], pt["po"]]:
             bits += len(s)
             care += sum(ch != "X" for ch in s)
-    return {"patterns": n, "chains": nc, "shift_length": L, "cycles": cycles, "period_ns": model.period,
-            "time_ms": round(cycles * model.period * 1e-6, 3), "data_bits": bits, "care_bits": care}
+    ns = cycles * model.period + fast * (getattr(model, "fast_period", None) or 0)
+    return {"patterns": n, "chains": nc, "shift_length": L, "cycles": cycles + fast, "period_ns": model.period,
+            "time_ms": round(ns * 1e-6, 3), "data_bits": bits, "care_bits": care}
 
 
 def _f(x):
     return f"{x:g}" if isinstance(x, float) else str(x)
 
 
-def markdown(top: str, v: dict, db_: dict, signoff: dict | None, vol: dict | None, files: dict) -> str:
+def markdown(top: str, v: dict, db_: dict, signoff: dict | None, vol: dict | None, files: dict,
+             replay: dict | None = None) -> str:
     out = [f"# SiFT report: {top}", "", f"## DFT verification: {v['verdict'].upper()}", "",
            "| item | status | detail |", "|---|---|---|"]
     out += [f"| {n} | {s} | {d.replace('|', '/')} |" for n, s, d in v["items"]]
@@ -302,6 +381,8 @@ def markdown(top: str, v: dict, db_: dict, signoff: dict | None, vol: dict | Non
                 f"gates, {net.get('faults', '?')} faults before collapsing. ATPG {_f(atpg.get('seconds'))} s."]
         if atpg.get("faults"):
             out += faults_section(atpg["faults"])
+        if atpg.get("transition") is not None:
+            out += transition_section(atpg["transition"], (replay or {}).get("transition"))
     if vol:
         out += ["", "## Test time and data volume", "", "| quantity | value |", "|---|---|",
                 f"| patterns | {vol['patterns']} |",

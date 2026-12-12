@@ -9,6 +9,7 @@ and flip-flops, and both bit strings per pattern.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import time
 
@@ -16,7 +17,7 @@ from sipath import registry
 from sipath.params import Param
 from sipath.tools.run import run_tool
 
-from . import access, config, db as sdb, faults
+from . import access, config, db as sdb, faults, faults_tdf, testsdc
 from .quaigh import (COVERAGE, NETWORK, TOOLS_IMAGE, YOSYS, atpg as run_atpg,  # noqa: F401
                      blif_ports, read_patterns, tools_image)
 from .netgraph import Graph
@@ -34,6 +35,43 @@ def final_netlist(ctx) -> str:
     return path
 
 
+def at_speed_period(ctx, s: dict, clocks) -> float:
+    """The launch-to-capture period: extensions.sift.at_speed.period, else the clock's period in the design's
+    SDC (the shortest, if several)."""
+    if s["at_speed"].get("period"):
+        return float(s["at_speed"]["period"])
+    d = ctx.design
+    path = getattr(d, "signoff_sdc", None) or getattr(d, "sdc", None)
+    text = ""
+    if path and os.path.isfile(path):
+        with open(path) as fh:
+            text = fh.read()
+    found = testsdc.design_clocks(text)
+    mine = [c for c in found if set(c["ports"]) & set(clocks)] or found
+    if not mine:
+        raise faults_tdf.Unsupported("no clock period in the design's SDC: set extensions.sift.at_speed.period")
+    return min(c["period"] for c in mine)
+
+
+def transition(ctx, s: dict, lib, g, order, cmap, db_: dict, ins, outs, image) -> dict:
+    """sift_atpg's launch-on-capture patterns (sipath_sift.faults_tdf): the summary for sift.json, or
+    {"skipped": why} for a design they are not made for yet."""
+    clocks = db_["constraints"].get("clocks") or []
+    try:
+        if len(clocks) > 1:
+            raise faults_tdf.Unsupported(f"{len(clocks)} clocks ({', '.join(clocks)}): launch-on-capture patterns "
+                                         "are made for one clock domain for now")
+        period = at_speed_period(ctx, s, clocks)
+        t0 = time.time()
+        res = faults_tdf.run(ctx, lib, g, order, cmap, db_["ports"]["se"], ins, outs, clocks, period, s["atpg"],
+                             image=image, jobs=int(s["atpg"].get("jobs") or 8))
+        res["seconds"] = round(time.time() - t0, 1)
+        return res
+    except faults_tdf.Unsupported as e:
+        logging.getLogger("sipath").warning("sift_atpg: no transition patterns: %s", e)
+        return {"skipped": str(e)}
+
+
 @registry.step("sift_atpg", tool=True, score="sift_done", requires={"scan_chains", "signoff"}, provides={"test_patterns"}, params=[
     Param("seed", "int", 1, "Quaigh's random seed"),
     Param("min_coverage", "float", None, "fail below this test coverage in % (default extensions.sift.atpg)",
@@ -44,7 +82,9 @@ def sift_atpg(ctx):
     observable, asynchronous resets, clocks and scan enable held; writes patterns.json and the coverage. With
     ``extensions.sift.atpg.faults`` (default on) every stuck-at fault on a cell pin of the test view is graded
     and each undetected one classified (chain test, tied, blocked, unused, redundant, missed): sift_faults.json.
-    With ``atpg.compact`` (default on) the patterns are then reduced to a set that detects the same faults."""
+    With ``atpg.compact`` (default on) the patterns are then reduced to a set that detects the same faults.
+    With ``atpg.transition`` also launch-on-capture transition-fault patterns: patterns_tdf.json and
+    sift_faults_tdf.json."""
     s = config.settings(ctx.design)
     if not s["enable"]:
         ctx.outputs["checkpoint"] = final_netlist(ctx)
@@ -90,6 +130,7 @@ def sift_atpg(ctx):
         if keep is not None:
             fr["compaction"] = {"before": len(pats), "after": len(keep)}
             pats, resps = [pats[j] for j in keep], [resps[j] for j in keep]
+    tdf = transition(ctx, s, lib, g, order, cmap, db_, ins, outs, image) if s["atpg"].get("transition") else None
     result = {"engine": "quaigh", "inputs": ins, "outputs": outs, "map": cmap.to_json(),
               "patterns": pats, "responses": resps}
     ppath = ctx.path("patterns.json")
@@ -104,6 +145,15 @@ def sift_atpg(ctx):
         ctx.metrics.update(sift_test_coverage=fr["test_coverage_pct"], sift_fault_coverage=fr["fault_coverage_pct"],
                            sift_faults_untestable=sum(cl[x] for x in faults.UNTESTABLE),
                            sift_faults_missed=cl["undetected"] + cl["aborted"], sift_patterns_quaigh=int(kept))
+    if tdf is not None:
+        db_["atpg"]["transition"] = tdf
+        if "skipped" not in tdf:
+            cl = tdf["classes"]
+            ctx.metrics.update(sift_tdf_test_coverage=tdf["test_coverage_pct"],
+                               sift_tdf_fault_coverage=tdf["fault_coverage_pct"], sift_tdf_patterns=tdf["patterns"],
+                               sift_tdf_untestable=sum(cl[x] for x in faults_tdf.EXCLUDED),
+                               sift_tdf_missed=cl["undetected"] + cl["aborted"], sift_tdf_s=tdf["seconds"])
+            ctx.outputs["patterns_tdf"] = tdf["patterns_file"]
     sdb.save(ctx, db_)
     lengths = [ch["length"] for ch in db_["chains"]]
     ctx.metrics.update(sift_coverage=float(pct), sift_patterns=len(pats), sift_faults=int(tot),
@@ -117,3 +167,11 @@ def sift_atpg(ctx):
     judged = fr["test_coverage_pct"] if fr else float(pct)  # SiFT's grading when there is one
     if want is not None and judged < float(want):
         raise RuntimeError(f"sift_atpg: coverage {judged}% is below the minimum {want}%")
+    want_t = s["atpg"].get("transition_min_coverage")
+    if want_t is not None and tdf is not None:
+        if "skipped" in tdf:
+            raise RuntimeError(f"sift_atpg: transition_min_coverage is set but no transition patterns were made: "
+                               f"{tdf['skipped']}")
+        if tdf["test_coverage_pct"] < float(want_t):
+            raise RuntimeError(f"sift_atpg: transition test coverage {tdf['test_coverage_pct']}% is below the "
+                               f"minimum {want_t}%")

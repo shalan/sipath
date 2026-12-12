@@ -91,10 +91,10 @@ def _simulate(ctx, cmd: list[str], data: str, chunks: list[tuple[int, int]], tag
     return out
 
 
-def _icarus(ctx, tb: str, net: str) -> list[str]:
-    vvp = ctx.path("sift_tb.vvp")
+def _icarus(ctx, tb: str, net: str, tag: str = "") -> list[str]:
+    vvp = ctx.path(f"sift{tag}_tb.vvp")
     run_tool(ctx, ["iverilog", "-g2012", "-DFUNCTIONAL", "-DUNIT_DELAY=#1", "-o", vvp, "-s", "sift_tb", tb, net,
-                   *cell_models(ctx)], ctx.path("iverilog.log"))
+                   *cell_models(ctx)], ctx.path(f"iverilog{tag}.log"))
     return ["vvp", "-n", vvp]
 
 
@@ -168,16 +168,63 @@ def _jtag_scan(ctx, db_: dict, mdl, g: Graph, net: str, top: str, out_dir: str, 
             "fails": re.findall(r"SIFT_SCAN_FAIL (.*)", log)[:10], "sim_s": round(time.time() - t0, 1)}
 
 
-def _verilator(ctx, tb: str, net: str, g: Graph, jobs: int) -> list[str]:
+def _verilator(ctx, tb: str, net: str, g: Graph, jobs: int, tag: str = "") -> list[str]:
     models = ctx.path("sift_models.v")
     with open(models, "w") as fh:
         fh.write(simmodels.models(g))
-    mdir = ctx.path("verilator")
+    mdir = ctx.path(f"verilator{tag}")
     # -fno-life*: Verilator 5.032 drops counter updates made before a delay in a timed initial block
     run_tool(ctx, ["verilator", "--binary", "--timing", "-O3", "-fno-life", "-fno-life-post", "-j", str(jobs), "-Wno-fatal", "-Wno-lint",
                    "-Wno-style", "-Wno-MULTITOP", "--top-module", "sift_tb", "--Mdir", mdir, "-o", "sift_tb", tb, net,
-                   models], ctx.path("verilator.log"))
+                   models], ctx.path(f"verilator{tag}.log"))
     return [os.path.join(mdir, "sift_tb")]
+
+
+def _transition(ctx, db_: dict, g: Graph, net: str, chains, period: float, sim: str, jobs: int, sample: int,
+                isample: int, out_dir: str) -> dict | None:
+    """The launch-on-capture patterns (patterns_tdf.json) written as their own STIL, testbench and data under
+    ``patterns/transition``, and replayed like the stuck-at ones."""
+    t = (db_.get("atpg") or {}).get("transition") or {}
+    path = t.get("patterns_file")
+    if not path or not os.path.isfile(path):
+        return None
+    with open(path) as fh:
+        pat = json.load(fh)
+    top = ctx.design.top
+    mdl = patterns.model(g, db_, pat, chains, period)
+    d = os.path.join(out_dir, "transition")
+    data = os.path.join(d, "data")
+    _write_data(data, patterns.mem_files(mdl))
+    tb = os.path.join(d, "sift_tb.v")
+    with open(tb, "w") as fh:
+        fh.write(patterns.testbench(mdl, g))
+    stil_path = os.path.join(d, f"{top}_transition.stil")
+    with open(stil_path, "w") as fh:
+        fh.write(patterns.stil(mdl))
+    total = len(mdl.patterns)
+    res = {"of": total, "simulator": sim, "stil": stil_path, "testbench": tb, "data": data,
+           "fast_period_ns": mdl.fast_period, "volume": report.volume(mdl)}
+    if not total:
+        res.update(replayed=0, failed=0, mismatches=0, first_failures=[])
+        return res
+    n = min(sample, total) if sample else total
+    t0 = time.time()
+    if sim == "verilator":
+        try:
+            cmd = _verilator(ctx, tb, net, g, jobs, "_tdf")
+        except simmodels.Unsupported as e:
+            res["fallback"] = f"icarus: {e}"
+            sim = res["simulator"] = "icarus"
+    if sim == "icarus":
+        cmd = _icarus(ctx, tb, net, "_tdf")
+    res["compile_s"] = round(time.time() - t0, 1)
+    res.update(_simulate(ctx, cmd, data, _chunks(n, jobs), "replay_tdf"))
+    if sim == "verilator" and isample:
+        t1 = time.time()
+        ic = _simulate(ctx, _icarus(ctx, tb, net, "_tdf"), data, _chunks(min(isample, n), jobs), "icarus_tdf")
+        ic["compile_s"] = round(time.time() - t1 - ic["sim_s"], 1)
+        res["icarus_sample"] = ic
+    return res
 
 
 def _report(ctx, db_: dict, res: dict, mdl, files: dict) -> dict:
@@ -198,8 +245,9 @@ def _report(ctx, db_: dict, res: dict, mdl, files: dict) -> dict:
             with open(lp, errors="replace") as fh:
                 log = fh.read()
     vol = report.volume(mdl)
-    v = report.verdict(db_, signoff, res, config.settings(ctx.design)["atpg"].get("min_coverage"), log, vol)
-    md = report.markdown(ctx.design.top, v, db_, signoff, vol, files)
+    a = config.settings(ctx.design)["atpg"]
+    v = report.verdict(db_, signoff, res, a.get("min_coverage"), log, vol, a.get("transition_min_coverage"))
+    md = report.markdown(ctx.design.top, v, db_, signoff, vol, files, res)
     mpath, hpath = ctx.path("sift_report.md"), ctx.path("sift_report.html")
     with open(mpath, "w") as fh:
         fh.write(md)
@@ -296,11 +344,23 @@ def sift_replay(ctx):
             failed += 1
             fails.insert(0, f"JTAG self-test: {res['jtag']['failed']} of {res['jtag']['checks']} checks failed: "
                             f"{res['jtag']['fails'][:3]}")
+    tr = _transition(ctx, db_, g, net, chains, float(r.get("period") or 100), p.get("simulator") or r["simulator"],
+                     jobs, sample, isample, out_dir)
+    if tr is not None:
+        res["transition"] = tr
+        bad = tr["failed"] + (tr.get("icarus_sample") or {}).get("failed", 0)
+        if bad:
+            failed += bad
+            fails.insert(0, f"transition patterns: {bad} failed: {(tr['first_failures'] + (tr.get('icarus_sample') or {}).get('first_failures', []))[:3]}")
     rpath = ctx.path("sift_replay.json")
     with open(rpath, "w") as fh:
         json.dump(res, fh, indent=1)
-    rep = _report(ctx, db_, res, mdl, {"STIL": stil_path, "testbench": tb, "testbench data": data,
-                                        "replay": rpath})
+    files = {"STIL": stil_path, "testbench": tb, "testbench data": data, "replay": rpath}
+    if tr is not None:
+        files.update({"transition STIL": tr["stil"], "transition testbench": tr["testbench"]})
+    rep = _report(ctx, db_, res, mdl, files)
+    if tr is not None:
+        ctx.metrics.update(sift_tdf_replayed=tr["replayed"], sift_tdf_test_time_ms=tr["volume"]["time_ms"])
     ctx.metrics.update(sift_replayed=res["replayed"], sift_replay_failed=failed,
                        sift_replay_s=round(time.time() - t0, 1),
                        sift_replay_icarus=(res.get("icarus_sample") or {}).get("replayed", 0))
