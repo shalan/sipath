@@ -1,5 +1,17 @@
 # SiFT status
 
+## M3 (pattern quality and at-speed) — started 2026-12-12
+
+Exit: at least 20 % fewer patterns; transition-fault coverage reported on picorv32.
+
+| task | state |
+|---|---|
+| F2 fault classes, untestable report | done: Quaigh gives only totals, so `sift_atpg` grades the faults itself (`faults.py`, `atpg.faults`, on by default): stuck-at 0/1 on every pin of every cell of the test view, simulated bit-parallel against the patterns (the simulation agrees with Quaigh's responses on every compared bit: 5,989,199 on picorv32, and the two-phase and gated-flop views). Each fault the patterns miss gets a class and a reason: chain (shift path, clock tree, set/reset stuck active), tied, blocked (held inputs, masked outputs, test-mode bypasses), unused, redundant (ABC `sat` on a miter of the fault's cone, already in the image), undetected, aborted. `sift_faults.json`, a Faults section in the report, test and fault coverage in the verdict line, metrics `sift_test_coverage`, `sift_fault_coverage`, `sift_faults_untestable`, `sift_faults_missed`. Full flow: gcd8 100 % test coverage (3 redundant), dftbad 100 %, mixclk 100 %, picorv32 99.99 % of 50,114 faults (350 tied on `eoi`, 30 redundant, 3 testable faults Quaigh's patterns miss), graded in 9.2 s; none unexplained. `atpg.min_coverage` is still judged on Quaigh's figure. Coverage per hierarchy (F6) is left out: the routed netlists are flat |
+| F1 compaction (at least 20 % fewer than 3,121 on picorv32) | next |
+| H2 on-chip clock control, transition faults (F2) | to do |
+
+Seen on the way: sipath's synthesis equivalence now reports mixclk as inconclusive ("independent clock edges were not modeled"); earlier runs passed. SiFT's `sift_equiv` passes.
+
 ## M2 (test architecture) — done 2026-12-11
 
 Exit: picorv32 with chain count chosen by `sift_least_test_time`; an OpenFrame design with JTAG on GPIOs passes

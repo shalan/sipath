@@ -18,6 +18,39 @@ import os
 import re
 
 UNOBSERVABLE = re.compile(r"unobservable=(\d+)")
+UNTESTABLE = ("tied", "blocked", "unused", "redundant")
+MEANING = {
+    "detected": "a capture pattern shows it on an output or scan flop",
+    "chain": "the chain test (shifting) shows it: clock and set/reset trees, scan enable, scan-in paths",
+    "tied": "untestable: the net is constant, or constants block it, by the design's own logic",
+    "blocked": "untestable in test mode: a held input or a masked output blocks it, or test mode bypasses it",
+    "unused": "untestable: no path to any output, or only to what the test view does not model",
+    "redundant": "untestable: SAT (ABC) proves no input shows it",
+    "undetected": "testable (SAT finds an input), but no pattern shows it",
+    "aborted": "SAT gave no answer within its conflict limit",
+}
+
+
+def faults_section(fr: dict) -> list[str]:
+    """The Faults section: classes, the commonest reasons and cells, the missed faults."""
+    n = max(fr["faults"], 1)
+    out = ["", "## Faults", "",
+           f"Every stuck-at fault on a pin of a cell of the test view ({fr['faults']}: both values on each input and "
+           f"output pin), simulated against the patterns; the undetected ones classified. Test coverage "
+           f"**{fr['test_coverage_pct']} %** (found / testable), fault coverage {fr['fault_coverage_pct']} % "
+           f"(found / all). {fr.get('seconds', '?')} s.", "",
+           "| class | faults | share | meaning |", "|---|---|---|---|"]
+    out += [f"| {k} | {v} | {v / n:.2%} | {MEANING.get(k, '')} |" for k, v in fr["classes"].items() if v]
+    if fr.get("by_reason"):
+        out += ["", "Why faults are not detected by the capture patterns:", "", "| reason | faults |", "|---|---|"]
+        out += [f"| {r} | {k} |" for r, k in fr["by_reason"]]
+    if fr.get("by_cell"):
+        out += ["", "Cells with the most untestable or missed faults: " +
+                ", ".join(f"{c} ({k})" for c, k in fr["by_cell"][:8]) + "."]
+    if fr.get("missed"):
+        out += ["", "Testable faults no pattern detects (first 20): " + "; ".join(f"`{m}`" for m in fr["missed"]) + "."]
+    out += ["", f"All faults with their class and reason: `{fr.get('file', 'sift_faults.json')}`."]
+    return out
 
 
 def _check(signoff: dict | None, name: str) -> tuple[str, str, dict]:
@@ -84,6 +117,11 @@ def verdict(db_: dict, signoff: dict | None, replay: dict | None, min_coverage, 
                     "as proven")
         elif und:
             det += f"; {und} undetected"
+        fr = atpg.get("faults")
+        if fr:
+            cl = fr["classes"]
+            det += (f"; graded by SiFT: test coverage {fr['test_coverage_pct']} % of {fr['faults']} faults on cell "
+                    f"pins, {sum(cl[x] for x in UNTESTABLE)} untestable, {cl['undetected'] + cl['aborted']} missed")
         if min_coverage is None:
             items.append(("stuck-at coverage", "reported", det + "; no minimum set (extensions.sift.atpg)"))
         else:
@@ -162,9 +200,14 @@ def verdict(db_: dict, signoff: dict | None, replay: dict | None, min_coverage, 
                      "the same clock pulse; the test view repeats the logic between them for that second phase, and "
                      "faults on the repeated gates count as faults of their own (coverage is approximate; the "
                      "patterns and expected values are exact)")
-    if atpg:
+    if atpg and not atpg.get("faults"):
         notes.append("coverage: stuck-at faults of the test view (one capture cycle, scan enable 0, held inputs at "
-                     "their values); Quaigh lists no undetected faults, so no breakdown by hierarchy")
+                     "their values); Quaigh lists no undetected faults, so no breakdown by class "
+                     "(extensions.sift.atpg.faults)")
+    elif atpg:
+        notes.append("coverage: Quaigh's figure counts the faults of its own network (collapsed); SiFT's counts both "
+                     "stuck-at values on every pin of every cell of the test view, so the two differ; the minimum "
+                     "(extensions.sift.atpg.min_coverage) is judged on Quaigh's")
     sts = [s for _, s, _ in items]
     overall = ("failed" if "failed" in sts else "inconclusive" if "inconclusive" in sts
                else "omitted" if "omitted" in sts else "passed")
@@ -250,6 +293,8 @@ def markdown(top: str, v: dict, db_: dict, signoff: dict | None, vol: dict | Non
                 f"| all (collapsed stuck-at faults of the test view) | {cov['faults']} | |", "",
                 f"Test view: {net.get('inputs', '?')} inputs, {net.get('outputs', '?')} outputs, {net.get('gates', '?')} "
                 f"gates, {net.get('faults', '?')} faults before collapsing. ATPG {_f(atpg.get('seconds'))} s."]
+        if atpg.get("faults"):
+            out += faults_section(atpg["faults"])
     if vol:
         out += ["", "## Test time and data volume", "", "| quantity | value |", "|---|---|",
                 f"| patterns | {vol['patterns']} |",
