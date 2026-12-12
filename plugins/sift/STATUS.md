@@ -1,5 +1,11 @@
 # SiFT status
 
+## After M2 — 2026-12-12
+
+- Upstream fixes used: SiFT's tool steps declare `score="sift_done"` (sipath #196, for #158), so design files no
+  longer need `score: sift_done` on them; the PDK's Verilog models are mounted with `sipath.tools.run.mount`
+  (#196, for #159).
+
 ## M2 (test architecture) — done 2026-12-11
 
 Exit: picorv32 with chain count chosen by `sift_least_test_time`; an OpenFrame design with JTAG on GPIOs passes
