@@ -398,9 +398,11 @@ view's ports, not from TCK.
 | `signoff/<n>/sift_shift.sdc`, `sift_capture.sdc` | the test-mode SDC that `sift_timing` used; `sift_equiv*` its proof scripts and logs |
 | `sift_atpg/<n>/patterns.json` | the patterns (compacted) and their expected responses |
 | `sift_atpg/<n>/sift_faults.json` | every stuck-at fault with its class and the reason (see [fault classes](#fault-classes)) |
+| `sift_atpg/<n>/patterns_tdf.json`, `sift_faults_tdf.json` | with `atpg.transition`: the transition patterns, and every transition fault with its class (see [transition faults](#transition-faults)) |
 | `sift_replay/<n>/patterns/<top>.stil` | the patterns for a tester (IEEE 1450) |
 | `sift_replay/<n>/patterns/sift_tb.v`, `patterns/data/` | a self-checking testbench for the patterns |
 | `sift_replay/<n>/patterns/<top>.svf` | the patterns through JTAG, with `access: both` or `jtag` |
+| `sift_replay/<n>/patterns/transition/` | with `atpg.transition`: `<top>_transition.stil`, its testbench and data |
 | `sift_replay/<n>/sift_report.md`, `.html` | the DFT report |
 
 **Timing of the pattern files.** The STIL and the testbench describe the same
@@ -431,7 +433,9 @@ any failure fails the verdict:
 - design rules;
 - the three checks;
 - coverage (SiFT's test coverage), against `atpg.min_coverage` if you set it;
-- replay.
+- replay;
+- with `atpg.transition`: transition coverage, against
+  `atpg.transition_min_coverage` if you set it, and the transition replay.
 
 It then lists:
 
@@ -453,7 +457,10 @@ kept in the attempt's outputs as `sift_verdict`.
 - `sift_patterns` (after compaction), `sift_coverage` (Quaigh's figure);
 - `sift_test_coverage`, `sift_fault_coverage`, `sift_faults_untestable`, `sift_faults_missed` (SiFT's grading);
 - `sift_patterns_quaigh` (Quaigh's count before compaction);
-- `sift_replay_failed`.
+- `sift_replay_failed`;
+- with `atpg.transition`: `sift_tdf_test_coverage`, `sift_tdf_fault_coverage`,
+  `sift_tdf_patterns`, `sift_tdf_untestable`, `sift_tdf_missed`, `sift_tdf_s`,
+  `sift_tdf_replayed`, `sift_tdf_test_time_ms`.
 
 ### Fault classes
 
@@ -505,6 +512,66 @@ pattern estimate is compacted the same way, so `chains.test_time_ms` and
 
 Any undetected or aborted faults are listed by name in the report.
 
+### Transition faults
+
+With `atpg.transition: true`, `sift_atpg` also makes at-speed patterns for
+transition faults, by launch-on-capture. Each pattern is:
+
+1. a scan load at the shift period;
+2. a cycle with scan enable 0 and no clock pulse;
+3. two clock pulses one at-speed period apart. The first (launch) loads the
+   next state, which makes nets switch; the second (capture) catches what the
+   switching nets produce;
+4. the scan unload, which compares the flops.
+
+Inputs keep their values across both pulses and outputs are not strobed at
+speed, so only the flops are compared. The at-speed period is the clock's period
+in the design's SDC, or `at_speed.period`. In this release the tester gives the
+pulses on the clock port (`at_speed.mode: external`); on-chip clock control
+comes later.
+
+The faults are slow-to-rise and slow-to-fall on every input and output pin of
+every cell, the same sites as stuck-at. A slow-to-rise fault is detected when
+the net is 0 after the load and stuck-at 0 after the launch changes a captured
+flop.
+
+`sift_atpg` makes the patterns itself, because Quaigh has stuck-at faults only:
+
+1. **Random patterns**, in batches of 1,024 (at most
+   `atpg.transition_random`), each fault dropped once a pattern detects it.
+   On picorv32 random patterns detect about half the faults.
+2. **Structure** settles some of the rest (see the classes below).
+3. **One pattern per remaining fault from ABC's SAT solver**, on a miter of the
+   two capture cycles with the launch condition. ABC's counterexample is the
+   pattern; the inputs it leaves free are filled at random, and each new pattern
+   is simulated against the faults still left. `atpg.jobs` ABC processes run in
+   parallel; `atpg.transition_sat_conflicts` limits each proof.
+4. **Compaction and grading** as for stuck-at, with the same check.
+
+| class | meaning | counted |
+|---|---|---|
+| detected | a pattern launches it and the capture pulse catches it in a flop | yes |
+| scan_path | only on the shift path: scan enable is 0 in both capture cycles, so shifting exercises it at shift speed only | excluded |
+| clock | a clock or asynchronous set/reset net: a slow edge there is not a data-path transition | excluded |
+| tied | the net never switches, or the design's own constants block it | excluded |
+| blocked | test mode keeps the net constant (the scan-enable tree, held inputs) or blocks it, or only outputs (not strobed at speed) see it | excluded |
+| unused | no path to any output | excluded |
+| untestable | SAT proves that no loaded state launches and captures it (for example a pin a primary input drives: inputs do not change between the pulses) | excluded |
+| undetected | testable, but no pattern detects it | against |
+| aborted | SAT gave no answer within its limit | against |
+
+Test coverage is detected / (all − excluded); fault coverage is detected / all.
+Fault coverage is much lower than for stuck-at: the scan path, the scan-enable
+tree and the faults launch-on-capture cannot launch are a large share of a
+design.
+
+The patterns go to `patterns_tdf.json`. `sift_replay` writes them as their own
+STIL (a second waveform table, `_wft_fast`, at the at-speed period, clock high
+from 25 % to 75 %), testbench and data under `patterns/transition/`, and
+replays them like the stuck-at patterns. Replay checks each pattern's logic, not
+its timing. The timing they test is that of `sift_timing`'s capture mode: the
+design's SDC with scan enable 0, at the same period.
+
 ## Troubleshooting
 
 | message or symptom | cause and what to do |
@@ -520,6 +587,8 @@ Any undetected or aborted faults are listed by name in the report.
 | `sift_timing` slew violations on `scan_en` | Keep `sift_stitch`'s `buffer_scan_nets` on, or lower `scan_max_wire`. |
 | `sift_equiv` fails | The final netlist does not compute what the netlist before DFT did. The report names the differing flop or output; a run that changed the netlist after `sift_stitch` (an ECO, a hand edit) is the usual cause. Keep the run and report it otherwise. |
 | replay mismatches | The patterns do not pass on the routed netlist. This is a real bug; the log names the pattern and the bit. Keep the run and report it. |
+| `no transition patterns: … clocks` or `… both clock edges` | Transition patterns are made for one clock domain with rising-edge (or only falling-edge) flops in this release; the stuck-at patterns are unaffected. The report lists transition coverage as omitted. |
+| `no clock period in the design's SDC` | Set `at_speed.period` (ns). |
 | Quaigh not found | Build `sipath-sift-tools:0.1.0` (see [install](#install)), or put `quaigh` on `PATH` for native tools. |
 
 ## Limits
@@ -528,8 +597,10 @@ Any undetected or aborted faults are listed by name in the report.
   during test, as the TAP's flops are.
 - **Macros:** their outputs are blocked in test mode, and a macro's own logic is
   not tested.
-- **Stuck-at faults only.** There are no at-speed (transition) patterns and no
-  compression yet.
+- **At speed:** launch-on-capture transition faults only, with the clock pulses
+  given by the tester (no on-chip clock control yet), one clock domain, and not
+  with flops on both clock edges. No launch-on-shift, path-delay or
+  small-delay patterns, and no compression yet.
 - **Fault classes:** "chain" is judged structurally (the net is on the shift
   path, or it drives clock or set/reset pins of chain flops); the chain test is
   not simulated fault by fault.
@@ -575,6 +646,23 @@ With compaction, the same runs keep 31 of 45 patterns (gcd8), 15 of 16
 (dftbad), 11 of 12 (mixclk) and 1,148 of 3,121 (picorv32, 63 % fewer). Each
 compacted set detects the same faults and passes replay. picorv32's test time
 falls from 31.5 ms to 11.6 ms.
+
+Transition faults (launch-on-capture, `atpg.transition: true`), same designs,
+2026-12-12:
+
+| design | at-speed period | faults | detected | excluded or untestable | missed | test coverage | fault coverage | patterns | replay | time |
+|---|---|---|---|---|---|---|---|---|---|---|
+| gcd8 | 10 ns | 1,166 | 1,021 | 145 (65 untestable, 44 blocked, 36 clock) | 0 | 100 % | 87.56 % | 57 | 57/57 on Verilator and Icarus | 4.3 s |
+| dftbad | 10 ns | 616 | 356 | 260 (156 blocked, 66 untestable, 33 clock, 4 scan path, 1 unused) | 0 | 100 % | 57.79 % | 22 | 22/22 on Verilator and Icarus | 5.7 s |
+| mixclk | | | | | | | | | refused: two clocks | |
+| picorv32 | 24 ns | 50,114 | 38,930 | 11,181 (5,176 scan path, 2,215 untestable, 2,026 blocked, 1,064 clock, 700 tied) | 3 aborted | 99.99 % | 77.68 % | 1,473 (from 2,483) | all 1,473 on Verilator, 64 on Icarus | 193 s |
+
+On picorv32, 7,168 random patterns detect 24,434 faults; 5,214 ABC runs make
+the rest, and each SAT pattern detects the fault it was made for. None of the
+2,215 faults proven untestable is detected by 65,536 more random patterns.
+Replayed with one capture pulse instead of two, 53 of gcd8's 57 patterns fail,
+so the expected values really are those of the second pulse. picorv32's
+transition test takes 14.96 ms at a 100 ns shift period.
 
 picorv32's 350 tied faults are on `eoi`, an output that is constant 0 with
 interrupts off. Its 3 missed faults are testable, and SAT found an input for

@@ -37,6 +37,20 @@ ATPG = {
     "sat_conflicts": F("int", "ABC's conflict limit per fault proof (redundant or missed); default 100000"),
     "compact": F("bool", "keep only the patterns needed to detect every fault the whole set detects (with "
                  "faults); default true"),
+    "transition": F("bool", "also make launch-on-capture transition-fault patterns (patterns_tdf.json, "
+                    "sift_faults_tdf.json; two clock pulses at the functional period after each load, see at_speed); "
+                    "default false"),
+    "transition_min_coverage": F("number", "fail sift_atpg below this transition test coverage (%)"),
+    "transition_random": F("int", "at most this many batches of 1,024 random transition patterns before SAT; "
+                           "default 8"),
+    "transition_sat_conflicts": F("int", "ABC's conflict limit per transition fault; default 10000"),
+    "jobs": F("int", "ABC processes in parallel for transition patterns; default 8"),
+}
+AT_SPEED = {
+    "mode": F("str", "how the two capture pulses are made: external (the tester pulses the clock port at the "
+              "functional period)", choices=("external",)),
+    "period": F("number", "the period of the launch and capture pulses (ns); default the clock's period in the "
+                "design's SDC"),
 }
 REPLAY = {
     "sample": F("int", "patterns replayed on the gate-level netlist (0: all); default 0"),
@@ -82,6 +96,7 @@ FIELDS = {
              "test clock mux, latch opening, macro output blocking (default true)"),
     "constraints": F("object", "test-mode constraints", fields=CONSTRAINTS),
     "atpg": F("object", "test pattern generation", fields=ATPG),
+    "at_speed": F("object", "at-speed (transition) test", fields=AT_SPEED),
     "replay": F("object", "pattern replay on the gate-level netlist", fields=REPLAY),
     "timing": F("object", "test-mode timing (sift_timing)", fields=TIMING),
     "boundary_scan": F("object", "IEEE 1149.1 boundary scan", fields=BOUNDARY),
@@ -97,7 +112,9 @@ DEFAULTS = {
     "fix": True,
     "constraints": {"hold": {}, "mask_outputs": []},
     "atpg": {"min_coverage": None, "timeout": None, "estimate": False, "faults": True, "sat_conflicts": 100000,
-             "compact": True},
+             "compact": True, "transition": False, "transition_min_coverage": None, "transition_random": 8,
+             "transition_sat_conflicts": 10000, "jobs": None},
+    "at_speed": {"mode": "external", "period": None},
     "replay": {"sample": 0, "jobs": None, "simulator": "verilator", "icarus_sample": 64, "period": 100, "jtag_sample": 8},
     "timing": {"shift_period": None, "io_delay": 0.2, "modes": ["shift", "capture"]},
     "boundary_scan": {"enable": False, "exclude": [], "include": None},

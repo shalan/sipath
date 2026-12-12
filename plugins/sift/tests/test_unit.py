@@ -6,7 +6,7 @@ import unittest
 
 from sipath.netlist import Port, parse_verilog
 
-from sipath_sift import config, cut, drc, edit, equiv, faults, libmodel, patterns, replay, report, simmodels, steps, testsdc
+from sipath_sift import config, cut, drc, edit, equiv, faults, faults_tdf, libmodel, patterns, replay, report, simmodels, steps, testsdc
 from sipath_sift.netgraph import Graph, Pin, trace_chain
 
 LIB = r'''
@@ -1086,6 +1086,118 @@ endmodule
         self.assertLess(len(keep), len(pats))
         after = faults.detected_masks(c, c.inputs, [pats[j] for j in keep])
         self.assertEqual([bool(m) for m in masks], [bool(m) for m in after])
+
+
+class Transition(unittest.TestCase):
+    """Launch-on-capture transition faults on SCANNED's view: f1 takes a & q2, f2 takes q1 (f1's state)."""
+    HELD = {"rst_n": 1, "clk": 0, "scan_en": 0}
+
+    def view(self):
+        L = lib()
+        g = Graph(parse_verilog(SCANNED, "top"), L)
+        text, _ = cut.build(g, ["f1", "f2"], self.HELD, [])
+        return g, faults.Circuit(text, L)
+
+    @staticmethod
+    def brute(items):  # a SAT solver for small miters: every input assignment
+        out = {}
+        for k, text in items:
+            ins = next(ln.split()[1:] for ln in text.splitlines() if ln.startswith(".inputs"))
+            for bits in range(2 ** len(ins)):
+                env = {n: bits >> j & 1 for j, n in enumerate(ins)}
+                if _blif_eval(text, env):
+                    out[k] = ("sat", env)
+                    break
+            else:
+                out[k] = ("unsat",)
+        return out
+
+    def test_miter_matches_simulation(self):  # some loaded state detects the fault iff the miter can be 1
+        _, c = self.view()
+        fr = faults_tdf.Frames(c)
+        where = c.where()
+        pats = Faults.exhaustive(c.inputs)
+        g1, g2 = fr.simulate(faults._bits(c.inputs, pats), len(pats))
+        for f in c.sites():
+            want = bool(faults_tdf.detect(fr, g1, g2, len(pats), where, f))
+            text, _ = faults_tdf.miter_blif(fr, where, f)
+            got = bool(self.brute([(0, text)])[0][0] == "sat")
+            self.assertEqual(got, want, f)
+
+    def test_classes_and_patterns(self):
+        g, c = self.view()
+        res = faults_tdf.generate(c, c.inputs, c.outputs, self.HELD, "scan_en", solve=self.brute,
+                                  roles=faults.net_roles(g, ["f1", "f2"], self.HELD, ["clk"]), random_batches=0)
+        cls = {(f["site"], f["pin"], f["kind"]): f["class"] for f in res["list"]}
+        both = ("slow-to-rise", "slow-to-fall")
+        for pin in ("X", "B"):  # g1's output and its state input switch between the pulses
+            self.assertEqual({cls[("g1", pin, k)] for k in both}, {"detected"})
+        # a primary input does not change between the two pulses: no transition to launch
+        self.assertEqual({cls[("g1", "A", k)] for k in both}, {"untestable"})
+        self.assertEqual({cls[("ichain", "A", k)] for k in both}, {"scan_path"})  # only the shift path sees it
+        self.assertEqual({cls[("by", "X", k)] for k in both}, {"blocked"})  # only a primary output
+        self.assertEqual(cls[("t1", "LO", "slow-to-rise")], "unused")
+        self.assertEqual(res["test_coverage_pct"], 100.0)
+        self.assertEqual(res["stats"]["bad_sat_patterns"], 0)
+        # every fault some loaded state detects is detected, and the responses are frame 2's flip-flops
+        fr = faults_tdf.Frames(c)
+        pats = Faults.exhaustive(c.inputs)
+        every = faults_tdf.masks_of(fr, c.inputs, pats, c.sites(), c.where())
+        got = faults_tdf.masks_of(fr, c.inputs, res["patterns"], c.sites(), c.where())
+        self.assertEqual([bool(m) for m in every.values()], [bool(m) for m in got.values()])
+        for pat, resp in zip(res["patterns"], res["responses"]):
+            v = dict(zip(c.inputs, pat))
+            q1, q2 = int(v["sift_ppi_0"]), int(v["sift_ppi_1"])
+            a = int(v["sift_pi_0"])
+            f1, f2 = a & q2, q1  # after the launch pulse
+            want = {"sift_ppo_0": a & f2, "sift_ppo_1": f1}  # after the capture pulse
+            self.assertEqual({o: r for o, r in zip(c.outputs, resp) if r != "X"},
+                             {o: str(x) for o, x in want.items()})
+            self.assertEqual([r for o, r in zip(c.outputs, resp) if o.startswith("sift_po_")], ["X", "X"])
+
+    def test_two_phase_refused(self):
+        text = SCANNED.replace("SDFR f2 (.CLK(clk),", "INV ic (.A(clk), .Y(clkn));\n  SDFR f2 (.CLK(clkn),")
+        L = lib()
+        out, _ = cut.build(Graph(parse_verilog(text, "top"), L), ["f1", "f2"], self.HELD, [], edges=True,
+                           clocks=["clk"])
+        with self.assertRaisesRegex(faults_tdf.Unsupported, "both clock edges"):
+            faults_tdf.Frames(faults.Circuit(out, L))
+
+    def test_writers(self):
+        g, m = ShiftOrder().model()
+        m.pulses, m.fast_period, m.kind = 2, 10.0, "transition"
+        st = patterns.stil(m, date="2026-12-12")
+        self.assertIn('WaveformTable "_wft_fast"', st)
+        self.assertIn("\"_clk\" { 0P { '0ns' D; '2.5ns' D/U; '7.5ns' D; } }", st)
+        cap = st.split('"capture" {')[1].split("}\n}")[0]
+        self.assertEqual(cap.count('"_clk" = P;'), 2)
+        self.assertIn('"_clk" = 0;', cap)
+        self.assertEqual(st.count("{"), st.count("}"))
+        tb = patterns.testbench(m, g)
+        self.assertIn("sift_fast_pulse; sift_fast_pulse;", tb)
+        self.assertIn("task sift_fast_pulse; begin #(2.5); sift_clk_r = 1; #(5); sift_clk_r = 0; #(2.5);", tb)
+        vol = report.volume(m)
+        self.assertEqual(vol["cycles"], 1 * (2 + 1) + 2 + 2)
+        self.assertEqual(vol["time_ms"], round((5 * 50 + 2 * 10) * 1e-6, 3))
+
+    def test_report(self):
+        t = {"faults": 20, "classes": {c: 0 for c in faults_tdf.CLASSES}, "test_coverage_pct": 90.0,
+             "fault_coverage_pct": 45.0, "patterns": 4, "period_ns": 10.0, "by_reason": [("on the shift path", 2)],
+             "missed": ["g/A slow-to-rise (undetected)"], "stats": {"patterns_before_compaction": 6}}
+        t["classes"].update(detected=9, scan_path=2, untestable=8, undetected=1)
+        db2 = {**Report.DB, "atpg": {**Report.DB["atpg"], "transition": t}}
+        rep = {**Report.REPLAY, "transition": {"replayed": 4, "of": 4, "failed": 0, "simulator": "verilator"}}
+        v = report.verdict(db2, Report.SIGNOFF, rep, None, "", None, 95)
+        items = {n: (s, x) for n, s, x in v["items"]}
+        self.assertEqual(items["transition coverage"][0], "failed")
+        self.assertIn("launch-on-capture at 10 ns, 10 untestable or excluded, 1 missed", items["transition coverage"][1])
+        self.assertEqual(items["transition replay"][0], "passed")
+        md = report.markdown("top", v, db2, Report.SIGNOFF, None, {}, rep)
+        for x in ("## Transition faults", "| scan_path | 2 |", "`g/A slow-to-rise (undetected)`"):
+            self.assertIn(x, md)
+        db3 = {**Report.DB, "atpg": {**Report.DB["atpg"], "transition": {"skipped": "2 clocks"}}}
+        v = report.verdict(db3, Report.SIGNOFF, Report.REPLAY, None)
+        self.assertEqual(dict((n, s) for n, s, _ in v["items"])["transition coverage"], "omitted")
 
 
 def _blif_eval(text: str, env: dict) -> int:
