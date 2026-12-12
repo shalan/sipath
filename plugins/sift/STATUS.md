@@ -10,7 +10,7 @@
   extraction pass (setup +6.1 ns, hold +0.13 ns after CTS, 3 corners). Not further: sipath has no IHP signoff
   (no decks), so the SiFT checks, ATPG and replay cannot run. Two more gaps: (1) in Docker mode the IHP files
   exist only in the image, so sipath's RTL synthesis and `sift_prep`, which read the Liberty on the host, fail
-  (FileNotFoundError on `/OpenROAD-flow-scripts/...`); the run used a host copy of the image's platform tree and
+  (FileNotFoundError on `/OpenROAD-flow-scripts/...`; filed as shalan/sipath#226); the run used a host copy of the image's platform tree and
   a PDK description pointing at it, and a netlist synthesized by Yosys in the image. (2) SiFT's JTAG hookup
   needs an active-low latch without reset; IHP has only `dllr`/`dllrq` (with reset), so `access: both|jtag`
   would stop in `sift_stitch` until SiFT accepts a latch with its reset tied off. An older IHP library (Fault's
