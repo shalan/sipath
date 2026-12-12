@@ -632,11 +632,28 @@ def design_margins(pdk: Pdk | None) -> str:
     return "".join(f" -{k}_margin {m[k]}" for k in ("slew", "cap") if m.get(k))
 
 
+def fanout_headroom(pdk: Pdk | None, script: str) -> str:
+    """``script`` (repair commands) with the fanout limit lowered by the PDK's ``repair_margins.fanout`` loads,
+    the limit in effect (the PDK's or the design SDC's) put back after it, error or not (#190). Antenna repair
+    after routing adds a diode, one more load, to a net; a net repaired to exactly the limit then failed max
+    fanout at signoff (picorv32: a buf_8 repeater with 10 loads, the limit, and a diode). A no-op without the
+    margin or without a finite fanout limit above it (without an SDC limit the query gives the Liberty's
+    default_max_fanout: 8 on ihp-sg13g2)."""
+    n = int((getattr(pdk, "repair_margins", None) or {}).get("fanout") or 0)
+    if n <= 0:
+        return script
+    on = f"$::flow_fanout_limit > {n} && $::flow_fanout_limit < 1e6"
+    return ("set ::flow_fanout_limit [sta::max_fanout_check_limit]\n"
+            f"if {{{on}}} {{ set_max_fanout [expr {{$::flow_fanout_limit - {n}}}] [current_design] }}\n"
+            f"try {{\n{script}\n}} finally {{\n"
+            f"if {{{on}}} {{ set_max_fanout $::flow_fanout_limit [current_design] }}\n}}")
+
+
 def repair_after_place(max_util: float | None = None, pdk: Pdk | None = None) -> str:
     util = f" -max_utilization {max_util}" if max_util else ""
-    return loop_cuts("estimate_parasitics -placement\n"  # before routing: a cut pin is routed once connected
-                     f"repair_design{util}{design_margins(pdk)}\n"
-                     "repair_timing -setup -repair_tns 100" + margins(pdk) + util)
+    return loop_cuts("estimate_parasitics -placement\n" +  # before routing: a cut pin is routed once connected
+                     fanout_headroom(pdk, f"repair_design{util}{design_margins(pdk)}\n"
+                                          "repair_timing -setup -repair_tns 100" + margins(pdk) + util))
 
 
 def detailed_place() -> str:

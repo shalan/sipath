@@ -174,7 +174,8 @@ def repair_port_nets(s, wire_um: float, slew: float, cap: float):
 
 def repair_design_legalized(s, util: str, pdk):
     """repair_design on placement estimates, then legalization (``util``: the -max_utilization option text)."""
-    s.run(tcl.loop_cuts(f"estimate_parasitics -placement\nrepair_design{util}{tcl.design_margins(pdk)}")
+    s.run(tcl.loop_cuts("estimate_parasitics -placement\n" +
+                        tcl.fanout_headroom(pdk, f"repair_design{util}{tcl.design_margins(pdk)}"))
           + "\ndetailed_placement")
 
 

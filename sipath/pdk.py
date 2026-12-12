@@ -86,7 +86,7 @@ class Pdk:
     optimize_corners: list = field(default_factory=list)  # corners the flow repairs against (default all)
     constraints: dict = field(default_factory=dict)  # design rules: max_transition/fanout/capacitance, ...
     clock_min_layer: str = ""  # lowest layer for clock nets
-    repair_margins: dict = field(default_factory=dict)  # ns: setup, hold_place, hold_route; %: slew, cap
+    repair_margins: dict = field(default_factory=dict)  # ns: setup, hold_place, hold_route; %: slew, cap; loads: fanout
     step_defaults: dict = field(default_factory=dict)  # {step: {param: value}} (sipath.params)
     pin_layers: tuple = ()  # (horizontal, vertical) layers for automatic pin placement
     synth_buffer: tuple = ()  # (cell, input pin, output pin) for synthesis
