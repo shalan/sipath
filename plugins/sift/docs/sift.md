@@ -136,7 +136,8 @@ extensions:
 ```
 
 `sift_prep` estimates the pattern count once, by running Quaigh on the prepared
-netlist with every flop scanned. `sift_stitch` adds 10 % to the estimate and
+netlist with every flop scanned and compacting the result as `sift_atpg` will.
+`sift_stitch` adds 10 % to the estimate and
 takes the fewest chains, up to `max`, that meet the target. The report compares
 the final test time with the target.
 
@@ -395,7 +396,7 @@ view's ports, not from TCK.
 | `sift_prep/<n>/sift_drc.json` | the design-rule findings: rule, severity, what, and the fix applied |
 | `sift_prep/<n>/<top>.bsdl` | BSDL, with boundary scan |
 | `signoff/<n>/sift_shift.sdc`, `sift_capture.sdc` | the test-mode SDC that `sift_timing` used; `sift_equiv*` its proof scripts and logs |
-| `sift_atpg/<n>/patterns.json` | patterns and coverage |
+| `sift_atpg/<n>/patterns.json` | the patterns (compacted) and their expected responses |
 | `sift_atpg/<n>/sift_faults.json` | every stuck-at fault with its class and the reason (see [fault classes](#fault-classes)) |
 | `sift_replay/<n>/patterns/<top>.stil` | the patterns for a tester (IEEE 1450) |
 | `sift_replay/<n>/patterns/sift_tb.v`, `patterns/data/` | a self-checking testbench for the patterns |
@@ -429,7 +430,7 @@ any failure fails the verdict:
 
 - design rules;
 - the three checks;
-- coverage, against `atpg.min_coverage` if you set it;
+- coverage (SiFT's test coverage), against `atpg.min_coverage` if you set it;
 - replay.
 
 It then lists:
@@ -449,8 +450,9 @@ kept in the attempt's outputs as `sift_verdict`.
 
 - `sift_drc_errors`, `sift_drc_warnings`;
 - `sift_chain_max_length`, `sift_scan_wl_um`, `sift_unchained`;
-- `sift_patterns`, `sift_coverage` (Quaigh's figure);
+- `sift_patterns` (after compaction), `sift_coverage` (Quaigh's figure);
 - `sift_test_coverage`, `sift_fault_coverage`, `sift_faults_untestable`, `sift_faults_missed` (SiFT's grading);
+- `sift_patterns_quaigh` (Quaigh's count before compaction);
 - `sift_replay_failed`.
 
 ### Fault classes
@@ -480,9 +482,26 @@ The classes give two coverage figures:
 - **Fault coverage** is (detected + chain) / all.
 
 SiFT's fault list is not Quaigh's: Quaigh counts collapsed faults on its own
-network. So `atpg.min_coverage` is still judged on Quaigh's figure, and the
-report shows both. The simulation is checked against Quaigh's responses: they
-agree on every compared bit (about 6 million on picorv32).
+network. `atpg.min_coverage` is judged on SiFT's test coverage, and the report
+also shows Quaigh's figure, which is for Quaigh's patterns before compaction.
+The simulation is checked against Quaigh's responses: they agree on every
+compared bit (about 6 million on picorv32).
+
+### Compaction
+
+With `atpg.compact` (on by default, with `atpg.faults`), `sift_atpg` keeps only
+the patterns needed to detect every fault that the whole set detects:
+
+1. It keeps the patterns that alone detect some fault.
+2. It covers the remaining faults greedily, taking the pattern that detects the
+   most not-yet-covered faults each time.
+3. It drops any kept pattern that the others make unnecessary.
+
+It then re-grades the kept set, and stops with an error if a single detected
+fault is lost. `patterns.json`, the STIL, the testbench and the SVF hold the
+kept patterns; Quaigh's whole set stays in `quaigh.patterns`. `sift_prep`'s
+pattern estimate is compacted the same way, so `chains.test_time_ms` and
+`sift_least_test_time` see the count the chains will really carry.
 
 Any undetected or aborted faults are listed by name in the report.
 
@@ -551,6 +570,11 @@ design files (`examples/`) and picorv32 with `sift_least_test_time` (16 chains),
 | dftbad | 98.64 % | 616 | 550 | 45 | 21 (20 blocked, 1 unused) | 0 | 100 % | 96.59 % | < 0.1 s |
 | mixclk | 99.03 % | 708 | 652 | 46 | 10 blocked | 0 | 100 % | 98.59 % | < 0.1 s |
 | picorv32 | 99.07 % | 50,114 | 42,735 | 6,996 | 380 (350 tied, 30 redundant) | 3 | 99.99 % | 99.24 % | 9.2 s |
+
+With compaction, the same runs keep 31 of 45 patterns (gcd8), 15 of 16
+(dftbad), 11 of 12 (mixclk) and 1,148 of 3,121 (picorv32, 63 % fewer). Each
+compacted set detects the same faults and passes replay. picorv32's test time
+falls from 31.5 ms to 11.6 ms.
 
 picorv32's 350 tied faults are on `eoi`, an output that is constant 0 with
 interrupts off. Its 3 missed faults are testable, and SAT found an input for

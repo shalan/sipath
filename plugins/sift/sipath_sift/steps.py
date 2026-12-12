@@ -358,13 +358,21 @@ def estimate_patterns(ctx, text: str, top: str, lib, db_: dict) -> dict:
                                                     ("yosys_log", ".yosys.log"), ("yosys_out", ".yosys.out"),
                                                     ("patterns", ".patterns"), ("log", "_atpg.log"))}
     masks = list(db_["constraints"]["mask_outputs"]) + list(db_["ports"]["so"])  # not driven before stitching
-    cmap, _, _, log, secs = quaigh.atpg(ctx, g, order, holds, masks,
-                                        db_["constraints"]["clocks"], liberty_files(ctx)[0], names=names)
+    cmap, blif, tv, log, secs = quaigh.atpg(ctx, g, order, holds, masks,
+                                            db_["constraints"]["clocks"], liberty_files(ctx)[0], names=names)
     m = quaigh.COVERAGE.findall(log)
     if not m:
         raise RuntimeError(f"sift_prep: no pattern count in Quaigh's output ({ctx.path(names['log'])})")
-    return {"patterns": int(m[-1][0]), "coverage_pct": float(m[-1][3]), "flops": len(order),
-            "seconds": round(secs, 1)}
+    out = {"patterns": int(m[-1][0]), "coverage_pct": float(m[-1][3]), "flops": len(order),
+           "seconds": round(secs, 1)}
+    s = config.settings(ctx.design)["atpg"]
+    if s.get("faults", True) and s.get("compact", True) and out["patterns"]:  # as sift_atpg will compact them
+        from .faults import compacted_count
+        with open(ctx.path(names["cut"])) as fh:
+            cut_text = fh.read()
+        out["quaigh_patterns"] = out["patterns"]
+        out["patterns"] = compacted_count(cut_text, lib, quaigh.blif_ports(blif)[0], quaigh.read_patterns(tv))
+    return out
 
 
 def test_time(patterns: int, length: int, period_ns: float) -> float:

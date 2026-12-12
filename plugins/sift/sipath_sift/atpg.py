@@ -43,7 +43,8 @@ def sift_atpg(ctx):
     """Stuck-at ATPG (Quaigh) on the routed netlist's capture cycle, every scan flip-flop controllable and
     observable, asynchronous resets, clocks and scan enable held; writes patterns.json and the coverage. With
     ``extensions.sift.atpg.faults`` (default on) every stuck-at fault on a cell pin of the test view is graded
-    and each undetected one classified (chain test, tied, blocked, unused, redundant, missed): sift_faults.json."""
+    and each undetected one classified (chain test, tied, blocked, unused, redundant, missed): sift_faults.json.
+    With ``atpg.compact`` (default on) the patterns are then reduced to a set that detects the same faults."""
     s = config.settings(ctx.design)
     if not s["enable"]:
         ctx.outputs["checkpoint"] = final_netlist(ctx)
@@ -74,36 +75,45 @@ def sift_atpg(ctx):
     if not cov:
         raise RuntimeError(f"no coverage line in Quaigh's output ({ctx.path('quaigh_atpg.log')})")
     kept, det, tot, pct = cov[-1]
+    coverage = {"model": "stuck-at", "faults": int(tot), "detected": int(det), "coverage_pct": float(pct),
+                "network": dict(zip(("inputs", "outputs", "gates", "faults", "unique_faults"),
+                                    map(int, netw.groups()))) if netw else None}
+    fr = None
+    if s["atpg"].get("faults", True) and pats:
+        t0 = time.time()
+        fr = faults.grade(ctx, lib, g, order, cmap.held, db_["ports"]["se"], cmap.masked, ins, pats,
+                          clocks=db_["constraints"].get("clocks") or [], image=image,
+                          conflicts=int(s["atpg"].get("sat_conflicts") or 100000),
+                          compaction=bool(s["atpg"].get("compact", True)))
+        fr["seconds"] = round(time.time() - t0, 1)
+        keep = fr.pop("keep", None)
+        if keep is not None:
+            fr["compaction"] = {"before": len(pats), "after": len(keep)}
+            pats, resps = [pats[j] for j in keep], [resps[j] for j in keep]
     result = {"engine": "quaigh", "inputs": ins, "outputs": outs, "map": cmap.to_json(),
               "patterns": pats, "responses": resps}
     ppath = ctx.path("patterns.json")
     with open(ppath, "w") as fh:
         json.dump(result, fh)
-    coverage = {"model": "stuck-at", "faults": int(tot), "detected": int(det), "coverage_pct": float(pct),
-                "network": dict(zip(("inputs", "outputs", "gates", "faults", "unique_faults"),
-                                    map(int, netw.groups()))) if netw else None}
-    db_["atpg"] = {"engine": "quaigh", "patterns": int(kept), "file": ppath, "coverage": coverage,
-                   "seconds": round(t_atpg, 1), "trailing": len(cmap.trailing) if len(cmap.trailing) < len(order) else 0}
-    if s["atpg"].get("faults", True) and pats:
-        t0 = time.time()
-        fr = faults.grade(ctx, lib, g, order, cmap.held, db_["ports"]["se"], cmap.masked, ins, pats,
-                          clocks=db_["constraints"].get("clocks") or [], image=image,
-                          conflicts=int(s["atpg"].get("sat_conflicts") or 100000))
-        fr["seconds"] = round(time.time() - t0, 1)
+    db_["atpg"] = {"engine": "quaigh", "patterns": len(pats), "quaigh_patterns": int(kept), "file": ppath,
+                   "coverage": coverage, "seconds": round(t_atpg, 1),
+                   "trailing": len(cmap.trailing) if len(cmap.trailing) < len(order) else 0}
+    if fr:
         db_["atpg"]["faults"] = fr
         cl = fr["classes"]
         ctx.metrics.update(sift_test_coverage=fr["test_coverage_pct"], sift_fault_coverage=fr["fault_coverage_pct"],
                            sift_faults_untestable=sum(cl[x] for x in faults.UNTESTABLE),
-                           sift_faults_missed=cl["undetected"] + cl["aborted"])
+                           sift_faults_missed=cl["undetected"] + cl["aborted"], sift_patterns_quaigh=int(kept))
     sdb.save(ctx, db_)
     lengths = [ch["length"] for ch in db_["chains"]]
-    ctx.metrics.update(sift_coverage=float(pct), sift_patterns=int(kept), sift_faults=int(tot),
+    ctx.metrics.update(sift_coverage=float(pct), sift_patterns=len(pats), sift_faults=int(tot),
                        sift_faults_detected=int(det), sift_atpg_s=round(t_atpg, 1),
                        sift_chain_max_length=max(lengths) if lengths else 0,
-                       sift_shift_cycles=(max(lengths) + 1) * int(kept) if lengths else 0)
+                       sift_shift_cycles=(max(lengths) + 1) * len(pats) if lengths else 0)
     ctx.outputs.update(checkpoint=ppath, patterns=ppath)
     want = ctx.params.get("min_coverage")
     if want is None:
         want = s["atpg"].get("min_coverage")
-    if want is not None and float(pct) < float(want):
-        raise RuntimeError(f"sift_atpg: coverage {pct}% is below the minimum {want}%")
+    judged = fr["test_coverage_pct"] if fr else float(pct)  # SiFT's grading when there is one
+    if want is not None and judged < float(want):
+        raise RuntimeError(f"sift_atpg: coverage {judged}% is below the minimum {want}%")

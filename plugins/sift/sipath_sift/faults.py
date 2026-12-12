@@ -368,8 +368,8 @@ class Circuit:
 
 
 # --------------------------------------------------------------------------- fault simulation
-def detect(c: Circuit, good: list[int], width: int, where, fault) -> bool:
-    """True when some pattern shows the fault on an output."""
+def detect(c: Circuit, good: list[int], width: int, where, fault) -> int:
+    """The patterns that show the fault on an output, one bit per pattern (0: none)."""
     site, _, pin, _, val = fault
     M = (1 << width) - 1
     forced = M if val else 0
@@ -389,8 +389,6 @@ def detect(c: Circuit, good: list[int], width: int, where, fault) -> bool:
             stuck_out.add(gi)
             if good[g.out] != forced:
                 bad[g.out] = forced
-                if g.out in c.out_nets:
-                    return True
                 for gj in c.fanout[g.out]:
                     queue(gj)
         else:
@@ -411,15 +409,76 @@ def detect(c: Circuit, good: list[int], width: int, where, fault) -> bool:
             if bad.get(g.out) == v:
                 continue
             bad[g.out] = v
-            if g.out in c.out_nets:
-                return True
             for gj in c.fanout[g.out]:
                 queue(gj)
         elif g.out in bad:
             del bad[g.out]
             for gj in c.fanout[g.out]:
                 queue(gj)
-    return False
+    out = 0
+    for n, v in bad.items():
+        if n in c.out_nets:
+            out |= v ^ good[n]
+    return out
+
+
+def _bits(inputs: list[str], patterns: list[str]) -> dict[str, int]:
+    bits = {p: 0 for p in inputs}
+    for j, pat in enumerate(patterns):
+        for p, b in zip(inputs, pat):
+            if b == "1":
+                bits[p] |= 1 << j
+    return bits
+
+
+def detected_masks(c: Circuit, inputs: list[str], patterns: list[str]) -> list[int]:
+    """Per fault of ``c.sites()``: the patterns that detect it."""
+    width = len(patterns)
+    good = c.simulate(_bits(inputs, patterns), width)
+    where = c.where()
+    return [detect(c, good, width, where, f) for f in c.sites()]
+
+
+# --------------------------------------------------------------------------- compaction
+def compact(masks: list[int], width: int) -> list[int]:
+    """The patterns to keep (indices, in order) so that every fault some pattern detects is still detected:
+    the patterns that alone detect a fault, then a greedy set cover of the rest, then any kept pattern the
+    others make unnecessary dropped (the ones detecting fewest faults tried first)."""
+    masks = [m for m in masks if m]
+    keep = {m.bit_length() - 1 for m in masks if m & (m - 1) == 0}
+    kept = sum(1 << j for j in keep)
+    by_pat: list[list[int]] = [[] for _ in range(width)]
+    for k, m in enumerate(masks):
+        if m & kept:
+            continue
+        while m:
+            low = m & -m
+            by_pat[low.bit_length() - 1].append(k)
+            m ^= low
+    covered: set[int] = set()
+    heap = [(-len(x), j) for j, x in enumerate(by_pat) if x]
+    heapq.heapify(heap)
+    while heap:
+        n, j = heapq.heappop(heap)
+        new = sum(1 for k in by_pat[j] if k not in covered)
+        if not new:
+            continue
+        if new < -n:  # stale count: back in the queue with the real one
+            heapq.heappush(heap, (-new, j))
+            continue
+        keep.add(j)
+        covered.update(by_pat[j])
+    count = [0] * width
+    for m in masks:
+        while m:
+            low = m & -m
+            count[low.bit_length() - 1] += 1
+            m ^= low
+    for j in sorted(keep, key=lambda x: (count[x], x)):
+        rest = sum(1 << x for x in keep if x != j)
+        if all(m & rest for m in masks if m >> j & 1):
+            keep.discard(j)
+    return sorted(keep)
 
 
 # --------------------------------------------------------------------------- structural analysis
@@ -625,14 +684,10 @@ def classify(c: Circuit, inputs: list[str], patterns: list[str], held: dict, mas
     width = len(patterns)
     if not width:
         raise ValueError("no patterns to grade")
-    bits = {p: 0 for p in inputs}
-    for j, pat in enumerate(patterns):
-        for p, b in zip(inputs, pat):
-            if b == "1":
-                bits[p] |= 1 << j
-    good = c.simulate(bits, width)
+    good = c.simulate(_bits(inputs, patterns), width)
     where = c.where()
     faults = c.sites()
+    masks = []
     held_nets = {n for h in held for n in c.named(h)}
     masked = {n for m in masked_nets for n in c.named(m)}
     k_all = constants(c)
@@ -652,7 +707,8 @@ def classify(c: Circuit, inputs: list[str], patterns: list[str], held: dict, mas
         locs = where[(site, pin)]
         nets = [c.gates[gi].out if a is None else c.gates[gi].ins[a] for gi, a in locs]
         cls, why = None, ""
-        if detect(c, good, width, where, f):
+        masks.append(detect(c, good, width, where, f))
+        if masks[-1]:
             cls = "detected"
         elif k_shift is not None and any(k_shift[n] != val for n in nets) and \
                 _obs(c, locs, obs_shift, k_shift):
@@ -690,7 +746,7 @@ def classify(c: Circuit, inputs: list[str], patterns: list[str], held: dict, mas
     return {"model": "stuck-at", "sites": "cell pins of the capture cycle", "faults": total, "classes": counts,
             "fault_coverage_pct": round(100.0 * found / total, 2) if total else 100.0,
             "test_coverage_pct": round(100.0 * found / (total - untestable), 2) if total > untestable else 100.0,
-            "list": out}
+            "list": out, "masks": masks}
 
 
 def net_roles(g, chain_cells, held: dict, clocks=()):
@@ -849,14 +905,23 @@ def summary_by(faults: list[dict], key: str, classes=("tied", "blocked", "unused
 
 
 def grade(ctx, lib, g, chain_cells, held: dict, se: str, masked, inputs, patterns, clocks=(), image=None,
-          conflicts: int = 100000, path: str | None = None) -> dict:
+          conflicts: int = 100000, path: str | None = None, compaction: bool = True) -> dict:
     """Classify every fault of the test view ``sift_cut.v`` in ctx's directory; write the list to ``path``
-    (default sift_faults.json) and return the summary (no list)."""
+    (default sift_faults.json) and return the summary (no list). With ``compaction``, also ``keep``: the
+    patterns to keep (indices), checked to detect every fault the whole set detects."""
     import json
     with open(ctx.path("sift_cut.v")) as fh:
         c = Circuit(fh.read(), lib)
     res = classify(c, inputs, patterns, held, masked, se=se, roles=net_roles(g, chain_cells, held, clocks),
                    prover=lambda todo: prove(ctx, c, todo, conflicts=conflicts, image=image))
+    masks = res.pop("masks")
+    if compaction:
+        keep = compact(masks, len(patterns))
+        after = detected_masks(c, inputs, [patterns[j] for j in keep])
+        lost = sum(1 for a, b in zip(masks, after) if a and not b)
+        if lost:
+            raise RuntimeError(f"pattern compaction lost {lost} detected fault(s): a SiFT bug, please report it")
+        res["keep"] = keep
     path = path or ctx.path("sift_faults.json")
     with open(path, "w") as fh:
         json.dump(res, fh)
@@ -867,3 +932,9 @@ def grade(ctx, lib, g, chain_cells, held: dict, se: str, masked, inputs, pattern
     res["missed"] = [f"{f['site']}/{f['pin']} stuck-at-{f['stuck']} ({f['class']})" for f in lst
                      if f["class"] in ("undetected", "aborted")][:20]
     return res
+
+
+def compacted_count(cut_text: str, lib, inputs, patterns) -> int:
+    """How many of ``patterns`` compaction keeps on the test view ``cut_text`` (sift_prep's estimate)."""
+    c = Circuit(cut_text, lib)
+    return len(compact(detected_masks(c, inputs, patterns), len(patterns)))

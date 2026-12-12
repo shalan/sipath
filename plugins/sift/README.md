@@ -84,7 +84,9 @@ M0 (foundation), M1 (signoff) and M2 (test architecture) are done:
 - an OpenFrame template that passes signoff and ChipFoundry's precheck.
 
 M3 has started: `sift_atpg` now grades every stuck-at fault and says why
-each missed one is missed ([fault classes](docs/sift.md#fault-classes)).
+each missed one is missed ([fault classes](docs/sift.md#fault-classes)), and
+it keeps only the patterns needed to detect the same faults
+([compaction](docs/sift.md#compaction); picorv32: 1,148 instead of 3,121).
 
 It is tested on sky130 hd only. It supports full scan and stuck-at faults; it
 does not yet do at-speed patterns or compression. See

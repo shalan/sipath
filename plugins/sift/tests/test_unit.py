@@ -1055,6 +1055,38 @@ endmodule
                       for pat in pats)
             self.assertEqual(got, want, f)
 
+    def test_compact(self):
+        # patterns 0..4; fault masks: pattern 3 alone detects the first, 1 covers what 0 and 2 do
+        masks = [0b01000, 0b00011, 0b00110, 0b00010, 0b10001, 0]
+        keep = faults.compact(masks, 5)
+        self.assertEqual(keep, [0, 1, 3])  # 3 essential; 1 covers three faults; 0 or 4 for the last
+        kept = sum(1 << j for j in keep)
+        self.assertTrue(all(m & kept for m in masks if m))
+        import random
+        rnd = random.Random(7)
+        for _ in range(50):  # random sets: nothing detected is lost, and no kept pattern is unnecessary
+            w = rnd.randint(1, 40)
+            masks = [rnd.getrandbits(w) & rnd.getrandbits(w) for _ in range(rnd.randint(0, 60))]
+            keep = faults.compact(masks, w)
+            kept = sum(1 << j for j in keep)
+            self.assertTrue(all(m & kept for m in masks if m))
+            for j in keep:
+                rest = kept & ~(1 << j)
+                self.assertFalse(all(m & rest for m in masks if m), (masks, keep, j))
+
+    def test_compacted_patterns_detect_the_same_faults(self):
+        L = lib()
+        g = Graph(parse_verilog(SCANNED, "top"), L)
+        held = {"rst_n": 1, "clk": 0, "scan_en": 0}
+        text, _ = cut.build(g, ["f1", "f2"], held, [])
+        c = faults.Circuit(text, L)
+        pats = self.exhaustive(c.inputs)
+        masks = faults.detected_masks(c, c.inputs, pats)
+        keep = faults.compact(masks, len(pats))
+        self.assertLess(len(keep), len(pats))
+        after = faults.detected_masks(c, c.inputs, [pats[j] for j in keep])
+        self.assertEqual([bool(m) for m in masks], [bool(m) for m in after])
+
 
 def _blif_eval(text: str, env: dict) -> int:
     """The output ``m`` of a single-output BLIF of .names nodes in topological order."""
