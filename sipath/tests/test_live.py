@@ -1422,6 +1422,34 @@ class LiveIhp(unittest.TestCase):
         bad = [x for x in f.attempts if x.step == "eco_ihp_pins"][0]
         self.assertIn("did not happen", bad.error)
 
+    def test_from_rtl_on_ihp(self):
+        """#226: synthesis reads the Liberty in this process. With the docker runner the IHP files were only
+        in the image, so a run from RTL failed before Yosys; the runner now copies the platform directories
+        the description names to this host and mounts them, and OpenROAD reads the same copy."""
+        from pathlib import Path
+        import yaml
+        from sipath import designfile
+        from sipath.tools.openroad.session import ORFS_PLATFORMS
+        root = Path(_workdir("ihp_gcd8"))
+        if not KEEP:
+            self.addCleanup(_rmtree, str(root))
+        rtl = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "examples", "rtl"))
+        desc = root / "gcd8.yaml"
+        desc.write_text(yaml.safe_dump({"name": "gcd8", "top": "gcd8", "mode": "macro", "pdk": "ihp-sg13g2",
+            "rtl": [os.path.join(rtl, "gcd8.v")], "sdc": os.path.join(rtl, "gcd8.sdc"), "core_utilization": 0.35,
+            "core_margin": 6.0, "is_core": False,
+            "flow": [{"step": s} for s in ("synth", "floorplan", "physical", "place")]}))
+        f = designfile.run(str(desc), str(root / "run"), RUNNER)
+        self.assertTrue(os.path.isfile(f.pdk.liberty), f.pdk.liberty)
+        if RUNNER.kind == "docker":
+            self.assertFalse(f.pdk.liberty.startswith(ORFS_PLATFORMS), f.pdk.liberty)
+        syn = f.steps["synth"].selected
+        with open(syn.outputs["netlist"]) as fh:
+            text = fh.read()
+        self.assertIn("sg13g2_", text)
+        self.assertNotIn("sky130", text)
+        self.assertTrue(os.path.isfile(f.steps["place"].selected.checkpoint))  # OpenROAD read the same copy
+
 
 @LIVE
 class LiveIhpRing(unittest.TestCase):

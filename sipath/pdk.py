@@ -352,7 +352,15 @@ def load(spec: str, runner=None, **variables) -> Pdk:
     path = resolve_spec(spec)
     data = _with_base(read_file(path), path)
     env = {"here": os.path.dirname(path)}
-    plat = runner.platform_root() if runner is not None else os.environ.get("SIPATH_PLATFORMS")
+    plat = None
+    if runner is not None and variables.get("platforms") is None:
+        # a runner whose platform tree only its tools see (the docker image) gives a host copy of the
+        # directories this description names, since sipath reads some of those files itself (#226)
+        names = sorted(set(re.findall(r"\$\{platforms\}/([^/\s\"'}]+)", json.dumps(data))))
+        host = getattr(runner, "host_platforms", None)
+        plat = host(names) if host and names else runner.platform_root()
+    elif runner is None:
+        plat = os.environ.get("SIPATH_PLATFORMS")
     if plat:
         env["platforms"] = plat
     for name, decl in (data.get("vars") or {}).items():

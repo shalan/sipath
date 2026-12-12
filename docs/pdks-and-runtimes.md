@@ -66,7 +66,12 @@ mounted into the container.
 `sky130hd` (the ORFS platform copy inside the image) remains a fallback when
 no open_pdks tree is installed. The PDKs read from ORFS platform files
 (sky130hd, IHP SG13G2) are pinned with the ORFS image's digest; for a native
-binary set `$SIPATH_PLATFORMS` to an ORFS `flow/platforms` directory.
+binary set `$SIPATH_PLATFORMS` to an ORFS `flow/platforms` directory. With
+Docker, sipath copies the platform directories such a description names out of
+the image once per image (into `~/.cache/sipath/platforms/<image id>`,
+`$SIPATH_PLATFORM_CACHE` for another place; about 110 MB for IHP) and mounts
+the copy. It needs the copy because it reads some of those files itself, such
+as the Liberty for synthesis and lint. OpenROAD reads the same copy.
 
 **IHP SG13G2** (`pdk: ihp-sg13g2`): standard cells and sg13g2 IO pads from the
 ORFS platform tree; routes to a DEF and three-corner SPEF and closes a pad ring
