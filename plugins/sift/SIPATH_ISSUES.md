@@ -1,10 +1,13 @@
 # sipath issues found while building SiFT
 
-Filed on 2026-12-10 as shalan/sipath#157 to #161, #190, #194 and #195.
+Filed on 2026-12-10 as shalan/sipath#157 to #161, #190, #194 and #195 (all but #190 fixed in sipath as of
+2026-12-11; each section says by which pull request). Items 9 to 12 filed on 2026-12-11 as #219 to #222.
 
 Ordered by how much they cost a plugin author or a user today.
 
 ## 1. [#157](https://github.com/shalan/sipath/issues/157) synth: bounded equivalence fails falsely on RTL that assigns `'bx`
+
+**Status:** fixed by [#200](https://github.com/shalan/sipath/pull/200).
 
 **Seen on:** picorv32 (the RTL assigns `'bx` in 25 places on purpose and
 leaves datapath registers unreset).
@@ -32,6 +35,8 @@ compare from the first cycle after every register has been written.
 
 ## 2. [#158](https://github.com/shalan/sipath/issues/158) A plugin's tool steps cannot be selected by the default score
 
+**Status:** fixed by [#196](https://github.com/shalan/sipath/pull/196).
+
 **What happens:** a tool step registered by a plugin finishes (`status: ok`)
 and is then rejected with "no score": `scores.auto` recognises only sipath's
 own tool-step metrics (`synth_area_um2`, `chip_check_pass`,
@@ -44,6 +49,8 @@ finished attempt" for a step whose metrics it does not know.
 
 ## 3. [#159](https://github.com/shalan/sipath/issues/159) Tool steps see only the directories sipath mounts
 
+**Status:** fixed by [#196](https://github.com/shalan/sipath/pull/196).
+
 **What happens:** a tool step that needs a PDK file sipath does not use itself
 (here the cell Verilog models, `libs.ref/<lib>/verilog`) gets "No such file or
 directory" inside the container. SiFT works around it with
@@ -53,6 +60,8 @@ directory" inside the container. SiFT works around it with
 or mount the whole PDK tree read-only for tool steps.
 
 ## 4. [#160](https://github.com/shalan/sipath/issues/160) Unit test `TypedConfig.test_resolution_order` fails with a plugin installed
+
+**Status:** fixed by [#196](https://github.com/shalan/sipath/pull/196).
 
 **What happens:** with any plugin installed that registers a signoff check
 (SiFT's `sift_chain`), `params.resolve("signoff", {})["checks"]` includes it
@@ -64,6 +73,8 @@ with entry-point plugins disabled.
 
 ## 5. [#161](https://github.com/shalan/sipath/issues/161) An SDC with an unrecognised command silently disables resume
 
+**Status:** fixed by [#197](https://github.com/shalan/sipath/pull/197).
+
 **What happens:** `set_input_delay … [delete_from_list [all_inputs] [get_ports clk]]`
 makes the SDC "unverified"; every resume then re-runs every step, with one
 WARNING line per step. On picorv32 that is the whole flow each time.
@@ -73,6 +84,8 @@ queries), and print the reason once at the start of the run with the line
 that caused it.
 
 ## 6. [#190](https://github.com/shalan/sipath/issues/190) An antenna diode pushes a net over max fanout after post-route repair
+
+**Status:** open.
 
 **Seen on:** picorv32 with SiFT's scan-enable buffering (placement shifts slightly).
 
@@ -86,6 +99,8 @@ the fanout limit in placement repair, as `repair_margins` do for slew and capaci
 
 ## 7. [#194](https://github.com/shalan/sipath/issues/194) Synthesis cannot map inferred latches
 
+**Status:** fixed by [#211](https://github.com/shalan/sipath/pull/211).
+
 **Seen on:** `examples/rtl/dftbad.v` with an `always @*` latch.
 
 **What happens:** every synthesis variant fails with "cells left unmapped (no Liberty cell: latches or unsupported
@@ -96,6 +111,8 @@ techmap to the PDK's cells), or say in the error that latches are not supported 
 
 ## 8. [#195](https://github.com/shalan/sipath/issues/195) A standard cell instantiated in RTL breaks synthesis's equivalence clock check
 
+**Status:** fixed by [#211](https://github.com/shalan/sipath/pull/211).
+
 **Seen on:** `examples/rtl/dftbad.v` with `sky130_fd_sc_hd__dlxtp_1` instantiated (the workaround for #194).
 
 **What happens:** synthesis itself succeeds, but the clock check fails: "Module `\sky130_fd_sc_hd__dlxtp_1'
@@ -104,7 +121,7 @@ referenced in module `\dftbad' ... is not part of the design", so the step fails
 **Proposal:** read the standard-cell Liberty (`read_liberty -lib`) in the equivalence scripts, as synthesis does, so
 instantiated cells are known.
 
-## 9. (not filed) A plugin cannot add a section to the run report or a line to the verdict
+## 9. [#219](https://github.com/shalan/sipath/issues/219) A plugin cannot add a section to the run report or a line to the verdict
 
 **Seen on:** SiFT's report (F6).
 
@@ -117,7 +134,7 @@ and lists it under the attempt's reports, so the run report links it under Files
 and a way for a step to add a check to the verdict (for example `ctx.outputs["checks"] = {name: {status,
 required, detail}}` read by `verify` along the chain), so a plugin's failed check fails the run's verification.
 
-## 10. (not filed) A re-run step with byte-identical outputs still makes every later step run again
+## 10. [#220](https://github.com/shalan/sipath/issues/220) A re-run step with byte-identical outputs still makes every later step run again
 
 **Seen on:** picorv32 after a change to SiFT's report code: `sift_prep` ran again (its fingerprint changed), wrote
 exactly the same files, and placement, CTS, routing and signoff all ran again (about 25 minutes).
@@ -129,7 +146,7 @@ exactly the same files, and placement, CTS, routing and signoff all ran again (a
 recorded children (their parent is equivalent), and note it in the run's stale list as "reused: parent re-ran
 with identical outputs".
 
-## 11. (not filed) `from . import x` makes a step depend on its whole package
+## 11. [#221](https://github.com/shalan/sipath/issues/221) `from . import x` makes a step depend on its whole package
 
 **Seen on:** SiFT, whose `__init__.py` imports every module to register the steps.
 
@@ -141,3 +158,18 @@ fingerprint is computed before they are imported, so a change to them does not r
 **Proposal:** for `from . import x`, record `pkg.x` and follow `pkg/__init__.py` as a file without its imports;
 and read lazy imports from the AST whether or not the module is loaded yet. SiFT works around both: its
 `__init__.py` loads the step modules by name, and it has no lazy imports of its own modules.
+
+## 12. [#222](https://github.com/shalan/sipath/issues/222) A clock tree cannot start behind a clock mux unless the design names the net
+
+**Seen on:** SiFT with `access: both`, where each core clock goes through a mux (the functional clock or the
+TAP's gated TCK) before its flip-flops.
+
+**What happens:** `cts` builds trees on `design.clock_nets`, else on the nets of the clock ports. From the port,
+TritonCTS finds one sink (the mux), prints "Net clk has 1 sinks. Skipping" and builds nothing, and the mux then
+drives every flip-flop: signoff fails max fanout (gcd8: 29 on a `mux2_1`). A plugin that adds the mux cannot
+change where the tree starts, so SiFT asks the user to set `clock_nets: [sift_c_clk]`.
+
+**Proposal:** let a step record clock-tree roots for later steps (a checkpoint field, say `cts_roots`, that
+`clock_nets()` reads before the clock ports), or follow a clock port through a single combinational cell whose
+output carries the clock to the sinks.
+

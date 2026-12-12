@@ -1,0 +1,5 @@
+create_clock -name clk_a -period 10 [get_ports clk_a]
+create_clock -name clk_b -period 10 [get_ports clk_b]
+set_input_delay 2 -clock clk_a [get_ports {din rst_n}]
+set_output_delay 2 -clock clk_b [get_ports dout]
+set_load 0.02 [all_outputs]

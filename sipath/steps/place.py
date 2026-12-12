@@ -77,14 +77,17 @@ def repair_port_nets(ctx) -> dict:
     repair_design's repair of one net), then legalized: a
     wrapper's pad nets run up to millimetres along its rows, and a buffer
     repair leaves on one may drive a millimetre of wire at the capacitance
-    limit (other nets keep repair_design's own limits)."""
+    limit (other nets keep repair_design's own limits). Clock ports are
+    skipped, and so is a port that ``clock_nets`` names: its net is a CTS
+    root, and a repeater on it would hide the clock's sinks from CTS (which
+    then builds a tree for the repeater alone)."""
     s, p = ctx.session, ctx.params
     wire = p.get("pin_max_wire")
     if not wire:
         return {}
     m = getattr(ctx.pdk, "repair_margins", None) or {}
     n0 = place_ops.inst_count(s)
-    nets = place_ops.collect_port_nets(s, sorted(ctx.design.clock_ports))
+    nets = place_ops.collect_port_nets(s, sorted(set(ctx.design.clock_ports) | set(ctx.design.clock_nets)))
     place_ops.repair_port_nets(s, wire, m.get("slew", 0), m.get("cap", 0))
     return {"nets": nets, "buffers": place_ops.inst_count(s) - n0}
 

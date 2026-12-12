@@ -4,7 +4,7 @@ import tempfile
 import types
 import unittest
 
-from sipath.netlist import parse_verilog
+from sipath.netlist import Port, parse_verilog
 
 from sipath_sift import config, cut, drc, edit, equiv, libmodel, patterns, replay, report, simmodels, steps, testsdc
 from sipath_sift.netgraph import Graph, Pin, trace_chain
@@ -35,6 +35,9 @@ library (tiny) {
   cell ("SEDF") { ff ("IQ","IQ_N") { clocked_on : "CLK"; next_state : "(D&DE&!SCE) | (IQ&!DE&!SCE) | (SCD&SCE)"; }
     pin ("CLK") { direction : "input"; } pin ("D") { direction : "input"; } pin ("DE") { direction : "input"; }
     pin ("SCD") { direction : "input"; } pin ("SCE") { direction : "input"; }
+    pin ("Q") { direction : "output"; function : "IQ"; } }
+  cell ("LATN") { area : 4; latch ("IQ","IQ_N") { enable : "!GN"; data_in : "D"; }
+    pin ("GN") { direction : "input"; } pin ("D") { direction : "input"; }
     pin ("Q") { direction : "output"; function : "IQ"; } }
   cell ("LAT") { latch ("IQ","IQ_N") { enable : "G"; data_in : "D"; }
     pin ("G") { direction : "input"; } pin ("D") { direction : "input"; }
@@ -134,6 +137,15 @@ class Tracing(unittest.TestCase):
     def test_tree_fanout(self):
         self.assertEqual(steps.tree_fanout(self.g, "scan_en"), 2)
         self.assertEqual(steps.tree_fanout(self.g, "rst_n"), 2)  # rst_n: ir1, f2; then one load per net
+
+    def test_chain_through_jtag_mux(self):
+        g = Graph(parse_verilog(SCANNED.replace(".SCD(scan_in_0)", ".SCD(si0)").replace(
+            "  INV ir1", "  wire si0, lq, sel;\n  MUX2 sift_jtag_scan_mux_0 (.A0(scan_in_0), .A1(lq), .S(sel), "
+            ".X(si0));\n  INV ir1"), "top"), lib())
+        self.assertIsNotNone(trace_chain(g, "scan_in_0", {"scan_out_0"})["error"])
+        r = trace_chain(g, "scan_in_0", {"scan_out_0"}, through={"sift_jtag_scan_mux_0": ("A0", "X")})
+        self.assertIsNone(r["error"])
+        self.assertEqual(r["cells"], ["f1", "f2"])
 
     def test_broken_chain(self):
         g = Graph(parse_verilog(SCANNED.replace(".SCD(q1b)", ".SCD(a)"), "top"), lib())
@@ -267,6 +279,89 @@ class TestView(unittest.TestCase):
         parse_verilog(text.replace("~(scan_en)", "scan_en").replace("assign sift_ppo_0 = ", "// ")
                       .replace("assign sift_ppo_1 = ", "// "), "sift_cut", assign_constants=True)
 
+    def test_bus_bit_mask(self):  # "y[0]" as a pattern is a character class: it must still mask the bit y[0]
+        from sipath_sift.names import matches
+        self.assertTrue(matches("gpio_oeb[13]", "gpio_oeb[13]"))
+        self.assertTrue(matches("gpio_oeb[13]", "gpio_oeb*"))
+        text = SCANNED.replace("output y;", "output [1:0] y;").replace("(y)", "(y[0])").replace(
+            "endmodule", "assign y[1] = q1;\nendmodule")
+        g = Graph(parse_verilog(text, "top"), lib())
+        _, m = cut.build(g, ["f1", "f2"], {"rst_n": 1, "clk": 0, "scan_en": 0}, ["y[1]"])
+        self.assertEqual(m.masked, ["y[1]"])
+        self.assertNotIn("y[1]", m.po)
+
+    def test_inout_pads(self):  # an inout nothing uses is left out of the view; one the logic uses is an error
+        text = SCANNED.replace("module top (", "module top (pad, ", 1).replace("input ", "inout [1:0] pad;\n  input ", 1)
+        g = Graph(parse_verilog(text, "top"), lib())
+        self.assertTrue(g.floating("pad[0]"))
+        _, m = cut.build(g, ["f1", "f2"], {"rst_n": 1, "clk": 0, "scan_en": 0}, [])
+        self.assertEqual(m.pi, ["a", "scan_in_0"])
+        used = text.replace("endmodule", "INV ip (.A(pad[1]), .Y(n9));\nendmodule")
+        g = Graph(parse_verilog(used, "top"), lib())
+        self.assertFalse(g.floating("pad[1]"))
+        with self.assertRaisesRegex(ValueError, r"inout port pad\[1\]"):
+            cut.build(g, ["f1", "f2"], {"rst_n": 1, "clk": 0, "scan_en": 0}, [])
+
+    def test_falling_edge_flops_capture_second(self):
+        text = SCANNED.replace("SDFR f2 (.CLK(clk),", "INV ic (.A(clk), .Y(clkn));\n  SDFR f2 (.CLK(clkn),")
+        g = Graph(parse_verilog(text, "top"), lib())
+        holds = {"rst_n": 1, "clk": 0, "scan_en": 0}
+        out, m = cut.build(g, ["f1", "f2"], holds, [], edges=True, clocks=["clk"])
+        self.assertEqual(m.trailing, [1])
+        self.assertIn("module sift_cut_phase (", out)
+        self.assertIn(".sift_ppi_0(sift_p1_ppo_0)", out.split("sift_p2 (")[1])  # f2 sees f1's new state
+        self.assertIn(".sift_ppi_1(sift_ppi_1)", out.split("sift_p2 (")[1])
+        self.assertIn("assign sift_ppo_0 = sift_p1_ppo_0;", out)
+        self.assertIn("assign sift_ppo_1 = sift_p2_ppo_1;", out)
+        same, m = cut.build(g, ["f1", "f2"], holds, [], edges=False)
+        self.assertEqual(m.trailing, [])
+        self.assertNotIn("_phase", same)
+        _, m = cut.build(Graph(parse_verilog(SCANNED, "top"), lib()), ["f1", "f2"], holds, [], edges=True,
+                         clocks=["clk"])
+        self.assertEqual(m.trailing, [])
+
+    def test_tie_cell(self):
+        c, pin = lib().tie(0)
+        self.assertEqual((c.name, pin), ("TIE", "LO"))
+        self.assertIsNone(lib().tie(1))
+
+    def test_lockup_plan(self):
+        from sipath_sift.steps import lockup_plan, trace_all
+        two = """
+module top (ca, cb, a, scan_en, scan_in_0, scan_out_0);
+  input ca; input cb; input a; input scan_en; input scan_in_0; output scan_out_0;
+  wire q1, q2, q3, can;
+  INV ic (.A(ca), .Y(can));
+  SDFR f0 (.CLK(can), .D(a), .SCD(scan_in_0), .SCE(scan_en), .RESET_B(1'b1), .Q(q3));
+  SDFR f1 (.CLK(ca), .D(a), .SCD(q3), .SCE(scan_en), .RESET_B(1'b1), .Q(q1));
+  SDFR f2 (.CLK(cb), .D(q1), .SCD(q1), .SCE(scan_en), .RESET_B(1'b1), .Q(q2));
+  BUF bo (.A(q2), .X(scan_out_0));
+endmodule
+"""
+        db_ = {"ports": {"se": "scan_en", "si": ["scan_in_0"], "so": ["scan_out_0"]},
+               "constraints": {"clocks": ["ca", "cb"], "hold": {}}}
+        g = Graph(parse_verilog(two, "top"), lib())
+        chains, _ = trace_all(g, db_)
+        self.assertEqual(chains[0]["cells"], ["f0", "f1", "f2"])
+        items, bad = lockup_plan(g, chains, db_)
+        self.assertEqual(bad, [])
+        # f0 (falling ca) -> f1 (rising ca): one clock; f1 (rising ca) -> f2 (rising cb): a latch closed while ca is high
+        self.assertEqual([(i["from"], i["to"], i["master"], i["en"]) for i in items], [("f1", "f2", "LATN", "GN")])
+        rev = two.replace("SDFR f0 (.CLK(can)", "SDFR f0 (.CLK(ca)").replace("SDFR f1 (.CLK(ca)", "SDFR f1 (.CLK(can)")
+        g = Graph(parse_verilog(rev, "top"), lib())
+        _, bad = lockup_plan(g, trace_all(g, db_)[0], db_)
+        self.assertIn("rising-edge f0 feeds falling-edge f1", bad[0])
+        # through a lockup latch, the chain is the same
+        locked = two.replace(".SCD(q1), .SCE(scan_en), .RESET_B(1'b1), .Q(q2)",
+                             ".SCD(lq), .SCE(scan_en), .RESET_B(1'b1), .Q(q2)").replace(
+            "  BUF bo", "  LATN sift_lockup_0 (.GN(ca), .D(q1), .Q(lq));\n  BUF bo").replace("wire q1,", "wire lq, q1,")
+        g = Graph(parse_verilog(locked, "top"), lib())
+        ch, probs = trace_all(g, db_)
+        self.assertEqual((ch[0]["cells"], ch[0]["lockups"], probs["errors"]),
+                         (["f0", "f1", "f2"], [{"before": 2, "inst": "sift_lockup_0"}], []))
+        text, _ = cut.build(g, ["f0", "f1", "f2"], {"ca": 0, "cb": 0, "scan_en": 0}, [])
+        self.assertIn("assign lq = q1;", text)
+
     def test_enable_flop_keeps_own_state(self):
         text = """
 module top (clk, d, en, scan_en, scan_in_0, scan_out_0);
@@ -316,6 +411,17 @@ class Equivalence(unittest.TestCase):
         self.assertEqual(r["map"]["pi"], ["a", "clk", "rst_n"])
         self.assertEqual(r["clocks"], ["clk"])
 
+    def test_tap_on_existing_pads(self):  # an unused input pad becomes TCK, a constant output pad TDO
+        before = BEFORE.replace("module top (", "module top (pad, tdo, ", 1).replace(
+            "input ", "input pad; output tdo;\n  assign tdo = 1'b0;\n  input ", 1)
+        after = SCANNED.replace("module top (", "module top (pad, tdo, ", 1).replace(
+            "input ", "input pad; output tdo;\n  BUF bt (.A(pad), .X(tdo));\n  input ", 1)
+        L = lib()
+        r = equiv.prepare(Graph(parse_verilog(before, "top", assign_constants=True), L),
+                          Graph(parse_verilog(after, "top"), L), {**self.HOLDS, "pad": 0}, self.MASKS + ["tdo"])
+        self.assertEqual(r["problems"], [])
+        self.assertNotIn("pad", r["map"]["pi"])
+
     def test_removed_flop(self):
         r = self.prep(after=SCANNED.replace("SDFR f2", "SDFR f3"))
         self.assertIn("flip-flops differ", r["problems"][0])
@@ -364,6 +470,14 @@ class TestModeSdc(unittest.TestCase):
         self.assertTrue(text.startswith(self.SDC.rstrip()))
         self.assertIn("set_case_analysis 0 [get_ports scan_en]", text)
         self.assertIn("set_output_delay 2 -clock core [get_ports {scan_out_0}]", text)
+
+    def test_shift_keeps_the_port_environment(self):
+        sdc = self.SDC + "set_load 0.02 [all_outputs]\n  set_driving_cell -lib_cell buf_2 [all_inputs]\nset_max_fanout 8 [current_design]\nset_input_delay 2 -clock core [get_ports a]\n"
+        text, _ = testsdc.shift(self.DB, [], [], sdc, None, 0.2)
+        for line in ("set_load 0.02 [all_outputs]", "set_driving_cell -lib_cell buf_2 [all_inputs]",
+                     "set_max_fanout 8 [current_design]"):
+            self.assertIn(line, text)
+        self.assertNotIn("set_input_delay 2 -clock core", text)
 
     def test_shift_needs_a_period(self):
         with self.assertRaises(ValueError):
@@ -444,7 +558,7 @@ class ShiftOrder(unittest.TestCase):
         self.assertEqual(f["load"], "00\n01\n")
         self.assertEqual((f["unload"], f["ucare"]), ("10\n00\n", "11\n10\n"))
         tb = patterns.testbench(m, g)
-        self.assertIn("assign rst_n = 1'b1;", tb)
+        self.assertIn("assign rst_n = sift_setup_r ? 1'b0 : 1'b1;", tb)  # opposite during test_setup
         self.assertIn("assign a = sift_piv[0];", tb)
         self.assertIn("wire [1:0] sift_sov = {scan_out_1, scan_out_0};", tb)
         self.assertIn("task sift_cycle_clock; begin #(5); sift_clk_r = 1; #(20); sift_clk_r = 0; #(5); end endtask", tb)
@@ -454,6 +568,32 @@ class ShiftOrder(unittest.TestCase):
         own = set(re.findall(r"\b(?:reg|wire|integer|task)\b[^;]*?\b([A-Za-z_]\w*)\s*(?:=|;|\[|,)", code))
         ports = {p.name for p in g.mod.ports}
         self.assertFalse({x for x in own if not x.startswith("sift_")} - ports)
+
+
+class TestTime(unittest.TestCase):
+    def test_test_time(self):
+        from sipath_sift.steps import test_time
+        self.assertAlmostEqual(test_time(45, 28, 100), (45 * 29 + 28) * 100e-6)
+
+    def test_fewest_chains(self):
+        from sipath_sift import steps
+
+        class Plan:  # one clock domain of 100 flops: OpenROAD's count is ceil(100 / max_length)
+            def __init__(self):
+                self.length = None
+
+            def run(self, cmd):
+                import re as _re
+                m = _re.search(r"-max_length (\d+)", cmd)
+                if cmd.startswith("set_dft_config"):
+                    self.length = int(m.group(1)) if m else None
+                n = 1 if self.length is None else -(-100 // self.length)
+                return type("R", (), {"output": f"Number of chains: {n}\n"})()
+        # 10 patterns at 100 ns: one chain of 100 takes (10 * 101 + 100) * 1e-4 = 0.111 ms
+        r = steps.fewest_chains(Plan(), 8, "no_mix", "se", "si_{}", "so_{}", 100, 10, 100.0, 0.03)
+        self.assertEqual((r["chains"], r["length"], r["met"]), (4, 25, True))  # 0.0285 ms; 3 chains: 0.0374
+        r = steps.fewest_chains(Plan(), 8, "no_mix", "se", "si_{}", "so_{}", 100, 10, 100.0, 0.001)
+        self.assertEqual((r["chains"], r["met"]), (8, False))
 
 
 class Report(unittest.TestCase):
@@ -487,6 +627,8 @@ class Report(unittest.TestCase):
                       dict((n, x) for n, _, x in v["items"])["stuck-at coverage"])
         self.assertTrue(any("macros' own logic is not tested" in n for n in v["notes"]))
         self.assertTrue(any("not judged" in n for n in v["notes"]))
+        db2 = {**self.DB, "atpg": {**self.DB["atpg"], "trailing": 3}}
+        self.assertTrue(any("3 falling-edge" in n for n in report.verdict(db2, self.SIGNOFF, self.REPLAY, 95)["notes"]))
 
     def test_failures_and_omissions(self):
         sign = {**self.SIGNOFF, "required": [*self.SIGNOFF["required"], "sift_timing"]}
@@ -498,6 +640,13 @@ class Report(unittest.TestCase):
         v = report.verdict(self.DB, None, None, None)
         self.assertEqual(v["verdict"], "omitted")
         self.assertEqual(report.line(v)[:12], "DFT OMITTED ")
+
+    def test_test_time_target(self):
+        db2 = {**self.DB, "stitch": {"target": {"target_ms": 0.05, "estimate_ms": 0.04, "patterns": 3, "met": True}}}
+        vol = {"time_ms": 0.06, "cycles": 600, "period_ns": 100.0, "chains": 1, "shift_length": 2}
+        v = report.verdict(db2, self.SIGNOFF, self.REPLAY, 95, "", vol)
+        self.assertEqual([s for n, s, _ in v["items"] if n == "test time"], ["failed"])
+        self.assertEqual(v["verdict"], "failed")
 
     def test_markdown_and_volume(self):
         g, m = ShiftOrder().model()
@@ -511,7 +660,297 @@ class Report(unittest.TestCase):
             self.assertIn(s, md)
 
 
+class BoundaryScan(unittest.TestCase):
+    PORTS = [Port("clk", "input"), Port("d", "input", 2), Port("q", "output")]
+    PINS = {k: k for k in ("tck", "tms", "tdi", "tdo", "trst_n")}
+
+    def test_plan_wrapper_bsdl(self):
+        from sipath_sift import jtag
+        cells = jtag.plan(self.PORTS, {"clk"})
+        self.assertEqual([(c["cell"], c["bit"], c["dir"]) for c in cells],
+                         [(0, "d[0]", "input"), (1, "d[1]", "input"), (2, "q", "output")])
+        with self.assertRaises(ValueError):
+            jtag.plan([Port("io", "inout")], set())
+        w = jtag.wrapper("top", "top_core", self.PORTS, cells, self.PINS, 0x1234567F)
+        self.assertIn("sift_tap #(.IDCODE(32'h1234567f), .HAS_SCAN(0)) sift_jtag_tap", w)
+        ws = jtag.wrapper("top", "top_core", self.PORTS, cells, self.PINS, 1,
+                          scan={"clocks": ["clk"], "resets": {}, "buffer": ("BUF", "A", "X"),
+                                "mux": ("MUX", "A0", "A1", "S", "X")})
+        self.assertIn(f"MUX {jtag.SCAN_PREFIX}clkmux_0 (.A0(clk), .A1(sift_scan_clk), .S(sift_scan_sel), "
+                      ".X(sift_c_clk));", ws)
+        self.assertIn(f"BUF {jtag.SCAN_RET} (.A(sift_bs_chain[3]), .X(sift_scan_ret));", ws)
+        self.assertIn(".scan(sift_scan_sel), .si(sift_bs_chain[0])", ws)
+        self.assertIn("assign sift_c_clk = clk;", w)  # no cell: straight through
+        self.assertIn(".si(sift_bs_chain[2]), .pi(sift_c_q), .so(sift_bs_chain[3]), .po(q)", w)
+        self.assertIn(".mode(sift_bs_mode_in), .scan(sift_scan_sel), .si(sift_bs_chain[0]), .pi(d[0])", w)
+        b = jtag.bsdl("top", self.PORTS, cells, self.PINS, 0x1234567F, linkage=[("scan_en", "input")])
+        self.assertIn("BOUNDARY_LENGTH of top : entity is 3;", b)
+        self.assertIn('"0 (BC_1, q, output2, X),"', b)  # cell 0 is next to TDO: the last one from TDI
+        self.assertIn('"2 (BC_1, d(0), input, X)";', b)
+        self.assertIn(f'IDCODE_REGISTER of top : entity is "{0x1234567F:032b}";', b)
+        self.assertIn("scan_en : in bit", b)
+
+    def test_testbench_probes(self):
+        from sipath_sift import jtag
+        cells = jtag.plan(self.PORTS, {"clk"})
+        tb = jtag.testbench("top", self.PORTS, cells, self.PINS, 1, {"clk": 0})
+        self.assertIn("SIFT_JTAG_RESULT", tb)
+        self.assertIn("sift_dut.sift_c_d[1]", tb)
+        tb = jtag.testbench("top", self.PORTS, cells, self.PINS, 1, {"clk": 0}, probe=lambda b: b != "d[1]")
+        self.assertNotIn("sift_dut.sift_c_d[1]", tb)
+
+    def test_merge(self):
+        from sipath_sift import jtag
+        core = parse_verilog("""module top (d, q); input d; output q; wire n;
+          INV i1 (.A(d), .Y(n)); BUF b1 (.A(n), .X(q)); endmodule""", "top")
+        wrap = parse_verilog("""module top (d, q, tck); input d; output q; input tck; wire sift_c_d, sift_c_q;
+          top_core sift_core (.d(sift_c_d), .q(sift_c_q));
+          MUX2 sift_jtag_1 (.A0(d), .A1(tck), .S(tck), .X(sift_c_d));
+          BUF sift_jtag_2 (.A(sift_c_q), .X(q)); endmodule""", "top")
+        m = jtag.merge(core, wrap, self.PINS)
+        conns = {i.name: i.conns for i in m.instances}
+        self.assertEqual(conns["i1"]["A"], "sift_c_d")
+        self.assertEqual(conns["b1"]["X"], "sift_c_q")
+        self.assertNotIn("sift_core", conns)
+        self.assertEqual([p.name for p in m.ports], ["d", "q", "tck"])
+        bad = parse_verilog("""module top (d, q); input d; output q; wire sift_jtag_n1;
+          INV i1 (.A(d), .Y(sift_jtag_n1)); BUF b1 (.A(sift_jtag_n1), .X(q)); endmodule""", "top")
+        with self.assertRaises(RuntimeError):
+            jtag.merge(bad, wrap, self.PINS)
+
+    def test_flop_held_in_reset_is_constant(self):
+        text = SCANNED.replace("FILL fill_1 ();", "DFR tap (.CLK(tck), .D(a), .RESET_B(trst_n), .Q(tq));\n"
+                               "  AND2 g2 (.A(tq), .B(a), .X(y2));")
+        text = text.replace("input clk;", "input clk; input tck; input trst_n; output y2;")
+        text = text.replace("module top (clk,", "module top (tck, trst_n, y2, clk,")
+        g = Graph(parse_verilog(text, "top"), lib())
+        holds = {"rst_n": 1, "clk": 0, "scan_en": 0, "trst_n": 0, "tck": 0}
+        self.assertEqual(drc.propagate(g, holds).get("tq"), 0)
+        out, _ = cut.build(g, ["f1", "f2"], holds, [])
+        self.assertIn("assign tq = 1'b0;", out)
+        with self.assertRaises(ValueError):  # not held: the test view cannot model it
+            cut.build(g, ["f1", "f2"], {**holds, "trst_n": 1}, [])
+        findings, h, _, _ = drc.check(g, ["clk"], ["tap"], "scan_en", "test_mode", {"trst_n": 0})
+        self.assertNotIn("trst_n", h)  # an excluded flop's reset is not held inactive
+        self.assertFalse([f for f in findings if f["severity"] != "info" and "tap" in f["what"]])
+
+    def test_verdict_item(self):
+        db2 = {**Report.DB, "jtag": {"cells": [1, 2], "pins": self.PINS}}
+        rp = {**Report.REPLAY, "jtag": {"checks": 10, "failed": 1, "fails": ["IDCODE after reset"], "cells": 2}}
+        v = report.verdict(db2, Report.SIGNOFF, rp, 95, "")
+        self.assertEqual([st for n, st, _ in v["items"] if n == "boundary scan"], ["failed"])
+
+
+class JtagScan(unittest.TestCase):
+    CELLS = [{"cell": 0, "bit": "d[0]", "dir": "input"}, {"cell": 1, "bit": "d[1]", "dir": "input"},
+             {"cell": 2, "bit": "q", "dir": "output"}]
+
+    def model(self):
+        from types import SimpleNamespace
+        return SimpleNamespace(pi=["d[0]", "d[1]"], po=["q"], inputs=[], chains=[{"length": 2}, {"length": 1}],
+                               patterns=[{"load": ["10", "X1"], "pi": "01", "unload": ["11", "0X"], "po": "1"},
+                                         {"load": ["01", "X0"], "pi": "10", "unload": ["00", "1X"], "po": "0"}])
+
+    def test_streams(self):
+        from sipath_sift import jtag
+        st = jtag.scan_streams(self.model(), self.CELLS, [])
+        # shifted first: chain 1 (nearest TDO), chain 0, then the boundary cells from the far end (cell 2 first)
+        self.assertEqual(st["length"], 6)
+        self.assertEqual(st["tdi"], ["110010", "001001", "000000"])
+        self.assertEqual(st["tdo"], ["XXXXXX", "0111XX", "1000XX"])
+
+    def test_svf(self):
+        from sipath_sift import jtag
+        self.assertEqual(jtag._hex("110010"), "13")
+        self.assertEqual(jtag._hex("0111XX", True), "0f")
+        v = jtag.svf("top", jtag.scan_streams(self.model(), self.CELLS, []))
+        self.assertIn("SIR 4 TDI (4);", v)  # SCAN = 0100
+        self.assertIn("SDR 6 TDI (13);\n", v)
+        self.assertIn("SDR 6 TDI (24) TDO (0e) MASK (0f);", v)
+        self.assertIn("SDR 6 TDI (00) TDO (01) MASK (0f);", v)
+        self.assertEqual(v.count("SDR "), 3)
+
+    def test_bsdl_private_scan(self):
+        from sipath_sift import jtag
+        b = jtag.bsdl("top", BoundaryScan.PORTS, self.CELLS, BoundaryScan.PINS, 1, scan=True)
+        self.assertIn("SCAN (0100)", b)
+        self.assertIn('INSTRUCTION_PRIVATE of top : entity is "SCAN";', b)
+        self.assertNotIn("SCAN (0100)", jtag.bsdl("top", BoundaryScan.PORTS, self.CELLS, BoundaryScan.PINS, 1))
+
+    def test_testbench(self):
+        from sipath_sift import jtag
+        st = jtag.scan_streams(self.model(), self.CELLS, [])
+        tb = jtag.scan_testbench("top", BoundaryScan.PORTS, BoundaryScan.PINS, st, {}, 100, 0, None,
+                                 [Port("scan_en", "input")])
+        self.assertIn("reg scan_en;", tb)
+        self.assertIn(".scan_en(scan_en)", tb)
+        self.assertIn("sift_sir(4'b0100);", tb)
+        self.assertEqual(tb.count("; sift_sdr;"), 3)
+        self.assertIn("SIFT_SCAN_RESULT patterns=%0d", tb)
+
+    def test_test_mode_or(self):
+        from sipath_sift import jtag
+        m = parse_verilog("module top (tm, a, y);\n input tm; input a; output y;\n"
+                          "  AND2 g (.A(a), .B(tm), .X(y));\nendmodule\n", "top")
+        f = jtag.test_mode_or(m, lib(), "tm", ())
+        g = {i.name: i for i in m.instances}
+        orc = g[f["added"][0]]
+        self.assertEqual(orc.cell, "OR2")
+        self.assertEqual(sorted(orc.conns.values())[1:], sorted(["sift_scan_sel", "tm"]))
+        self.assertNotEqual(g["g"].conns["B"], "tm")
+        self.assertIn(g["g"].conns["B"], orc.conns.values())
+
+
+class JtagOnly(unittest.TestCase):
+    """access: jtag: the access view, TAP pins on a harness's pads, the pad-level BSDL, the OpenFrame template."""
+    HOOKED = """
+module top (clk, a, y, tck);
+  input clk; input a; output y; input tck;
+  wire se, si0, q1, q2, sel, tlo;
+  BUF hse (.A(sel), .X(se));
+  LAT lock (.G(tck), .D(tlo), .Q(si0));
+  SDFR f1 (.CLK(clk), .D(a), .SCD(si0), .SCE(se), .RESET_B(clk), .Q(q1));
+  SDFR f2 (.CLK(clk), .D(q1), .SCD(q1), .SCE(se), .RESET_B(clk), .Q(q2));
+  BUF by (.A(q2), .X(y));
+  TIE t1 (.LO(tlo));
+  assign sel = tlo;
+endmodule
+"""
+    PORTS = [Port("gpio_in", "input", 14), Port("gpio_out", "output", 14), Port("gpio_oeb", "output", 14),
+             Port("analog_io", "inout", 14)]
+    PINS = {"tck": "gpio_in[9]", "tms": "gpio_in[10]", "tdi": "gpio_in[11]", "trst_n": "gpio_in[12]",
+            "tdo": "gpio_out[13]", "tdo_oeb": "gpio_oeb[13]"}
+
+    def test_access_cut(self):
+        from sipath_sift import access
+        mod = parse_verilog(self.HOOKED, "top", assign_constants=True)
+        self.assertTrue(access.has_net(mod, "se") and not access.has_net(mod, "nothing"))
+        v = access.cut(mod, lib(), ["se", "scan_in_0"], ["scan_out_0"], {"scan_in_0": "si0", "scan_out_0": "q2"})
+        names = {p.name: p.direction for p in v.ports}
+        self.assertEqual((names["se"], names["scan_in_0"], names["scan_out_0"]), ("input", "input", "output"))
+        insts = {i.name: i for i in v.instances}
+        self.assertEqual(insts["hse"].conns["X"], f"{access.CUT}se_hse")  # cut from the TAP's buffer
+        self.assertEqual(insts["lock"].conns["Q"], f"{access.CUT}si0_lock")
+        self.assertEqual(insts["f1"].conns["SCE"], "se")  # the loads stay on the net, now a port
+        self.assertIn(("si0", "scan_in_0"), v.assigns)
+        self.assertIn(("scan_out_0", "q2"), v.assigns)
+        db_ = {"ports": {"se": "se", "si": ["scan_in_0"], "so": ["scan_out_0"], "tm": None, "virtual": True},
+               "stitch": {"jtag_scan": {"nets": {"scan_in_0": "si0", "scan_out_0": "q2", "se": "se"}}}}
+        self.assertEqual(access.port_nets(db_), (["se", "scan_in_0"], ["scan_out_0"],
+                                                 {"scan_in_0": "si0", "scan_out_0": "q2"}, {}))
+        # recorded pins: what the hookup's buffers drove, wherever repair moved them
+        g = Graph(parse_verilog(self.HOOKED, "top", assign_constants=True), lib())
+        self.assertEqual(access.sinks(g, "sel"), [["f1", "SCE"], ["f2", "SCE"], ["lock", "D"]])  # through hse
+        self.assertEqual(access.driver(g, "y"), ["f2", "Q"])  # back through the buffer
+        mod = parse_verilog(self.HOOKED, "top", assign_constants=True)
+        v = access.cut(mod, lib(), ["scan_en"], ["scan_out_0"], {},
+                       {"scan_en": [["f1", "SCE"], ["f2", "SCE"]], "scan_out_0": ["f2", "Q"]})
+        insts = {i.name: i for i in v.instances}
+        # the cut is above hse's tree: sel feeds the latch too, so hse's output is cut and joined to the port
+        g0 = Graph(parse_verilog(self.HOOKED, "top", assign_constants=True), lib())
+        self.assertEqual(access.roots(g0, [["f1", "SCE"], ["f2", "SCE"]]), ({"se"}, []))
+        self.assertEqual(access.roots(g0, [["lock", "D"]]), (set(), [["lock", "D"]]))  # sel feeds more: no cut
+        self.assertEqual((insts["f1"].conns["SCE"], insts["hse"].conns["X"]), ("se", f"{access.CUT}se_hse"))
+        self.assertIn(("se", "scan_en"), v.assigns)
+        self.assertIn(("scan_out_0", "q2"), v.assigns)
+        mod = parse_verilog(self.HOOKED, "top", assign_constants=True)  # a driver on the port's own name is cut
+        v = access.cut(mod, lib(), ["se"], [], {}, {"se": [["f1", "SCE"]]})
+        self.assertEqual({i.name: i for i in v.instances}["hse"].conns["X"], f"{access.CUT}se_hse")
+        with self.assertRaises(RuntimeError):
+            access.cut(parse_verilog(self.HOOKED, "top", assign_constants=True), lib(), ["scan_en"], [], {},
+                       {"scan_en": [["gone", "SCE"]]})
+        d = tempfile.mkdtemp()
+        src = os.path.join(d, "n.v")
+        with open(src, "w") as fh:
+            fh.write(self.HOOKED)
+        self.assertEqual(access.view(src, "top", lib(), {"ports": {}}, os.path.join(d, "a.v")), src)
+        out = access.view(src, "top", lib(), db_, os.path.join(d, "a.v"))
+        self.assertIn("scan_out_0", open(out).read())
+
+    def test_bound_pins_plan_bsdl(self):
+        from sipath_sift import jtag
+        self.assertEqual(jtag.bound_pins(self.PINS, self.PORTS), set(self.PINS.values()))
+        self.assertEqual(jtag.bound_pins({"tck": "tck"}, self.PORTS), set())
+        skip = {"gpio_in[0]"} | jtag.bound_pins(self.PINS, self.PORTS)
+        cells = jtag.plan(self.PORTS, skip, include=["gpio_in[1]", "gpio_in[2]", "gpio_out[5]"])
+        self.assertEqual([c["bit"] for c in cells], ["gpio_in[1]", "gpio_in[2]", "gpio_out[5]"])  # no inout error
+        w = jtag.wrapper("top", "core", self.PORTS, cells, self.PINS, 1)
+        self.assertIn("module top (gpio_in, gpio_out, gpio_oeb, analog_io);", w)  # no new port
+        self.assertIn(".tck(gpio_in[9]), .tms(gpio_in[10]), .tdi(gpio_in[11]), .trst_n(gpio_in[12]), "
+                      ".tdo(gpio_out[13]), .tdo_en(sift_tdo_en)", w)
+        self.assertIn("assign gpio_oeb[13] = ~sift_tdo_en;", w)
+        self.assertNotIn("assign gpio_out[13] =", w)  # the TAP drives it, not the core
+        self.assertIn(".analog_io(analog_io)", w)
+        b = jtag.bsdl("top", self.PORTS, cells, self.PINS, 1)
+        self.assertIn("attribute TAP_SCAN_CLOCK of gpio_in_9", b)
+        self.assertIn("gpio_out_13 : out bit", b)
+        self.assertIn('"0 (BC_1, gpio_out_5, output2, X),"', b)
+        self.assertNotIn("gpio_in : in bit_vector", b)
+        tb = jtag.testbench("top", self.PORTS, cells, self.PINS, 1, {"gpio_in[0]": 0})
+        self.assertIn("sift_dut (.gpio_in(gpio_in), .gpio_out(gpio_out), .gpio_oeb(gpio_oeb), "
+                      ".analog_io(analog_io));", tb)
+        self.assertIn("gpio_in[10] = 1'b1;", tb)  # TMS high from the start
+        self.assertIn("sift_tdo = gpio_out[13];", tb)
+
+    def test_check_bound(self):
+        text = """
+module top (gpio_in, gpio_out, gpio_oeb, lo);
+  input [3:0] gpio_in; output [3:0] gpio_out; output [3:0] gpio_oeb; input [3:0] lo;
+  wire n;
+  BUF b0 (.A(gpio_in[0]), .X(gpio_out[0]));
+  TIE t (.LO(n));
+  assign gpio_out[1] = lo[1];
+  assign gpio_oeb[1] = n;
+endmodule
+"""
+        mod = parse_verilog(text, "top", assign_constants=True)
+        ok = {"tck": "gpio_in[1]", "tms": "gpio_in[2]", "tdi": "gpio_in[3]", "trst_n": "trst_n",
+              "tdo": "gpio_out[1]", "tdo_oeb": "gpio_oeb[1]"}
+        from sipath_sift import jtag
+        self.assertEqual(steps.check_bound(mod, lib(), ok, jtag.bound_pins(ok, mod.ports)), [])
+        bad = {**ok, "tck": "gpio_in[0]", "tdo": "gpio_out[0]", "tms": "gpio_out[2]", "tdo_oeb": "nowhere"}
+        errs = steps.check_bound(mod, lib(), bad, jtag.bound_pins(bad, mod.ports))
+        self.assertEqual(len(errs), 4, errs)
+        self.assertTrue(any("gpio_in[0] is used by the design" in e for e in errs))
+        self.assertTrue(any("gpio_out[0] is driven by the design's logic" in e for e in errs))
+
+    def test_openframe_template(self):
+        from sipath import templates
+        from sipath_sift import openframe  # noqa: F401  (registers the template)
+        t = templates.get("openframe_sift")
+        v = t.values({"inputs": "4", "outputs": "4"})
+        self.assertEqual((v["tck"], v["tms"], v["tdi"], v["trst"], v["tdo"]), (9, 10, 11, 12, 13))
+        with self.assertRaises(ValueError):
+            t.values({"inputs": "5", "outputs": "5"})  # 1 + 10 + 5 JTAG pads > 15
+        with self.assertRaises(ValueError):
+            t.values({"idcode": "0x2"})
+        d = tempfile.mkdtemp()
+        t.render(d, {"name": "of", "inputs": "2", "outputs": "3"})
+        import yaml
+        y = yaml.safe_load(open(os.path.join(d, "design.yaml")))
+        s = config.settings(types.SimpleNamespace(extensions=y["extensions"]))
+        self.assertEqual(s["access"], "jtag")
+        self.assertEqual(s["tap"]["pins"]["tdo_oeb"], "gpio_oeb[10]")  # 1 + 2 + 3 + 4 JTAG inputs
+        self.assertEqual(s["boundary_scan"]["include"], ["gpio_in[1]", "gpio_in[2]", "gpio_out[3]", "gpio_out[4]",
+                                                         "gpio_out[5]"])
+        self.assertIn("sift_c_gpio_in[0]", y["clock_nets"])
+        self.assertIn(s["tap"]["pins"]["tck"], y["clock_nets"])  # TCK gets a clock tree
+
+
+class SplitGate(unittest.TestCase):
+    def test_clone_named_as_original(self):
+        self.assertEqual(equiv._gate_name("splitgate__144__242"), "_144_")
+        self.assertEqual(equiv._gate_name("cg_3"), "cg_3")
+
+
 class Settings(unittest.TestCase):
+    def test_tap_idcode(self):
+        s = config.settings(types.SimpleNamespace(extensions={"sift": {"tap": {"idcode": "0x1234567f"}}}))
+        self.assertEqual(s["tap"]["idcode_int"], 0x1234567F)
+        for bad in ("0x2", "zz", "0x123456789"):
+            with self.assertRaises(ValueError):
+                config.settings(types.SimpleNamespace(extensions={"sift": {"tap": {"idcode": bad}}}))
+
     def test_defaults_and_refusals(self):
         d = types.SimpleNamespace(extensions={"sift": {"chains": {"max": 2}}})
         s = config.settings(d)
@@ -519,8 +958,32 @@ class Settings(unittest.TestCase):
         self.assertEqual(s["chains"]["clock_mixing"], "no_mix")
         with self.assertRaises(ValueError):
             config.settings(types.SimpleNamespace(extensions={"sift": {"access": "jtag"}}))
+        j = config.settings(types.SimpleNamespace(extensions={"sift": {"access": "jtag", "boundary_scan":
+                                                                        {"enable": True}}}))
+        self.assertEqual((j["access"], j["tap"]["pins"]["tdo_oeb"], j["boundary_scan"]["include"]),
+                         ("jtag", None, None))
         with self.assertRaises(ValueError):
             config.settings(types.SimpleNamespace(extensions={"sift": {"constraints": {"hold": {"x": 2}}}}))
+
+
+
+class Scores(unittest.TestCase):
+    def test_least_test_time_uses_the_estimate_on_stitch_attempts(self):
+        from sipath_sift.steps import sift_least_test_time as f
+        self.assertIsNone(f({"sift_chain_max_length": 100}))  # a stitch attempt without an estimate
+        four, sixteen = {"sift_chain_max_length": 399}, {"sift_chain_max_length": 100}
+        for m in (four, sixteen):
+            m["sift_patterns_estimate"] = 3000
+        self.assertGreater(f(sixteen), f(four))  # more chains, fewer shift cycles
+        self.assertEqual(f({"sift_chain_max_length": 9, "sift_patterns": 5, "sift_patterns_estimate": 50}), -50)
+
+
+class Reference(unittest.TestCase):
+    def test_reference_is_current(self):
+        from sipath_sift import reference
+        doc = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "docs", "reference.md")
+        with open(doc) as f:
+            self.assertEqual(f.read(), reference.text(), "docs/reference.md is stale: run python3 -m sipath_sift docs")
 
 
 if __name__ == "__main__":
