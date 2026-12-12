@@ -9038,6 +9038,93 @@ class ConfigTests(unittest.TestCase):
             self.assertEqual(g["config"]["parallel_cap"], 2)
 
 
+class PlatformCopy(unittest.TestCase):
+    """#226: with the docker runner, the files of a PDK description on the image's platform tree exist only in
+    the image, so sipath's own reads (synthesis, lint, a plugin's cell model) failed on the host. The runner
+    copies the directories the description names out of the image once and mounts the copy."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def _fake_docker(self):
+        """A ``docker`` that answers ``run ... tar -C <root> -chf - <name>`` from a local tree."""
+        from unittest import mock
+        tree = os.path.join(self.tmp, "image-platforms")
+        os.makedirs(os.path.join(tree, "sky130hd", "lib"))
+        os.makedirs(os.path.join(tree, "sky130hs"))
+        with open(os.path.join(tree, "sky130hd", "lib", "a.lib"), "w") as f:
+            f.write("library (a) {}\n")
+        with open(os.path.join(tree, "sky130hs", "rcx.rules"), "w") as f:
+            f.write("rules\n")
+        os.symlink("../sky130hs/rcx.rules", os.path.join(tree, "sky130hd", "rcx.rules"))  # as in the image
+        bindir = os.path.join(self.tmp, "bin")
+        os.makedirs(bindir)
+        calls = os.path.join(self.tmp, "calls")
+        with open(os.path.join(bindir, "docker"), "w") as f:
+            f.write(f'#!/bin/sh\necho "$@" >> {calls}\nfor a; do last=$a; done\n'
+                    f'exec tar -C {tree} -chf - "$last"\n')
+        os.chmod(os.path.join(bindir, "docker"), 0o755)
+        cache = os.path.join(self.tmp, "cache")
+        for p in (mock.patch.dict(os.environ, {"PATH": bindir + os.pathsep + os.environ["PATH"],
+                                               "SIPATH_PLATFORM_CACHE": cache}),
+                  mock.patch("sipath.tools.openroad.session.DockerRunner.image_id",
+                             return_value={"id": "sha256:0123456789abcdef0123", "digest": None})):
+            p.start()
+            self.addCleanup(p.stop)
+        return cache, calls
+
+    def test_docker_runner_copies_each_directory_once_and_mounts_it(self):
+        from sipath.tools.openroad.session import DockerRunner
+        cache, calls = self._fake_docker()
+        r = DockerRunner("img@sha256:" + "0" * 64)
+        root = r.host_platforms(["sky130hd"])
+        self.assertEqual(root, os.path.join(cache, "0123456789abcdef"))
+        with open(os.path.join(root, "sky130hd", "lib", "a.lib")) as f:
+            self.assertIn("library", f.read())
+        link = os.path.join(root, "sky130hd", "rcx.rules")  # a link out of the directory: copied as its target
+        self.assertFalse(os.path.islink(link))
+        with open(link) as f:
+            self.assertEqual(f.read(), "rules\n")
+        self.assertIn(root, r.mounts)
+        self.assertEqual(sorted(os.listdir(root)), ["sky130hd"])  # no temporary directory left
+        self.assertEqual(r.host_platforms(["sky130hd"]), root)
+        with open(calls) as f:
+            self.assertEqual(len(f.read().splitlines()), 1)  # the second call found the copy
+
+    def test_a_directory_the_image_lacks_is_an_error(self):
+        from sipath.tools.openroad.session import DockerRunner
+        cache, _ = self._fake_docker()
+        r = DockerRunner("img@sha256:" + "0" * 64)
+        with self.assertRaisesRegex(RuntimeError, "could not copy .*/nothere"):
+            r.host_platforms(["nothere"])
+        self.assertEqual(os.listdir(os.path.join(cache, "0123456789abcdef")), [])
+        with self.assertRaisesRegex(ValueError, "not platform directory names"):
+            r.host_platforms(["../etc"])
+
+    def test_pdk_load_takes_the_host_copy_of_the_directories_it_names(self):
+        seen = []
+
+        class Runner:
+            def platform_root(self):
+                return "/OpenROAD-flow-scripts/flow/platforms"
+
+            def host_platforms(self, names):
+                seen.append(names)
+                return "/host/copy"
+        pdk = load_pdk("ihp-sg13g2", Runner())
+        self.assertEqual(seen, [["ihp-sg13g2"]])
+        self.assertEqual(pdk.liberty, "/host/copy/ihp-sg13g2/lib/sg13g2_stdcell_typ_1p20V_25C.lib")
+        self.assertTrue(all(c.liberty.startswith("/host/copy/") for c in pdk.corners))
+        pdk = load_pdk("ihp-sg13g2", Runner(), platforms="/mine")  # an explicit tree: no copy
+        self.assertEqual((len(seen), pdk.liberty.split("/ihp-sg13g2/")[0]), (1, "/mine"))
+
+        class Native:
+            def platform_root(self):
+                return "/native/platforms"
+        self.assertTrue(load_pdk("ihp-sg13g2", Native()).liberty.startswith("/native/platforms/"))
+
+
 class McpJobs(unittest.TestCase):
     """6.2/6.3 job machinery and argument errors, on stand-in sessions (no OpenROAD)."""
 

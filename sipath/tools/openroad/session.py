@@ -14,9 +14,11 @@ from __future__ import annotations
 import base64
 import os
 import queue
+import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -25,6 +27,9 @@ from dataclasses import dataclass
 from ...config import ORFS_IMAGE, Config
 ORFS_OPENROAD = "/OpenROAD-flow-scripts/tools/install/OpenROAD/bin/openroad"
 ORFS_PLATFORMS = "/OpenROAD-flow-scripts/flow/platforms"
+# host copies of the image's platform directories (DockerRunner.host_platforms), one tree per image id
+PLATFORM_CACHE = "~/.cache/sipath/platforms"
+PLATFORM_NAME = re.compile(r"[A-Za-z0-9_+-][A-Za-z0-9_.+-]*")
 
 
 class TclError(RuntimeError):
@@ -211,6 +216,52 @@ class DockerRunner:
 
     def platform_root(self) -> str:
         return ORFS_PLATFORMS
+
+    def host_platforms(self, names) -> str:
+        """A host copy of the image's platform directories ``names`` (top-level directories of
+        ``flow/platforms``, e.g. ``ihp-sg13g2``), for a PDK description whose files sipath also reads
+        itself (the Liberty for synthesis and lint, a plugin's cell model): copied out of the image once
+        per image id into ``$SIPATH_PLATFORM_CACHE`` (default ~/.cache/sipath/platforms/<id>), symbolic
+        links replaced by their targets, and mounted, so OpenROAD in the container reads the same files
+        at the same paths. Returns the tree's root; an error when the image or a directory is missing."""
+        names = sorted(set(names))
+        bad = [n for n in names if not PLATFORM_NAME.fullmatch(n)]
+        if bad:
+            raise ValueError(f"not platform directory names: {bad}")
+        iid = self.image_id()["id"]
+        if not iid:
+            raise RuntimeError(f"docker image {self.image} is not here: its platform files cannot be copied")
+        cache = os.path.expanduser(os.environ.get("SIPATH_PLATFORM_CACHE") or PLATFORM_CACHE)
+        root = os.path.join(os.path.abspath(cache), iid.split(":")[-1][:16])
+        for name in names:
+            dest = os.path.join(root, name)
+            if os.path.isdir(dest):
+                continue
+            os.makedirs(root, exist_ok=True)
+            tmp = tempfile.mkdtemp(prefix=f".{name}.", dir=root)  # whole or not at all: renamed when complete
+            try:
+                with tempfile.TemporaryFile() as errf:  # a file, not a pipe: nothing blocks on unread errors
+                    src = subprocess.Popen(["docker", "run", "--rm", "--platform", self.platform, self.image,
+                                            "tar", "-C", ORFS_PLATFORMS, "-chf", "-", name],
+                                           stdout=subprocess.PIPE, stderr=errf)
+                    with src.stdout:
+                        untar = subprocess.run(["tar", "-xf", "-", "-C", tmp], stdin=src.stdout,
+                                               capture_output=True)
+                    src.wait()
+                    errf.seek(0)
+                    err = errf.read().decode(errors="replace")
+                if src.returncode or untar.returncode or not os.path.isdir(os.path.join(tmp, name)):
+                    raise RuntimeError(f"could not copy {ORFS_PLATFORMS}/{name} out of {self.image}: "
+                                       f"{(err + untar.stderr.decode(errors='replace')).strip()[-600:]}")
+                try:
+                    os.rename(os.path.join(tmp, name), dest)
+                except OSError:
+                    if not os.path.isdir(dest):  # else another process finished the same copy first
+                        raise
+            finally:
+                shutil.rmtree(tmp, ignore_errors=True)
+        self.mount(root)
+        return root
 
     def runner_prefixes(self) -> tuple[str, ...]:
         return (os.path.dirname(ORFS_PLATFORMS.rstrip("/")),)
