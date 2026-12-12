@@ -7,6 +7,9 @@ The plugin imports the exact run's OpenDB, gate netlist and SDC and registers
 a `dffram_density` step through `sipath.plugins`. The step counts physical
 storage cells, checks the width of each read bus against the input word width,
 and measures the die area. siPath then runs extraction and its normal signoff.
+A parent always sees a hard macro. If a views directory already exists for
+the required shape and port configuration, bind the parent instance directly
+to that directory as shown below.
 
 ## Run a child
 
@@ -85,19 +88,39 @@ jq '.. | objects | select(has("dffram_bits_per_mm2")) | {dffram_storage_bits, df
 
 ## Use a child in a parent
 
-After qualifying the RTL interface and the routed child, use siPath's
-`harden` command to publish its views. A parent instantiates the actual
-Verilog master, then binds that instance to the exported directory.
+Generate or import the 256 × 32 dual-port child into `dual.yaml` as above.
+Once the child passes signoff, export its physical and timing views.
 
 ```sh
-sipath harden child.yaml views/ram256x32-latch
+sipath harden dual.yaml views/ram256x32-1rw1r
 ```
+
+In the parent RTL, instantiate the 1 KiB master. The addresses are 8-bit
+word indices, `byte_we` has four bits, and each data bus is 32 bits.
+
+```verilog
+RAM256_1RW1R u_ram (
+    .CLK(clk),
+    .EN0(en_rw), .WE0(byte_we), .A0(addr_rw), .Di0(wdata), .Do0(rdata_rw),
+    .EN1(en_r), .A1(addr_r), .Do1(rdata_r)
+);
+```
+
+In the parent design YAML, point that instance to the exported directory.
+Use the same entry when reusing pregenerated views.
 
 ```yaml
 macros:
   - inst: u_ram
-    views: views/ram256x32-latch
+    views: views/ram256x32-1rw1r
 ```
+
+DFFRAM itself writes per-corner Liberty and SDF during post-route STA.
+On the 128 × 32 and 256 × 32 SKY130 HD benchmarks that produced nine of
+each. The largest compiler configuration is 2048 × 64 (16 KiB), or
+2048 × 32 (8 KiB) for a 32-bit datapath. The banked dual-port RTL was
+elaborated at both sizes. The routed 1RW1R benchmarks cover 512 B and
+1 KiB. [Downloadable macro timing models and size limits](https://github.com/shalan/DFFRAM/blob/shalan/orram-density-baseline/benchmarks/orram/1rw1r.md#macro-timing-views)
 
 siPath resolves child views when loading the parent design. This makes macro
 generation and qualification a separate child job. Its RTL-generator interface
