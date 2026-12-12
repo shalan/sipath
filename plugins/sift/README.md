@@ -68,7 +68,7 @@ Signoff checks, all required: `sift_chain`, `sift_equiv` and `sift_timing`.
 
 Scores:
 
-- `sift_done`, for SiFT's tool steps (sipath's `auto` score only knows its own);
+- `sift_done`, the default for SiFT's tool steps;
 - `sift_shortest_chains`;
 - `sift_best_coverage`;
 - `sift_least_test_time`.

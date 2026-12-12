@@ -33,7 +33,7 @@ def final_netlist(ctx) -> str:
     return path
 
 
-@registry.step("sift_atpg", tool=True, requires={"scan_chains", "signoff"}, provides={"test_patterns"}, params=[
+@registry.step("sift_atpg", tool=True, score="sift_done", requires={"scan_chains", "signoff"}, provides={"test_patterns"}, params=[
     Param("seed", "int", 1, "Quaigh's random seed"),
     Param("min_coverage", "float", None, "fail below this test coverage in % (default extensions.sift.atpg)",
           min=0, max=100),

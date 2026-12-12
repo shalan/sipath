@@ -74,7 +74,6 @@ extensions:
 flow:
 - step: synth
 - step: sift_prep        # design rules, test-mode fixes, scan ports, boundary scan
-  score: sift_done
 - step: floorplan
 - step: sift_scan        # flip-flops become scan flip-flops
 - step: physical
@@ -88,17 +87,15 @@ flow:
 - step: extract
 - step: signoff          # runs sift_chain, sift_equiv and sift_timing with sipath's checks
 - step: sift_atpg        # patterns from the signed-off netlist
-  score: sift_done
 - step: sift_replay      # patterns replayed; STIL, testbench, SVF, report
-  score: sift_done
 ```
 
 The order matters. The steps declare what they need: `sift_prep` needs a
 netlist, `sift_scan` a floorplan, `sift_stitch` a placement, and `sift_atpg` a
 signed-off netlist. Stitching after placement lets the chain order follow the
 layout. Patterns come after signoff because they are generated from the netlist
-that tapes out. The SiFT tool steps need `score: sift_done`, because sipath's
-`auto` score only knows sipath's own steps.
+that tapes out. SiFT's tool steps choose among their attempts by their own
+score, `sift_done`; a flow item's `score:` overrides it.
 
 `extensions.sift.enable: false` turns every SiFT step into a no-op, which gives
 a run without DFT from the same design file to compare against.

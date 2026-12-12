@@ -968,6 +968,11 @@ class Settings(unittest.TestCase):
 
 
 class Scores(unittest.TestCase):
+    def test_tool_steps_declare_sift_done(self):
+        from sipath import registry
+        for step in ("sift_prep", "sift_atpg", "sift_replay"):
+            self.assertEqual(getattr(registry.STEPS[step], "default_score", None), "sift_done", step)
+
     def test_least_test_time_uses_the_estimate_on_stitch_attempts(self):
         from sipath_sift.steps import sift_least_test_time as f
         self.assertIsNone(f({"sift_chain_max_length": 100}))  # a stitch attempt without an estimate
