@@ -1,0 +1,168 @@
+"""Exercise the installed plugin without an EDA toolchain or PDK."""
+
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from sipath import designfile
+from sipath_dffram import dffram_density
+from sipath_dffram.import_run import build_child, child_design, embedded_routing_limit
+
+
+class DfframPluginTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.run_dir = Path(temp.name).resolve() / "runs" / "child"
+        self.final = self.run_dir / "final"
+        self.final.mkdir(parents=True)
+        self.state = self.run_dir / "14-openroad-detailedrouting" / "state_out.json"
+        self.state.parent.mkdir()
+        self.state.write_text("{}")
+        config = {
+            "DESIGN_NAME": "RAM32",
+            "BUILDING_BLOCKS": "ram",
+            "PDK": "sky130A",
+            "STD_CELL_LIBRARY": "sky130_fd_sc_hd",
+            "RT_MAX_LAYER": "met4",
+            "VDD_PIN": "VPWR",
+            "GND_PIN": "VGND",
+        }
+        (self.run_dir / "resolved.json").write_text(json.dumps(config))
+        metrics = {"design__die__bbox": "0 0 250 100", "route__drc_errors": 0}
+        (self.final / "metrics.json").write_text(json.dumps(metrics))
+        for name in ("odb/RAM32.odb", "nl/RAM32.nl.v", "sdc/RAM32.sdc"):
+            path = self.final / name
+            path.parent.mkdir()
+            path.write_text("view fixture\n")
+
+    def test_installed_entry_points_load_a_routed_child(self):
+        registry = subprocess.check_output([sys.executable, "-m", "sipath", "plugins"])
+        self.assertIn("dffram_density", json.loads(registry)["steps"])
+        child = self.run_dir / "child.yaml"
+        child.write_bytes(
+            subprocess.check_output(["sipath-dffram", "import", self.run_dir])
+        )
+        design, flow = designfile.load(str(child))
+        self.assertEqual(design.top, "RAM32")
+        self.assertEqual(Path(design.layout), self.final / "odb/RAM32.odb")
+        self.assertEqual(design.supply_names, {"VDD": "VPWR", "VSS": "VGND"})
+        self.assertEqual(
+            [step["step"] for step in flow], ["dffram_density", "extract", "signoff"]
+        )
+        self.assertEqual(designfile.flow_problems(design, flow), [])
+
+    def test_placement_only_snapshot_is_rejected(self):
+        self.state.unlink()
+        with self.assertRaisesRegex(ValueError, "no detailed-routing result"):
+            child_design(self.run_dir)
+
+    def test_embedded_layer_checks_routed_geometry(self):
+        routed = self.run_dir / "RAM32.def"
+        prefix = (
+            "TRACKS Y 1700 DO 17 STEP 3400 LAYER met5 ;\n"
+            "VIAS 1 ;\n- via4_5_1600 + VIARULE M3M4_PR + LAYERS met3 via3 met4 ;\nEND VIAS\n"
+            "NETS 1 ;\n"
+        )
+        routed.write_text(prefix + "- n + ROUTED met4 ( 0 0 ) ( 0 1000 ) ;\nEND NETS\nEND DESIGN\n")
+        self.assertEqual(embedded_routing_limit("met5", routed), "met4")
+        for geometry in ("met5", "M4M5_PR", "via4"):
+            routed.write_text(prefix + f"- n + ROUTED met4 ( 0 0 ) {geometry} ;\nEND NETS\nEND DESIGN\n")
+            with self.assertRaisesRegex(ValueError, "reserves met5"):
+                embedded_routing_limit("met5", routed)
+
+    def test_separate_routed_views_use_the_actual_macro_and_constraints(self):
+        self.state.unlink()
+        routed = self.run_dir / "common-router"
+        routed.mkdir()
+        (routed / "route.drc").touch()
+        (routed / "ram.lef").write_text("MACRO RAM32\n  SIZE 250 BY 100 ;\nEND RAM32\n")
+        (routed / "ram.def").write_text("NETS 1 ;\nEND NETS\nEND DESIGN\n")
+        for name in ("ram.v", "ram.odb", "ram.sdc"):
+            (routed / name).write_text("view fixture\n")
+        child = child_design(self.run_dir, routed)
+        self.assertEqual(Path(child["layout"]), routed / "ram.odb")
+        self.assertEqual(Path(child["sdc"]), routed / "ram.sdc")
+        (routed / "ram.lef").write_text("MACRO RAM32\n  SIZE 100 BY 250 ;\nEND RAM32\n")
+        with self.assertRaisesRegex(ValueError, "dimensions differ"):
+            child_design(self.run_dir, routed)
+        (routed / "route.drc").write_text("spacing violation\n")
+        with self.assertRaisesRegex(ValueError, "zero-violation"):
+            child_design(self.run_dir, routed)
+
+    def test_missing_routed_view_is_rejected(self):
+        (self.final / "nl/RAM32.nl.v").unlink()
+        with self.assertRaisesRegex(ValueError, "missing or empty DFFRAM view"):
+            child_design(self.run_dir)
+
+    def test_build_uses_an_isolated_job_for_the_requested_shape(self):
+        compiler = self.run_dir / "sources"
+        for name in ("models", "platforms", "librelane_plugin_dffram"):
+            (compiler / name).mkdir(parents=True)
+        (compiler / "dffram.py").touch()
+        pdk_root = self.run_dir / "pdks"
+        (pdk_root / "sky130A").mkdir(parents=True)
+        workdir = self.run_dir / "new-job"
+        args = SimpleNamespace(
+            size="256x32",
+            dffram_root=compiler,
+            pdk_root=pdk_root,
+            pdk="sky130A",
+            workdir=workdir,
+            compiler_python=sys.executable,
+            storage="dff",
+            variant="1RW",
+            banked_dual_read=False,
+            pack_control_columns=False,
+            compact_read_drivers=True,
+            balance_mux_rows=False,
+            word_rows="byte",
+        )
+        with patch("sipath_dffram.import_run.subprocess.run") as invoke:
+            run_dir = build_child(args)
+            self.assertEqual(invoke.call_args.kwargs["cwd"], workdir)
+            self.assertIn("--dff", invoke.call_args.args[0])
+            self.assertIn("--compact-read-drivers", invoke.call_args.args[0])
+            self.assertEqual(invoke.call_args.args[0][-3:-1], ["--word-rows", "byte"])
+            self.assertEqual(invoke.call_args.args[0][-1], "256x32")
+            self.assertEqual(
+                run_dir, workdir / "build/sky130A-sky130_fd_sc_hd-dff/RAM256/runs/child"
+            )
+            self.assertTrue((workdir / "models").samefile(compiler / "models"))
+            with self.assertRaises(FileExistsError):
+                build_child(args)
+            invoke.assert_called_once()
+
+        args.workdir = self.run_dir / "dual-job"
+        args.variant = "1RW1R"
+        args.banked_dual_read = True
+        args.word_rows = None
+        with patch("sipath_dffram.import_run.subprocess.run") as invoke:
+            run_dir = build_child(args)
+            cmd = invoke.call_args.args[0]
+            self.assertEqual(cmd[cmd.index("-v") + 1], "1RW1R")
+            self.assertIn("--banked-dual-read", cmd)
+            self.assertEqual(run_dir.parents[1].name, "RAM256_1RW1R")
+
+    def test_density_checks_physical_capacity(self):
+        ctx = SimpleNamespace(
+            design=SimpleNamespace(top="RAM32"), session=Mock(), metrics={}
+        )
+        ctx.session.value.return_value = "1024 32 32 0 250 100"
+        dffram_density(ctx)
+        self.assertEqual(ctx.metrics["dffram_bits_per_mm2"], 40_960)
+        ctx.session.value.return_value = "1023 32 32 0 250 100"
+        with self.assertRaisesRegex(ValueError, "1023 storage cells"):
+            dffram_density(ctx)
+        ctx.design.top = "RAM32_1RW1R"
+        ctx.session.value.return_value = "1024 32 32 32 250 100"
+        dffram_density(ctx)
+        self.assertEqual(ctx.metrics["dffram_storage_bits"], 1024)
+        ctx.session.value.return_value = "1024 32 32 31 250 100"
+        with self.assertRaisesRegex(ValueError, "read-bus widths"):
+            dffram_density(ctx)

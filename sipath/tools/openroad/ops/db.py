@@ -85,6 +85,23 @@ def clock_source_pins(s) -> list[tuple[str, str]]:
     return [(c, p) for c, p in w]
 
 
+def net_single_load(s, net: str) -> tuple | None:
+    """(instance, master, master type, [nets on its output pins]) when ``net``'s only load is one input pin of
+    one instance (no port reads it); else None."""
+    w = tcl_parse(s.value(
+        f"set n [::flow_net {q(net)}]; set l {{}}; set p 0; "
+        "foreach it [$n getITerms] { if {[$it getIoType] ne \"OUTPUT\"} { lappend l $it } }; "
+        "foreach b [$n getBTerms] { if {[$b getIoType] ne \"INPUT\"} { incr p } }; "
+        "if {[llength $l] != 1 || $p} { list } else { "
+        "set i [[lindex $l 0] getInst]; set m [$i getMaster]; set o {}; "
+        "foreach it [$i getITerms] { if {[$it isOutputSignal] && [$it getNet] ne \"NULL\"} "
+        "{ lappend o [[$it getNet] getName] } }; list [$i getName] [$m getName] [$m getType] $o }"))
+    if not w:
+        return None
+    outs = w[3] if isinstance(w[3], list) else ([w[3]] if w[3] else [])  # one name parses as a bare word
+    return (w[0], w[1], w[2], outs)
+
+
 def net_input_pins(s, net: str) -> list[tuple[str, str, str, str]]:
     """(instance, master, pin, master type) of every instance input pin on ``net``."""
     w = tcl_parse(s.value(

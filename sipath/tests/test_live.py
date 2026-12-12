@@ -2429,6 +2429,38 @@ class LiveClkmix(unittest.TestCase):
             self.assertIn("Startpoint: a", path)
             self.assertIn("Endpoint: tap_b", path)
 
+    def test_clock_behind_a_mux_gets_a_tree(self):
+        """#222: the clock port's only load is a clock mux (a DFT-style functional/test clock select) that drives
+        30 flops. CTS skipped the port's net (one sink) and signoff failed max fanout on the mux; the tree now
+        starts at the mux's output."""
+        from pathlib import Path
+        import yaml
+        from sipath import designfile
+        root = Path(_workdir("clock_mux"))
+        if not KEEP:
+            self.addCleanup(_rmtree, str(root))
+        n = 30
+        flops = "\n".join(f"  sky130_fd_sc_hd__dfxtp_1 u_f{i} (.CLK(cclk), .D({'d' if i == 0 else f'r[{i - 1}]'}), "
+                          f".Q(r[{i}]));" for i in range(n))
+        (root / "cmux.v").write_text(f"""module cmux(input clk, tck, sel, d, output q);
+  wire cclk; wire [{n - 1}:0] r;
+  sky130_fd_sc_hd__mux2_1 u_cmux (.A0(clk), .A1(tck), .S(sel), .X(cclk));
+{flops}
+  assign q = r[{n - 1}];
+endmodule
+""")
+        (root / "cmux.sdc").write_text("create_clock -name clk -period 10 [get_ports clk]\n"
+                                       "set_input_delay 1 -clock clk [get_ports {d sel}]\n"
+                                       "set_output_delay 1 -clock clk [get_ports q]\n")
+        (root / "cmux.yaml").write_text(yaml.safe_dump({
+            "name": "cmux", "top": "cmux", "pdk": "sky130A", "mode": "macro", "netlist": "cmux.v", "sdc": "cmux.sdc",
+            "core_utilization": 0.2, "core_margin": 10, "is_core": False,
+            "flow": [{"step": step} for step in ("floorplan", "physical", "place", "cts", "route_digital",
+                                                 "route_repair", "fill", "extract", "signoff")]}))
+        f = designfile.run(str(root / "cmux.yaml"), str(root / "run"), RUNNER)
+        self.assertEqual(f.result("cts").outputs.get("cts_roots"), {"clk": ["u_cmux (sky130_fd_sc_hd__mux2_1)", "cclk"]})
+        self.assertEqual(f.verification()["verification"], "passed", f.verification())
+
     def test_clock_gates_and_ring_through_signoff(self):
         from sipath import designfile
         path = os.path.join(os.path.dirname(__file__), "..", "examples", "clkmix.yaml")

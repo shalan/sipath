@@ -233,7 +233,8 @@ DESIGN = {
     "datapaths": F("list[object]", "structured placement", fields=DATAPATH),
     "clock_ports": F("list[str]", "clock ports (CTS nets); default: the ports of the SDC's create_clock "
                                   "commands, else clk"),
-    "clock_nets": F("list[str]", "explicit CTS nets"),
+    "clock_nets": F("list[str]", "explicit CTS nets (else the clock ports' nets, followed through single-load "
+                                 "combinational cells such as a clock mux)"),
     "keepouts": F("list[box]", "boxes the macro autoplacer avoids (um)"),
     "macro_channel": F("number", "space between facing macros (um)"),
     "macro_pin_clearance": F("number", "space in front of macro edges with signal pins (um)"),

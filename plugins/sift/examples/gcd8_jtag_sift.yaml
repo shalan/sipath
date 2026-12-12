@@ -26,7 +26,6 @@ extensions:
 flow:
 - step: synth
 - step: sift_prep
-  score: sift_done
 - step: floorplan
 - step: sift_scan
 - step: physical
@@ -40,6 +39,4 @@ flow:
 - step: extract
 - step: signoff
 - step: sift_atpg
-  score: sift_done
 - step: sift_replay
-  score: sift_done

@@ -61,7 +61,7 @@ YAML or JSON; relative paths are relative to the file. Keys not listed are error
 | `groups` | list[object] |  | hierarchy groups (fences, clusters) |
 | `datapaths` | list[object] |  | structured placement |
 | `clock_ports` | list[str] |  | clock ports (CTS nets); default: the ports of the SDC's create_clock commands, else clk |
-| `clock_nets` | list[str] |  | explicit CTS nets |
+| `clock_nets` | list[str] |  | explicit CTS nets (else the clock ports' nets, followed through single-load combinational cells such as a clock mux) |
 | `keepouts` | list[box] |  | boxes the macro autoplacer avoids (um) |
 | `macro_channel` | number |  | space between facing macros (um) |
 | `macro_pin_clearance` | number |  | space in front of macro edges with signal pins (um) |

@@ -42,13 +42,8 @@ def cell_models(ctx) -> list[str]:
     rest = [f for f in files if f not in prim]
     if not rest:
         raise RuntimeError(f"no cell models found in {vdir}")
-    from sipath.tools.run import runner
-    try:
-        r = runner(ctx, RuntimeError)
-    except RuntimeError:
-        r = None
-    if r is not None and hasattr(r, "mount"):  # visible inside the tools container
-        r.mount(vdir)
+    from sipath.tools.run import mount
+    mount(ctx, vdir, error=RuntimeError)  # the PDK's models are not among the files sipath mounts itself
     return prim + rest
 
 
@@ -218,7 +213,7 @@ def _report(ctx, db_: dict, res: dict, mdl, files: dict) -> dict:
     return {"md": mpath, "html": hpath, "line": ln, "verdict": v}
 
 
-@registry.step("sift_replay", tool=True, requires={"test_patterns"}, params=[
+@registry.step("sift_replay", tool=True, score="sift_done", requires={"test_patterns"}, params=[
     Param("jobs", "int", None, "simulator processes (default extensions.sift.replay.jobs, else 8)", min=1),
     Param("sample", "int", None, "replay only the first N patterns (default extensions.sift.replay.sample; 0: all)",
           min=0),
