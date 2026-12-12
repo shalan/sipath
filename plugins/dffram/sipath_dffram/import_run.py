@@ -37,7 +37,7 @@ def embedded_routing_limit(limit, routed_def):
     return "met4"
 
 
-def child_design(run):
+def child_design(run, routed_dir=None):
     run = run.resolve()
     config = json.loads((run / "resolved.json").read_text())
     top, pdk = config["DESIGN_NAME"], config["PDK"]
@@ -51,15 +51,40 @@ def child_design(run):
 
     final = run / "final"
     metrics = json.loads((final / "metrics.json").read_text())
-    if not any(run.glob("*-openroad-detailedrouting/state_out.json")) or (
-        "route__drc_errors" not in metrics
-    ):
-        raise ValueError("the selected snapshot has no detailed-routing result")
-    views = {
-        "layout": final / "odb" / f"{top}.odb",
-        "netlist": final / "nl" / f"{top}.nl.v",
-        "sdc": final / "sdc" / f"{top}.sdc",
-    }
+    die = [float(x) for x in metrics["design__die__bbox"].split()]
+    if routed_dir is None:
+        if not any(run.glob("*-openroad-detailedrouting/state_out.json")) or (
+            "route__drc_errors" not in metrics
+        ):
+            raise ValueError("the selected snapshot has no detailed-routing result")
+        views = {
+            "layout": final / "odb" / f"{top}.odb",
+            "netlist": final / "nl" / f"{top}.nl.v",
+            "sdc": final / "sdc" / f"{top}.sdc",
+        }
+        routed_def = final / "def" / f"{top}.def"
+        limit = embedded_routing_limit(config["RT_MAX_LAYER"], routed_def)
+    else:
+        # The common-router benchmark routes the producer's placed DEF in
+        # a separate OpenROAD build. Its abstract is written after closure.
+        routed_dir = routed_dir.resolve()
+        drc = routed_dir / "route.drc"
+        if not drc.is_file() or drc.stat().st_size:
+            raise ValueError("the separate route needs a zero-violation route.drc")
+        lef = (routed_dir / "ram.lef").read_text()
+        size = re.search(r"^\s*SIZE ([\d.]+) BY ([\d.]+) ;", lef, re.MULTILINE)
+        if not size or not re.search(rf"^MACRO {re.escape(top)}\s*$", lef, re.MULTILINE):
+            raise ValueError(f"routed abstract does not describe {top}")
+        dimensions = (die[2] - die[0], die[3] - die[1])
+        if any(abs(a - float(b)) > 0.001 for a, b in zip(dimensions, size.groups())):
+            raise ValueError("routed abstract and producer die dimensions differ")
+        views = {
+            "layout": routed_dir / "ram.odb",
+            "netlist": routed_dir / "ram.v",
+            "sdc": routed_dir / "ram.sdc",
+        }
+        routed_def = routed_dir / "ram.def"
+        limit = embedded_routing_limit("met5", routed_def)
     for path in views.values():
         if not path.is_file() or not path.stat().st_size:
             raise ValueError(f"missing or empty DFFRAM view {path}")
@@ -70,10 +95,8 @@ def child_design(run):
         "pdk": pdk,
         "plugins": ["sipath_dffram"],
         **{key: str(path) for key, path in views.items()},
-        "die": [float(x) for x in metrics["design__die__bbox"].split()],
-        "max_route_layer": embedded_routing_limit(
-            config["RT_MAX_LAYER"], final / "def" / f"{top}.def"
-        ),
+        "die": die,
+        "max_route_layer": limit,
         "supply_names": {"VDD": config["VDD_PIN"], "VSS": config["GND_PIN"]},
         "flow": [{"step": s} for s in ("dffram_density", "extract", "signoff")],
     }
@@ -151,6 +174,9 @@ def main():
     existing.add_argument(
         "run", type=Path, help="DFFRAM's build/.../runs/<tag> directory"
     )
+    existing.add_argument(
+        "--routed-dir", type=Path, help="separate DFFRAM common-router output directory"
+    )
     build = actions.add_parser(
         "build", help="compile a RAM and emit its siPath child design"
     )
@@ -181,7 +207,7 @@ def main():
     args = parser.parse_args()
     try:
         run = build_child(args) if args.action == "build" else args.run
-        design = child_design(run)
+        design = child_design(run, args.routed_dir if args.action == "import" else None)
     except (OSError, KeyError, ValueError, subprocess.CalledProcessError) as e:
         parser.exit(1, f"{e}\n")
     yaml.safe_dump(design, sys.stdout, sort_keys=False)

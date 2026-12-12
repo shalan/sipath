@@ -64,13 +64,36 @@ class DfframPluginTest(unittest.TestCase):
 
     def test_embedded_layer_checks_routed_geometry(self):
         routed = self.run_dir / "RAM32.def"
-        prefix = "TRACKS Y 1700 DO 17 STEP 3400 LAYER met5 ;\nNETS 1 ;\n"
+        prefix = (
+            "TRACKS Y 1700 DO 17 STEP 3400 LAYER met5 ;\n"
+            "VIAS 1 ;\n- via4_5_1600 + VIARULE M3M4_PR + LAYERS met3 via3 met4 ;\nEND VIAS\n"
+            "NETS 1 ;\n"
+        )
         routed.write_text(prefix + "- n + ROUTED met4 ( 0 0 ) ( 0 1000 ) ;\nEND NETS\nEND DESIGN\n")
         self.assertEqual(embedded_routing_limit("met5", routed), "met4")
         for geometry in ("met5", "M4M5_PR", "via4"):
             routed.write_text(prefix + f"- n + ROUTED met4 ( 0 0 ) {geometry} ;\nEND NETS\nEND DESIGN\n")
             with self.assertRaisesRegex(ValueError, "reserves met5"):
                 embedded_routing_limit("met5", routed)
+
+    def test_separate_routed_views_use_the_actual_macro_and_constraints(self):
+        self.state.unlink()
+        routed = self.run_dir / "common-router"
+        routed.mkdir()
+        (routed / "route.drc").touch()
+        (routed / "ram.lef").write_text("MACRO RAM32\n  SIZE 250 BY 100 ;\nEND RAM32\n")
+        (routed / "ram.def").write_text("NETS 1 ;\nEND NETS\nEND DESIGN\n")
+        for name in ("ram.v", "ram.odb", "ram.sdc"):
+            (routed / name).write_text("view fixture\n")
+        child = child_design(self.run_dir, routed)
+        self.assertEqual(Path(child["layout"]), routed / "ram.odb")
+        self.assertEqual(Path(child["sdc"]), routed / "ram.sdc")
+        (routed / "ram.lef").write_text("MACRO RAM32\n  SIZE 100 BY 250 ;\nEND RAM32\n")
+        with self.assertRaisesRegex(ValueError, "dimensions differ"):
+            child_design(self.run_dir, routed)
+        (routed / "route.drc").write_text("spacing violation\n")
+        with self.assertRaisesRegex(ValueError, "zero-violation"):
+            child_design(self.run_dir, routed)
 
     def test_missing_routed_view_is_rejected(self):
         (self.final / "nl/RAM32.nl.v").unlink()

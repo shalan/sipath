@@ -24,6 +24,7 @@ def dffram_density(ctx):
         raise ValueError("dffram_density expects a 1RW or 1RW1R DFFRAM child")
     counts = ctx.session.value(r"""
         set block [ord::get_db_block]
+        if {![design_is_routed]} {error "DFFRAM has disconnected signal routing"}
         set stored 0
         foreach inst [$block getInsts] {
             if {[string match *.STORAGE [$inst getName]]} {incr stored}

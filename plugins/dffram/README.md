@@ -58,6 +58,17 @@ To use an existing run, the equivalent import command is
 sipath-dffram import runs/ram256-compiler/build/sky130A-sky130_fd_sc_hd-latch/RAM256/runs/child > child.yaml
 ```
 
+For a DFFRAM benchmark routed with the separate OpenROAD comparison
+script, use the producer run and the exact routed directory together.
+The plugin reads the routed OpenDB, gate Verilog and SDC, checks the LEF
+master and dimensions against the producer, and requires an empty routing
+DRC report. The density step rechecks connectivity on the loaded OpenDB.
+
+```sh
+sipath-dffram import "$DFFRAM_RUN" --routed-dir compare-256/dffram > dual.yaml
+sipath run dual.yaml runs/dual-child
+```
+
 Pass the directory of a run that reached detailed routing. DFFRAM's shared
 `products/RAM256` directory can be overwritten by other word widths and
 storage modes. The generated design records absolute paths to this run and
