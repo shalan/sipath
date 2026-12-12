@@ -127,10 +127,34 @@ worst setup slacks of −0.005 and −1.725 ns for 128 and 256 words,
 with 24 and 55 antenna violations and electrical violations.
 [32-bit measurements and placement](https://github.com/shalan/DFFRAM/blob/shalan/orram-density-baseline/benchmarks/orram/x32.md)
 
-For 1RW1R, a real 32 × 32 build emitted a siPath child and passed the
-producer's detailed-routing DRC, Magic DRC, KLayout XOR and Netgen LVS.
-On 128 × 32 and 256 × 32 routed databases, the siPath step validated
-both 32-bit read buses and counted 4,096 and 8,192 storage bits. Its measured
-densities were 27,377.67 and 26,749.94 bits/mm². Both DFFRAM netlists passed
-the directed dual-read regression and the 512-cycle checked workload.
-[Dual-port physical checks, timing and power](https://github.com/shalan/DFFRAM/blob/shalan/orram-density-baseline/benchmarks/orram/1rw1r.md)
+### Dual-port signoff
+
+For 1RW1R, the build command produced a routed 32 × 32 embedded child.
+For the larger benchmarks, `import --routed-dir` loaded the exact met4
+comparison routes. The plugin checked both 32-bit read buses. Both larger
+netlists passed the directed dual-read test and the 512-cycle checked workload.
+
+| Routed dual-port child | Storage bits counted | Bits/mm² | siPath KLayout DRC | siPath Netgen LVS | Antenna violations |
+| --- | ---: | ---: | ---: | --- | ---: |
+| 128 × 32 | 4,096 | 27,377.67 | 0 | Match | 31 |
+| 256 × 32 | 8,192 | 26,749.94 | 0 | Match | 87 |
+
+These siPath checks used `lvs_netgen` as the LVS engine and kept the standard
+antenna, timing and electrical requirements enabled. Full signoff failed on
+antenna, maximum slew, capacitance and fanout. Both layouts also passed
+the producer's Magic DRC, stream-out XOR and Netgen LVS.
+[Dual-port physical checks, timing and power](https://github.com/shalan/DFFRAM/blob/shalan/orram-density-baseline/benchmarks/orram/1rw1r.md) · [Independent siPath results](https://github.com/shalan/DFFRAM/blob/shalan/orram-density-baseline/benchmarks/orram/1rw1r-sipath-checks.csv)
+
+The 32 × 32 embedded child also passed KLayout DRC and Netgen LVS. We
+stopped a separate exploratory KLayout LVS run on a 32 × 32 child after
+31 minutes without a result.
+
+To reproduce the Netgen results, use this signoff entry in the generated
+child YAML and run `sipath run` on that child.
+
+```yaml
+- step: signoff
+  variants:
+    - checks: [drc, density, lvs_netgen, antenna, setup, hold, drv, annotation, unconstrained, harness]
+      require: [drc, density, lvs_netgen, antenna, setup, hold, drv, annotation, harness]
+```
