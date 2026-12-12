@@ -399,6 +399,7 @@ view's ports, not from TCK.
 | `sift_prep/<n>/<top>.bsdl` | BSDL, with boundary scan |
 | `signoff/<n>/sift_shift.sdc`, `sift_capture.sdc` | the test-mode SDC that `sift_timing` used; `sift_equiv*` its proof scripts and logs |
 | `sift_atpg/<n>/patterns.json` | patterns and coverage |
+| `sift_atpg/<n>/sift_faults.json` | every stuck-at fault with its class and the reason (see [fault classes](#fault-classes)) |
 | `sift_replay/<n>/patterns/<top>.stil` | the patterns for a tester (IEEE 1450) |
 | `sift_replay/<n>/patterns/sift_tb.v`, `patterns/data/` | a self-checking testbench for the patterns |
 | `sift_replay/<n>/patterns/<top>.svf` | the patterns through JTAG, with `access: both` or `jtag` |
@@ -441,7 +442,7 @@ It then lists:
 - the fixes and findings;
 - the chains with their wirelength;
 - test-mode timing;
-- coverage by fault class;
+- coverage, and every fault's class with the commonest reasons;
 - test time and data volume.
 
 sipath's `report.md` links to it. The verdict is also logged as one line and
@@ -451,8 +452,42 @@ kept in the attempt's outputs as `sift_verdict`.
 
 - `sift_drc_errors`, `sift_drc_warnings`;
 - `sift_chain_max_length`, `sift_scan_wl_um`, `sift_unchained`;
-- `sift_patterns`, `sift_coverage`;
+- `sift_patterns`, `sift_coverage` (Quaigh's figure);
+- `sift_test_coverage`, `sift_fault_coverage`, `sift_faults_untestable`, `sift_faults_missed` (SiFT's grading);
 - `sift_replay_failed`.
+
+### Fault classes
+
+Quaigh reports only a total. With `atpg.faults` (on by default) `sift_atpg`
+then grades the faults itself, on the routed netlist.
+
+The faults are stuck-at 0 and stuck-at 1 on every input and output pin of every
+cell in the test view (the capture cycle). Each is simulated against the
+patterns, and each one the patterns miss gets a class:
+
+| class | meaning |
+|---|---|
+| detected | a capture pattern shows it on an output or a scan flop |
+| chain | only the chain test (shifting) shows it: the clock tree, a set or reset stuck active, the scan-enable tree stuck in its shift value, the scan path between flops |
+| tied | untestable: the net is constant, or the design's own constants block every path from it |
+| blocked | untestable in test mode: a held input or a masked output blocks it, or test mode bypasses it (a functional clock behind the test-clock mux, a reset forced inactive) |
+| unused | untestable: no path to any output, or it reaches only what the test view does not model (a non-scan flop's clock, a transparent latch's enable) |
+| redundant | untestable: ABC's SAT solver proves that no input shows it |
+| undetected | testable (SAT finds an input that shows it), but no pattern does |
+| aborted | SAT gave no answer within `atpg.sat_conflicts` |
+
+The classes give two coverage figures:
+
+- **Test coverage** is (detected + chain) / (all − tied − blocked − unused −
+  redundant). This is the usual figure.
+- **Fault coverage** is (detected + chain) / all.
+
+SiFT's fault list is not Quaigh's: Quaigh counts collapsed faults on its own
+network. So `atpg.min_coverage` is still judged on Quaigh's figure, and the
+report shows both. The simulation is checked against Quaigh's responses: they
+agree on every compared bit (about 6 million on picorv32).
+
+Any undetected or aborted faults are listed by name in the report.
 
 ## Troubleshooting
 
@@ -479,6 +514,9 @@ kept in the attempt's outputs as `sift_verdict`.
   not tested.
 - **Stuck-at faults only.** There are no at-speed (transition) patterns and no
   compression yet.
+- **Fault classes:** "chain" is judged structurally (the net is on the shift
+  path, or it drives clock or set/reset pins of chain flops); the chain test is
+  not simulated fault by fault.
 - **One capture pulse:** every clock pulses together in capture; there is no
   per-clock capture.
 - **Inout ports:** only ones the logic leaves alone.
@@ -505,3 +543,18 @@ All on sky130 hd, through sipath's full flow and signoff:
 | gcd8 with JTAG (26 boundary cells) | 28 | both | 2 × 14 | 97.39 % | 44 | 44/44; JTAG self-test 73/73; SVF checked by an independent player |
 | picorv32 | 1,596 | direct | 16 × 97–100, chosen by `sift_least_test_time` among 1, 4, 8, 16 | 99.07 % | 3,121 (estimate 3,142) | 200 on Verilator, 64 on Icarus; test time 31.5 ms |
 | OpenFrame example (4 in / 4 out) | 8 | jtag | 1 × 8 | 99.67 % | 6 | 6/6 direct and through JTAG; precheck 12/12 |
+
+Fault classes from `sift_atpg`'s own grading. The runs are the example
+design files (`examples/`) and picorv32 with `sift_least_test_time` (16 chains),
+2026-12-12:
+
+| design | Quaigh | faults on cell pins | detected | chain | untestable | missed | test coverage | fault coverage | grading |
+|---|---|---|---|---|---|---|---|---|---|
+| gcd8 | 97.25 % | 1,166 | 1,097 | 50 | 19 (16 blocked, 3 redundant) | 0 | 100 % | 98.37 % | 0.9 s |
+| dftbad | 98.64 % | 616 | 550 | 45 | 21 (20 blocked, 1 unused) | 0 | 100 % | 96.59 % | < 0.1 s |
+| mixclk | 99.03 % | 708 | 652 | 46 | 10 blocked | 0 | 100 % | 98.59 % | < 0.1 s |
+| picorv32 | 99.07 % | 50,114 | 42,735 | 6,996 | 380 (350 tied, 30 redundant) | 3 | 99.99 % | 99.24 % | 9.2 s |
+
+picorv32's 350 tied faults are on `eoi`, an output that is constant 0 with
+interrupts off. Its 3 missed faults are testable, and SAT found an input for
+each, but none of Quaigh's patterns detects them.

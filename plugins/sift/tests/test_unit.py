@@ -6,7 +6,7 @@ import unittest
 
 from sipath.netlist import Port, parse_verilog
 
-from sipath_sift import config, cut, drc, edit, equiv, libmodel, patterns, replay, report, simmodels, steps, testsdc
+from sipath_sift import config, cut, drc, edit, equiv, faults, libmodel, patterns, replay, report, simmodels, steps, testsdc
 from sipath_sift.netgraph import Graph, Pin, trace_chain
 
 LIB = r'''
@@ -659,6 +659,21 @@ class Report(unittest.TestCase):
                   "Held during test: `rst_n` = 1, `test_mode` = 1."):
             self.assertIn(s, md)
 
+    def test_fault_classes(self):
+        fr = {"faults": 10, "classes": {c: 0 for c in faults.CLASSES}, "test_coverage_pct": 87.5,
+              "fault_coverage_pct": 70.0, "by_reason": [("proven untestable (SAT)", 2)], "by_cell": [("AND2", 2)],
+              "missed": ["g/A stuck-at-1 (undetected)"], "file": "sift_faults.json"}
+        fr["classes"].update(detected=6, chain=1, redundant=2, undetected=1)
+        db2 = {**self.DB, "atpg": {**self.DB["atpg"], "faults": fr}}
+        v = report.verdict(db2, self.SIGNOFF, self.REPLAY, 95, "unobservable=2]")
+        self.assertIn("test coverage 87.5 % of 10 faults on cell pins, 2 untestable, 1 missed",
+                      dict((n, x) for n, _, x in v["items"])["stuck-at coverage"])
+        self.assertFalse(any("no breakdown" in n for n in v["notes"]))
+        md = report.markdown("top", v, db2, self.SIGNOFF, None, {})
+        for s in ("## Faults", "| redundant | 2 | 20.00% |", "| chain | 1 |", "`g/A stuck-at-1 (undetected)`"):
+            self.assertIn(s, md)
+        self.assertNotIn("| tied |", md)
+
 
 class BoundaryScan(unittest.TestCase):
     PORTS = [Port("clk", "input"), Port("d", "input", 2), Port("q", "output")]
@@ -965,6 +980,102 @@ class Settings(unittest.TestCase):
         with self.assertRaises(ValueError):
             config.settings(types.SimpleNamespace(extensions={"sift": {"constraints": {"hold": {"x": 2}}}}))
 
+
+
+class Faults(unittest.TestCase):
+    REDUNDANT = """module sift_cut (sift_pi_0, sift_pi_1, sift_po_0);
+  input sift_pi_0; input sift_pi_1; output sift_po_0;
+  wire n1;
+  AND2 g (.A(sift_pi_0), .B(sift_pi_1), .X(n1));
+  OR2 o (.A(sift_pi_0), .B(n1), .X(sift_po_0));
+endmodule
+"""
+
+    @staticmethod
+    def exhaustive(inputs):
+        return ["".join(str((k >> j) & 1) for j in range(len(inputs))) for k in range(2 ** len(inputs))]
+
+    def test_view_expressions(self):  # the operators cut.build writes, ?: included, and escaped names
+        mods = faults.parse_view("module m (a, b, y);\n  input a; input b; output y;\n  wire [1:0] \\w[0] ;\n"
+                                 "  assign \\w[0] [1] = a ? ~b : (a ^ b) | 1'b0;\n  assign y = \\w[0] [1];\nendmodule\n")
+        (lhs, tree), _ = mods["m"].assigns
+        self.assertEqual(lhs, "w[0][1]")
+        from sipath.liberty import evaluate
+        for a in (False, True):
+            for b in (False, True):
+                self.assertEqual(evaluate(tree, {"a": a, "b": b}), (not b) if a else (a != b))
+
+    def test_scanned_design(self):  # every fault of SCANNED's view, with every pattern
+        L = lib()
+        g = Graph(parse_verilog(SCANNED, "top"), L)
+        held = {"rst_n": 1, "clk": 0, "scan_en": 0}
+        text, m = cut.build(g, ["f1", "f2"], held, [])
+        c = faults.Circuit(text, L)
+        ins = c.inputs
+        res = faults.classify(c, ins, self.exhaustive(ins), held, se="scan_en",
+                              roles=faults.net_roles(g, ["f1", "f2"], held, ["clk"]))
+        cls = {(f["site"], f["pin"], f["stuck"]): f["class"] for f in res["list"]}
+        for site in ("g1", "bo", "by"):  # functional logic: detected
+            self.assertEqual({v for (s, _, _), v in cls.items() if s == site}, {"detected"}, site)
+        self.assertEqual({v for (s, _, _), v in cls.items() if s == "ichain"}, {"chain"})  # the scan path
+        # the reset tree: active (r2 = 0) only the chain test finds; inactive is what test mode holds anyway
+        self.assertEqual(cls[("ir1", "A", 0)], "chain")
+        self.assertEqual(cls[("ir2", "Y", 0)], "chain")
+        self.assertEqual(cls[("ir1", "A", 1)], "blocked")
+        self.assertEqual(cls[("ir2", "Y", 1)], "blocked")
+        self.assertEqual(cls[("t1", "LO", 1)], "unused")
+        self.assertEqual(res["faults"], len(cls))
+        self.assertEqual(res["test_coverage_pct"], 100.0)
+        self.assertLess(res["fault_coverage_pct"], 100.0)
+
+    def test_redundant_and_missed(self):  # a | (a & b): the AND is redundant but for A stuck at 1
+        L = lib()
+        c = faults.Circuit(self.REDUNDANT, L)
+        asked = []
+
+        def prover(todo):
+            asked.extend((f[0], f[2], f[4]) for _, f in todo)
+            return {k: "redundant" for k, _ in todo}
+        res = faults.classify(c, c.inputs, ["00", "10"], {}, prover=prover)
+        cls = {(f["site"], f["pin"], f["stuck"]): f["class"] for f in res["list"]}
+        self.assertEqual(cls[("o", "A", 0)], "detected")
+        self.assertIn(("g", "B", 0), asked)
+        self.assertIn(("g", "A", 1), asked)  # testable (a=0, b=1) but not by these patterns: SAT decides
+
+    def test_miter(self):  # the miter's output is 1 exactly for the inputs that show the fault
+        L = lib()
+        c = faults.Circuit(self.REDUNDANT, L)
+        where = c.where()
+        pats = self.exhaustive(c.inputs)
+        for f in c.sites():
+            blif = faults.miter_blif(c, where, f)
+            want = any(faults.detect(c, c.simulate({p: int(b) for p, b in zip(c.inputs, pat)}, 1), 1, where, f)
+                       for pat in pats)
+            got = any(_blif_eval(blif, {f"n{c.nets[p]}": int(b) for p, b in zip(c.inputs, pat)})
+                      for pat in pats)
+            self.assertEqual(got, want, f)
+
+
+def _blif_eval(text: str, env: dict) -> int:
+    """The output ``m`` of a single-output BLIF of .names nodes in topological order."""
+    v, node = dict(env), None
+    rows: list = []
+
+    def close():
+        if node is not None:
+            *ins, out = node
+            v[out] = int(any(all(ch == "-" or int(ch) == v[i] for ch, i in zip(r, ins)) for r in rows)) if ins \
+                else int(bool(rows))
+    for line in text.splitlines():
+        if line.startswith(".names"):
+            close()
+            node, rows = line.split()[1:], []
+        elif line.startswith("."):
+            continue
+        elif node is not None and line.strip():
+            rows.append(line.split()[0] if len(node) > 1 else "1")
+    close()
+    return v["m"]
 
 
 class Scores(unittest.TestCase):
