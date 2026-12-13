@@ -339,6 +339,8 @@ def _main(argv) -> int:
                 print(f"{k.rstrip('_').upper():4}:", last.outputs[k])
         for s in flow.stale:  # a resume that did not reuse a recorded step says why
             print(f"ran again: {s['step']}: {s['reason']}")
+        for s in flow.reused:  # and one that kept a step although its parent ran again (#220)
+            print(f"reused: {s['step']}: {s['reason']}")
         print("graph:", os.path.join(wd, "graph.json"))
         from . import verdict
         v = flow.verification()

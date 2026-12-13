@@ -42,6 +42,7 @@ import traceback
 import weakref
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 from typing import Callable
 
 from . import fingerprint as fp_mod
@@ -260,6 +261,49 @@ def artifacts_changed(a: "Attempt") -> str | None:
     return f"{a.id}: files differ from what it wrote: {bad[:8]}" if bad else None
 
 
+# values that measure the run, not its result: equal results may differ in them (#220)
+_RUN_KEYS = ("mem_peak_mb", "openroad_threads", "seconds")
+
+
+def _own_path(a: "Attempt", path: str) -> str | None:
+    """``path`` as ``a``'s own (in its directory, its id in a file name as ``<id>``: ``place.0.odb``), else None."""
+    root = os.path.abspath(a.dir) + os.sep
+    full = os.path.abspath(path)
+    return "<attempt>/" + os.path.relpath(full, root).replace(a.id, "<id>") if full.startswith(root) else None
+
+
+def _result_view(v, a: "Attempt"):
+    """``v`` (``a``'s outputs or metrics) without what measures the run (``_RUN_KEYS``, keys ending in ``_s``)
+    and with paths of ``a``'s own files as ``_own_path``: what a later step can read."""
+    if isinstance(v, dict):
+        return {k: _result_view(x, a) for k, x in v.items()
+                if not (isinstance(k, str) and (k in _RUN_KEYS or k.endswith("_s")))}
+    if isinstance(v, (list, tuple)):
+        return [_result_view(x, a) for x in v]
+    if isinstance(v, str) and os.path.isabs(v):
+        return _own_path(a, v) or v
+    return v
+
+
+def same_result(old: "Attempt | None", new: "Attempt | None") -> bool:
+    """Whether a later step sees the same thing after ``new`` as after ``old``, up the chain (#220): the same
+    attempt, or one of the same step that wrote byte-identical files (by path in its directory; ``old``'s still
+    as it wrote them), the same outputs and metrics (run measures aside, ``_result_view``) and capabilities,
+    after parents that are the same in this sense."""
+    if old is new:
+        return True
+    if old is None or new is None or old.step != new.step or old.artifacts is None or new.artifacts is None:
+        return False
+
+    def files(a):
+        return {_own_path(a, f) or f: h for f, h in a.artifacts.items()}
+    if files(old) != files(new) or old.capabilities != new.capabilities or any(
+            not _same(_result_view(getattr(old, k), old), _result_view(getattr(new, k), new))
+            for k in ("outputs", "metrics", "checkpoint")):
+        return False
+    return artifacts_changed(old) is None and same_result(old.parent, new.parent)
+
+
 def _ran_checks(a: "Attempt") -> bool:
     """``a`` judged a layout with the PDK's rule decks: a signoff report (signoff and its check aliases)."""
     return "signoff" in (a.outputs or {}) or "signoff_pass" in (a.metrics or {})
@@ -450,6 +494,7 @@ class Flow:
             runner.mount(*self.inputs.get("sourced_sdc", []), *self.inputs.get("deck_includes", []))
         self.input_changes: list[str] = []  # what differs from the recorded run (resume)
         self.stale: list[dict] = []  # steps a resume ran again, and why
+        self.reused: list[dict] = []  # steps a resume kept although their parent ran again (identical outputs)
         self._unfingerprinted = False  # a graph recorded before fingerprints: steps reused unchecked
         # what the design itself gives the first step: its netlist, when it has one instead of RTL
         caps = getattr(self.design, "root_capabilities", None)
@@ -656,6 +701,8 @@ class Flow:
             run.reused = True
             self._advance_head(run.selected, name, save=True)
             return run
+        if self._reuse_after_same_parent(run, name, parent, variants, score, fn):
+            return run
         if run.parent != pid:
             why = f"its parent changed ({run.parent} -> {pid}): an earlier step ran again"
         elif not same_call:
@@ -664,6 +711,34 @@ class Flow:
             why = "; ".join(self.input_changes) or "the step's function, its code (outside sipath) or its declared parameter defaults changed"
         self._make_stale(name, why)
         return None
+
+    def _reuse_after_same_parent(self, run, name, parent, variants, score, fn) -> bool:
+        """#220: ``name``'s recorded parent ran again in this resume (it is stale now) and its new attempt
+        ``parent`` gave the same result (``same_result``). The recorded step is reused when it is the step this
+        call would have run on the old parent (its fingerprint, with the old parent's in the new one's place: its
+        own code, variants and score unchanged). Its attempts move to ``parent``; the run says so (``reused``)."""
+        if parent is None or run.parent == parent.id or not (_same(run.variants, variants) and run.score_name == score):
+            return False
+        old = next((a for a in self.attempts if a.id == run.parent), None)
+        if old is None or old.status != "stale" or old.fingerprint is None:
+            return False
+        if run.fingerprint != self._step_fp(name, variants, score, SimpleNamespace(fingerprint=old.fingerprint), fn):
+            return False
+        if not same_result(old, parent):
+            return False
+        with self._lock:
+            for a in self.attempts:
+                if a.step == name and a.parent is old:
+                    a.parent = parent
+        # the step as this run would record it now; its attempts keep the fingerprints they ran with, which
+        # the steps after it were recorded against
+        run.parent, run.fingerprint, run.reused = parent.id, self._step_fp(name, variants, score, parent, fn), True
+        why = f"its parent re-ran ({old.id} -> {parent.id}) with identical outputs"
+        self.reused.append({"step": name, "reason": why})
+        log.info("step %s: recorded result reused: %s", name, why)
+        self._advance_head(run.selected, name)
+        self.save_graph()
+        return True
 
     def check_prerequisites(self, name: str, fn: Callable, parent: "Attempt | None", variants=None) -> None:
         """MissingPrerequisite when ``parent``'s chain lacks what ``fn`` needs for any of ``variants``.
@@ -1502,6 +1577,7 @@ class Flow:
                 **({"decisions": self.decisions} if self.decisions else {}),
                 "head": self.head.id if self.head is not None else None,
                 **({"stale": self.stale} if self.stale else {}),
+                **({"reused": self.reused} if self.reused else {}),
                 "attempts": [a.to_json() for a in _parents_first(self.attempts)],
                 "steps": {k: {"score": v.score_name, "selected": v.selected.id if v.selected else None,
                               "parent": v.parent, "variants": v.variants, "fingerprint": v.fingerprint,

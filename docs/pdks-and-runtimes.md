@@ -253,6 +253,24 @@ again with the same parent, variants and score, on the same inputs, returns its
 recorded result; attempts of an interrupted sweep that finished are kept and
 only the rest run.
 
+**A step that runs again to the same result keeps what followed it** (#220).
+A step whose recorded parent ran again in the resume is reused when:
+
+- the new attempt is of the same step as the old one;
+- it wrote byte-identical files: compared by path in its directory, with the
+  attempt id in a file name not counted, and the old attempt's files intact;
+- its outputs, metrics and capabilities are the same, leaving out what
+  measures the run (memory, threads, seconds);
+- the steps before it are the same in this sense;
+- the step itself is unchanged: its fingerprint, computed on the old parent,
+  matches the recorded one, so its own code, variants and score count.
+
+The reused step's attempts move to the new parent, and the steps after it are
+reused as usual. The CLI prints `reused: <step>: its parent re-ran (... -> ...)
+with identical outputs`, and `graph.json` lists the step under `reused`. A
+plugin step edited elsewhere in its module runs again, but its result is
+unchanged, so placement and routing are not run again.
+
 **A resume never reuses an obsolete result.** Every run records what its
 results depend on (`fingerprint.py`, `inputs` in `graph.json`): the content of
 every input file (RTL and its include directories, netlist, SDC, floorplan
