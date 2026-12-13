@@ -587,6 +587,9 @@ extensions:
 every SDC clock port that clocks scan flops), ahead of every load of the
 port's net:
 
+- a clock buffer at its input, so the clock pin's net has one load: no
+  clock tree buffers that net, and on a pad far from the core (OpenFrame)
+  five clock pins on it exceeded the slew limit;
 - the library's latch-based clock gate on the functional clock;
 - a mux that selects the slow test clock, a new port `pins.shift_clock`
   (default `sift_shift_clk`), while `test_mode & (scan_en | ~at_speed)`, and
@@ -597,7 +600,7 @@ port's net:
 
 A new port `pins.at_speed` (default `sift_at_speed`) chooses the capture: 0
 for stuck-at (the slow clock pulses once, as before), 1 for transition. On
-gcd8 the block is 14 cells, four of them flops. With test mode 0 the gate is
+gcd8 the block is 15 cells, four of them flops. With test mode 0 the gate is
 open and the mux passes the functional clock, so the chip runs as before.
 
 What a tester does:
@@ -636,6 +639,47 @@ The rest of the flow follows:
   alone; test mode 0 passes the functional clock. The report's "clock control"
   item is its result.
 
+#### Through JTAG
+
+With `access: jtag` the chip has no test pins, so the TAP drives the block:
+
+```yaml
+clock_nets: [sift_occ_clk]
+extensions:
+  sift:
+    access: jtag
+    boundary_scan: {enable: true}
+    at_speed: {mode: occ}
+```
+
+- the TAP gets a private instruction, SCAN_AS (0101), next to SCAN (0100).
+  Both select the chains; SCAN_AS also turns at-speed capture on. Test mode
+  is on under either;
+- the block's slow clock is the TAP's gated TCK, the clock SCAN already uses
+  for shift and capture. The wrapper puts no SCAN clock mux on a clock that
+  has a block: the block's own mux does that job. `sift_shift_clk` and
+  `sift_at_speed` become internal nets driven from the TAP, like test mode;
+- stuck-at patterns run under SCAN as before: the block passes TCK's capture
+  pulse at the end of Capture-DR;
+- transition patterns run under SCAN_AS. Scan enable falls in Exit1-DR and
+  rises in the next Shift-DR, at least five TCK periods later; the block
+  gives its two pulses in that time, and TCK's own pulse in Capture-DR does
+  not reach the flops. When five TCK periods are shorter than eight functional
+  periods and one TCK, SiFT adds Run-Test/Idle cycles after each SDR
+  (`RUNTEST n TCK` in the SVF). The output cells are not compared: they
+  capture after the two pulses, and transition faults are not observed at
+  outputs anyway.
+
+The functional clock pin must run free during the whole transition test. SVF
+cannot say that, so `<top>_transition.svf` states it in a comment; the
+testbench (`sift_jtag_scan_tdf_tb.v`) drives it. `sift_replay` runs the first
+`replay.jtag_sample` transition patterns through the TAP pins with the PDK's
+models, as it does for stuck-at, and the report's "transition patterns through
+JTAG" item is the result. The pulse test runs on the access view (the TAP's
+nets cut into ports), so the TAP's side is checked by that replay.
+
+`access: both` with the clock control is not supported yet.
+
 ## Troubleshooting
 
 | message or symptom | cause and what to do |
@@ -654,7 +698,7 @@ The rest of the flow follows:
 | `no transition patterns: … clocks` or `… both clock edges` | Transition patterns are made for one clock domain with rising-edge (or only falling-edge) flops in this release; the stuck-at patterns are unaffected. The report lists transition coverage as omitted. |
 | `no clock period in the design's SDC` | Set `at_speed.period` (ns). |
 | `with at_speed.mode occ the clock trees start at the clock control's outputs` | Add the listed `sift_occ_<clock>` nets to the design's `clock_nets`. |
-| `at_speed.mode: occ works with access: direct for now` | The TAP has no at-speed instruction yet: use `access: direct`, or `at_speed.mode: external`. |
+| `at_speed.mode: occ works with access: direct or jtag, not both, for now` | Use `access: jtag` (the TAP's SCAN_AS) or `direct`. |
 | Quaigh not found | Build `sipath-sift-tools:0.1.0` (see [install](#install)), or put `quaigh` on `PATH` for native tools. |
 
 ## Limits
@@ -665,7 +709,7 @@ The rest of the flow follows:
   not tested.
 - **At speed:** launch-on-capture transition faults only, one clock domain,
   and not with flops on both clock edges. On-chip clock control works with
-  `access: direct` only (no at-speed instruction in the TAP yet); clocks made
+  `access: direct` or `jtag`, not `both`; clocks made
   by logic behind a test clock mux take the source clock's pulses, so their
   flops are tested at the source clock's period. No launch-on-shift, path-delay or
   small-delay patterns, and no compression yet.
@@ -741,6 +785,19 @@ same designs, 2026-12-12; every run's DFT verdict passed:
 | dftbad (divided clock, clock gate) | 14 cells on `clk` | 12/12 at 10 ns | 21 | 100 % | 21/21 on Verilator and Icarus; stuck-at 17/17 | +4.09 ns |
 | mixclk | 25 cells on `clk_a`, `clk_b` | 24/24 at 10 ns | refused: two clocks | | stuck-at 12/12 | +1.10 ns |
 | picorv32 | 14 cells on `clk` | 12/12 at 24 ns | 1,465 | 99.99 % | all 1,465 on Verilator, 64 on Icarus | +10.89 ns |
+
+Through JTAG (`access: jtag`, the TAP's SCAN_AS), 2026-12-13, both DFT PASSED:
+
+| design | block | pulse test | transition patterns | through SCAN_AS | stuck-at through SCAN | JTAG self-test | at-speed capture setup |
+|---|---|---|---|---|---|---|---|
+| gcd8 (2 chains, 26 boundary cells) | 15 cells on `clk` | 12/12 at 10 ns | 58, 100 % | 8/8 | 8/8 | 73/73 | +3.52 ns |
+| OpenFrame example (clock on a pad) | 15 cells on `gpio_in[0]` | 12/12 at 20 ns | 4, 100 % | 4/4 | 4/4 | 27/27 | +13.24 ns |
+
+The OpenFrame run also passes the frame's precheck. On gcd8, the transition
+patterns loaded under SCAN instead of SCAN_AS fail 8 of 8; with a 160 ns
+functional clock and no Run-Test/Idle cycles 7 of 8 fail (scan enable rises
+before the pulses), and with the 9 cycles SiFT computes for that clock all
+pass.
 
 On gcd8, holding `at_speed` at 0 or raising scan enable before the pulses
 makes all 20 replayed patterns fail, and a block whose gate never closes fails

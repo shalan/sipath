@@ -97,18 +97,6 @@ def sift_prep(ctx):
     se, tm = s["pins"]["se"], s["pins"]["tm"]
     user_holds = dict(s["constraints"]["hold"] or {})
     exclude = list(s["exclude"])
-    bscan = None
-    if s["boundary_scan"]["enable"]:
-        mod, bscan = boundary_scan(ctx, mod, s, clocks, lib)
-        text = edit.write(mod)
-        g = Graph(parse_verilog(text, d.top, assign_constants=True), lib)
-        mod = g.mod
-        exclude.append(f"{jtag.PREFIX}*")
-        for p, v in jtag.TEST_HOLDS.items():  # the TAP in Test-Logic-Reset, every cell transparent
-            user_holds.setdefault(s["tap"]["pins"][p], v)
-    virtual = s["access"] == "jtag"  # no test ports: internal nets the TAP drives (sipath_sift.access)
-    findings, holds, summary, todo = drc.check(g, clocks, exclude, se, tm, user_holds)
-    fix = s["fix"] if ctx.params.get("fix") is None else bool(ctx.params["fix"])
     use_occ = s["at_speed"]["mode"] == "occ"
     slow, asp = s["pins"]["shift_clock"], s["pins"]["at_speed"]
     domains = []
@@ -123,6 +111,18 @@ def sift_prep(ctx):
             raise RuntimeError(
                 f"sift_prep: with at_speed.mode occ the clock trees start at the clock control's outputs: add "
                 f"clock_nets: {[occ.out_net(c) for c in domains]} to the design (missing {missing})")
+    bscan = None
+    if s["boundary_scan"]["enable"]:
+        mod, bscan = boundary_scan(ctx, mod, s, clocks, lib, domains)
+        text = edit.write(mod)
+        g = Graph(parse_verilog(text, d.top, assign_constants=True), lib)
+        mod = g.mod
+        exclude.append(f"{jtag.PREFIX}*")
+        for p, v in jtag.TEST_HOLDS.items():  # the TAP in Test-Logic-Reset, every cell transparent
+            user_holds.setdefault(s["tap"]["pins"][p], v)
+    virtual = s["access"] == "jtag"  # no test ports: internal nets the TAP drives (sipath_sift.access)
+    findings, holds, summary, todo = drc.check(g, clocks, exclude, se, tm, user_holds)
+    fix = s["fix"] if ctx.params.get("fix") is None else bool(ctx.params["fix"])
     # test ports
     have = g.mod.port_bits()
     nets = set(g.drivers) | set(g.loads) | set(have)
@@ -158,7 +158,8 @@ def sift_prep(ctx):
         for direction, name in created:
             mod.ports.append(edit.Port(name, direction))
         test_clock = s["pins"].get("test_clock") or (clocks[0] if clocks else None)
-        if bscan and bscan["scan"] and test_clock in clocks:  # behind the SCAN clock mux, so TCK reaches it too
+        if bscan and bscan["scan"] and test_clock in clocks and test_clock not in domains:  # behind the SCAN clock
+            # mux, so TCK reaches it too (a clock control's mux, inserted below, takes all of the clock's loads)
             test_clock = f"sift_c_{test_clock}"
         fixes = drc.apply(mod, lib, todo, tm, se, test_clock, dont_use(ctx.pdk, d))
         if virtual:  # test mode is the TAP's SCAN select, not a port
@@ -168,6 +169,8 @@ def sift_prep(ctx):
             fixes.append(jtag.test_mode_or(mod, lib, tm, dont_use(ctx.pdk, d)))
         new = edit.write(mod)
     else:
+        if virtual:  # test mode is an internal net (the TAP's SCAN select, below)
+            created = [c for c in created if c[1] != tm]
         new = add_ports(text, d.top, created)
     occ_rec = None
     if use_occ and not port_errors:
@@ -178,16 +181,24 @@ def sift_prep(ctx):
         if icg is None or mux is None:
             raise RuntimeError("sift_prep: at_speed.mode occ needs a latch-based clock gate and a mux in the library")
         block = occ.synthesize(ctx, len(domains), icg, mux, liberty_files(ctx)[0], du(ctx.pdk, d), ctx.pdk.tie_hi,
-                               ctx.pdk.tie_lo)
+                               ctx.pdk.tie_lo, occ.find_clock_buffer(lib, du(ctx.pdk, d)))
         occ_rec = occ.insert(m2, block, domains, slow, tm, se, asp)
         occ_rec["flops"] = occ.count_flops(m2, lib)
+        if virtual:  # access: jtag: test mode, the slow clock and at_speed come from the TAP (SCAN, SCAN_AS)
+            if not any(f["fix"] == "scan_tm" for f in fixes):
+                fixes.append(jtag.test_mode_net(m2, lib, tm, du(ctx.pdk, d)))
+            fixes.append(jtag.tap_net(m2, lib, "sift_scan_clk", slow, "slow_buf", f"the clock controls' slow clock "
+                                      f"{slow} is the TAP's gated TCK", du(ctx.pdk, d)))
+            fixes.append(jtag.tap_net(m2, lib, "sift_scan_as", asp, "as_buf", f"{asp} is the TAP's SCAN_AS select "
+                                      "(at-speed capture)", du(ctx.pdk, d)))
         new = edit.write(m2)
         clocks = clocks + [slow]
         user_holds[asp] = 0  # capture on the slow clock: the test view and stuck-at patterns
     if fixes or occ_rec:
         g = Graph(parse_verilog(new, d.top, assign_constants=True), lib)
         if virtual:  # test mode and scan enable (the clock-gate fixes load it) as ports, as the checks see them
-            g = Graph(access.cut(g.mod, lib, [n for n in (tm, se) if access.has_net(g.mod, n)], []), lib)
+            cuts = (tm, se, slow, asp) if occ_rec else (tm, se)
+            g = Graph(access.cut(g.mod, lib, [n for n in cuts if access.has_net(g.mod, n)], []), lib)
         findings, holds, summary, todo = drc.check(g, clocks, exclude, se, tm, user_holds)
         for f in fixes:
             findings.append({"rule": "fixed", "severity": "info", "what": f["what"], "fix": ", ".join(f["added"])})
@@ -222,7 +233,8 @@ def sift_prep(ctx):
                      "created": [nm for _, nm in created], "used": used, **({"virtual": True} if virtual else {}),
                      **({"shift_clock": slow, "at_speed": asp} if occ_rec else {})}
     if virtual and tm_used:  # the access view's test-mode port reconnects these (the buffer may not last)
-        sdb_["ports"]["pins"] = {tm: access.sinks(Graph(parse_verilog(new, d.top, assign_constants=True), lib), tm)}
+        g_new = Graph(parse_verilog(new, d.top, assign_constants=True), lib)
+        sdb_["ports"]["pins"] = {x: access.sinks(g_new, x) for x in ([tm, slow, asp] if occ_rec else [tm])}
     hold = {**holds, **user_holds}
     if tm_used:
         hold[tm] = 1
@@ -233,7 +245,8 @@ def sift_prep(ctx):
         with open(bsdl, "w") as fh:
             fh.write(jtag.bsdl(d.top, [edit.Port(**p) for p in bscan["ports"]], bscan["cells"], bscan["pins"],
                                bscan["idcode"], 1e9 / float(s["tap"]["tck_period"]),
-                               linkage=[(nm, dr) for dr, nm in created], scan=bscan["scan"]))
+                               linkage=[(nm, dr) for dr, nm in created], scan=bscan["scan"],
+                               at_speed=bool(bscan.get("at_speed"))))
         ctx.outputs["sift_bsdl"] = bsdl
         ctx.metrics.update(sift_bsr_cells=len(bscan["cells"]), sift_jtag_instances=bscan["instances"])
     if occ_rec:
@@ -309,10 +322,12 @@ def check_bound(mod, lib, pins: dict, bound: set[str]) -> list[str]:
     return out
 
 
-def boundary_scan(ctx, mod, s: dict, clocks: list[str], lib):
+def boundary_scan(ctx, mod, s: dict, clocks: list[str], lib, occ_domains=()):
     """The design with SiFT's TAP and a boundary cell on its pins (sipath_sift.jtag): the wrapper synthesized by
     Yosys on the design's library, the core a black box, then merged into one flat module. Returns (module,
-    the record for sift.json)."""
+    the record for sift.json). ``occ_domains``: clocks that get a clock control (at_speed.mode occ): with the
+    chains through JTAG, no SCAN clock mux on them (the clock control's own mux takes TCK, gated, as its slow
+    clock) and the TAP has SCAN_AS."""
     from sipath.synth import dont_use
     from sipath.tools import yosys
     d = ctx.design
@@ -346,7 +361,8 @@ def boundary_scan(ctx, mod, s: dict, clocks: list[str], lib):
         mx = lib.find("(a&!s)|(b&s)", ["a", "b", "s"], du(ctx.pdk, d))
         if mx is None:
             raise RuntimeError("sift_prep: no mux in the library for the clocks under SCAN")
-        scan = {"clocks": [c for c in clocks if c in mod.port_bits()],
+        scan = {"clocks": [c for c in clocks if c in mod.port_bits() and c not in occ_domains],
+                "at_speed": bool(occ_domains),
                 "resets": {p: int(v) for p, v in resets.items()},
                 "buffer": (buf[0].name, buf[1]["a"], buf[2]),
                 "mux": (mx[0].name, mx[1]["a"], mx[1]["b"], mx[1]["s"], mx[2])}
@@ -377,7 +393,8 @@ def boundary_scan(ctx, mod, s: dict, clocks: list[str], lib):
     added = sum(1 for i in merged.instances if i.name.startswith(jtag.PREFIX))
     rec = {"pins": pins, "idcode": idcode, "cells": cells, "instances": added,
            "ports": [{"name": p.name, "direction": p.direction, "width": p.width, "lsb": p.lsb} for p in ports],
-           "skipped": sorted(skip), "resets": sorted(resets), "scan": bool(scan)}
+           "skipped": sorted(skip), "resets": sorted(resets), "scan": bool(scan),
+           **({"at_speed": True} if (scan or {}).get("at_speed") else {})}
     return merged, rec
 
 

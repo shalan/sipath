@@ -12,9 +12,9 @@ PINS = {
     "tm": F("str", "test-mode port; default test_mode (created only when a test-mode fix needs it; held at 1 in test)"),
     "test_clock": F("str", "clock port a test clock mux selects for clocks made by logic; default the first SDC clock"),
     "shift_clock": F("str", "at_speed.mode occ: the slow test clock port (shift, and stuck-at capture); default "
-                     "sift_shift_clk"),
+                     "sift_shift_clk (access: jtag: an internal net from the TAP's gated TCK)"),
     "at_speed": F("str", "at_speed.mode occ: the port that selects the on-chip launch and capture pulses (1) or the "
-                  "slow clock (0) for capture; default sift_at_speed"),
+                  "slow clock (0) for capture; default sift_at_speed (access: jtag: an internal net, on under SCAN_AS)"),
     "si": F("str", "scan-in port pattern, {} = chain number; default scan_in_{}"),
     "so": F("str", "scan-out port pattern, {} = chain number; default scan_out_{}"),
 }
@@ -54,7 +54,8 @@ AT_SPEED = {
     "mode": F("str", "how the two capture pulses are made: external (the tester pulses the clock port at the "
               "functional period), occ (on-chip clock control: sift_prep adds a clock gate, a clock mux and a pulse "
               "counter at each clock port; shift runs on pins.shift_clock, the pulses come from the functional "
-              "clock)", choices=("external", "occ")),
+              "clock; with access: jtag the TAP's SCAN_AS instruction selects them, its gated TCK is the slow clock)",
+              choices=("external", "occ")),
     "domains": F("list[str]", "occ: the clock ports that get the clock control; default every SDC clock port "
                  "clocking scan flops"),
     "period": F("number", "the period of the launch and capture pulses (ns); default the clock's period in the "
@@ -161,8 +162,8 @@ def settings(design) -> dict:
     for k, v in (s["constraints"]["hold"] or {}).items():
         if v not in (0, 1):
             raise ValueError(f"extensions.sift.constraints.hold.{k}: {v!r}, expected 0 or 1")
-    if s["at_speed"]["mode"] == "occ" and s["access"] != "direct":
-        raise ValueError("extensions.sift.at_speed.mode: occ works with access: direct for now")
+    if s["at_speed"]["mode"] == "occ" and s["access"] == "both":
+        raise ValueError("extensions.sift.at_speed.mode: occ works with access: direct or jtag, not both, for now")
     bad = [m for m in s["timing"]["modes"] or [] if m not in ("shift", "capture")]
     if bad:
         raise ValueError(f"extensions.sift.timing.modes: {bad}; known: shift, capture")

@@ -92,11 +92,12 @@ launch-on-capture ([transition faults](docs/sift.md#transition-faults);
 picorv32: 99.99 % test coverage, 1,473 patterns). The tester gives the two
 clock pulses, or with `at_speed.mode: occ` a small block at each clock port
 makes them from the functional clock while the tester shifts on a slow clock
+or, through JTAG, on TCK under the TAP's SCAN_AS instruction
 ([on-chip clock control](docs/sift.md#on-chip-clock-control)).
 
 It is tested on sky130 hd only. It supports full scan, stuck-at and
-transition faults, and on-chip clock control with direct scan access; it does
-not yet do compression, or at-speed capture through the TAP. See
+transition faults, and on-chip clock control with direct scan access or
+through the TAP; it does not yet do compression. See
 [limits](docs/sift.md#limits).
 
 ## Tests

@@ -1,4 +1,5 @@
-"""The access view: with ``access: jtag`` the test ports (scan enable, scan-in and scan-out per chain, test mode)
+"""The access view: with ``access: jtag`` the test ports (scan enable, scan-in and scan-out per chain, test mode;
+with clock controls their slow clock and at-speed select)
 are internal nets of the chip, driven by the TAP's hookup (sift_stitch, sift_prep), because the design may have no
 pins to spare (a harness's wrapper has a fixed pin list). SiFT's analyses (design rules, test view and ATPG,
 equivalence, chain tracing, the direct pattern replay, test-mode timing) work on ports. The access view is the
@@ -29,6 +30,7 @@ def port_nets(db_: dict) -> tuple[list[str], list[str], dict[str, str], dict]:
     and timing repair may remove or move the hookup's buffers, the cells' pins stay."""
     pt = db_["ports"]
     ins = [pt["se"], *pt["si"]] + ([pt["tm"]] if pt.get("tm") else [])
+    ins += [pt[k] for k in ("shift_clock", "at_speed") if pt.get(k)]  # the clock controls' (at_speed.mode occ)
     hook = (db_.get("stitch") or {}).get("jtag_scan") or {}
     nets = hook.get("nets") or {}
     pins = {**(pt.get("pins") or {}), **(hook.get("pins") or {})}

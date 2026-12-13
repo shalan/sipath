@@ -214,6 +214,7 @@ def verdict(db_: dict, signoff: dict | None, replay: dict | None, min_coverage, 
                          "timing")
     # on-chip clock control
     oc_rec = db_.get("occ")
+    virt = bool((db_.get("ports") or {}).get("virtual"))
     if oc_rec:
         oc = (replay or {}).get("occ")
         doms = ", ".join(f"{d['clock']} -> {d['out']}" for d in oc_rec["domains"])
@@ -225,13 +226,16 @@ def verdict(db_: dict, signoff: dict | None, replay: dict | None, min_coverage, 
                           f"{oc['checks'] - oc['failed']} of {oc['checks']} pulse-test checks ({doms}; functional "
                           f"clock at {_f(oc['fast_period_ns'])} ns): {oc_rec['pulses']} pulses per at-speed capture "
                           "at four phases, none on scan enable's rise, the slow clock alone in shift and stuck-at "
-                          "capture, the functional clock with test mode 0; on the final netlist with the PDK's models"
+                          "capture, the functional clock with test mode 0; on the final netlist"
+                          + (" (its access view: the TAP's nets as ports)" if virt else "") + " with the PDK's models"
                           + (f"; narrowest phase {min(oc['narrowest_ns'].values()):g} ns" if oc.get("narrowest_ns")
                              else "")
                           + (f"; first: {oc['fails'][0]}" if oc["fails"] else "")))
+        slow_ = (f"{oc_rec['slow']} (the TAP's gated TCK)" if virt else oc_rec["slow"])
+        when = ("under the TAP's SCAN_AS instruction" if virt else f"when {oc_rec['at_speed']} = 1")
         notes.append(f"clock control: {oc_rec['cells']} cells ({oc_rec['flops']} flip-flops) at {doms}; shift and "
-                     f"stuck-at capture on {oc_rec['slow']}, at-speed capture when {oc_rec['at_speed']} = 1; its "
-                     "cells are kept out of the chains and the test view (the pulse test checks them)")
+                     f"stuck-at capture on {slow_}, at-speed capture {when}; its cells are kept out of the chains "
+                     "and the test view (the pulse test checks them)")
     # boundary scan
     if db_.get("jtag"):
         jt = (replay or {}).get("jtag")
@@ -257,6 +261,19 @@ def verdict(db_: dict, signoff: dict | None, replay: dict | None, min_coverage, 
                           f"the TAP's SCAN instruction on the final netlist with the PDK's models; {js['length']}-bit "
                           f"data register; the SVF takes {js['time_ms']} ms at tap.tck_period"
                           + (f"; first: {js['fails'][0]}" if js["fails"] else "")))
+        jt_ = ((replay or {}).get("transition") or {}).get("jtag_scan")
+        if oc_rec and ((db_.get("atpg") or {}).get("transition") or {}).get("patterns"):
+            if not jt_:
+                items.append(("transition patterns through JTAG", "omitted", "not replayed"))
+            elif not jt_.get("replayed"):
+                items.append(("transition patterns through JTAG", "failed", jt_.get("reason") or "nothing replayed"))
+            else:
+                fc = ", ".join(f"{c} at {_f(p)} ns" for c, p in (jt_.get("fast_clocks") or {}).items())
+                items.append(("transition patterns through JTAG", "failed" if jt_["failed"] else "passed",
+                              f"{jt_['replayed'] - jt_['failed']} of {jt_['replayed']} patterns (of {jt_['of']}) "
+                              f"through the TAP's SCAN_AS instruction, {fc} running free, {jt_['idle']} Run-Test/Idle "
+                              f"cycles after each load; on the final netlist with the PDK's models; the SVF takes "
+                              f"{jt_['time_ms']} ms" + (f"; first: {jt_['fails'][0]}" if jt_["fails"] else "")))
     # test-time target
     tgt = (db_.get("stitch") or {}).get("target")
     if tgt and vol:

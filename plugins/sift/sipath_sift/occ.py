@@ -58,9 +58,25 @@ def find_icg(lib, avoid=()):
     return c, c.cg_pins
 
 
-def rtl(n: int, icg, mux) -> str:
+def find_clock_buffer(lib, avoid=()):
+    """A buffer for the block's clock input: the smallest clock buffer (a name with ``clkbuf``), else the smallest
+    buffer: (cell, {"a": pin}, out), or None."""
+    cands = []
+    for c in lib.cells.values():
+        if c.dont_use or not c.is_buffer or any(fnmatch.fnmatchcase(c.name, p) for p in avoid):
+            continue
+        cands.append(("clkbuf" not in c.name.lower(), c.area, c.name, c))
+    if not cands:
+        return None
+    c = min(cands)[3]
+    return c, {"a": c.inputs[0]}, c.outputs[0]
+
+
+def rtl(n: int, icg, mux, buf=None) -> str:
     """The block for ``n`` domains as Verilog: the controller as RTL, the gate and the mux as library cells
-    (``icg``: (cell, cg_pins); ``mux``: (cell, {a, b, s}, out) from Library.find)."""
+    (``icg``: (cell, cg_pins); ``mux``: (cell, {a, b, s}, out) from Library.find). ``buf`` (as ``find_clock_buffer``):
+    one buffer at each clock input (``<PREFIX>ckbuf_<k>``), so the clock port's net, which no clock tree buffers,
+    has a single load however far the pin is from the block."""
     ic, cg = icg
     mc, mp, mo = mux
     ports = ["slow", "tm", "se", "at_speed"] + [f"fast_{k}" for k in range(n)] + [f"out_{k}" for k in range(n)]
@@ -72,9 +88,13 @@ def rtl(n: int, icg, mux) -> str:
     w = max(1, PULSES.bit_length())
     for k in range(n):
         test = f", .{cg['test'][0]}(1'b0)" if cg["test"] else ""
+        fk = f"fast_{k}"
+        if buf is not None:
+            fk = f"fck_{k}"
+            L += [f"  wire {fk};", f"  {buf[0].name} {PREFIX}ckbuf_{k} (.{buf[1]['a']}(fast_{k}), .{buf[2]}({fk}));"]
         L += [f"  reg [{SYNC - 1}:0] sync_{k};",
               f"  reg [{w - 1}:0] cnt_{k};",
-              f"  always @(posedge fast_{k} or posedge se)",
+              f"  always @(posedge {fk} or posedge se)",
               f"    if (se) begin sync_{k} <= 0; cnt_{k} <= 0; end",
               f"    else begin",
               f"      sync_{k} <= {{sync_{k}[{SYNC - 2}:0], 1'b1}};" if SYNC > 1 else f"      sync_{k} <= 1'b1;",
@@ -82,7 +102,7 @@ def rtl(n: int, icg, mux) -> str:
               f"    end",
               f"  wire en_{k} = ~tm | (sync_{k}[{SYNC - 1}] & (cnt_{k} != {w}'d{PULSES}));",
               f"  wire gclk_{k};",
-              f"  {ic.name} {PREFIX}icg_{k} (.{cg['clock']}(fast_{k}), .{cg['enable'][0]}(en_{k}){test}, "
+              f"  {ic.name} {PREFIX}icg_{k} (.{cg['clock']}({fk}), .{cg['enable'][0]}(en_{k}){test}, "
               f".{cg['out']}(gclk_{k}));",
               f"  {mc.name} {PREFIX}mux_{k} (.{mp['a']}(gclk_{k}), .{mp['b']}(slow), .{mp['s']}(sel), .{mo}(out_{k}));"]
     L.append("endmodule")
@@ -107,13 +127,13 @@ write_verilog -noattr -noexpr -nohex -nodec {out}
 """
 
 
-def synthesize(ctx, n: int, icg, mux, std: str, dont_use, tie_hi, tie_lo):
+def synthesize(ctx, n: int, icg, mux, std: str, dont_use, tie_hi, tie_lo, buf=None):
     """The block for ``n`` domains mapped on the library (Yosys): a sipath Module."""
     from sipath.netlist import parse_verilog
     from sipath.tools import yosys
     src, out, ys = ctx.path("sift_occ.v"), ctx.path("sift_occ_mapped.v"), ctx.path("sift_occ.ys")
     with open(src, "w") as fh:
-        fh.write(rtl(n, icg, mux))
+        fh.write(rtl(n, icg, mux, buf))
     ties = []
     if tie_hi:
         ties.append(f"-hicell {tie_hi[0]} {tie_hi[1]}")

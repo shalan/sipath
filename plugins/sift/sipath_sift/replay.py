@@ -122,9 +122,11 @@ def _jtag_selftest(ctx, db_: dict, g: Graph, net: str, top: str, period: float) 
             "fails": re.findall(r"SIFT_JTAG_FAIL (.*)", log)[:10], "testbench": tb, "cells": len(j["cells"])}
 
 
-def _jtag_scan(ctx, db_: dict, mdl, g: Graph, net: str, top: str, out_dir: str, sample: int) -> dict:
+def _jtag_scan(ctx, db_: dict, mdl, g: Graph, net: str, top: str, out_dir: str, sample: int, tag: str = "") -> dict:
     """The patterns through the TAP's SCAN instruction: the SVF (every pattern, ``patterns/<top>.svf``) and a
-    replay of its first ``sample`` patterns on the final netlist with the PDK's models (Icarus)."""
+    replay of its first ``sample`` patterns on the final netlist with the PDK's models (Icarus). Transition
+    patterns (``mdl.kind``, clock controls): SCAN_AS, the functional clocks running free, Run-Test/Idle cycles
+    for the pulses, outputs not compared; files ``<top>_transition.svf`` and ``sift_jtag_scan<tag>_*``."""
     from sipath.netlist import Port
     from . import jtag
     j = db_["jtag"]
@@ -136,11 +138,17 @@ def _jtag_scan(ctx, db_: dict, mdl, g: Graph, net: str, top: str, out_dir: str, 
     if loose:
         return {"replayed": 0, "failed": 0, "reason": f"inputs without a boundary cell take part in capture: "
                 f"{loose[:5]} (the SVF cannot set them)"}
-    streams = jtag.scan_streams(mdl, cells, ports)
+    tdf = getattr(mdl, "kind", "") == "transition"
+    streams = jtag.scan_streams(mdl, cells, ports, outputs=not tdf)
     tck = float(config.settings(ctx.design)["tap"]["tck_period"])
-    svf_path = os.path.join(out_dir, f"{top}.svf")
+    ir, idle, fast = jtag.SCAN_IR, 0, {}
+    if tdf:
+        ir = jtag.SCAN_AS_IR
+        fast = {d["clock"]: mdl.fast_period for d in db_["occ"]["domains"]}
+        idle = jtag.at_speed_idle(tck, mdl.fast_period, int(db_["occ"]["settle"]))
+    svf_path = os.path.join(out_dir, f"{top}{'_transition' if tdf else ''}.svf")
     with open(svf_path, "w") as fh:
-        fh.write(jtag.svf(top, streams, tck))
+        fh.write(jtag.svf(top, streams, tck, ir=ir, idle=idle, clocks=fast))
     holds = {c: 0 for c in db_["constraints"].get("clocks") or []}
     pt = db_["ports"]
     holds.update({p: 0 for p in [pt["se"], *pt["si"], *([pt["tm"]] if pt.get("tm") else [])]})
@@ -151,19 +159,21 @@ def _jtag_scan(ctx, db_: dict, mdl, g: Graph, net: str, top: str, out_dir: str, 
     extra = [] if access.virtual(db_) else [Port(name=x, direction="input") for x in [pt["se"], *pt["si"], *([pt["tm"]] if pt.get("tm") else [])]
              if x not in known] + [Port(name=x, direction="output") for x in pt["so"] if x not in known]
     n = min(sample, len(mdl.patterns)) if sample else len(mdl.patterns)
-    tb = ctx.path("sift_jtag_scan_tb.v")
+    tb = ctx.path(f"sift_jtag_scan{tag}_tb.v")
     with open(tb, "w") as fh:
-        fh.write(jtag.scan_testbench(top, ports, j["pins"], streams, holds, tck, 0, n, extra))
-    vvp = ctx.path("sift_jtag_scan_tb.vvp")
+        fh.write(jtag.scan_testbench(top, ports, j["pins"], streams, holds, tck, 0, n, extra, ir=ir, idle=idle,
+                                     clocks=fast))
+    vvp = ctx.path(f"sift_jtag_scan{tag}_tb.vvp")
     t0 = time.time()
     run_tool(ctx, ["iverilog", "-g2012", "-DFUNCTIONAL", "-DUNIT_DELAY=#1", "-o", vvp, "-s", "sift_jtag_scan_tb", tb,
-                   net, *cell_models(ctx)], ctx.path("sift_jtag_scan_iverilog.log"))
-    log = run_tool(ctx, ["vvp", "-n", vvp], ctx.path("sift_jtag_scan_sim.log"))
+                   net, *cell_models(ctx)], ctx.path(f"sift_jtag_scan{tag}_iverilog.log"))
+    log = run_tool(ctx, ["vvp", "-n", vvp], ctx.path(f"sift_jtag_scan{tag}_sim.log"))
     m = re.search(r"SIFT_SCAN_RESULT patterns=(\d+) failed=(\d+) mismatches=(\d+)", log)
     T = streams["length"]
-    cycles = (len(mdl.patterns) + 1) * (T + 5) + 20  # each SDR: Idle to Shift-DR, T shifts, back to Idle
+    cycles = (len(mdl.patterns) + 1) * (T + 5 + idle) + 20  # each SDR: Idle to Shift-DR, T shifts, back to Idle
     return {"replayed": int(m.group(1)) if m else 0, "failed": int(m.group(2)) if m else 0,
             "mismatches": int(m.group(3)) if m else 0, "of": len(mdl.patterns), "length": T, "svf": svf_path,
+            "instruction": "SCAN_AS" if tdf else "SCAN", "idle": idle, **({"fast_clocks": fast} if fast else {}),
             "testbench": tb, "cycles": cycles, "time_ms": round(cycles * tck * 1e-6, 3),
             "fails": re.findall(r"SIFT_SCAN_FAIL (.*)", log)[:10], "sim_s": round(time.time() - t0, 1)}
 
@@ -227,7 +237,7 @@ def _transition(ctx, db_: dict, g: Graph, net: str, chains, period: float, sim: 
         fh.write(patterns.stil(mdl))
     total = len(mdl.patterns)
     res = {"of": total, "simulator": sim, "stil": stil_path, "testbench": tb, "data": data,
-           "fast_period_ns": mdl.fast_period, "volume": report.volume(mdl)}
+           "fast_period_ns": mdl.fast_period, "volume": report.volume(mdl), "model": mdl}
     if not total:
         res.update(replayed=0, failed=0, mismatches=0, first_failures=[])
         return res
@@ -368,8 +378,8 @@ def sift_replay(ctx):
             failed += 1
             fails.insert(0, f"JTAG self-test: {res['jtag']['failed']} of {res['jtag']['checks']} checks failed: "
                             f"{res['jtag']['fails'][:3]}")
-    if db_.get("occ"):
-        res["occ"] = _occ_pulse(ctx, db_, g, real, top, float(r.get("period") or 100))
+    if db_.get("occ"):  # with access: jtag on the access view: its test ports are the TAP's nets cut to ports
+        res["occ"] = _occ_pulse(ctx, db_, g, net, top, float(r.get("period") or 100))
         oc = res["occ"]
         if oc["failed"] or not oc["checks"]:
             failed += 1
@@ -377,7 +387,15 @@ def sift_replay(ctx):
     tr = _transition(ctx, db_, g, net, chains, float(r.get("period") or 100), p.get("simulator") or r["simulator"],
                      jobs, sample, isample, out_dir)
     if tr is not None:
+        tmdl = tr.pop("model", None)
         res["transition"] = tr
+        if (db_.get("stitch") or {}).get("jtag_scan") and db_.get("occ") and tmdl is not None and tmdl.patterns:
+            tr["jtag_scan"] = js = _jtag_scan(ctx, db_, tmdl, g, real, top, os.path.dirname(tr["stil"]),
+                                              int(r.get("jtag_sample") or 8), "_tdf")
+            if js.get("failed") or not js.get("replayed"):
+                failed += 1
+                fails.insert(0, f"transition patterns through JTAG (SCAN_AS): {js.get('failed')} of "
+                                f"{js.get('replayed')} failed {js.get('reason', '')}".strip())
         bad = tr["failed"] + (tr.get("icarus_sample") or {}).get("failed", 0)
         if bad:
             failed += bad

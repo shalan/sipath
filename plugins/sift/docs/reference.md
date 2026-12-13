@@ -43,8 +43,8 @@ Keys not listed are errors. Defaults are what `sipath_sift.config.settings` fill
 | `se` | str | scan_en | scan-enable port (created by sift_prep when the design lacks it); default scan_en |
 | `tm` | str | test_mode | test-mode port; default test_mode (created only when a test-mode fix needs it; held at 1 in test) |
 | `test_clock` | str | – | clock port a test clock mux selects for clocks made by logic; default the first SDC clock |
-| `shift_clock` | str | sift_shift_clk | at_speed.mode occ: the slow test clock port (shift, and stuck-at capture); default sift_shift_clk |
-| `at_speed` | str | sift_at_speed | at_speed.mode occ: the port that selects the on-chip launch and capture pulses (1) or the slow clock (0) for capture; default sift_at_speed |
+| `shift_clock` | str | sift_shift_clk | at_speed.mode occ: the slow test clock port (shift, and stuck-at capture); default sift_shift_clk (access: jtag: an internal net from the TAP's gated TCK) |
+| `at_speed` | str | sift_at_speed | at_speed.mode occ: the port that selects the on-chip launch and capture pulses (1) or the slow clock (0) for capture; default sift_at_speed (access: jtag: an internal net, on under SCAN_AS) |
 | `si` | str | scan_in_{} | scan-in port pattern, {} = chain number; default scan_in_{} |
 | `so` | str | scan_out_{} | scan-out port pattern, {} = chain number; default scan_out_{} |
 
@@ -75,7 +75,7 @@ Keys not listed are errors. Defaults are what `sipath_sift.config.settings` fill
 
 | key | type | default | description |
 |---|---|---|---|
-| `mode` | str | external | how the two capture pulses are made: external (the tester pulses the clock port at the functional period), occ (on-chip clock control: sift_prep adds a clock gate, a clock mux and a pulse counter at each clock port; shift runs on pins.shift_clock, the pulses come from the functional clock) (one of: external, occ) |
+| `mode` | str | external | how the two capture pulses are made: external (the tester pulses the clock port at the functional period), occ (on-chip clock control: sift_prep adds a clock gate, a clock mux and a pulse counter at each clock port; shift runs on pins.shift_clock, the pulses come from the functional clock; with access: jtag the TAP's SCAN_AS instruction selects them, its gated TCK is the slow clock) (one of: external, occ) |
 | `domains` | list[str] | – | occ: the clock ports that get the clock control; default every SDC clock port clocking scan flops |
 | `period` | number | – | the period of the launch and capture pulses (ns); default the clock's period in the design's SDC |
 
