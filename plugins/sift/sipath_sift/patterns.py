@@ -19,6 +19,10 @@ shift, the longest chain's length) then ``capture`` (scan enable 0, one cycle);
 a last ``load_unload`` unloads the last response. Transition (launch-on-capture) patterns capture differently:
 one cycle with scan enable 0 and no clock pulse, then two cycles of the at-speed period F, the clock high from
 0.25 F to 0.75 F: the first pulse launches, the second captures one period F later; outputs are not compared.
+With on-chip clock control (``at_speed.mode: occ``) the clock ports above are the slow shift clock; the
+functional clocks are 0 in stuck-at patterns, and in transition patterns they run free at F while the
+capture is a cycle with scan enable 0 followed by ``settle`` periods F in which the block makes the two
+pulses itself.
 Held inputs (asynchronous
 resets, test mode, ``constraints.hold``) keep their value throughout; primary
 inputs are 0 while shifting. Before the first pattern, ``test_setup`` gives the
@@ -35,7 +39,7 @@ from dataclasses import dataclass, field
 class Model:
     top: str
     period: float  # ns
-    inputs: list  # [(port bit, role, held value or None)] role: clock|se|si|pi|held|tie
+    inputs: list  # [(port bit, role, held value or None)] role: clock|fast|se|si|pi|held|tie
     outputs: list  # [(port bit, role)] role: so|po|x
     chains: list  # [{"si", "so", "length", "cells", "inverted": [indices of inverting links]}]
     L: int
@@ -43,6 +47,11 @@ class Model:
     pulses: int = 1  # capture pulses: 1 (stuck-at) or 2 (launch-on-capture, at fast_period)
     fast_period: float | None = None  # ns
     kind: str = "stuck-at"
+    settle: int = 0  # on-chip clock control: periods F of the free-running functional clock per capture
+
+    @property
+    def fast(self) -> list[str]:
+        return [n for n, r, _ in self.inputs if r == "fast"]
 
     @property
     def pi(self) -> list[str]:
@@ -74,12 +83,20 @@ def model(g, db_: dict, pat: dict, chains: list[dict], period: float = 100.0) ->
     so_used = {ch["so"] for ch in chains}
     pi_k = {b: k for k, b in enumerate(m["pi"])}
     po_k = {b: k for k, b in enumerate(m["po"])}
-    held = m.get("held") or {}
+    held = dict(m.get("held") or {})
+    tdf = int(pat.get("pulses") or 1) == 2
+    occ = db_.get("occ") or {}
+    fast = {d["clock"] for d in occ.get("domains") or []}
+    if occ:
+        clocks -= fast  # the shift clock remains
+        held[occ["at_speed"]] = int(tdf)
     inputs, outputs = [], []
     for p in g.mod.ports:
         for b in p.bits():
             if p.direction == "input":
-                if b in clocks:
+                if b in fast:
+                    inputs.append((b, "fast", None) if tdf else (b, "tie", 0))
+                elif b in clocks:
                     inputs.append((b, "clock", None))
                 elif b == se:
                     inputs.append((b, "se", None))
@@ -97,8 +114,10 @@ def model(g, db_: dict, pat: dict, chains: list[dict], period: float = 100.0) ->
                 raise ValueError(f"inout port {b}: not supported")
     L = max(ch["length"] for ch in chains)
     mod = Model(g.mod.name, float(period), inputs, outputs, chains, L)
-    if int(pat.get("pulses") or 1) == 2:
+    if tdf:
         mod.pulses, mod.fast_period, mod.kind = 2, float(pat["period_ns"]), "transition"
+        if occ:
+            mod.settle = int(occ.get("settle") or 8)
     # inversion parity from scan-in to each cell and from each cell to scan-out
     par_in, par_out = [], []
     for ch in chains:
@@ -147,7 +166,8 @@ def stil(mod: Model, title: str = "", date: str | None = None) -> str:
     si = [ch["si"] for ch in mod.chains]
     so = [ch["so"] for ch in mod.chains]
     clocks = mod.clocks
-    data_in = [n for n in ins if n not in clocks]
+    fast = mod.fast
+    data_in = [n for n in ins if n not in clocks and n not in fast]
     pis, pos = mod.pi, mod.po
     fixed = [(n, v) for n, r, v in mod.inputs if r in ("held", "tie")]
     date = date or datetime.date.today().isoformat()
@@ -163,6 +183,8 @@ def stil(mod: Model, title: str = "", date: str | None = None) -> str:
     L += ["}", "", "SignalGroups {", f"  \"_in\" = {_group(data_in)};", f"  \"_out\" = {_group(outs)};"]
     if clocks:
         L.append(f"  \"_clk\" = {_group(clocks)};")
+    if fast:
+        L.append(f"  \"_fast\" = {_group(fast)};")
     if pis:
         L.append(f"  \"_pi\" = {_group(pis)};")
     if pos:
@@ -187,6 +209,8 @@ def stil(mod: Model, title: str = "", date: str | None = None) -> str:
           f'      "_in" {{ 01 {{ {t(0)} D/U; }} }}', f'      "_out" {{ LHX {{ {t(0)} X; {t(0.4)} L/H/X; {t(0.5)} X; }} }}']
     if clocks:
         L.append(f'      "_clk" {{ 0P {{ {t(0)} D; {t(0.5)} D/U; {t(0.9)} D; }} }}')
+    if fast:
+        L.append(f'      "_fast" {{ 0 {{ {t(0)} D; }} }}')
     L += ["    }", "  }"]
     if mod.pulses == 2:  # launch and capture at speed
         Fp = mod.fast_period
@@ -195,19 +219,27 @@ def stil(mod: Model, title: str = "", date: str | None = None) -> str:
               f'      "_in" {{ 01 {{ {tf(0)} D/U; }} }}', f'      "_out" {{ X {{ {tf(0)} X; }} }}']
         if clocks:
             L.append(f'      "_clk" {{ 0P {{ {tf(0)} D; {tf(0.25)} D/U; {tf(0.75)} D; }} }}')
+        if fast:
+            L.append(f'      "_fast" {{ 0P {{ {tf(0)} D; {tf(0.25)} D/U; {tf(0.75)} D; }} }}')
         L += ["    }", "  }"]
     L += ["}", "", 'PatternBurst "_burst" { PatList { "_patterns"; } }', "",
           'PatternExec { PatternBurst "_burst"; }', "", "Procedures {", '  "load_unload" {', '    W "_wft";']
     shift_v = [f'"{mod.se}" = 1;'] + [f"{_q(n)} = {v};" for n, v in fixed]
     shift_v += ([f'"_pi" = {"0" * len(pis)};'] if pis else []) + ([f'"_po" = {"X" * len(pos)};'] if pos else [])
     shift_v += ['"_clk" = ' + "P" * len(clocks) + ";"] if clocks else []
+    shift_v += ['"_fast" = ' + "0" * len(fast) + ";"] if fast else []
     scan_v = [f"{_q(x)} = #;" for x in si + so]  # one scan data stream per scan-in and scan-out pin
     L += ["    Shift { V { " + " ".join(shift_v + scan_v) + " } }", "  }", '  "capture" {',
           '    W "_wft";']
     cap_v = [f'"{mod.se}" = 0;'] + [f"{_q(n)} = {v};" for n, v in fixed]
     cap_v += ['"_si" = ' + "0" * len(si) + ";", '"_so" = ' + "X" * len(so) + ";"]
     cap_v += ([f'"_pi" = \\r{len(pis)} #;'] if pis else []) + ([f'"_po" = \\r{len(pos)} #;'] if pos else [])
-    if mod.pulses == 2:  # a cycle without a pulse for scan enable to settle, then launch and capture at speed
+    if mod.pulses == 2 and fast:  # scan enable falls; the clock control makes the pulses from the functional clock
+        cap_v += ['"_clk" = ' + "0" * len(clocks) + ";"] if clocks else []
+        cap_v += ['"_fast" = ' + "0" * len(fast) + ";"]
+        L += ["    V { " + " ".join(cap_v) + " }", '    W "_wft_fast";',
+              f'    Loop {mod.settle} {{ V {{ "_fast" = ' + "P" * len(fast) + "; } }", "  }", "}", ""]
+    elif mod.pulses == 2:  # a cycle without a pulse for scan enable to settle, then launch and capture at speed
         cap_v += ['"_clk" = ' + "0" * len(clocks) + ";"] if clocks else []
         L += ["    V { " + " ".join(cap_v) + " }", '    W "_wft_fast";']
         L += ['    V { "_clk" = ' + "P" * len(clocks) + "; }"] * 2 if clocks else []
@@ -218,6 +250,7 @@ def stil(mod: Model, title: str = "", date: str | None = None) -> str:
     setup = [f'"{mod.se}" = 0;'] + ([f'"_pi" = {"0" * len(pis)};'] if pis else [])
     setup += ['"_si" = ' + "0" * len(si) + ";", '"_so" = ' + "X" * len(so) + ";"]
     setup += ([f'"_po" = {"X" * len(pos)};'] if pos else []) + (['"_clk" = ' + "0" * len(clocks) + ";"] if clocks else [])
+    setup += ['"_fast" = ' + "0" * len(fast) + ";"] if fast else []
     L += ["MacroDefs {", '  "test_setup" {', '    W "_wft";',
           "    V { " + " ".join(setup + [f"{_q(n)} = {1 - int(v)};" for n, v in fixed]) + " }",
           "    V { " + " ".join(f"{_q(n)} = {v};" for n, v in fixed) + " }" if fixed else "", "  }", "}", ""]
@@ -288,14 +321,17 @@ def testbench(mod: Model, g) -> str:
            f"// Each cycle ({P:g} ns): inputs at 0, outputs strobed at {P * 0.4:g} ns, clocks high from "
            f"{P * 0.5:g} to {P * 0.9:g} ns.",
            *([f"// {mod.kind}: capture is a cycle without a pulse, then launch and capture pulses {mod.fast_period:g} ns "
-              "apart (clock high for half of it)."] if mod.pulses == 2 else []),
+              "apart (clock high for half of it)."] if mod.pulses == 2 and not mod.fast else []),
+           *([f"// {mod.kind} with on-chip clock control: the functional clock runs free at {mod.fast_period:g} ns; "
+              f"capture is scan enable 0 for {P * 0.6:g} + {mod.settle} x {mod.fast_period:g} ns, the clock control "
+              "pulsing twice."] if mod.fast else []),
            "// Icarus: iverilog -g2012 sift_tb.v <netlist> <cell models>; vvp a.out +dir=data [+start=N +np=M]",
            "// With Verilator use --binary --timing -fno-life -fno-life-post (5.032 loses the mismatch count without)",
            "module sift_tb;"]
     for port in g.mod.ports:
         rng = f" [{port.lsb + port.width - 1}:{port.lsb}]" if port.width else ""
         out.append(f"  wire{rng} {_ref(port.name) if not port.width else port.name};")
-    out += ["  reg sift_clk_r = 0, sift_se_r = 1, sift_setup_r = 1;", f"  reg [{nc - 1}:0] sift_si_r = 0;", f"  reg [{npi - 1}:0] sift_piv = 0;",
+    out += ["  reg sift_clk_r = 0, sift_fast_r = 0, sift_se_r = 1, sift_setup_r = 1;", f"  reg [{nc - 1}:0] sift_si_r = 0;", f"  reg [{npi - 1}:0] sift_piv = 0;",
             f"  reg [{L - 1}:0] sift_load_mem [0:{n * nc - 1}];", f"  reg [{L - 1}:0] sift_unload_mem [0:{n * nc - 1}];",
             f"  reg [{L - 1}:0] sift_ucare_mem [0:{n * nc - 1}];", f"  reg [{npi - 1}:0] sift_pi_mem [0:{n - 1}];",
             f"  reg [{npo - 1}:0] sift_po_mem [0:{n - 1}];", f"  reg [{npo - 1}:0] sift_pocare_mem [0:{n - 1}];"]
@@ -303,6 +339,8 @@ def testbench(mod: Model, g) -> str:
     for b, role, v in mod.inputs:
         if role == "clock":
             out.append(f"  assign {_ref(b)} = sift_clk_r;")
+        elif role == "fast":  # free-running functional clock: the clock control makes the pulses from it
+            out.append(f"  assign {_ref(b)} = sift_fast_r;")
         elif role == "se":
             out.append(f"  assign {_ref(b)} = sift_se_r;")
         elif role == "si":
@@ -321,7 +359,7 @@ def testbench(mod: Model, g) -> str:
   integer sift_np, sift_start, sift_last, sift_p, sift_t, sift_c, sift_fails, sift_mism, sift_bad;
   reg sift_pof;
   reg [8*512-1:0] sift_dir;
-  task sift_cycle_clock; begin #({t1}); sift_clk_r = 1; #({t4}); sift_clk_r = 0; #({t1}); end endtask
+{{fast_always}}  task sift_cycle_clock; begin #({t1}); sift_clk_r = 1; #({t4}); sift_clk_r = 0; #({t1}); end endtask
   task sift_fast_pulse; begin #({(mod.fast_period or P) * 0.25:g}); sift_clk_r = 1; #({(mod.fast_period or P) * 0.5:g}); sift_clk_r = 0; #({(mod.fast_period or P) * 0.25:g}); end endtask
   initial begin
     if (!$value$plusargs("dir=%s", sift_dir)) sift_dir = ".";
@@ -369,7 +407,13 @@ def testbench(mod: Model, g) -> str:
   end
 endmodule
 """)
-    cap = ("        #({rest}); sift_fast_pulse; sift_fast_pulse;  // launch, capture".format(rest=f"{P * 0.6:g}")
-           if mod.pulses == 2 else "        sift_cycle_clock;")
+    if mod.fast:
+        cap = f"        #({P * 0.6:g}); #({mod.settle * mod.fast_period:g});  // the clock control's launch and capture"
+    elif mod.pulses == 2:
+        cap = "        #({rest}); sift_fast_pulse; sift_fast_pulse;  // launch, capture".format(rest=f"{P * 0.6:g}")
+    else:
+        cap = "        sift_cycle_clock;"
     out[-1] = out[-1].replace("{CAPTURE}", cap)
+    half = (mod.fast_period or P) / 2
+    out[-1] = out[-1].replace("{fast_always}", f"  always #({half:g}) sift_fast_r = ~sift_fast_r;\n" if mod.fast else "")
     return "\n".join(out)

@@ -72,6 +72,7 @@ def sift_equiv(ctx, summary):
     holds = {p: 0 for p in [ports["se"], *ports["si"]] if p in created}
     if ports.get("tm"):
         holds[ports["tm"]] = 0  # test-mode logic transparent
+    holds.update({ports[k]: 0 for k in ("shift_clock", "at_speed") if ports.get(k) in created})  # clock control
     masks = [p for p in ports["so"] if p in created]
     if db_.get("jtag"):  # functional mode: the TAP in reset, every boundary cell passes its pin through
         from .jtag import TEST_HOLDS

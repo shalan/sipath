@@ -18,6 +18,7 @@ from sipath.liberty import parse_function, variables
 
 from .jtag import SCAN_PREFIX as JTAG_SCAN
 from .netgraph import LOCKUP, Graph
+from .occ import is_occ
 
 _SIMPLE = re.compile(r"[A-Za-z_][A-Za-z0-9_$]*")
 _BIT = re.compile(r"^(.+)\[(\d+)\]$")
@@ -142,6 +143,11 @@ def build(g: Graph, ff_order: list[str], holds: dict[str, int], masks: list[str]
             continue
         if c.physical or c.clock_gate:
             continue  # a clock gate's output is a clock: folded into its flip-flops' next state
+        if is_occ(i.name):  # the clock control: its outputs reach clock pins only (a clock is 0 in the view)
+            for pin in c.outputs:
+                if i.conns.get(pin) is not None:
+                    assigns.append(f"assign {nm.ref(i.conns[pin])} = 1'b0;")
+            continue
         if is_macro(c):
             for pin in c.outputs:
                 net = i.conns.get(pin)
@@ -243,7 +249,7 @@ def build(g: Graph, ff_order: list[str], holds: dict[str, int], masks: list[str]
                 for cp in clk_pins:
                     cn = i.conns.get(cp)
                     if cn is not None and has_gates:
-                        gates += clock_root(g, cn, vals())[3]
+                        gates += [x for x in clock_root(g, cn, vals())[3] if not is_occ(x)]
                 if gates:
                     cmap.gated += 1
                     ens = []

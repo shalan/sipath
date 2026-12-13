@@ -27,6 +27,7 @@ from sipath.liberty import parse_function, variables
 from .cut import build
 from .jtag import PREFIX as JTAG
 from .netgraph import LOCKUP, Graph
+from .occ import is_occ
 
 SCRIPT = """read_liberty -ignore_miss_func {lib}
 read_verilog -noblackbox {gold}
@@ -61,7 +62,7 @@ def flops(g: Graph) -> list[str]:
     """Flip-flops and latches: the state elements both netlists are cut at (not SiFT's lockup latches, on the scan
     path only, nor the TAP's flops, constant while trst_n holds it in reset)."""
     return sorted(i.name for i in g.mod.instances if (c := g.lib.get(i.cell)) is not None and c.seq is not None
-                  and not i.name.startswith((LOCKUP, JTAG)))
+                  and not i.name.startswith((LOCKUP, JTAG)) and not is_occ(i.name))
 
 
 SPLIT_GATE = re.compile(r"splitgate_(.+)_\d+")  # OpenROAD's clone of a clock gate (CTS)
@@ -99,10 +100,18 @@ def clock_sources(g: Graph, names: list[str], holds: dict[str, int] | None = Non
                 w = f"{what.inst}.{what.pin}"  # a divider or other logic
             else:
                 w = "undriven"
+            # SiFT's clock control is a clock buffer in function: its gate open (enable 1 with test mode 0)
+            gates = [x for x in gates if not (is_occ(x) and _open(g, x, vals))]
             w += "".join(f"@{_gate_name(x)}" for x in gates)
             expr = re.sub(rf"\b{re.escape(pin)}\b", ("!" if inv else "") + w, expr)
         out[name] = expr
     return out
+
+
+def _open(g: Graph, gate: str, vals: dict) -> bool:
+    i = g.insts[gate]
+    cg = g.lib.get(i.cell).cg_pins
+    return any(vals.get(g.net(i.conns[p])) == 1 for p in cg["enable"] + cg["test"] if i.conns.get(p) is not None)
 
 
 def prepare(gold: Graph, gate: Graph, gate_holds: dict[str, int], gate_masks: list[str]) -> dict:

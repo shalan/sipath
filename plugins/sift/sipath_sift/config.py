@@ -11,6 +11,10 @@ PINS = {
     "se": F("str", "scan-enable port (created by sift_prep when the design lacks it); default scan_en"),
     "tm": F("str", "test-mode port; default test_mode (created only when a test-mode fix needs it; held at 1 in test)"),
     "test_clock": F("str", "clock port a test clock mux selects for clocks made by logic; default the first SDC clock"),
+    "shift_clock": F("str", "at_speed.mode occ: the slow test clock port (shift, and stuck-at capture); default "
+                     "sift_shift_clk"),
+    "at_speed": F("str", "at_speed.mode occ: the port that selects the on-chip launch and capture pulses (1) or the "
+                  "slow clock (0) for capture; default sift_at_speed"),
     "si": F("str", "scan-in port pattern, {} = chain number; default scan_in_{}"),
     "so": F("str", "scan-out port pattern, {} = chain number; default scan_out_{}"),
 }
@@ -48,7 +52,11 @@ ATPG = {
 }
 AT_SPEED = {
     "mode": F("str", "how the two capture pulses are made: external (the tester pulses the clock port at the "
-              "functional period)", choices=("external",)),
+              "functional period), occ (on-chip clock control: sift_prep adds a clock gate, a clock mux and a pulse "
+              "counter at each clock port; shift runs on pins.shift_clock, the pulses come from the functional "
+              "clock)", choices=("external", "occ")),
+    "domains": F("list[str]", "occ: the clock ports that get the clock control; default every SDC clock port "
+                 "clocking scan flops"),
     "period": F("number", "the period of the launch and capture pulses (ns); default the clock's period in the "
                 "design's SDC"),
 }
@@ -108,13 +116,14 @@ DEFAULTS = {
     "access": "direct",
     "chains": {"max": 1, "max_length": None, "clock_mixing": "no_mix", "rebalance": True, "test_time_ms": None},
     "exclude": [],
-    "pins": {"se": "scan_en", "tm": "test_mode", "si": "scan_in_{}", "so": "scan_out_{}", "test_clock": None},
+    "pins": {"se": "scan_en", "tm": "test_mode", "si": "scan_in_{}", "so": "scan_out_{}", "test_clock": None,
+             "shift_clock": "sift_shift_clk", "at_speed": "sift_at_speed"},
     "fix": True,
     "constraints": {"hold": {}, "mask_outputs": []},
     "atpg": {"min_coverage": None, "timeout": None, "estimate": False, "faults": True, "sat_conflicts": 100000,
              "compact": True, "transition": False, "transition_min_coverage": None, "transition_random": 8,
              "transition_sat_conflicts": 10000, "jobs": None},
-    "at_speed": {"mode": "external", "period": None},
+    "at_speed": {"mode": "external", "period": None, "domains": None},
     "replay": {"sample": 0, "jobs": None, "simulator": "verilator", "icarus_sample": 64, "period": 100, "jtag_sample": 8},
     "timing": {"shift_period": None, "io_delay": 0.2, "modes": ["shift", "capture"]},
     "boundary_scan": {"enable": False, "exclude": [], "include": None},
@@ -152,6 +161,8 @@ def settings(design) -> dict:
     for k, v in (s["constraints"]["hold"] or {}).items():
         if v not in (0, 1):
             raise ValueError(f"extensions.sift.constraints.hold.{k}: {v!r}, expected 0 or 1")
+    if s["at_speed"]["mode"] == "occ" and s["access"] != "direct":
+        raise ValueError("extensions.sift.at_speed.mode: occ works with access: direct for now")
     bad = [m for m in s["timing"]["modes"] or [] if m not in ("shift", "capture")]
     if bad:
         raise ValueError(f"extensions.sift.timing.modes: {bad}; known: shift, capture")

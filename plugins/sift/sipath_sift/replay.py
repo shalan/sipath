@@ -168,6 +168,30 @@ def _jtag_scan(ctx, db_: dict, mdl, g: Graph, net: str, top: str, out_dir: str, 
             "fails": re.findall(r"SIFT_SCAN_FAIL (.*)", log)[:10], "sim_s": round(time.time() - t0, 1)}
 
 
+def _occ_pulse(ctx, db_: dict, g: Graph, net: str, top: str, slow_ns: float) -> dict:
+    """The clock control's pulse test (sipath_sift.occ.pulse_testbench) on the final netlist with the PDK's cell
+    models (Icarus), at the at-speed period."""
+    from . import occ as occ_
+    from .atpg import at_speed_period
+    rec = db_["occ"]
+    t = (db_.get("atpg") or {}).get("transition") or {}
+    fast = t.get("period_ns") or at_speed_period(ctx, config.settings(ctx.design), [d["clock"] for d in rec["domains"]])
+    pt = db_["ports"]
+    holds = {p: v for p, v in (db_["constraints"].get("hold") or {}).items()}
+    tb = ctx.path("sift_occ_tb.v")
+    with open(tb, "w") as fh:
+        fh.write(occ_.pulse_testbench(top, g.mod.ports, rec, pt["tm"], pt["se"], holds, float(fast), slow_ns))
+    vvp = ctx.path("sift_occ_tb.vvp")
+    run_tool(ctx, ["iverilog", "-g2012", "-DFUNCTIONAL", "-DUNIT_DELAY=#1", "-o", vvp, "-s", "sift_occ_tb", tb, net,
+                   *cell_models(ctx)], ctx.path("sift_occ_iverilog.log"))
+    log = run_tool(ctx, ["vvp", "-n", vvp], ctx.path("sift_occ_sim.log"))
+    m = re.search(r"SIFT_OCC_RESULT checks=(\d+) failed=(\d+)", log)
+    return {"checks": int(m.group(1)) if m else 0, "failed": int(m.group(2)) if m else 0,
+            "fails": re.findall(r"SIFT_OCC_FAIL (.*)", log)[:10], "testbench": tb, "fast_period_ns": float(fast),
+            "narrowest_ns": {c: float(w) for c, w in re.findall(r"SIFT_OCC_WIDTH (\S+) ([\d.]+)", log)},
+            "domains": [d["clock"] for d in rec["domains"]], "cells": rec.get("cells")}
+
+
 def _verilator(ctx, tb: str, net: str, g: Graph, jobs: int, tag: str = "") -> list[str]:
     models = ctx.path("sift_models.v")
     with open(models, "w") as fh:
@@ -344,6 +368,12 @@ def sift_replay(ctx):
             failed += 1
             fails.insert(0, f"JTAG self-test: {res['jtag']['failed']} of {res['jtag']['checks']} checks failed: "
                             f"{res['jtag']['fails'][:3]}")
+    if db_.get("occ"):
+        res["occ"] = _occ_pulse(ctx, db_, g, real, top, float(r.get("period") or 100))
+        oc = res["occ"]
+        if oc["failed"] or not oc["checks"]:
+            failed += 1
+            fails.insert(0, f"clock-control pulse test: {oc['failed']} of {oc['checks']} checks failed: {oc['fails'][:3]}")
     tr = _transition(ctx, db_, g, net, chains, float(r.get("period") or 100), p.get("simulator") or r["simulator"],
                      jobs, sample, isample, out_dir)
     if tr is not None:
@@ -356,6 +386,8 @@ def sift_replay(ctx):
     with open(rpath, "w") as fh:
         json.dump(res, fh, indent=1)
     files = {"STIL": stil_path, "testbench": tb, "testbench data": data, "replay": rpath}
+    if res.get("occ"):
+        files["clock-control pulse test"] = res["occ"]["testbench"]
     if tr is not None:
         files.update({"transition STIL": tr["stil"], "transition testbench": tr["testbench"]})
     rep = _report(ctx, db_, res, mdl, files)

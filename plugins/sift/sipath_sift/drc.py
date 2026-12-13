@@ -34,6 +34,7 @@ from collections import deque
 from sipath.liberty import evaluate, parse_function, variables
 
 from .netgraph import CONSTS, Graph, Pin
+from .occ import is_occ
 
 MAX_FREE = 8  # most unknown inputs a cell output is enumerated over
 
@@ -307,6 +308,8 @@ def check(g: Graph, clock_ports: list[str], exclude: list[str], se: str = "scan_
     flops = []
     for inst in g.mod.instances:
         c = g.lib.get(inst.cell)
+        if is_occ(inst.name):
+            continue  # SiFT's clock control: test control on the clock path, checked by its pulse test
         if c is None:
             if inst.conns:
                 add("black_box", "error", f"{inst.name} ({inst.cell}) has no Liberty view",
@@ -401,7 +404,7 @@ def check(g: Graph, clock_ports: list[str], exclude: list[str], se: str = "scan_
     # 3. clock gates, latches, macros
     for inst in g.mod.instances:
         c = g.lib.get(inst.cell)
-        if c is None:
+        if c is None or is_occ(inst.name):
             continue
         if c.clock_gate:
             cg = c.cg_pins

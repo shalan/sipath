@@ -8,6 +8,13 @@ transitions and design-rule limits are the design SDC's.
 
 Capture: the design's own SDC, then scan enable 0, held inputs constant, and
 the scan ports constrained against the design's first clock.
+
+With on-chip clock control (``occ`` in sift.json) shift runs on the slow
+clock alone (the block's controller is held cleared by scan enable), and
+capture is the at-speed capture: at_speed 1, so the design's clocks reach the
+flops through the block's clock gate and mux at their functional period (the
+gate's clock-gating check included); a stuck-at capture on the slow clock
+times like a shift cycle with slower data paths, so it adds nothing.
 """
 from __future__ import annotations
 
@@ -75,6 +82,8 @@ def shift(db_: dict, inputs: list[str], outputs: list[str], design_sdc: str, per
     ``functional_pins``: scan flip-flop data pins (``data_pins``), cut as false paths."""
     ports = db_["ports"]
     clocks = list(db_["constraints"].get("clocks") or [])
+    if db_.get("occ"):
+        clocks = [db_["occ"]["slow"]]
     if not clocks:
         raise ValueError("no clock port drives the scan flip-flops")
     found = design_clocks(design_sdc)
@@ -123,8 +132,12 @@ def capture(db_: dict, design_sdc: str, io_delay: float) -> str:
         raise ValueError("no create_clock -period in the design SDC: capture mode has no clock to time against")
     ref = next((c for c in found if set(c["ports"]) & set(clocks)), found[0])
     holds = {p: v for p, v in (db_["constraints"].get("hold") or {}).items() if p not in clocks}
+    occ = db_.get("occ")
+    if occ:
+        holds[occ["at_speed"]] = 1  # launch and capture through the clock control, at the functional period
     d = io_delay * ref["period"]
-    lines = [design_sdc.rstrip(), "", f"# SiFT capture mode: {ports['se']} = 0",
+    lines = [design_sdc.rstrip(), "", f"# SiFT capture mode: {ports['se']} = 0"
+             + (f", {occ['at_speed']} = 1 (at speed, through the clock control)" if occ else ""),
              f"set_case_analysis 0 [get_ports {q(ports['se'])}]"]
     lines += [f"set_case_analysis {v} [get_ports {q(p)}]" for p, v in sorted(holds.items())]
     lines.append(f"set_input_delay {d:g} -clock {ref['name']} {_ports(ports['si'])}")

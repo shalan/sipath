@@ -89,11 +89,14 @@ it keeps only the patterns needed to detect the same faults
 ([compaction](docs/sift.md#compaction); picorv32: 1,148 instead of 3,121).
 With `atpg.transition` it also makes at-speed patterns for transition faults by
 launch-on-capture ([transition faults](docs/sift.md#transition-faults);
-picorv32: 99.99 % test coverage, 1,473 patterns), with the tester giving the
-two clock pulses.
+picorv32: 99.99 % test coverage, 1,473 patterns). The tester gives the two
+clock pulses, or with `at_speed.mode: occ` a small block at each clock port
+makes them from the functional clock while the tester shifts on a slow clock
+([on-chip clock control](docs/sift.md#on-chip-clock-control)).
 
 It is tested on sky130 hd only. It supports full scan, stuck-at and
-transition faults; it does not yet do on-chip clock control or compression. See
+transition faults, and on-chip clock control with direct scan access; it does
+not yet do compression, or at-speed capture through the TAP. See
 [limits](docs/sift.md#limits).
 
 ## Tests
