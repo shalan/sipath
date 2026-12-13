@@ -6158,6 +6158,88 @@ class ResumeIntegrity(unittest.TestCase):
             g3 = self.flow(td, resume=True)  # the graph it wrote loads
             self.assertEqual(g3.head.id, c2.selected.id)
 
+    def test_steps_after_a_rerun_with_identical_outputs_are_reused(self):
+        """#220: a step that runs again on resume and writes the same files, outputs and metrics keeps the steps
+        after it; they move to its new attempt, the run says so, and the next resume reuses them as usual."""
+        def same(ctx):  # the same result whatever its parameters
+            ctx.session.responses["::flow_metrics"] = "insts 100 wns 0.1 tns 0 whs 0.1 hpwl_um 1000 std_util 0.5"
+
+        def chain(f, k, fp=same, place_k=1):
+            a = f.step("floorplan", fp, variants=[{"k": k}])
+            b = f.step("place", demo.fake_step(), parent=a.selected, variants=[{"p": place_k}])
+            return a, b, f.step("cts", demo.fake_step(), parent=b.selected)
+        with tempfile.TemporaryDirectory() as td:
+            a, b, c = chain(self.flow(td), 1)
+            f2 = self.flow(td, resume=True)
+            a2, b2, c2 = chain(f2, 2)  # floorplan's variants changed: it runs again, to the same result
+            self.assertEqual(a2.selected.id, "floorplan.1")
+            self.assertEqual((b2.selected.id, c2.selected.id), (b.selected.id, c.selected.id))
+            self.assertTrue(b2.resumed and c2.resumed)
+            self.assertIs(b2.selected.parent, a2.selected)
+            self.assertEqual(f2.head.id, c.selected.id)
+            self.assertEqual([s["step"] for s in f2.stale], ["floorplan"])
+            self.assertEqual(f2.reused, [{"step": "place", "reason": "its parent re-ran (floorplan.0 -> floorplan.1) "
+                                                                      "with identical outputs"}])
+            g = _read_json(os.path.join(td, "graph.json"))
+            self.assertEqual(g["reused"][0]["step"], "place")
+            self.assertEqual(g["steps"]["place"]["parent"], "floorplan.1")
+            self.assertEqual(next(x for x in g["attempts"] if x["id"] == "place.0")["parent"], "floorplan.1")
+            self.assertEqual(f2.verification()["head"], c.selected.id)
+            f3 = self.flow(td, resume=True)  # the next resume: nothing runs again
+            a3, b3, c3 = chain(f3, 2)
+            self.assertEqual((a3.selected.id, b3.selected.id, c3.selected.id), ("floorplan.1", "place.0", "cts.0"))
+            self.assertEqual((f3.stale, f3.reused), ([], []))
+
+    def test_steps_after_a_rerun_with_other_outputs_run_again(self):
+        """#220: other metrics (or files, outputs) from the re-run step, or other parameters of the later step
+        itself: the later steps run again as before."""
+        def chain(f, k, place_k=1, fp=None):
+            a = f.step("floorplan", fp or demo.fake_step(), variants=[{"k": k}])
+            b = f.step("place", demo.fake_step(), parent=a.selected, variants=[{"p": place_k}])
+            return a, b, f.step("cts", demo.fake_step(), parent=b.selected)
+        with tempfile.TemporaryDirectory() as td:
+            chain(self.flow(td), 1)
+            f2 = self.flow(td, resume=True)
+            a2, b2, c2 = chain(f2, 2)  # fake metrics follow the parameters: another result
+            self.assertEqual((b2.selected.id, c2.selected.id), ("place.1", "cts.1"))
+            self.assertEqual([s["step"] for s in f2.stale], ["floorplan", "place", "cts"])
+            self.assertEqual(f2.reused, [])
+
+        def same(ctx):
+            ctx.session.responses["::flow_metrics"] = "insts 100 wns 0.1 tns 0 whs 0.1 hpwl_um 1000 std_util 0.5"
+        with tempfile.TemporaryDirectory() as td:
+            chain(self.flow(td), 1, fp=same)
+            f2 = self.flow(td, resume=True)
+            a2, b2, c2 = chain(f2, 2, place_k=2, fp=same)  # the same floorplan, but place itself changed
+            self.assertEqual((b2.selected.id, c2.selected.id), ("place.1", "cts.1"))
+            self.assertEqual(f2.reused, [])
+
+    def test_same_result_compares_what_later_steps_read(self):
+        """#220: files by content and their path in the attempt's directory (its id as <id>), outputs and metrics
+        without run measures, up the chain."""
+        from sipath.fingerprint import file_hash
+        from sipath.scheduler import same_result
+        with tempfile.TemporaryDirectory() as td:
+            def att(i, text, metrics, parent=None):
+                d = os.path.join(td, "s", str(i))
+                os.makedirs(d, exist_ok=True)
+                ck = os.path.join(d, f"s.{i}.odb")
+                with open(ck, "w") as fh:
+                    fh.write(text)
+                a = Attempt(id=f"s.{i}", step="s", index=i, params={}, parent=parent, dir=d, checkpoint=ck,
+                            metrics=metrics, outputs={"report": ck, "n": 3})
+                a.artifacts = {ck: file_hash(ck)}
+                return a
+            a0, a1 = att(0, "x", {"wns": 1, "mem_peak_mb": 10}), att(1, "x", {"wns": 1, "mem_peak_mb": 99})
+            self.assertTrue(same_result(a0, a1))
+            self.assertFalse(same_result(a0, att(2, "y", {"wns": 1})))  # other bytes
+            self.assertFalse(same_result(a0, att(3, "x", {"wns": 2})))  # another metric
+            self.assertFalse(same_result(att(4, "x", {}, parent=a0), att(5, "x", {}, parent=att(6, "z", {}))))
+            self.assertTrue(same_result(att(7, "x", {}, parent=a0), att(8, "x", {}, parent=a1)))
+            with open(a0.checkpoint, "w") as fh:  # the old attempt's files changed since: not the same
+                fh.write("x2")
+            self.assertFalse(same_result(a0, a1))
+
     def test_damaged_views_are_made_again_on_resume(self):
         """#97: a views attempt whose files differ from the digests it recorded (truncated, replaced, gone) is
         not reused: a resume makes them again; intact views are reused."""
