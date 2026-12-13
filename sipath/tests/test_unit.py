@@ -3203,7 +3203,9 @@ class Harnesses(unittest.TestCase):
             body = script[script.index("try {"):]
             self.assertIn("repair_design", body)
             self.assertIn("repair_timing", body)
-        self.assertEqual(load_pdk("sky130A").repair_margins.get("fanout"), 1)
+        import yaml  # the YAML itself: loading the PDK needs its files, absent on the unit runners
+        with open(os.path.join(os.path.dirname(T.__file__), "..", "..", "pdks", "sky130A.yaml")) as fh:
+            self.assertEqual(yaml.safe_load(fh)["repair_margins"]["fanout"], 1)
 
     def test_drv_sizing_reports_within_the_repair_margins(self):
         """A pin just under the limit before the patch route is often over it after: size from the PDK's limits
