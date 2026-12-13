@@ -2867,6 +2867,52 @@ class Plugins(unittest.TestCase):
                     (pkg / f).write_text(text)
             self.assertEqual(fingerprint.step_code(mod.adapter), before)
 
+    def test_a_step_depends_on_what_it_imports_not_its_whole_package(self):
+        """#221: a package whose __init__ imports every step module (``from . import a, b``): a step's code identity
+        covers its own module, what it imports (lazily too, before it ran) and the package's __init__ as a file, not
+        the other steps' modules; a name taken from the package itself (``from pkg import f``, ``import pkg``, ``*``)
+        still follows the __init__ and what it imports."""
+        import importlib
+        import sys
+        from pathlib import Path
+        from sipath import fingerprint
+        with tempfile.TemporaryDirectory() as td:
+            pkg = Path(td, "plug221")
+            (pkg / "sub").mkdir(parents=True)
+            files = {"__init__.py": "def shared():\n    return 1\n\n"
+                                    "from . import step_a, step_b, step_c, step_d  # noqa: E402 - registration\n",
+                     "step_a.py": "from . import helper\ndef a(ctx):\n    from .lazy import g\n    return g()\n",
+                     "step_b.py": "import plug221.sub.deep\ndef b(ctx):\n    return 2\n",
+                     "step_c.py": "from plug221 import shared\ndef c(ctx):\n    return shared()\n",
+                     "step_d.py": "from plug221.sub import *\ndef d(ctx):\n    return 4\n",
+                     "helper.py": "X = 1\n", "lazy.py": "def g():\n    return 3\n",
+                     "sub/__init__.py": "from . import other\n", "sub/deep.py": "Y = 1\n", "sub/other.py": "Z = 1\n"}
+            for f, text in files.items():
+                (pkg / f).write_text(text)
+            sys.path.insert(0, td)
+            self.addCleanup(lambda: [sys.modules.pop(m) for m in list(sys.modules) if m.startswith("plug221")])
+            self.addCleanup(sys.path.remove, td)
+
+            def deps(name):
+                mod = importlib.import_module(f"plug221.{name}")
+                return [os.path.relpath(f, os.path.realpath(str(pkg)))
+                        for f in fingerprint.local_module_files(mod.__file__, mod.__name__)]
+            self.assertEqual(deps("step_a"), ["__init__.py", "helper.py", "lazy.py", "step_a.py"])
+            self.assertNotIn("plug221.lazy", sys.modules)  # read, not run
+            self.assertEqual(deps("step_b"), ["__init__.py", "step_b.py", "sub/__init__.py", "sub/deep.py"])
+            everything = sorted(files)
+            self.assertEqual(deps("step_c"), everything)  # shared lives in __init__, which imports every step
+            self.assertEqual(deps("step_d"), ["__init__.py", "step_d.py", "sub/__init__.py", "sub/other.py"])
+            b = importlib.import_module("plug221.step_b").b
+            before = fingerprint.step_code(b)
+            for f, changes in (("step_a.py", False), ("helper.py", False), ("sub/deep.py", True),
+                               ("__init__.py", True)):
+                with self.subTest(f=f):
+                    (pkg / f).write_text(files[f] + "# edited\n")
+                    self.assertEqual(fingerprint.step_code(b) != before, changes)
+                    (pkg / f).write_text(files[f])
+            self.assertEqual(fingerprint.step_code(b), before)
+
     def test_the_example_adapter_draws_its_listed_shapes(self):
         from sipath import powerconnect, registry
 

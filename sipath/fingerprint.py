@@ -297,8 +297,13 @@ def step_code(fn) -> str | None:
 def local_module_files(path: str, module: str = "") -> list[str]:
     """``path`` and the source files of the modules it imports, transitively, that are the user's own: not the
     standard library, installed packages or sipath (its code identity covers sipath, but for its examples and
-    tests). Resolve ordinary imports statically, including imports inside a callback; never execute a helper.
-    Sorted, ``path`` included."""
+    tests). Resolve ordinary imports statically, including imports inside a function (whether or not they ran
+    yet); never execute a helper. Sorted, ``path`` included.
+
+    A package's ``__init__.py`` that is only on the way to the module imported (``from . import x``, ``import
+    pkg.x``) is hashed as a file without following its imports (#221): a plugin whose ``__init__`` imports every
+    step module would otherwise make each step depend on all of them. A name taken from the package itself
+    (``from pkg import f``, ``import pkg``) follows the ``__init__`` and what it imports."""
     import sys
     import sysconfig
     skip = {os.path.realpath(sysconfig.get_paths()[k]) + os.sep for k in ("stdlib", "platstdlib", "purelib", "platlib")}
@@ -316,6 +321,7 @@ def local_module_files(path: str, module: str = "") -> list[str]:
 
     @lru_cache(None)
     def sources(name):
+        """The local source files importing ``name`` executes: (file, module name), its packages first."""
         locations, found, parts = None, [], []
         for part in name.split("."):
             parts.append(part)
@@ -330,24 +336,39 @@ def local_module_files(path: str, module: str = "") -> list[str]:
             locations = spec.submodule_search_locations
             if locations is None:
                 break
-        return found
+        return tuple(found)
 
-    seen, todo = {}, [(os.path.realpath(path), module), *sources(module)] if module else [(os.path.realpath(path), "")]
+    def modules(name):  # (file, module, follow its imports): only the module named itself is followed
+        return [(f, m, m == name) for f, m in sources(name)]
+
+    def resolve(entry):
+        if isinstance(entry, str):  # import a.b.c
+            return modules(entry)
+        base, alias = entry  # from base import alias: a submodule, else a name the package itself defines
+        sub = f"{base}.{alias}"
+        found = modules(sub) if alias != "*" else []
+        return found if found and found[-1][1] == sub else modules(base)
+
+    hashed, followed = set(), set()
+    todo = [(os.path.realpath(path), module, True)] + ([(f, m, False) for f, m, _ in modules(module)]
+                                                       if module else [])
     while todo:
-        f, mod = todo.pop()
-        if f in seen:
+        f, mod, follow = todo.pop()
+        hashed.add(f)
+        if not follow or f in followed:
             continue
-        seen[f] = mod
-        for name in _imports(f, mod):
-            todo.extend(sources(name))
-    return sorted(seen)
+        followed.add(f)
+        for entry in _imports(f, mod):
+            todo.extend(resolve(entry))
+    return sorted(hashed)
 
 
-_IMPORTS: dict = {}  # (file, module, mtime, size): the module names it imports
+_IMPORTS: dict = {}  # (file, module, mtime, size): what it imports
 
 
-def _imports(path: str, module: str) -> list[str]:
-    """The absolute names of the modules ``path`` (the module ``module``) imports, relative imports resolved."""
+def _imports(path: str, module: str) -> list:
+    """What ``path`` (the module ``module``) imports, relative imports resolved, anywhere in the file (function
+    bodies included): a module name for ``import a.b``, (base, name) for ``from base import name``."""
     import ast
     try:
         st = os.stat(path)
@@ -372,6 +393,9 @@ def _imports(path: str, module: str) -> list[str]:
                 parts = pkg.split(".") if pkg else []
                 parts = parts[:len(parts) - node.level + 1] if node.level > 1 else parts
                 base = ".".join([*parts, *([base] if base else [])])
-            names += [n for n in (base, *(f"{base}.{a.name}" if base else a.name for a in node.names)) if n]
+            if base:
+                names += [(base, a.name) for a in node.names]
+            else:  # from . import x outside a known package: x as a top-level module
+                names += [a.name for a in node.names]
     _IMPORTS[key] = names
     return names

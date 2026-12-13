@@ -54,6 +54,15 @@ run's inputs, its work directory and the PDK files sipath reads; anything
 else (a PDK's Verilog models, the plugin's data) is mounted first, with
 `sipath.tools.run.mount(ctx, path)` or `run_tool(..., mounts=[...])`.
 
+A plugin step's code is part of the run's identity, so a resume runs it
+again after an edit: its module and the modules of the plugin's own that it
+imports, transitively, including imports inside functions (#221). A package's
+`__init__.py` that is only on the way to a module (`from . import x`, `import
+pkg.x`) counts as a file without what it imports, so a plugin whose
+`__init__` imports every step module does not make each step depend on all
+of them; a name taken from the package itself (`from pkg import f`) follows
+the `__init__` and its imports.
+
 A step adds its own results to the run's verdict (#219) with
 `ctx.outputs["checks"] = {"dft": {"status": "passed", "required": True,
 "detail": "...", "evidence": [path]}}`. Status is passed, failed,
