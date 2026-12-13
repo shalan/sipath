@@ -54,7 +54,7 @@ on any import that crosses these rules.
 | `fingerprint.py` | what a run's results depend on (input file contents, the resolved design, PDK, tools, result-changing config), as hashes; each attempt's fingerprint, which a resume compares |
 | `params.py`, `config.py` | step parameter and design-file declarations; run configuration |
 | `scores.py`, `recipes.py` | named scores; ABC recipes and objective sets (`synth_recipes/`) |
-| `registry.py` | extension points (steps, scores, checks, harnesses, templates, extensions), the step table and the core's built-in defaults |
+| `registry.py` | extension points (steps, scores, checks, harnesses, templates, extensions, report sections), the step table and the core's built-in defaults |
 | `report.py` | run reports (`report.md`, `report.html`) from `graph.json` |
 | `toolchain.py`, `toolchain.json` | the locked images and open_pdks release; a PDK tree's release |
 | `convergence.py` | read-only diagnostics of a bounded search: compares the artifacts of completed branches; changes no decision |

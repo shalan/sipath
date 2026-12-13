@@ -27,6 +27,9 @@ A plugin is a Python module that registers what it adds when imported::
     @registry.supply_adapter("my_ram_supplies")
     def my_ram_supplies(req): ...          # a macro's own supply-pin geometry (sipath.powerconnect)
 
+    @registry.report_section("Coverage")
+    def coverage(run): ...                 # Markdown for the run report, or None to leave it out
+
 It is loaded by a design file (``plugins: [mypkg.sipath_ext]``, imported
 before the file is validated) or, for an installed package, through the
 ``sipath.plugins`` entry-point group. Registered steps get what built-in steps
@@ -41,7 +44,10 @@ it returns a dict with ``pass`` (and anything else to report) and fails
 signoff when it is required (``require``) and does not pass. A supply adapter
 connects the supply pins of the macros that name it (``supply_adapter``) which
 pdngen left off the grid, in place of the generic strap; what it draws is
-checked as the generic straps are (sipath.powerconnect.SupplyRequest).
+checked as the generic straps are (sipath.powerconnect.SupplyRequest). A
+report section adds a part to the run report after its Steps table; a step
+puts a result in the run's verdict with ``ctx.outputs["checks"]``
+(sipath.verdict).
 """
 from __future__ import annotations
 
@@ -73,6 +79,8 @@ TEMPLATES: dict[str, str] = {}  # design template name -> its directory (sipath.
 # supply adapter name -> fn(req: sipath.powerconnect.SupplyRequest) -> {"ok": bool, "why": [...], ...}: a macro's own
 # hookup of a supply pin pdngen left off the grid (``supply_adapter`` on the macro)
 SUPPLY_ADAPTERS: dict[str, Callable] = {}
+# run report section title -> fn(run) -> Markdown or None (sipath.report: after the Steps table, in registration order)
+REPORT_SECTIONS: dict[str, Callable] = {}
 _LOADED: set[str] = set()
 _ENTRY_POINTS_DONE = False
 # What the core runs by default, named like plugins (module or module:attribute) and imported on first
@@ -229,6 +237,27 @@ def register_check(name: str, fn: Callable, required: bool = False, replace: boo
 def check(name: str, required: bool = False):
     def wrap(fn):
         return register_check(name, fn, required)
+    return wrap
+
+
+# -------------------------------------------------------------- report sections
+def register_report_section(title: str, fn: Callable, replace: bool = False):
+    """A part of the run report (report.md, report.html) after its Steps table, under ``## <title>``.
+    ``fn(run)`` gets what the report is made from (sipath.report.collect: "workdir", "chain" = the result's
+    attempts first step first, "steps", "verification", ...) and returns Markdown (tables, lists, links,
+    images, bold, code) or None to leave the section out. A section that raises shows its error instead; it
+    never stops the report."""
+    if not isinstance(title, str) or not title.strip():
+        raise RegistryError("a report section needs a title")
+    if title in REPORT_SECTIONS and not replace:
+        raise RegistryError(f"report section {title!r} is already registered")
+    REPORT_SECTIONS[title] = fn
+    return fn
+
+
+def report_section(title: str):
+    def wrap(fn):
+        return register_report_section(title, fn)
     return wrap
 
 

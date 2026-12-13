@@ -103,6 +103,7 @@ def collect(workdir: str, g: dict | None = None) -> dict:
             "steps": steps, "signoff": signoff, "ppa": ppa, "files": files, "pictures": pictures,
             "heatmaps": heatmaps, "stale": g.get("stale") or [], "verification": verdict.verify(g),
             "head": chain[-1]["id"] if chain else None, "decisions": g.get("decisions") or [],
+            "workdir": workdir, "chain": chain,
             "convergence": convergence.analyze(g)}
 
 
@@ -154,6 +155,7 @@ def markdown(workdir: str, r: dict) -> str:
         mark = "" if not s["selected"] or s["on_chain"] else " (branch)"
         out.append(f"| {s['name']} | {ok}/{len(s['attempts'])} | {s['selected'] or 'none'}{mark} | "
                    f"{_fmt(sel.get('seconds')) if sel else '-'} | {key or '-'} |")
+    out += _sections(r)
     if r.get("stale"):
         out += ["", "## Ran again on resume", "", "Recorded results not reused; their attempts are kept as `stale`.", ""]
         out += [f"- {s['step']}: {s['reason']}" for s in r["stale"]]
@@ -236,6 +238,21 @@ def markdown(workdir: str, r: dict) -> str:
         out += ["", "## Files", ""] + [f"- {aid} {k}: [{os.path.basename(p)}]({_rel(p, workdir)})"
                                        for aid, k, p in r["files"]]
     return "\n".join(out) + "\n"
+
+
+def _sections(r: dict) -> list[str]:
+    """The registered report sections (sipath.registry.report_section, #219): each one's Markdown under its
+    title; a section that raises shows its error, and one that returns nothing is left out."""
+    from . import registry
+    out = []
+    for title, fn in list(registry.REPORT_SECTIONS.items()):
+        try:
+            body = fn(r)
+        except Exception as e:  # noqa: BLE001 - a plugin's section never stops the report
+            body = f"Section not written: {type(e).__name__}: {e}"
+        if body:
+            out += ["", f"## {title}", "", str(body).strip()]
+    return out
 
 
 def to_html(md: str, title: str) -> str:
