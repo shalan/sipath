@@ -32,9 +32,9 @@ def global_route_allow_congestion(s, report: str):
 
 def global_route_repair_script(pdk):
     """The commands shared by execution and the pre-repair replay bundle."""
-    return ("global_route -start_incremental\nestimate_parasitics -global_routing\n"
-            f"repair_design{tcl.design_margins(pdk)}\n"
-            "repair_timing -setup -hold -repair_tns 100" + tcl.margins(pdk, "hold_route"))
+    return ("global_route -start_incremental\nestimate_parasitics -global_routing\n" +
+            tcl.fanout_headroom(pdk, f"repair_design{tcl.design_margins(pdk)}\n"
+                                     "repair_timing -setup -hold -repair_tns 100" + tcl.margins(pdk, "hold_route")))
 
 
 def repair_on_global_routes(s, pdk):

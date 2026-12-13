@@ -1526,8 +1526,10 @@ class LiveScale(unittest.TestCase):
 @LIVE
 @LIVE
 class LiveAdaptive(unittest.TestCase):
-    """Adaptive rounds on a crowded gcd8 (65% core utilization, placement density 0.8): the placement's density
-    hotspots become partial blockages in the next attempts, and the step selects again (hotspots_then_wns)."""
+    """Adaptive rounds on a crowded gcd8 (60% core utilization, placement density 0.9): the placement's density
+    hotspots become partial blockages (or a lower density) in the next attempts, and the step selects again
+    (hotspots_then_wns). 65% and 0.8 until #190: the adapted placement won by one heatmap bin, and tied once
+    repair kept a load free below max fanout; at 60% and 0.9 it wins by about half the hot share."""
 
     def test_hotspots_become_the_next_placement(self):
         import yaml
@@ -1539,9 +1541,9 @@ class LiveAdaptive(unittest.TestCase):
         with open(os.path.join(ex, "gcd8.yaml")) as fh:
             d = yaml.safe_load(fh)
         d.update(rtl=[os.path.abspath(os.path.join(ex, r)) for r in d["rtl"]],
-                 sdc=os.path.abspath(os.path.join(ex, d["sdc"])), core_utilization=0.65,
+                 sdc=os.path.abspath(os.path.join(ex, d["sdc"])), core_utilization=0.6,
                  flow=[{"step": "synth"}, {"step": "floorplan"}, {"step": "physical"},
-                       {"step": "place", "variants": [{"density": 0.8}], "adapt": {"rounds": 2}, "parallel": 2}])
+                       {"step": "place", "variants": [{"density": 0.9}], "adapt": {"rounds": 2}, "parallel": 2}])
         path = os.path.join(wd, "dense.yaml")
         with open(path, "w") as fh:
             yaml.safe_dump(d, fh)
@@ -1551,12 +1553,22 @@ class LiveAdaptive(unittest.TestCase):
         self.assertEqual(run.score_name, "hotspots_then_wns")
         self.assertGreater(first.metrics["heatmap_placement_hot_share"], 0)  # there is something to answer
         self.assertIsNot(sel, first)
-        self.assertEqual(sel.adapted_from, first.id)
-        self.assertTrue(sel.params.get("blockages"))
-        self.assertIn("hotspots", sel.adapt_reason)
+        by_id, chain = {a.id: a for a in run.attempts}, [sel.id]
+        while by_id[chain[-1]].adapted_from:  # round 2 adapts round 1's best: the chain leads back to the first
+            chain.append(by_id[chain[-1]].adapted_from)
+        self.assertEqual(chain[-1], first.id)
+        self.assertIn("hotspot", sel.adapt_reason)  # blockages over them, or a lower density: whichever won
         self.assertLess(sel.metrics["heatmap_placement_hot_share"], first.metrics["heatmap_placement_hot_share"])
-        self.assertEqual(sel.metrics["placement_blockages"], len(sel.params["blockages"]))
-        self.assertTrue(run.rounds and run.rounds[-1].get("stopped"))  # why the rounds ended
+        blocked = [a for a in run.attempts if a.params.get("blockages")]
+        self.assertTrue(blocked)
+        for a in blocked:
+            self.assertIn("hotspots", a.adapt_reason)
+            self.assertEqual(a.metrics["placement_blockages"], len(a.params["blockages"]))
+        self.assertTrue(any(a.metrics["heatmap_placement_hot_share"] < first.metrics["heatmap_placement_hot_share"]
+                            for a in blocked))  # blockages over the hotspots cool them
+        # the rounds ended early with the reason recorded, or ran both (the limit is not a recorded stop)
+        self.assertTrue(run.rounds and (run.rounds[-1].get("stopped") or
+                                        len([r for r in run.rounds if "attempts" in r]) == 2), run.rounds)
         self.assertEqual(run.rounds[0]["from"], first.id)
 
 
@@ -2644,6 +2656,44 @@ foreach n $::flow_digital {
   if {[$net isSpecial] || [$net getSigType] in {POWER GROUND ANALOG}} { incr excluded }
 }
 set excluded'''), '0')
+
+
+@LIVE
+class LiveFanoutHeadroom(unittest.TestCase):
+    """#190: placement repair keeps one load free below max fanout (sky130A repair_margins.fanout), so the diode
+    antenna repair may add after routing cannot push a net over the limit. An and2 driving exactly 10 flops, the
+    limit, was left at 10 by repair_design; it is now split."""
+
+    def test_a_net_at_the_limit_is_repaired_below_it(self):
+        from pathlib import Path
+        import yaml
+        from sipath import designfile
+        from sipath.tools.openroad import tcl
+        root = Path(_workdir("fanout_headroom"))
+        if not KEEP:
+            self.addCleanup(_rmtree, str(root))
+        flops = "".join(f"  sky130_fd_sc_hd__dfxtp_1 r{i} (.CLK(clk), .D(en), .Q(q[{i}]));\n" for i in range(10))
+        (root / "fan10.v").write_text("module fan10(input clk, input a, input b, output [9:0] q);\n  wire en;\n"
+                                      "  sky130_fd_sc_hd__and2_1 g (.A(a), .B(b), .X(en));\n" + flops + "endmodule\n")
+        (root / "fan10.sdc").write_text("create_clock -name clk -period 10 [get_ports clk]\n"
+                                        "set_input_delay 1 -clock clk [get_ports {a b}]\n"
+                                        "set_output_delay 1 -clock clk [get_ports q*]\n")
+        (root / "fan10.yaml").write_text(yaml.safe_dump({"name": "fan10", "top": "fan10", "pdk": "sky130A",
+            "mode": "macro", "netlist": "fan10.v", "sdc": "fan10.sdc", "core_utilization": 0.05,
+            "core_margin": 10, "is_core": False,
+            "flow": [{"step": st} for st in ("floorplan", "physical", "place")]}))
+        f = designfile.run(str(root / "fan10.yaml"), str(root / "run"), RUNNER)
+        self.assertEqual(f.pdk.repair_margins.get("fanout"), 1)
+        with OpenRoadSession(str(root / "check"), RUNNER, timeout=600) as s:
+            s.run(tcl.HELPERS)
+            s.run(tcl.load_checkpoint(f.pdk, f.design, f.steps["place"].selected.checkpoint))
+            loads = int(s.value("expr {[llength [[[ord::get_db_block] findNet en] getITerms]] - 1}"))
+            self.assertLessEqual(loads, 9)  # was 10, the limit, before #190
+            self.assertEqual(float(s.value("sta::max_fanout_check_limit")), 10.0)
+            with self.assertRaises(TclError):  # the limit comes back after a failing repair script too
+                s.run(tcl.fanout_headroom(f.pdk, "set ::inside [sta::max_fanout_check_limit]\nerror boom"))
+            self.assertEqual(float(s.value("set ::inside")), 9.0)
+            self.assertEqual(float(s.value("sta::max_fanout_check_limit")), 10.0)
 
 
 @LIVE

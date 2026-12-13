@@ -176,6 +176,11 @@ else (a PDK's Verilog models, the plugin's data) is mounted first, with
   `estimate_parasitics -placement`, `repair_design`, `repair_timing`,
   `detailed_placement`, `improve_placement`, `optimize_mirroring`, then
   `check_placement`. `repair_tie_fanout` first: one tie cell per load.
+- Repair keeps the PDK's `repair_margins.fanout` loads free below the fanout
+  limit in effect (sky130: 1 below 10), here and on the global routes, and
+  puts the limit back after. A diode added later by antenna repair is one
+  more load, and a net repaired to exactly the limit then failed max fanout
+  at signoff (#190: a picorv32 repeater with 10 loads and a diode).
 - The target density global placement used is the `placement_density`
   metric. gpl raises a target below what the free area allows (GPL-0302), so
   every lower `density` places alike; the step's `density` output says when

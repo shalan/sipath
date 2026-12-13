@@ -3186,6 +3186,27 @@ class Harnesses(unittest.TestCase):
         self.assertEqual(calls, ["route_repair_2"])  # no route_repair_3
         self.assertIn("not met by sizing in this core", r.selected.outputs["drv_passes_stopped"])
 
+    def test_fanout_headroom_wraps_repair_only_with_a_margin(self):
+        """#190: repair keeps repair_margins.fanout loads free below the limit in effect, restored after."""
+        from types import SimpleNamespace
+        from sipath.tools.openroad import tcl as T
+        from sipath.tools.openroad.ops import route as route_ops
+        self.assertEqual(T.fanout_headroom(None, "repair_design"), "repair_design")
+        self.assertEqual(T.fanout_headroom(SimpleNamespace(repair_margins={"slew": 15}), "x"), "x")
+        pdk = SimpleNamespace(repair_margins={"fanout": 1.0})
+        w = T.fanout_headroom(pdk, "repair_design")
+        self.assertIn("set ::flow_fanout_limit [sta::max_fanout_check_limit]", w)
+        self.assertIn("set_max_fanout [expr {$::flow_fanout_limit - 1}] [current_design]", w)
+        self.assertIn("try {\nrepair_design\n} finally {", w)
+        self.assertTrue(w.rstrip().endswith("set_max_fanout $::flow_fanout_limit [current_design] }\n}"))
+        for script in (T.repair_after_place(None, pdk), route_ops.global_route_repair_script(pdk)):
+            body = script[script.index("try {"):]
+            self.assertIn("repair_design", body)
+            self.assertIn("repair_timing", body)
+        import yaml  # the YAML itself: loading the PDK needs its files, absent on the unit runners
+        with open(os.path.join(os.path.dirname(T.__file__), "..", "..", "pdks", "sky130A.yaml")) as fh:
+            self.assertEqual(yaml.safe_load(fh)["repair_margins"]["fanout"], 1)
+
     def test_drv_sizing_reports_within_the_repair_margins(self):
         """A pin just under the limit before the patch route is often over it after: size from the PDK's limits
         less its repair margins, restored after the report, and never in place of a custom effective limit."""
