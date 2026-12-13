@@ -23,13 +23,22 @@ and returns:
 
 A later attempt in the chain overrides an earlier one's result for the same
 check (a quick signoff, then the full one).
+
+Any step, a plugin's included, adds checks of its own by recording
+``ctx.outputs["checks"] = {name: {"status", "required", "detail", "evidence"}}``
+(status passed, failed, inconclusive or skipped; required defaults to true;
+evidence, optional, is the file or files the result rests on). They count as
+the built-in checks do: a required one that failed fails the verification, a
+later change to the design makes it stale, and a passed one whose evidence is
+missing is inconclusive. A name sipath uses for its own checks is kept apart
+as ``<step>:<name>``.
 """
 from __future__ import annotations
 
 import json
 import os
 
-from .params import SIGNOFF_REQUIRED
+from .params import SIGNOFF_CHECKS, SIGNOFF_OPTIONAL, SIGNOFF_REQUIRED
 
 TIMING = ("setup", "hold", "drv", "annotation", "unconstrained")
 
@@ -294,6 +303,47 @@ def _precheck(a: dict, checks: dict):
         checks["precheck"] = {"status": "failed", "required": True, "attempt": a["id"], "detail": res["error"]}
 
 
+STEP_CHECK_STATUSES = ("passed", "failed", "inconclusive", "skipped")
+
+
+def _own_check(name: str) -> bool:
+    """A name the verdict gives sipath's own checks."""
+    return (name in SIGNOFF_CHECKS or name in SIGNOFF_OPTIONAL or name in ("equivalence", "precheck", "signoff")
+            or name.startswith(("precheck:", "signoff evidence")))
+
+
+def _step_checks(a: dict, checks: dict) -> list[str]:
+    """The checks a step recorded in ``outputs["checks"]`` (#219); returns their names in the verdict."""
+    rec = (a.get("outputs") or {}).get("checks")
+    if rec is None:
+        return []
+    if not isinstance(rec, dict):
+        key = f"checks ({a['id']})"
+        checks[key] = {"status": "inconclusive", "required": True, "attempt": a["id"],
+                       "detail": "outputs[\"checks\"] is not a mapping of check names to results"}
+        return [key]
+    names = []
+    for name, v in rec.items():
+        key = f"{a.get('step')}:{name}" if _own_check(str(name)) else str(name)
+        names.append(key)
+        if (not isinstance(v, dict) or v.get("status") not in STEP_CHECK_STATUSES
+                or not isinstance(v.get("required", True), bool)):
+            checks[key] = {"status": "inconclusive", "required": True, "attempt": a["id"],
+                           "detail": f"not a check result (status one of {', '.join(STEP_CHECK_STATUSES)}, "
+                                     f"required true or false): {str(v)[:200]}"}
+            continue
+        st, detail = v["status"], str(v.get("detail") or "")
+        ev = v.get("evidence")
+        files = [ev] if isinstance(ev, str) else ev if isinstance(ev, list) else [] if ev is None else [ev]
+        missing = [f for f in files if not isinstance(f, str) or not os.path.isfile(f)]
+        if missing and st == "passed":  # a result without its file is not a pass (#104)
+            st, detail = "inconclusive", f"evidence missing: {missing[:3]}; recorded as passed" + (
+                f" ({detail})" if detail else "")
+        checks[key] = {"status": st, "required": v.get("required", True), "attempt": a["id"],
+                       "detail": detail[:300]}
+    return names
+
+
 # steps that check or export the design without changing it: what they check stays current after them
 NON_MODIFYING = {"signoff", "views", "precheck", "ppa", "integrate"}
 
@@ -315,6 +365,7 @@ def verify(g: dict) -> dict:
     chain, execution, notes = _chain(g)
     checks, omitted = {}, []
     signoffs = []
+    step_checks = set()  # names of the checks steps recorded themselves (#219)
     rtl = False
     position = {a["id"]: i for i, a in enumerate(chain)}
 
@@ -335,6 +386,7 @@ def verify(g: dict) -> dict:
             if s is not None:
                 signoffs.append(s)
         _precheck(a, checks)
+        step_checks.update(_step_checks(a, checks))
         if (a.get("outputs") or {}).get("drv_passes_stopped"):  # driver repair stopped short of the core (#134)
             notes.append(f"{a['step']}: no further driver-repair pass: {a['outputs']['drv_passes_stopped']}")
     # a check holds for the design it saw: one followed by a change (an ECO, a re-route) is stale, not passed
@@ -349,6 +401,8 @@ def verify(g: dict) -> dict:
     stale = sorted(n for n, c in checks.items() if c["status"] == "stale")
     if stale:
         omitted.append(f"{', '.join(stale)} (stale: run them again on the changed design)")
+    omitted += [f"{n} (skipped" + (f": {checks[n]['detail']}" if checks[n]["detail"] else "") + ")"
+                for n in sorted(step_checks) if checks[n]["status"] == "skipped" and checks[n]["required"]]
     ran = {c for s in signoffs for c in s.get("checks") or []}
     layout = any(a.get("step") not in ("synth",) and a.get("kind") != "tool" for a in chain)
     if layout:

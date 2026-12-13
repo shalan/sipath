@@ -2701,6 +2701,7 @@ class Plugins(unittest.TestCase):
         scores.SCORES.pop("fewest_cells", None)
         registry.CHECKS.pop("cell_budget", None)
         registry.EXTENSIONS.pop("example", None)
+        registry.REPORT_SECTIONS.pop("Cell census", None)
         for k in [k for k in registry.SUPPLY_ADAPTERS if "listed_shapes" in k or k.startswith("sipath.tests")]:
             registry.SUPPLY_ADAPTERS.pop(k)
         registry._LOADED.discard("sipath.examples.plugin_example")
@@ -4508,6 +4509,119 @@ class Verdict(unittest.TestCase):
             v = verdict.verify(g)
             self.assertIn(f"floorplan: no further driver-repair pass: {why}", v["notes"])
             self.assertEqual(v["verification"], "failed")  # the violations still fail signoff
+
+    def step_check(self, g, checks, step="dft_replay"):
+        """A tool step after signoff that records its own checks (outputs["checks"], #219)."""
+        g["attempts"].append({"id": f"{step}.0", "step": step, "kind": "tool", "parent": "signoff.0", "params": {},
+                              "outputs": {"checks": checks}})
+        g["steps"][step] = {"selected": f"{step}.0", "parent": "signoff.0"}
+        return g
+
+    def test_a_step_records_its_own_checks(self):
+        """#219: a step's outputs["checks"] join the verdict: a required failure fails it (and the exit status),
+        a passed result without its evidence file is inconclusive, a skipped required one is omitted, an optional
+        failure does not fail it, a malformed one is inconclusive, sipath's own names are kept apart, and a check
+        followed by a change to the design is stale."""
+        from sipath import verdict
+        eq_ok = {"result": "equivalent for 10 cycles from reset", "depth": 10}
+        with tempfile.TemporaryDirectory() as td:
+            ev = os.path.join(td, "dft_report.md")
+            with open(ev, "w") as fh:
+                fh.write("ok")
+
+            def run(checks):
+                return verdict.verify(self.step_check(self.chain(td, eq_ok, self.signoff(td, "ok")), checks))
+            v = run({"dft": {"status": "passed", "detail": "coverage 99 %", "evidence": [ev]}})
+            self.assertEqual(v["verification"], "passed")
+            self.assertEqual(v["checks"]["dft"], {"status": "passed", "required": True, "attempt": "dft_replay.0",
+                                                  "detail": "coverage 99 %"})
+            v = run({"dft": {"status": "failed", "detail": "3 of 8 patterns failed"}})
+            self.assertEqual((v["verification"], verdict.exit_code(v)), ("failed", 1))
+            self.assertIn("failed: dft", verdict.line(v))
+            v = run({"dft": {"status": "failed", "required": False}})
+            self.assertEqual(v["verification"], "passed")
+            v = run({"dft": {"status": "passed", "evidence": os.path.join(td, "gone.md")}})
+            self.assertEqual((v["verification"], v["checks"]["dft"]["status"]), ("inconclusive", "inconclusive"))
+            self.assertIn("evidence missing", v["checks"]["dft"]["detail"])
+            v = run({"dft": {"status": "skipped", "detail": "no patterns"}})
+            self.assertEqual((v["verification"], v["omitted"]), ("omitted", ["dft (skipped: no patterns)"]))
+            for bad in ({"status": "ok"}, {"status": "passed", "required": "yes"}, "passed"):
+                v = run({"dft": bad})
+                self.assertEqual((v["verification"], v["checks"]["dft"]["status"]), ("inconclusive", "inconclusive"))
+            v = run(["dft"])
+            self.assertEqual(v["checks"]["checks (dft_replay.0)"]["status"], "inconclusive")
+            v = run({"drc": {"status": "failed", "detail": "the plugin's own rule deck"}})
+            self.assertEqual((v["checks"]["drc"]["status"], v["checks"]["dft_replay:drc"]["status"]),
+                             ("passed", "failed"))
+            self.assertEqual(v["verification"], "failed")
+            g = self.chain(td, eq_ok, self.signoff(td, "ok"))
+            g["attempts"][0]["outputs"]["checks"] = {"netlist_rules": {"status": "passed"}}  # floorplan follows
+            v = verdict.verify(g)
+            self.assertEqual(v["checks"]["netlist_rules"]["status"], "stale")
+
+    def test_a_flow_step_check_reaches_graph_and_verdict(self):
+        """#219 on a real Flow: a step's outputs["checks"] are kept in graph.json and its saved verdict; the run's
+        verification fails on a required failure."""
+        from sipath import demo, verdict
+        from sipath.scheduler import Flow
+        inner = demo.fake_step()
+
+        def checking(ctx):
+            inner(ctx)
+            ev = ctx.path("rules.txt")
+            with open(ev, "w") as fh:
+                fh.write("2 violations")
+            ctx.outputs["checks"] = {"house_rules": {"status": "failed", "detail": "2 violations",
+                                                     "evidence": [ev]}}
+        with tempfile.TemporaryDirectory() as td:
+            f = Flow(Design("fake", "fake", "x.v", "x.sdc", "macro", floorplan_def="x.def"), sky130hd("/p"), td,
+                     demo.fake_factory(), validate_inputs=False)
+            f.step("a", checking, score="setup_wns")
+            g = _read_json(os.path.join(td, "graph.json"))
+            c = g["verification"]["checks"]["house_rules"]
+            self.assertEqual((c["status"], c["attempt"], g["verification"]["verification"]), ("failed", "a.0", "failed"))
+            self.assertEqual(verdict.exit_code(f.verification()), 1)
+
+    def test_a_plugin_report_section_and_check_reach_the_report(self):
+        """#219: `sipath report` loads the run's plugins again: the example plugin's "Cell census" section follows
+        the Steps table, and a step's check is in the verification table; a section that raises shows its error and
+        the report is still written."""
+        import subprocess
+        from pathlib import Path
+        from sipath import registry, report
+        eq_ok = {"result": "equivalent for 10 cycles from reset", "depth": 10}
+        with tempfile.TemporaryDirectory() as td:
+            g = self.step_check(self.chain(td, eq_ok, self.signoff(td, "ok")),
+                                {"cell_limit": {"status": "failed", "detail": "1203 cells, limit 1000"}})
+            g["attempts"].insert(2, {"id": "cell_census.0", "step": "cell_census", "kind": "step",
+                                     "parent": "floorplan.0", "params": {"prefix": ""},
+                                     "outputs": {"check_only": "census"}, "metrics": {"census_cells": 1203}})
+            g["attempts"][3]["parent"] = "cell_census.0"
+            g["steps"] = {k: g["steps"][k] for k in ("synth", "floorplan")} | {
+                "cell_census": {"selected": "cell_census.0", "parent": "floorplan.0"},
+                "signoff": {"selected": "signoff.0", "parent": "cell_census.0"},
+                "dft_replay": g["steps"]["dft_replay"]}
+            g["provenance"] = {"plugins": {"plugins": ["sipath.examples.plugin_example"]}}
+            Path(td, "graph.json").write_text(json.dumps(g))
+            subprocess.run([sys.executable, "-m", "sipath", "report", td], check=True, capture_output=True)
+            md = Path(td, "report.md").read_text()
+            self.assertIn("## Verification: FAILED", md)
+            self.assertIn("| cell_limit | failed | yes | dft_replay.0 | 1203 cells, limit 1000 |", md)
+            self.assertLess(md.index("## Steps"), md.index("## Cell census"))
+            self.assertIn("| cell_census.0 | (all) | 1203 |", md)
+            self.assertIn("<h2>Cell census</h2>", Path(td, "report.html").read_text())
+
+            def broken(run):
+                raise KeyError("no such attempt")
+            registry.register_report_section("Broken", broken)
+            try:
+                with self.assertRaises(registry.RegistryError):
+                    registry.register_report_section("Broken", broken)
+                report.write(td)
+            finally:
+                registry.REPORT_SECTIONS.pop("Broken")
+            self.assertIn("## Broken\n\nSection not written: KeyError: 'no such attempt'",
+                          Path(td, "report.md").read_text())
 
     def test_statuses(self):
         from sipath import verdict

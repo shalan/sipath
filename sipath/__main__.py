@@ -268,8 +268,19 @@ def _main(argv) -> int:
             print(viz.draw(odb, out, ring_only="--ring" in argv) if cmd == "draw" else viz.render(odb, out))
         return 0
     if cmd == "report":
-        from . import report
+        import json
+        from . import registry, report
         wd = os.path.abspath(argv[1]) if len(argv) > 1 else os.getcwd()
+        try:  # the run's plugins, for their report sections (#219)
+            with open(os.path.join(wd, "graph.json")) as fh:
+                names = ((json.load(fh).get("provenance") or {}).get("plugins") or {}).get("plugins") or []
+        except (OSError, ValueError, AttributeError):
+            names = []  # report.write says what is wrong with graph.json
+        for name in names:
+            try:
+                registry.load_plugins([name])
+            except Exception as e:  # noqa: BLE001 - a plugin that does not load costs its sections, not the report
+                print(f"warning: {e}; its report sections are left out", file=sys.stderr)
         if "--render" in argv:  # the last selected checkpoint that is a database
             from .viz import checkpoints, render
             try:

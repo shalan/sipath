@@ -12,6 +12,8 @@ Load it from a design file::
     - step: signoff            # cell_budget runs with the built-in checks
 
 or list it with ``python3 -m sipath plugins sipath.examples.plugin_example``.
+The run report gets a "Cell census" section when the result's chain has a
+cell_census attempt.
 
 ``listed_shapes`` is a supply adapter: a macro names it to have the supply pins
 pdngen leaves off the grid wired with the shapes its options list::
@@ -42,6 +44,17 @@ def cell_census(ctx):
         "set n 0; foreach i [[ord::get_db_block] getInsts] { "
         f"if {{[string first {{{prefix}}} [$i getName]] == 0}} {{ incr n }} }}; set n"))
     ctx.metrics["census_cells"] = n
+
+
+@registry.report_section("Cell census")
+def census_section(run):
+    """The instance counts of the result's cell_census attempts (None: the section is left out)."""
+    rows = [(a["id"], (a.get("params") or {}).get("prefix") or "(all)", a["metrics"]["census_cells"])
+            for a in run["chain"] if a.get("step") == "cell_census" and "census_cells" in (a.get("metrics") or {})]
+    if not rows:
+        return None
+    return "\n".join(["| attempt | prefix | instances |", "|---|---|---|"]
+                     + [f"| {aid} | {prefix} | {n} |" for aid, prefix, n in rows])
 
 
 @registry.score
