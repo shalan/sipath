@@ -2,8 +2,8 @@
 // Written for SiFT from the standard (Apache-2.0, as sipath); no third-party code.
 //
 // Instructions (IR_LEN 4): EXTEST 0000, SAMPLE/PRELOAD 0001, IDCODE 0010, INTEST 0011,
-// SCAN 0100 (with HAS_SCAN), BYPASS 1111 (and every code not listed). IDCODE is selected
-// in Test-Logic-Reset.
+// SCAN 0100 (with HAS_SCAN), SCAN_AS 0101 (with HAS_AT_SPEED), BYPASS 1111 (and every code
+// not listed). IDCODE is selected in Test-Logic-Reset.
 //
 // SCAN: the data register is the boundary register followed by the scan chains (bsr_tdo
 // -> chain 0 -> ... -> scan_tdo). The core's clocks are TCK, enabled only for the rising
@@ -12,10 +12,18 @@
 // shift stage and do not capture; output cells capture the core's outputs.
 // Every flip-flop is reset by trst_n: held low during scan test, the TAP stays in
 // Test-Logic-Reset and every boundary cell passes its pin straight through.
+//
+// SCAN_AS: SCAN with at_speed on, for an on-chip clock control at each clock: scan_clk is its
+// slow clock, scan_sel its test mode. Scan enable falls in Exit1-DR and rises again in the next
+// Shift-DR, at least five TCK periods later (more with Run-Test/Idle cycles between); in that
+// time the clock control gives two pulses of the functional clock (launch and capture). The
+// TCK edge ending Capture-DR does not reach the core: the clock control has the functional
+// clock selected then.
 
 module sift_tap #(
     parameter [31:0] IDCODE = 32'h00000001,
-    parameter HAS_SCAN = 0
+    parameter HAS_SCAN = 0,
+    parameter HAS_AT_SPEED = 0
 ) (
     input  wire tck,
     input  wire tms,
@@ -35,6 +43,7 @@ module sift_tap #(
     output wire scan_sel,      // SCAN is the instruction: the core's clocks, scan enable and resets follow the TAP
     output reg  scan_se,       // the core's scan enable under SCAN
     output wire scan_clk,      // TCK, gated: the core's clock under SCAN
+    output wire scan_as,       // SCAN_AS is the instruction: the clock controls give the capture at speed
     input  wire scan_tdo       // last chain's scan-out
 );
     localparam [3:0] EXIT2_DR = 4'h0, EXIT1_DR = 4'h1, SHIFT_DR = 4'h2, PAUSE_DR = 4'h3,
@@ -42,7 +51,7 @@ module sift_tap #(
                      EXIT2_IR = 4'h8, EXIT1_IR = 4'h9, SHIFT_IR = 4'hA, PAUSE_IR = 4'hB,
                      IDLE = 4'hC, UPDATE_IR = 4'hD, CAPTURE_IR = 4'hE, RESET = 4'hF;
     localparam [3:0] I_EXTEST = 4'b0000, I_SAMPLE = 4'b0001, I_IDCODE = 4'b0010, I_INTEST = 4'b0011,
-                     I_SCAN = 4'b0100, I_BYPASS = 4'b1111;
+                     I_SCAN = 4'b0100, I_SCAN_AS = 4'b0101, I_BYPASS = 4'b1111;
 
     reg [3:0] state, next;
     always @(*) begin
@@ -80,7 +89,8 @@ module sift_tap #(
         else if (state == RESET)      ir <= I_IDCODE;
         else if (state == UPDATE_IR)  ir <= ir_sh;
 
-    assign scan_sel = HAS_SCAN && (ir == I_SCAN);
+    assign scan_as  = HAS_SCAN && HAS_AT_SPEED && (ir == I_SCAN_AS);
+    assign scan_sel = (HAS_SCAN && (ir == I_SCAN)) || scan_as;
     wire sel_bsr = (ir == I_EXTEST) | (ir == I_SAMPLE) | (ir == I_INTEST) | scan_sel;
     wire sel_id  = (ir == I_IDCODE);
 

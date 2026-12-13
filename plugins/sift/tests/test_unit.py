@@ -687,7 +687,7 @@ class BoundaryScan(unittest.TestCase):
         with self.assertRaises(ValueError):
             jtag.plan([Port("io", "inout")], set())
         w = jtag.wrapper("top", "top_core", self.PORTS, cells, self.PINS, 0x1234567F)
-        self.assertIn("sift_tap #(.IDCODE(32'h1234567f), .HAS_SCAN(0)) sift_jtag_tap", w)
+        self.assertIn("sift_tap #(.IDCODE(32'h1234567f), .HAS_SCAN(0), .HAS_AT_SPEED(0)) sift_jtag_tap", w)
         ws = jtag.wrapper("top", "top_core", self.PORTS, cells, self.PINS, 1,
                           scan={"clocks": ["clk"], "resets": {}, "buffer": ("BUF", "A", "X"),
                                 "mux": ("MUX", "A0", "A1", "S", "X")})
@@ -1264,6 +1264,12 @@ class ClockControl(unittest.TestCase):
         self.assertIn("cnt_0 != 2'd2", v)
         v2 = occ.rtl(1, (L["SICG"], L["SICG"].cg_pins), L.find("(a&!s)|(b&s)", ["a", "b", "s"]))
         self.assertIn(".SCE(1'b0)", v2)  # a gate with a test pin: tied off
+        b = occ.find_clock_buffer(L)
+        self.assertTrue(b[0].is_buffer)
+        v3 = occ.rtl(1, (c, pins), L.find("(a&!s)|(b&s)", ["a", "b", "s"]), b)
+        self.assertIn(f"{b[0].name} sift_occ_ckbuf_0 (.{b[1]['a']}(fast_0), .{b[2]}(fck_0));", v3)
+        self.assertIn("ICG sift_occ_icg_0 (.CLK(fck_0)", v3)
+        self.assertIn("always @(posedge fck_0 or posedge se)", v3)
 
     def test_insert(self):
         L, g, rec, text = self.inserted()
@@ -1379,8 +1385,109 @@ class ClockControl(unittest.TestCase):
         self.assertEqual((s["pins"]["shift_clock"], s["pins"]["at_speed"]), ("sift_shift_clk", "sift_at_speed"))
         d = types.SimpleNamespace(extensions={"sift": {"at_speed": {"mode": "occ"}, "access": "jtag",
                                                        "boundary_scan": {"enable": True}}})
+        self.assertEqual(config.settings(d)["access"], "jtag")
+        d = types.SimpleNamespace(extensions={"sift": {"at_speed": {"mode": "occ"}, "access": "both",
+                                                       "boundary_scan": {"enable": True}}})
         with self.assertRaises(ValueError):
             config.settings(d)
+
+
+class JtagAtSpeed(unittest.TestCase):
+    """at_speed.mode occ with access: jtag: the TAP's SCAN_AS, its nets for the clock control, the SVF and testbench
+    for transition patterns, the access view."""
+
+    def test_wrapper_bsdl(self):
+        from sipath_sift import jtag
+        scan = {"clocks": [], "resets": {}, "buffer": ("BUF", "A", "X"), "mux": ("MUX2", "A0", "A1", "S", "X"),
+                "at_speed": True}
+        w = jtag.wrapper("top", "top_core", BoundaryScan.PORTS, JtagScan.CELLS, BoundaryScan.PINS, 1, scan)
+        self.assertIn(".HAS_SCAN(1), .HAS_AT_SPEED(1))", w)
+        self.assertIn(".scan_as(sift_scan_as)", w)
+        self.assertIn("(* keep *) wire sift_scan_as;", w)
+        self.assertIn("(* keep *) wire sift_scan_clk;", w)  # the clock control's slow clock: no SCAN clock mux uses it
+        self.assertNotIn("clkmux", w)
+        self.assertIn("assign sift_c_clk = clk;", w)
+        b = jtag.bsdl("top", BoundaryScan.PORTS, JtagScan.CELLS, BoundaryScan.PINS, 1, scan=True, at_speed=True)
+        self.assertIn("SCAN (0100), SCAN_AS (0101)", b)
+        self.assertIn('INSTRUCTION_PRIVATE of top : entity is "SCAN, SCAN_AS";', b)
+
+    def test_rtl(self):
+        from sipath_sift import jtag
+        with open(jtag.RTL) as fh:
+            v = fh.read()
+        self.assertIn("assign scan_as  = HAS_SCAN && HAS_AT_SPEED && (ir == I_SCAN_AS);", v)
+        self.assertIn("assign scan_sel = (HAS_SCAN && (ir == I_SCAN)) || scan_as;", v)
+
+    def test_idle(self):
+        from sipath_sift import jtag
+        self.assertEqual(jtag.at_speed_idle(100, 10, 8), 0)  # 5 TCK of 100 ns hold 8 x 10 ns and a TCK
+        self.assertEqual(jtag.at_speed_idle(10, 10, 8), 4)  # 9 x 10 ns
+        self.assertEqual(jtag.at_speed_idle(20, 25, 8), 6)  # 220 / 20 = 11
+
+    def test_svf_testbench(self):
+        from sipath_sift import jtag
+        st = jtag.scan_streams(JtagScan().model(), JtagScan.CELLS, [], outputs=False)
+        self.assertEqual(st["tdo"], ["XXXXXX", "011XXX", "100XXX"])  # q.s output cell not compared
+        st2 = jtag.scan_streams(JtagScan().model(), JtagScan.CELLS, [])
+        self.assertTrue(all(a == b for a, b in zip(st["tdi"], st2["tdi"])))
+        v = jtag.svf("top", st, 100, ir=jtag.SCAN_AS_IR, idle=3, clocks={"clk": 10})
+        self.assertIn("SIR 4 TDI (5);", v)
+        self.assertIn("! clk must run free at 10 ns", v)
+        self.assertEqual(v.count("RUNTEST 3 TCK;"), 2)  # after the loads, not after the last unload
+        self.assertIn("transition (launch-on-capture, SCAN_AS)", v)
+        tb = jtag.scan_testbench("top", BoundaryScan.PORTS, BoundaryScan.PINS, st, {}, 100, 0, None, ir="0101",
+                                 idle=3, clocks={"clk": 10})
+        self.assertIn("sift_sir(4'b0101);", tb)
+        self.assertIn("repeat (3) sift_clock(0, 0);", tb)
+        self.assertIn("always #(5) clk = ~clk;", tb)
+
+    def test_streams_mask_outputs(self):
+        from sipath_sift import jtag
+        from types import SimpleNamespace
+        m = SimpleNamespace(pi=["d[0]", "d[1]"], po=["q"], inputs=[], chains=[{"length": 1}],
+                            patterns=[{"load": ["1"], "pi": "01", "unload": ["0"], "po": "1"}])
+        cells = [{"cell": 0, "bit": "q", "dir": "output"}]
+        self.assertEqual(jtag.scan_streams(m, cells, [])["tdo"][1], "01")
+        self.assertEqual(jtag.scan_streams(m, cells, [], outputs=False)["tdo"][1], "0X")
+
+    def test_tap_net_and_access(self):
+        from sipath_sift import access, jtag
+        m = parse_verilog("module top (sift_shift_clk, a, y);\n input sift_shift_clk; input a; output y;\n"
+                          "  MUX2 sift_occ_mux_0 (.A0(a), .A1(sift_shift_clk), .S(a), .X(y));\nendmodule\n", "top")
+        f = jtag.tap_net(m, lib(), "sift_scan_clk", "sift_shift_clk", "slow_buf", "slow", ())
+        self.assertEqual(f["fix"], "scan_slow_buf")
+        self.assertNotIn("sift_shift_clk", [p.name for p in m.ports])
+        b = {i.name: i for i in m.instances}[f["added"][0]]
+        self.assertEqual(sorted(b.conns.values()), ["sift_scan_clk", "sift_shift_clk"])
+        db_ = {"ports": {"se": "se", "si": ["si0"], "so": ["so0"], "tm": "tm", "virtual": True,
+                         "shift_clock": "sift_shift_clk", "at_speed": "sift_at_speed"}}
+        ins, outs, _, _ = access.port_nets(db_)
+        self.assertEqual(ins, ["se", "si0", "tm", "sift_shift_clk", "sift_at_speed"])
+        g = Graph(m, lib())
+        self.assertEqual(access.sinks(g, "sift_shift_clk"), [["sift_occ_mux_0", "A1"]])
+        v = access.cut(m, lib(), ["sift_shift_clk"], [], {}, {"sift_shift_clk": [["sift_occ_mux_0", "A1"]]})
+        self.assertIn("sift_shift_clk", [p.name for p in v.ports])
+
+    def test_equiv_holds_and_report(self):
+        from sipath_sift import faults_tdf
+        db2 = {**Report.DB, "ports": {**Report.DB["ports"], "virtual": True}, "jtag": {"cells": [], "pins": BoundaryScan.PINS},
+               "stitch": {**(Report.DB.get("stitch") or {}), "jtag_scan": {"nets": {}}},
+               "occ": {"domains": [{"clock": "clk", "out": "sift_occ_clk", "icg": "i", "mux": "m"}], "slow": "sift_shift_clk",
+                       "at_speed": "sift_at_speed", "pulses": 2, "sync": 2, "settle": 8, "cells": 9, "flops": 1}}
+        db2["atpg"] = {**Report.DB["atpg"], "transition": {"period_ns": 10, "faults": 10, "test_coverage_pct": 100,
+                                                          "fault_coverage_pct": 90, "patterns": 3, "classes": dict.fromkeys(
+                                                              faults_tdf.CLASSES, 0)}}
+        rp = {**Report.REPLAY, "jtag": {"checks": 1, "failed": 0, "fails": [], "cells": 0},
+              "jtag_scan": {"replayed": 2, "failed": 0, "of": 2, "length": 6, "time_ms": 0.1, "fails": []},
+              "transition": {"replayed": 3, "of": 3, "failed": 0, "simulator": "verilator",
+                             "jtag_scan": {"replayed": 3, "failed": 0, "of": 3, "length": 6, "time_ms": 0.2, "fails": [],
+                                           "idle": 0, "fast_clocks": {"clk": 10.0}}}}
+        v = report.verdict(db2, Report.SIGNOFF, rp, None, "")
+        items = {n: (st, dt) for n, st, dt in v["items"]}
+        self.assertEqual(items["transition patterns through JTAG"][0], "passed")
+        self.assertIn("SCAN_AS instruction, clk at 10 ns running free", items["transition patterns through JTAG"][1])
+        self.assertTrue(any("the TAP's gated TCK" in x and "under the TAP's SCAN_AS instruction" in x
+                            for x in v["notes"]))
 
 
 class Scores(unittest.TestCase):

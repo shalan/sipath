@@ -68,7 +68,8 @@ def sift_equiv(ctx, summary):
     ports = db_["ports"]
     created = set(ports.get("created") or [])
     if access.virtual(db_):  # internal test ports: ports of the access view, held as created ones
-        created |= {ports["se"], *ports["si"], *ports["so"]}
+        created |= {ports["se"], *ports["si"], *ports["so"]} | {ports[k] for k in ("shift_clock", "at_speed")
+                                                               if ports.get(k)}
     holds = {p: 0 for p in [ports["se"], *ports["si"]] if p in created}
     if ports.get("tm"):
         holds[ports["tm"]] = 0  # test-mode logic transparent
