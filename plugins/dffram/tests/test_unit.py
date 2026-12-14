@@ -1,10 +1,12 @@
 """Exercise the installed plugin without an EDA toolchain or PDK."""
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
+from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -100,6 +102,13 @@ class DfframPluginTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "missing or empty DFFRAM view"):
             child_design(self.run_dir)
 
+    def test_child_paths_resolve_symlinked_views_for_container_mounts(self):
+        layout = self.final / "odb/RAM32.odb"
+        target = self.run_dir.parent / "separate.odb"
+        layout.rename(target)
+        layout.symlink_to(target)
+        self.assertEqual(Path(child_design(self.run_dir)["layout"]), target)
+
     def test_build_uses_an_isolated_job_for_the_requested_shape(self):
         compiler = self.run_dir / "sources"
         for name in ("models", "platforms", "librelane_plugin_dffram"):
@@ -122,6 +131,10 @@ class DfframPluginTest(unittest.TestCase):
             compact_read_drivers=True,
             balance_mux_rows=False,
             word_rows="byte",
+            pin_placement=None,
+            antenna_feedback=None,
+            receiver_diode_map=None,
+            propose_jumpers=False,
         )
         with patch("sipath_dffram.import_run.subprocess.run") as invoke:
             run_dir = build_child(args)
@@ -130,6 +143,10 @@ class DfframPluginTest(unittest.TestCase):
             self.assertIn("--compact-read-drivers", invoke.call_args.args[0])
             self.assertEqual(invoke.call_args.args[0][-3:-1], ["--word-rows", "byte"])
             self.assertEqual(invoke.call_args.args[0][-1], "256x32")
+            for flag in (
+                "--pin-placement", "--antenna-feedback", "--receiver-diode-map", "--propose-jumpers"
+            ):
+                self.assertNotIn(flag, invoke.call_args.args[0])
             self.assertEqual(
                 run_dir, workdir / "build/sky130A-sky130_fd_sc_hd-dff/RAM256/runs/child"
             )
@@ -147,7 +164,46 @@ class DfframPluginTest(unittest.TestCase):
             cmd = invoke.call_args.args[0]
             self.assertEqual(cmd[cmd.index("-v") + 1], "1RW1R")
             self.assertIn("--banked-dual-read", cmd)
+            self.assertIn("RT_MAX_LAYER=met4", cmd)
             self.assertEqual(run_dir.parents[1].name, "RAM256_1RW1R")
+
+        receiver_map = self.run_dir / "prior receivers.csv"
+        receiver_map.write_text("net,pin\n")
+        args.workdir = self.run_dir / "feedback-job"
+        args.variant = "1RW"
+        args.banked_dual_read = False
+        args.word_rows = "byte"
+        args.pin_placement = "wirelength"
+        args.antenna_feedback = Decimal("2.25")
+        args.receiver_diode_map = Path(os.path.relpath(receiver_map))
+        args.propose_jumpers = True
+        with patch("sipath_dffram.import_run.subprocess.run") as invoke:
+            build_child(args)
+            cmd = invoke.call_args.args[0]
+            self.assertEqual(cmd[cmd.index("--pin-placement") + 1], "wirelength")
+            self.assertEqual(cmd[cmd.index("--antenna-feedback") + 1], "2.25")
+            self.assertEqual(cmd[cmd.index("--receiver-diode-map") + 1], str(receiver_map))
+            self.assertIn("--propose-jumpers", cmd)
+            self.assertIn("RT_MAX_LAYER=met4", cmd)
+
+    def test_invalid_feedback_options_fail_before_creating_a_job(self):
+        work = self.run_dir / "invalid-job"
+        command = [
+            "sipath-dffram", "build", "32x32", str(work),
+            "--dffram-root", str(self.run_dir), "--pdk-root", str(self.run_dir),
+        ]
+        for options, message in (
+            (["--antenna-feedback", "nan"], "finite antenna multiple"),
+            (["--antenna-feedback", "0.9"], "finite antenna multiple"),
+            (["--antenna-feedback", "bad"], "finite antenna multiple"),
+            (["--propose-jumpers"], "requires --antenna-feedback"),
+            (["--receiver-diode-map", str(self.run_dir / "absent.csv")], "missing receiver diode map"),
+        ):
+            with self.subTest(options=options):
+                result = subprocess.run(command + options, capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+                self.assertFalse(work.exists())
 
     def test_density_checks_physical_capacity(self):
         ctx = SimpleNamespace(
