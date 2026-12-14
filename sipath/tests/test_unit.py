@@ -7721,6 +7721,29 @@ class BenchmarkIntegrity(unittest.TestCase):
         self.assertNotIn("9.000", row)
         self.assertIn("0 of 1", row)
 
+    def test_three_flow_rows_give_the_judges_verdict_and_their_code(self):
+        from unittest import mock
+        import tables
+
+        def flow_rec(flow, ok, commit, started, blocking=()):
+            return {"flow": flow, "pass": ok, "sipath_commit": commit, "started": started,
+                    "flow_result": {"wall_s": 70.0}, "judge": {
+                        "blocking": list(blocking), "setup_wns_by_process": {"tt": 1.0, "ss": -0.5, "ff": 2.0},
+                        "drv_slew": 38, "drv_cap": 0, "drv_fanout": 0, "cell_area_um2": 1667.2,
+                        "wirelength_um": 3390, "power_total_w": 0.000418}}
+        recs = {("gcd8", "sipath"): [flow_rec("sipath", False, "aaaaaaa11111", "2026-12-01", ["setup: worst"]),
+                                     flow_rec("sipath", True, "bbbbbbb22222-dirty", "2026-12-02")],
+                ("gcd8", "orfs"): [flow_rec("orfs", False, "ccccccc33333", "2026-12-02",
+                                            ["drv: slew 38, cap 0, fanout 0", "setup: worst -0.5 ns"])]}
+        with mock.patch.object(tables, "_flow_records", lambda wl, flow, config="default": recs.get((wl, flow), [])):
+            rows = [ln for ln in tables.table_flows().splitlines() if ln.startswith("| gcd8")]
+        self.assertEqual(len(rows), 2, rows)  # no LibreLane record, no row
+        sipath, orfs = rows
+        self.assertIn("| **passes** (1 of 2 runs pass) |", sipath)  # the latest run's verdict, over every run
+        self.assertTrue(sipath.endswith("| 0.418 | 70 | bbbbbbb22222* |"), sipath)
+        self.assertIn("| fails: slew/cap/fanout, setup |", orfs)
+        self.assertIn("| +1.00 / −0.50 / +2.00 | 38 / 0 / 0 |", orfs)
+
     def test_fallback_rows_say_when_their_runs_failed(self):
         from unittest import mock
         import tables

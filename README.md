@@ -12,34 +12,77 @@
 [![Open the tutorial in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/shalan/sipath/blob/main/notebooks/sipath_tutorial.ipynb)
 [![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/shalan/sipath?quickstart=1)
 
-SiPath is **flow infrastructure for physical design**, with a **reference
-flow** built on it. A flow is data: a design file in YAML (or JSON) lists the
-steps, the parameter variants of each, and the scores that choose between the
-attempts. The infrastructure runs it:
+**SiPath is the open-source RTL-to-GDS flow that signs off.** Give it RTL (or
+a netlist) and a short YAML design file. It returns a routed, extracted layout
+and a GDS that passed timing on all nine corners, DRC, LVS, antennas, metal
+density and the slew, capacitance and fanout limits. If any of those checks
+fails, the run fails and says which one. It runs OpenROAD, Yosys, KLayout,
+Magic and Netgen from images locked by digest, on Sky130 and IHP SG13G2.
 
-- an **attempt graph**: every step runs as one or more attempts (parallel
-  variants, retries, adaptive rounds), every attempt is kept, a named score
-  selects the one the next step continues from; runs resume and cancel;
-- a **step library** and **tool adapters** (OpenROAD in live sessions, Yosys,
-  KLayout, Magic, Netgen), extended by plugins: your own steps, scores,
-  signoff checks, harnesses, templates and macro supply adapters;
-- **signoff** as the judge: a failed required check fails the run;
-- an **MCP server**, so an AI agent drives the same runs: it opens runs,
-  launches sweeps, reads metrics, heatmaps and reports, and runs ECOs.
+**In a head-to-head benchmark, only SiPath's layouts passed signoff.**
+SiPath, OpenROAD-flow-scripts (ORFS) and LibreLane got the same RTL,
+constraints and CPU budget, and one independent judge checked every layout
+they produced. Where SiPath passed, the other two flows failed, and SiPath's
+layouts were the smallest. At ORFS's own 3.6 ns clock for aes, no flow passed,
+and SiPath came closest. The method is under [Results](#results).
 
-The **reference flow** is the step chain a design file gets when it names no
-`flow:`. It takes RTL or a gate-level netlist to a **routed DEF, SPEF and a
-signed-off GDS**. PDKs are data too: Sky130 from open_pdks is the most
-complete description, and IHP SG13G2 is the second. A person drives the same
-steps from the CLI or Python.
+<!-- table:flows_readme -->
+| design (clock) | flow | signoff, all 9 corners | setup WNS tt / ss / ff (ns) | slew / cap / fanout violations | cell area (µm²) | wirelength (µm) | power (mW) | wall (s) | commit |
+|---|---|---|---|---|---|---|---|---|---|
+| gcd8 (10 ns) | **SiPath** | **passes** | +6.83 / +3.85 / +7.98 | 0 / 0 / 0 | 1,690 | 3,537 | 0.423 | 51 | b83e083e9b87 |
+| gcd8 (10 ns) | ORFS | fails: slew/cap/fanout | +7.27 / +4.59 / +8.08 | 38 / 0 / 0 | 1,897 | 4,292 | 0.323 | 24 | b83e083e9b87 |
+| gcd8 (10 ns) | LibreLane | fails: slew/cap/fanout | +6.61 / +3.37 / +7.78 | 33 / 0 / 0 | 2,308 | 4,098 | 0.439 | 48 | b83e083e9b87 |
+| aes (8 ns) | **SiPath** | **passes** | +2.71 / +0.03 / +3.74 | 0 / 0 / 0 | 94,190 | 529,087 | 21.9 | 6,278 | 57c946e51646 |
+| aes (8 ns) | ORFS | fails: setup, slew/cap/fanout | +2.51 / −1.67 / +3.75 | 3,712 / 1 / 0 | 97,826 | 531,380 | 25.8 | 842 | c44e592202d4 |
+| aes (8 ns) | LibreLane | fails: density, setup, slew/cap/fanout | +1.82 / −1.81 / +3.29 | 3,508 / 0 / 11 | 115,696 | 596,690 | 29.5 | 4,984 | c44e592202d4 |
+| aes (3.6 ns, ORFS's clock) | **SiPath** | fails: setup | +0.18 / −2.39 / +0.87 | 0 / 0 / 0 | 144,260 | 594,302 | 66.6 | 3,049 | 57c946e51646 |
+| aes (3.6 ns, ORFS's clock) | ORFS | fails: setup, slew/cap/fanout | −0.31 / −4.01 / +0.77 | 1,449 / 1 / 0 | 116,652 | 577,164 | 65.7 | 834 | b83e083e9b87 |
+| aes (3.6 ns, ORFS's clock) | LibreLane | fails: density, setup, slew/cap/fanout | −2.01 / −6.31 / −0.44 | 3,580 / 0 / 12 | 115,501 | 595,245 | 65.4 | 933 | b83e083e9b87 |
+<!-- /table -->
+
+## Why SiPath
+
+- **Signoff decides the result.** Every run ends in nine-corner STA, DRC
+  and density, LVS, antenna checks and design-rule limits, and any failed
+  required check fails the run. SiPath repairs timing at every corner, not
+  only the typical one. This is why its layouts are the ones that pass in
+  the table above.
+- **It searches.** A step can run several variants in parallel. A score
+  chooses the attempt that the next step continues from, and the run keeps
+  every attempt. Adaptive rounds turn a placement's hotspots into the next
+  attempts. Explore mode gives a first PPA estimate and a suggested clock in
+  about 20 seconds (gcd8).
+- **Built for AI agents.** Through its MCP server, an agent works with the
+  same runs a person does: it opens runs, launches sweeps, reads metrics,
+  heatmaps and pictures, and runs ECOs that are checked for equivalence.
+- **Whole chips, not only blocks.**
+  - Pad rings generated from rules.
+  - Hard macros placed by random search, OpenROAD's mpl or the CD-LNS placer.
+  - Analog nets routed first, with guards and shields: digital coupling on
+    mcu8's `vref_lo` falls from 31.2 fF to 0.09 fF.
+  - OpenFrame chips assembled and passed through ChipFoundry's own tapeout
+    precheck (12 of 12 checks).
+- **Synthesis is formally checked.** An equivalence check proves the netlist
+  matches the RTL, or the run says it could not: its verification is then
+  inconclusive, never passed. For aes at 3.6 ns the proof is an induction from
+  reset over all 562 registers and outputs.
+- **Every run can be repeated.**
+  - Tool images are pinned by digest and open_pdks by commit, qualified on
+    amd64 and arm64.
+  - Every benchmark row is a record: SiPath commit, image digest, hashes of
+    the inputs, the machine and its load.
+- **Plugins extend it.** [SiFT](https://github.com/shalan/sift-dft) adds design for test.
+  [Bambu](plugins/bambu/README.md) adds high-level synthesis from C,
+  [FABulous](plugins/fabulous/README.md) eFPGA fabrics and
+  [DFFRAM](plugins/dffram/README.md) standard-cell RAMs. Your own steps,
+  scores and checks plug in the same way.
 
 ## Contents
 
-[Quick start](#quick-start) · [Features](#features) ·
+[Quick start](#quick-start) · [Results](#results) · [Features](#features) ·
 [The reference flow](#the-reference-flow) · [EDA tools](#eda-tools) ·
-[Results](#results) · [Known limits](#known-limits) ·
-[Documentation](#documentation) · [Repository](#repository) ·
-[License](#license)
+[Plugins](#plugins) · [Documentation](#documentation) ·
+[Repository](#repository) · [License](#license)
 
 ## Quick start
 
@@ -108,6 +151,92 @@ Other commands:
 | `python3 bench/orfs_compare.py gcd aes`, `python3 bench/repeat_compare.py aes` | the benchmark against OpenROAD-flow-scripts: ORFS's run and one SiPath run; SiPath's repeated runs (the tables' SiPath rows) |
 | `python3 bench/flow_compare.py bench/workloads/aes/workload.yaml` | SiPath, ORFS and LibreLane on the same inputs and budget, every layout judged by the same signoff ([benchmarks](docs/benchmarks.md#three-flows-one-judge)) |
 
+## Results
+
+### SiPath, ORFS and LibreLane under one judge
+
+`python3 bench/flow_compare.py WORKLOAD` gives the three flows the same inputs:
+
+- the same RTL and SDC;
+- the same core utilization and margin;
+- the same top routing layer and power-grid style;
+- the same Docker CPU, memory and time budget.
+
+Then one judge checks every final layout the same way. A layout passes when it
+has:
+
+- no KLayout DRC errors, and metal density within the limits;
+- an LVS match (KLayout or Netgen);
+- no antenna violations;
+- setup and hold met on all nine corners;
+- no slew, capacitance or fanout violations;
+- full parasitic annotation and every endpoint constrained.
+
+Each row of the table at the top is one run. Its record in
+`bench/results/flows/` holds:
+
+- the commit, image digests, tool versions and open_pdks release;
+- hashes of the inputs and outputs;
+- the machine and its load;
+- the judge's report.
+
+The table is generated from those records (`python3 bench/tables.py`), and a
+unit test fails when the table and the records disagree. The commit column
+shows the SiPath code that ran; on ORFS and LibreLane rows, that is the
+benchmark harness. A `*` means the run had uncommitted changes. Wall times come
+from an Apple-silicon Mac (native arm64 images) shared with other jobs, so they
+are only indicative.
+
+What the table shows:
+
+- **SiPath's layouts passed; the other flows' layouts did not.**
+  - On gcd8, ORFS and LibreLane failed only on slew violations at the slow
+    corner, because they repair design rules at the typical corner only.
+  - On aes at 8 ns, SiPath met setup and hold on all nine corners with no
+    design-rule violation, with 0.03 ns to spare at the slow corner. ORFS
+    missed it by 1.7 ns and LibreLane by 1.8 ns.
+- **SiPath's layouts were also the smallest.** On aes at 8 ns, SiPath's cell
+  area was 4% below ORFS's and 19% below LibreLane's, with the least
+  wirelength and power of the three. On gcd8, its cell area was 11% below
+  ORFS's and 27% below LibreLane's, with the least wirelength.
+- **At ORFS's own 3.6 ns clock, no flow passed, and SiPath came closest.**
+  SiPath met timing at the typical and fast corners and missed the slow corner
+  by 2.39 ns. ORFS missed by 4.01 ns and LibreLane by 6.31 ns, with 1,449 and
+  3,580 slew violations; SiPath had none. That margin cost 24% more cell
+  area.
+- **SiPath reports the same numbers as the judge.** SiPath's own signoff and
+  the judge give the same slack to the last digit. ORFS reports the typical
+  corner only.
+- **A clean run takes more wall time.** SiPath took longer than ORFS and
+  LibreLane on every workload in the table. Its wall time includes its own
+  signoff, repair at every corner and the equivalence proof. Its aes runs
+  shared the machine with other jobs (one-minute load up to 32 on 18 cores at
+  the start or end of a run): an earlier aes run at 8 ns took 2,134 s at a
+  load of 2 to 5. A first run at 8 ns in this
+  set failed, with post-route repair stopped by its one-hour limit; the row is
+  its rerun ([benchmarks](docs/benchmarks.md#three-flows-one-judge)).
+- **One error was outside these numbers.** ORFS's delivered aes GDS had 18
+  KLayout DRC errors (23 at 8 ns), all `m3.6`. The judge checks a GDS it writes
+  itself from each flow's database, and that copy is clean
+  ([#113](https://github.com/shalan/sipath/issues/113)).
+
+The method and every finding are in
+[benchmarks](docs/benchmarks.md#three-flows-one-judge).
+
+### More results
+
+| benchmark | result |
+|---|---|
+| SiPath's designs through ORFS (gcd8, dp8, dp8_hs, ihp_add8) | timing met in both flows; SiPath 2–18% less cell area |
+| Synthesis, shalan/synth_flow's 16 designs | 12 meet timing with the defaults, 13 with the front-end sweep (synth_flow before repair: 6) |
+| Analog coupling, mcu8 `vref_lo` | 31.2 fF from a digital net → 0.09 fF with the guard and shields; signoff clean |
+| Macro placement, sram8 (eight SRAMs) | random search beats CD-LNS on the quick placement's HPWL and global-route overflow (574k vs 628k µm, 7 vs 39; HPWL, not routed wirelength) |
+| ChipFoundry precheck, OpenFrame example | 12 of 12 checks pass (LVS with Netgen, OEB with CVC, XOR, KLayout DRC); Magic DRC optional |
+| Explore mode, gcd8 | 20 s from RTL to a PPA first cut and a suggested clock (2026-10-19, amd64 image under Rosetta) |
+
+Every table, its method and its date are in [benchmarks](docs/benchmarks.md).
+What SiPath does not do yet is in [known limits](docs/limits.md).
+
 ## Features
 
 | area | what SiPath does |
@@ -175,73 +304,21 @@ split ORFS, Magic and precheck images it comes with remain the Docker default
 for a platform without a qualified record, and an explicit image override
 always wins.
 
-## Results
+## Plugins
 
-Highlights; every table, its method and its date are in
-[benchmarks](docs/benchmarks.md).
+Plugins add steps, scores, signoff checks, harnesses, templates and macro
+supply adapters; a design file names them, and their checks join the run's
+verdict and report.
 
-Against OpenROAD-flow-scripts on its own reference designs (same RTL, SDC and
-utilization; both layouts measured by the same code; WNS at the typical
-corner):
-
-<!-- table:orfs_readme -->
-| design | flow | WNS (ns) | TNS (ns) | wirelength (µm) | cell area (µm²) | DRC | wall (s) | runs | signoff | SiPath code |
-|---|---|---|---|---|---|---|---|---|---|---|
-| gcd (1.1 ns) | ORFS | −1.465 | −65.09 | 11,786 | 5,319 | 0 | 321 | 1 | — | — |
-| gcd (1.1 ns) | SiPath | −1.083 | −46.62 | 8,061 | 4,975 | 0 | 369 | 1 | failed 1/1: setup | unrecorded |
-| aes | ORFS | −0.196 | −0.67 | 588,211 | 124,637 | 0 | 2,724 | 1 | — | — |
-| aes | SiPath | +0.233 | 0.00 | 583,437 | 136,273 | 0 | 4,207 | 1 of 2 (DRT-0206) | failed 1/1: drv, setup | unrecorded |
-<!-- /table -->
-
-SiPath's wall time includes signoff (DRC, LVS, nine-corner STA), which ORFS's
-make does not run. The benchmark runs signoff without failing the run
-(`fail_on_violation: false`), so both SiPath runs completed although their
-signoff failed: gcd's 1.1 ns clock is out of reach, and aes misses setup at
-the slow corners and has 34 slew violations (DRC 0 and LVS match in both).
-One of aes's two runs failed in routing (`DRT-0206`); it ran before post-route
-repair retried that failure with a full re-route, so it says little about the
-flow as it is now. These SiPath runs predate recorded commits (`unrecorded` in
-the last column). The table is written from the records in `bench/results/`
-([benchmarks](docs/benchmarks.md)).
-
-| benchmark | result |
+| plugin | what it adds |
 |---|---|
-| Three flows, one judge: SiPath, ORFS, LibreLane (gcd8, aes) | gcd8: only SiPath passes all-corner signoff, the others fail slew at the slow corner. aes at ORFS's 3.6 ns: none passes; SiPath meets the typical and fast corners with 17% more cell area and 3× the wall time. aes at 8 ns: only SiPath passes, with the least area, wire and power. Single runs, gcd8 and aes from uncommitted SiPath trees; a rerun on clean main is pending |
-| SiPath's designs through ORFS (gcd8, dp8, dp8_hs, ihp_add8) | timing met in both flows; SiPath 2–18% less cell area |
-| Synthesis, shalan/synth_flow's 16 designs | 12 meet timing with the defaults, 13 with the front-end sweep (synth_flow before repair: 6) |
-| Analog coupling, mcu8 `vref_lo` | 31.2 fF from a digital net → 0.09 fF with the guard and shields; signoff clean |
-| Macro placement, sram8 (eight SRAMs) | random search beats CD-LNS on the quick placement's HPWL and global-route overflow (574k vs 628k µm, 7 vs 39; HPWL, not routed wirelength) |
-| ChipFoundry precheck, OpenFrame example | 12 of 12 checks pass (LVS with Netgen, OEB with CVC, XOR, KLayout DRC); Magic DRC optional |
-| Explore mode, gcd8 | 20 s from RTL to a PPA first cut and a suggested clock (2026-10-19, amd64 image under Rosetta) |
+| [SiFT](https://github.com/shalan/sift-dft) (own repository) | design for test: scan chains, ATPG with fault grading and compaction, transition faults with on-chip clock control, scan compression, boundary scan with a TAP, and pattern replay on the routed netlist, with three signoff checks |
+| [Bambu HLS](plugins/bambu/README.md) | C to silicon: compiles a C function (a CRC-8 accelerator in the example) and feeds its Verilog into the reference flow |
+| [FABulous](plugins/fabulous/README.md) | eFPGA: hardens two tile types and assembles a four-tile SKY130 fabric, checking the configuration chain and each tile's placement |
+| [DFFRAM](plugins/dffram/README.md) | SKY130 1RW and 1RW1R standard-cell RAMs, built or imported from an existing routed macro, with extraction, signoff and parent integration (128 × 32 and 256 × 32 dual-port children benchmarked) |
 
-## Known limits
-
-- RTL-to-netlist equivalence is a proof only by register correspondence:
-  from reset, or by induction with the RTL's never-set registers undefined
-  (their values are don't-cares); otherwise it is bounded (10 cycles from
-  reset). A design whose synthesis merges, duplicates or re-encodes
-  registers can stay inconclusive. aes, whose S-box registers Yosys moves,
-  is proven by the induction over undefined values.
-- Full-device LVS with the PDK's deck runs but matches neither dp8 nor the
-  ChipFoundry ADC yet; the standard-cell LVS is the gating check.
-- No second voltage domain: 3.3 V analog supplies reach macro pins from
-  supply pads, but there is no 3.3 V cell region, level shifting or
-  voltage-aware check, and 3.3 V supplies from wrapper pins are not routed.
-- PDKs: Sky130 has signoff decks; IHP SG13G2 routes to DEF and SPEF without
-  them; no gf180mcu yet. No gate-level simulation.
-- Seven sky130 HD cells are kept out of synthesis and sizing: the KLayout LVS
-  deck cannot pair them.
-- A PDK whose slow and fast corner files are not found (the ORFS platform tree
-  alone, without the open_pdks release) falls back to the typical corner, and
-  signoff then judges timing there only; `sipath validate` and each run's
-  `corner_source` say which corners were used.
-- The amd64 image's KLayout does not finish the OpenFrame wrapper's LVS
-  (under Rosetta, and on CI's native runners); the arm64 runtime matches it in
-  843 s, and ChipFoundry's precheck (Netgen LVS) passes it.
-- On mcu8, `vref_hi` keeps 9.7 fF of coupling from digital wires on the layers
-  below it.
-- dp8's Magic-vs-KLayout XOR shows two sub-0.1 µm² differences on wide analog
-  wires.
+The [UART/FIFO example](docs/uart-fifo.md) exercises a single-clock serial
+peripheral, reusable macro export, and OpenFrame echo integration.
 
 ## Documentation
 
@@ -256,6 +333,7 @@ the last column). The table is written from the records in `bench/results/`
 | [Design files and examples](docs/design-files.md) | the design file, field by field, and the examples (mcu8 in detail) |
 | [Agents (MCP)](docs/agents.md) | the MCP server's tools, jobs and resources |
 | [Benchmarks](docs/benchmarks.md) | SiPath, ORFS and LibreLane under one judge, against ORFS both ways, synthesis, macro placement, analog coupling, amd64 against arm64, explore mode |
+| [Known limits](docs/limits.md) | what SiPath does not do yet, and where it falls short |
 | [Reference](docs/reference.md) | every design-file key and step parameter (generated by `sipath docs`) |
 | [Tests, limits and CI](docs/testing.md) | unit and live tests, regression limits, the GitHub Actions workflows |
 | [Modules](docs/modules.md) | what each source file does |
@@ -282,17 +360,3 @@ SiPath is licensed under the [Apache License 2.0](LICENSE). Third-party files ke
   licenses, as listed in `SOURCES.txt`;
 - the CD-LNS macro placer and the challenge's `Benchmark` under `sipath/third_party/`
   (Apache-2.0, unchanged; provenance in its `README.md`).
-
-The [UART/FIFO example](docs/uart-fifo.md) exercises a single-clock serial peripheral, reusable macro export, and OpenFrame echo integration.
-
-The [FABulous plugin](plugins/fabulous/README.md) hardens two eFPGA tile types and assembles them into a
-four-tile SKY130 fabric. Its example checks the serial configuration chain and the final placement of each tile.
-
-The DFFRAM plugin builds SKY130 1RW and 1RW1R standard-cell RAMs, or imports an
-existing routed macro for extraction, signoff and parent integration. The
-dual-port benchmarks cover 128 × 32 and 256 × 32 embedded children.
-[DFFRAM plugin and verification](plugins/dffram/README.md)
-
-[SiFT](https://github.com/shalan/sift-dft), in its own repository, adds design for test: scan chains, ATPG
-with fault grading and compaction, transition faults with on-chip clock control, scan compression, boundary
-scan with a TAP, and pattern replay on the routed netlist, with three signoff checks.
