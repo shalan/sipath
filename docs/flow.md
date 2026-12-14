@@ -318,7 +318,12 @@ again for their sections.
   round and also when the attempt fails, the violations, the diodes, the nets
   the repair left without wires and those of them without guides, and the
   nets still without wires after the re-route, by name with their guide
-  count; such nets fail the attempt (#35).
+  count. The detailed router skips a net without guides and still reports
+  zero violations, so nets the re-route left without wires get one recovery
+  route in the same session: global route for those nets only, then detailed
+  route (`recovery` in the round: the nets, the router's violations, those
+  still without wires; metric `antenna_recovered_nets`). Nets still without
+  wires after it fail the attempt, as do violations above `max_drc` (#35).
   Before the post-global-route repair, `crash_bundle: true` (off by default:
   an aes attempt's database alone is 12-30 MB, a route search has dozens of
   attempts) saves `debug/pre-grt-repair/` inside the attempt directory. This contains an ODB,

@@ -505,7 +505,9 @@ def antenna_loop(ctx, max_rounds: int = 3, tag: str = "antenna") -> int:
     261 diodes, 392 nets without wires) and the detailed router routes them again from their guides. Each
     round goes into outputs ``<tag>_log`` (kept when the attempt fails): the violations, the diodes,
     the nets the repair left without wires and those of them without guides, and after the re-route the
-    nets still without wires, by name with their guide count (#35: 23 nets the re-route never routed)."""
+    nets still without wires, by name with their guide count (#35: 23 nets the re-route never routed).
+    Nets the re-route left without wires get one recovery route (``_recover_unwired``); the round fails
+    if any are still without wires after it."""
     s, p = ctx.session, ctx.params
     rounds = 0
     log_rounds = ctx.outputs.setdefault(f"{tag}_log", [])
@@ -536,13 +538,37 @@ def antenna_loop(ctx, max_rounds: int = 3, tag: str = "antenna") -> int:
             raise RuntimeError(f"{nums['drc']} DRC violations after antenna re-route")
         left = db.unwired_nets(s)
         entry["unwired_after_route"] = [[n, g] for n, g in left][:200]
+        if left:
+            left = _recover_unwired(ctx, entry, left, f"{tag}{rounds}")
         ctx.metrics["unrouted_nets"] = len(left)
         if left:
-            raise RuntimeError(f"{len(left)} nets left unrouted after antenna re-route round {rounds} "
-                               f"(net, guides): {left[:8]}; {entry['unwired_after_repair']} were without wires "
-                               f"after the repair, {entry['unwired_without_guides_count']} of them without guides")
+            raise RuntimeError(f"{len(left)} nets left unrouted after antenna re-route round {rounds} and its "
+                               f"recovery route (net, guides): {left[:8]}; {entry['unwired_after_repair']} were "
+                               f"without wires after the repair, {entry['unwired_without_guides_count']} of them "
+                               f"without guides")
         ctx.metrics["antenna_violations"] = check_antennas(ctx)
     return rounds
+
+def _recover_unwired(ctx, entry: dict, left: list[tuple[str, int]], name: str) -> list[tuple[str, int]]:
+    """#35: the antenna re-route can finish with no DRC violations and still leave nets without wires: the
+    detailed router routes from guides and skips a net that has none (a net the repair cut whose guides are
+    gone). One recovery in the same session: global route for just those nets, then detailed route
+    (``route_nets``). Recorded in the round's ``recovery``; returns the nets still without wires."""
+    s, p = ctx.session, ctx.params
+    names = [n for n, _ in left]
+    r = route_ops.route_nets(s, names, ctx.path(f"{name}_recovery_drc.rpt"), p.get("iters", 64))
+    nums = _drt_numbers(r.output)
+    if "drc" not in nums:
+        raise RuntimeError("detailed_route reported no violation count (antenna recovery route)")
+    ctx.metrics.update(nums)
+    still = db.unwired_nets(s)
+    entry["recovery"] = {"nets": len(names), "drc": nums["drc"], "unwired_after": [[n, g] for n, g in still][:200]}
+    ctx.metrics["antenna_recovered_nets"] = ctx.metrics.get("antenna_recovered_nets", 0) + len(names) - len(
+        set(names) & {n for n, _ in still})
+    if nums["drc"] > p.get("max_drc", 0):
+        raise RuntimeError(f"{nums['drc']} DRC violations after the recovery route of {len(names)} nets the "
+                           f"antenna re-route left without wires")
+    return still
 
 def _check_unrouted(ctx):
     unrouted = db.unrouted_net_count(ctx.session)
