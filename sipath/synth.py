@@ -1389,7 +1389,9 @@ def verilator_lint(ctx) -> dict:
         # an unknown /*verilator ...*/ comment (another tool version's pragma, e.g. ORFS's
         # "-xinit: zeros") is a counted warning, not a design error
         # -Wfuture allows older Verilator releases that do not define this diagnostic.
-        args = [*binary, "--lint-only", "-Wall", "-Wno-fatal", "-Wfuture-BADVLTPRAGMA",
+        # --no-timing: delays (`q <= #1 d`) are ignored, as synthesis ignores them; without it
+        # Verilator 5.032 (the tools image's) stops on them with NEEDTIMINGOPT, where 5.050 does not
+        args = [*binary, "--lint-only", "-Wall", "-Wno-fatal", "--no-timing", "-Wfuture-BADVLTPRAGMA",
                 "-Wwarn-BADVLTPRAGMA", "--top-module", d.top,
                 *defs, *incs, *(f"-G{k}={v}" for k, v in _parameters(d)), *extra, *d.rtl, *d.rtl_blackboxes, *d.rtl_verilog]
         if host:

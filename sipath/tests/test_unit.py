@@ -9842,6 +9842,8 @@ class FrontEnd(unittest.TestCase):
                 r = synth.verilator_lint(ctx)
             self.assertEqual(r["stubs"], ["c1", "c2", "c3"])
             self.assertEqual(len(calls), 4)
+            # delays (aes's `out <= #1 ...`) are ignored, not an error: Verilator 5.032 stops on them otherwise
+            self.assertTrue(all("--no-timing" in a for a in calls))
             calls.clear()
             with mock.patch.object(synth, "verilator_binary", return_value=["verilator"]), \
                     mock.patch.object(synth, "run_tool", one_at_a_time(["c1", "nowhere"])), \
