@@ -16,6 +16,8 @@ at the slow corner with the Liberty wire-load model).
    driven nets and combinational loops are errors. Verilator
    `--lint-only -Wall` when found (`verilator: auto|on|off`; host, native tool
    or image); library cells and macros the RTL instantiates get stub modules.
+   Delays such as `q <= #1 d` are ignored (`--no-timing`), as synthesis
+   ignores them.
    Warnings are counted, `lint_strict` makes them fatal.
 3. **Generic synthesis.** `synth -flatten -noabc` with the front-end options
    (`synth_opts`: `booth`, `adder=kogge-stone|han-carlson|sklansky`, `noshare`,
