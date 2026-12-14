@@ -10215,16 +10215,18 @@ class AntennaRerouteLog(unittest.TestCase):
                                metrics={"antenna_violations": 5}, outputs={},
                                path=lambda n: os.path.join(wd, n))
 
-    def _run(self, wd, unwired):
+    def _run(self, wd, unwired, recovery_drc=0):
         from unittest import mock
         from sipath.steps import common
         from sipath.tools.openroad.session import Result
         ctx = self._ctx(wd)
+        clean = Result(0, "", "[INFO DRT-0199]   Number of violations = 0.")
+        self.recovery = mock.MagicMock(
+            return_value=Result(0, "", f"[INFO DRT-0199]   Number of violations = {recovery_drc}."))
         with mock.patch.object(common.db, "unwired_nets", side_effect=unwired), \
-             mock.patch.object(common.route_ops, "detailed_route_all_digital",
-                               return_value=Result(0, "", "[INFO DRT-0199]   Number of violations = 0.")), \
+             mock.patch.object(common.route_ops, "detailed_route_all_digital", return_value=clean), \
+             mock.patch.object(common.route_ops, "route_nets", self.recovery), \
              mock.patch.object(common, "check_antennas", return_value=0), \
-             mock.patch.object(common, "_drt_numbers", return_value={"drc": 0}), \
              mock.patch("sipath.wires.normalize"):
             try:
                 return ctx, common.antenna_loop(ctx, 3), None
@@ -10240,15 +10242,36 @@ class AntennaRerouteLog(unittest.TestCase):
         self.assertEqual((e["violations"], e["unwired_after_repair"], e["unwired_without_guides"],
                           e["unwired_after_route"]), (5, 2, ["b"], []))
         self.assertEqual(ctx.metrics["unrouted_nets"], 0)
+        self.recovery.assert_not_called()
+        self.assertNotIn("recovery", e)
+
+    def test_nets_the_re_route_skipped_are_routed_again(self):
+        wd = tempfile.mkdtemp()
+        ctx, rounds, err = self._run(wd, [[("a", 3), ("b", 0)], [("b", 0)], []])
+        self.assertIsNone(err)
+        self.assertEqual(rounds, 1)
+        self.assertEqual(self.recovery.call_args.args[1], ["b"])  # only the nets left without wires
+        e = ctx.outputs["antenna_log"][0]
+        self.assertEqual(e["unwired_after_route"], [["b", 0]])
+        self.assertEqual(e["recovery"], {"nets": 1, "drc": 0, "unwired_after": []})
+        self.assertEqual((ctx.metrics["unrouted_nets"], ctx.metrics["antenna_recovered_nets"]), (0, 1))
 
     def test_nets_left_unrouted_are_named(self):
         wd = tempfile.mkdtemp()
-        ctx, _, err = self._run(wd, [[("a", 3), ("b", 0)], [("b", 0)]])
-        self.assertIn("1 nets left unrouted after antenna re-route round 1", str(err))
-        self.assertIn("('b', 0)", str(err))
+        ctx, _, err = self._run(wd, [[("a", 3), ("b", 0)], [("b", 0)], [("b", 2)]])
+        self.assertIn("1 nets left unrouted after antenna re-route round 1 and its recovery route", str(err))
+        self.assertIn("('b', 2)", str(err))
         self.assertIn("1 of them without guides", str(err))
-        self.assertEqual(ctx.outputs["antenna_log"][0]["unwired_after_route"], [["b", 0]])
-        self.assertEqual(ctx.metrics["unrouted_nets"], 1)
+        e = ctx.outputs["antenna_log"][0]
+        self.assertEqual((e["unwired_after_route"], e["recovery"]["unwired_after"]), ([["b", 0]], [["b", 2]]))
+        self.assertEqual((ctx.metrics["unrouted_nets"], ctx.metrics["antenna_recovered_nets"]), (1, 0))
+
+    def test_a_recovery_route_with_violations_fails(self):
+        wd = tempfile.mkdtemp()
+        ctx, _, err = self._run(wd, [[("a", 3), ("b", 0)], [("b", 0)], []], recovery_drc=3)
+        self.assertIn("3 DRC violations after the recovery route of 1 nets", str(err))
+        self.assertEqual(ctx.outputs["antenna_log"][0]["recovery"]["drc"], 3)
+        self.assertEqual(ctx.metrics["drc"], 3)
 
 
 class TimingViews(unittest.TestCase):

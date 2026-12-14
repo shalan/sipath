@@ -2697,6 +2697,57 @@ class LiveFanoutHeadroom(unittest.TestCase):
 
 
 @LIVE
+class LiveAntennaRecovery(unittest.TestCase):
+    """#35: the detailed router skips a net without guides and still reports zero violations, so an antenna
+    round whose repair left such nets without wires failed the unrouted gate. The round now routes them again
+    in the same session (global route for those nets, then detailed route) and records it."""
+
+    def test_nets_without_wires_or_guides_are_routed_again(self):
+        from types import SimpleNamespace
+        from sipath import designfile
+        from sipath.steps import common
+        from sipath.tools.openroad.ops import db, route
+        wd = _workdir("antenna_recovery")
+        if not KEEP:
+            self.addCleanup(_rmtree, wd)
+        d, _ = designfile.load(os.path.join(os.path.dirname(__file__), "..", "examples", "gcd8.yaml"))
+        f = designfile.run(d, os.path.join(wd, "run"), RUNNER, flow_steps=[
+            {"step": st} for st in ("synth", "floorplan", "physical", "place", "cts", "route_analog",
+                                    "route_digital")])
+        self.addCleanup(f.close)
+        routed = f.steps["route_digital"].selected
+        with OpenRoadSession(os.path.join(wd, "loop"), RUNNER, timeout=1200) as s:
+            s.run(tcl.HELPERS)
+            s.run(tcl.load_checkpoint(f.pdk, f.design, routed.checkpoint))
+            route.set_routing_layers(s, f.design, f.pdk)
+            self.assertEqual(db.unwired_nets(s), [])
+            cut = s.value("""set cut {}
+foreach net [[ord::get_db_block] getNets] {
+  if {[$net isSpecial] || [$net getSigType] ne "SIGNAL"} continue
+  if {[llength [$net getITerms]] + [llength [$net getBTerms]] < 3 || [$net getWire] eq "NULL"} continue
+  odb::dbWire_destroy [$net getWire]
+  $net clearGuides
+  lappend cut [$net getName]
+  if {[llength $cut] == 3} break
+}
+set cut""").split()
+            self.assertEqual(len(cut), 3)
+            ctx = SimpleNamespace(session=s, params={"iters": 16}, pdk=f.pdk, design=f.design,
+                                  metrics={"antenna_violations": 1}, outputs={},
+                                  path=lambda n: os.path.join(wd, "loop", n))
+            self.assertEqual(common.antenna_loop(ctx, 1), 1)
+            e = ctx.outputs["antenna_log"][0]
+            self.assertEqual(sorted(e["unwired_after_route"]), sorted([n, 0] for n in cut))  # the router skipped them
+            self.assertEqual(e["recovery"], {"nets": 3, "drc": 0, "unwired_after": []})
+            self.assertEqual((ctx.metrics["unrouted_nets"], ctx.metrics["antenna_recovered_nets"]), (0, 3))
+            self.assertEqual(db.unwired_nets(s), [])
+            self.assertEqual(ctx.metrics["drc"], 0)
+            self.assertIsInstance(ctx.metrics["antenna_violations"], int)  # check_antennas ran on the result
+            for n in cut:
+                self.assertGreater(int(s.value(f"llength [[[ord::get_db_block] findNet {n}] getGuides]")), 0)
+
+
+@LIVE
 class LiveCrashBundle(unittest.TestCase):
     def test_native_exit_keeps_bundle_and_replay_rebuilds_router_state(self):
         from pathlib import Path
