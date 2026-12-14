@@ -1,6 +1,6 @@
 {
  "workload": "aes",
- "workload_file": "/private/tmp/claude-501/s/882774526231/scratchpad/wtcost/bench/workloads/aes/workload.yaml",
+ "workload_file": "/private/tmp/claude-501/s/882774526231/scratchpad/wt-lint/bench/workloads/aes/workload.yaml",
  "flow": "sipath",
  "config": "default",
  "repeat": 0,
@@ -12,13 +12,13 @@
  "platform": "linux/arm64",
  "host": "Darwin arm64",
  "cpus_host": 18,
- "started": "2026-12-09T13:21:50+0200",
+ "started": "2026-12-14T13:15:11+0200",
  "load_avg_start": [
-  4.2,
-  8.2,
-  10.6
+  3.0,
+  4.7,
+  7.0
  ],
- "sipath_commit": "f20dc67f5304-dirty",
+ "sipath_commit": "57c946e51646",
  "tools": {
   "openroad": "26Q4-2853-g93e80ffb10",
   "yosys": "0.68+",
@@ -36,30 +36,30 @@
   "match": true
  },
  "inputs": {
-  "/private/tmp/claude-501/s/882774526231/scratchpad/wtcost/bench/workloads/aes/rtl/aes_cipher_top.v": "ab39a4a094dc8cfde90fcaa4c1aaf7dc9bf75b57ed762e11a985b88f6b23996c",
-  "/private/tmp/claude-501/s/882774526231/scratchpad/wtcost/bench/workloads/aes/rtl/aes_inv_cipher_top.v": "2f629dab66518aac9e76cb7dbbcf9365785e02531aadcca0cff8f4eb62c963a6",
-  "/private/tmp/claude-501/s/882774526231/scratchpad/wtcost/bench/workloads/aes/rtl/aes_inv_sbox.v": "ce684a8941f3bd0a1b1345bcb4eb1cff01399a28935f89ce5b8e0be31652bbb2",
-  "/private/tmp/claude-501/s/882774526231/scratchpad/wtcost/bench/workloads/aes/rtl/aes_key_expand_128.v": "bf06921c6fe80a69674f8b38160e8d677e1c4cc1a96befee2ac136bed3fe48c6",
-  "/private/tmp/claude-501/s/882774526231/scratchpad/wtcost/bench/workloads/aes/rtl/aes_rcon.v": "1e8a0d1f8c3da8d382adb94e98bacfab455683ca3bca282b982179c0f7607e8e",
-  "/private/tmp/claude-501/s/882774526231/scratchpad/wtcost/bench/workloads/aes/rtl/aes_sbox.v": "7f4fe4173d58017eb2520fb130b3b779d63a373463cb0198bd66c4371184d7fb",
-  "/private/tmp/claude-501/s/882774526231/scratchpad/wtcost/bench/workloads/aes/rtl/timescale.v": "0833b736793bc11f640ed66357614c0f5cf30a548a7e515333b1e46438b2cb6b",
-  "/private/tmp/claude-501/s/882774526231/scratchpad/wtcost/bench/workloads/aes/orfs/constraint.sdc": "d87b13b726bd0f8926ac9236914619fd630b0afc4cbd902bd4cd760f214e53cb",
-  "/private/tmp/claude-501/s/882774526231/scratchpad/bcost/aes/constraints.sdc": "4605fe121f475cc359ebaa1662e5179e54eb501e5fcb30037b066095134b30e1"
+  "/private/tmp/claude-501/s/882774526231/scratchpad/wt-lint/bench/workloads/aes/rtl/aes_cipher_top.v": "ab39a4a094dc8cfde90fcaa4c1aaf7dc9bf75b57ed762e11a985b88f6b23996c",
+  "/private/tmp/claude-501/s/882774526231/scratchpad/wt-lint/bench/workloads/aes/rtl/aes_inv_cipher_top.v": "2f629dab66518aac9e76cb7dbbcf9365785e02531aadcca0cff8f4eb62c963a6",
+  "/private/tmp/claude-501/s/882774526231/scratchpad/wt-lint/bench/workloads/aes/rtl/aes_inv_sbox.v": "ce684a8941f3bd0a1b1345bcb4eb1cff01399a28935f89ce5b8e0be31652bbb2",
+  "/private/tmp/claude-501/s/882774526231/scratchpad/wt-lint/bench/workloads/aes/rtl/aes_key_expand_128.v": "bf06921c6fe80a69674f8b38160e8d677e1c4cc1a96befee2ac136bed3fe48c6",
+  "/private/tmp/claude-501/s/882774526231/scratchpad/wt-lint/bench/workloads/aes/rtl/aes_rcon.v": "1e8a0d1f8c3da8d382adb94e98bacfab455683ca3bca282b982179c0f7607e8e",
+  "/private/tmp/claude-501/s/882774526231/scratchpad/wt-lint/bench/workloads/aes/rtl/aes_sbox.v": "7f4fe4173d58017eb2520fb130b3b779d63a373463cb0198bd66c4371184d7fb",
+  "/private/tmp/claude-501/s/882774526231/scratchpad/wt-lint/bench/workloads/aes/rtl/timescale.v": "0833b736793bc11f640ed66357614c0f5cf30a548a7e515333b1e46438b2cb6b",
+  "/private/tmp/claude-501/s/882774526231/scratchpad/wt-lint/bench/workloads/aes/orfs/constraint.sdc": "d87b13b726bd0f8926ac9236914619fd630b0afc4cbd902bd4cd760f214e53cb",
+  "/private/tmp/claude-501/s/882774526231/scratchpad/flows26/aes/constraints.sdc": "4605fe121f475cc359ebaa1662e5179e54eb501e5fcb30037b066095134b30e1"
  },
  "limits": {
   "max_transition_ns": 0.75,
   "max_fanout": 10
  },
- "config_sha256": "e75dbfc135b355b31ac0075d530c1b2a64fc6c4e1de5eb599d0e88eab5a28008",
+ "config_sha256": "05dfd157a3c6916651cc98ea1ad32b5fc97aae9000b9e54d34d7f6b73900db33",
  "flow_result": {
   "exit": 1,
-  "wall_s": 2045.2,
+  "wall_s": 3049.0,
   "timed_out": false,
   "image": "ghcr.io/shalan/sipath-tools@sha256:e4642a8bc01181582a44b0fc7de4622b51e4811a8c7f80c2df59d1900422ea31",
-  "gds": "/private/tmp/claude-501/s/882774526231/scratchpad/bcost/aes/default/sipath.0/run/signoff/0/aes_cipher_top.gds",
-  "odb": "/private/tmp/claude-501/s/882774526231/scratchpad/bcost/aes/default/sipath.0/run/signoff/0/signoff.0.odb",
-  "netlist": "/private/tmp/claude-501/s/882774526231/scratchpad/bcost/aes/default/sipath.0/run/signoff/0/aes_cipher_top.v",
-  "config_file": "/private/tmp/claude-501/s/882774526231/scratchpad/bcost/aes/default/sipath.0/design.yaml",
+  "gds": "/private/tmp/claude-501/s/882774526231/scratchpad/flows26/aes/default/sipath.0/run/signoff/0/aes_cipher_top.gds",
+  "odb": "/private/tmp/claude-501/s/882774526231/scratchpad/flows26/aes/default/sipath.0/run/signoff/0/signoff.0.odb",
+  "netlist": "/private/tmp/claude-501/s/882774526231/scratchpad/flows26/aes/default/sipath.0/run/signoff/0/aes_cipher_top.v",
+  "config_file": "/private/tmp/claude-501/s/882774526231/scratchpad/flows26/aes/default/sipath.0/design.yaml",
   "own_verdict": {
    "execution": "completed",
    "verification": "failed",
@@ -68,7 +68,7 @@
      "status": "passed",
      "required": true,
      "attempt": "synth.0",
-     "detail": "equivalent by register correspondence (562 signal pairs, induction) (equal from equal paired registers, every input sequence)"
+     "detail": "equivalent by induction from reset (562 signal pairs, induction length 2; undefined RTL values as don't-cares) (for every input sequence; RTL outputs that depend on a register it never set are not compared, as in the bounded check)"
     },
     "drc": {
      "status": "passed",
@@ -98,7 +98,7 @@
      "status": "failed",
      "required": true,
      "attempt": "signoff.0",
-     "detail": "setup: worst -2.321 ns (['ss_nom', 'ss_min', 'ss_max'])"
+     "detail": "setup: worst -2.392 ns (['ss_nom', 'ss_min', 'ss_max'])"
     },
     "hold": {
      "status": "passed",
@@ -134,46 +134,77 @@
    "omitted": [],
    "notes": [],
    "head": "signoff.0"
+  },
+  "equivalence": {
+   "attempt": "synth.0",
+   "method": "induction",
+   "result": "equivalent by induction from reset (562 signal pairs, induction length 2; undefined RTL values as don't-cares)",
+   "reset": "rst=0"
   }
  },
  "load_avg_end": [
-  5.1,
-  8.4,
-  9.3
+  17.4,
+  24.0,
+  22.7
  ],
  "outputs": {
-  "gds": "2a5bc530f8a3f3c0702dd60bcd8e83b3468c6e0029531f5bd3a2c9f4c4228f1c",
-  "odb": "9bddfb660323a58d728ffdbb8732d8b68ea1a320ad1589f4ec035e4ec6e80821",
-  "netlist": "38f48a545111b593fe7565d01ce2ebde289b776666afa8b959715254f159abe4"
+  "gds": "652d3ca30b17e45c391885d2a333ce283ef68d987000a698767787861fd45582",
+  "odb": "d90bd07e5a1a0fec1b3795bf9df1cca060dc46727c1e173458963f7c35b491b9",
+  "netlist": "81516aee838f8ecc227651fa64dda968f16cfc3fcd04560c726ea0ed40cfcfa1"
  },
  "judge": {
   "exit": 1,
-  "wall_s": 103.5,
+  "wall_s": 191.0,
   "excluded_cells_waived": [],
   "pass": false,
   "failures": [
-   "setup: worst -2.321 ns (['ss_nom', 'ss_min', 'ss_max'])"
+   "setup: worst -2.392 ns (['ss_nom', 'ss_min', 'ss_max'])"
   ],
   "blocking": [
-   "setup: worst -2.321 ns (['ss_nom', 'ss_min', 'ss_max'])"
+   "setup: worst -2.392 ns (['ss_nom', 'ss_min', 'ss_max'])"
   ],
+  "clock": {
+   "port": "clk",
+   "target_period_ns": 3.6,
+   "clocks": [
+    {
+     "name": "clk",
+     "period_ns": 3.6
+    }
+   ],
+   "others": [
+    {
+     "name": "vclk_clk",
+     "period_ns": 3.6,
+     "sources": []
+    }
+   ],
+   "effective": {
+    "name": "clk",
+    "period_ns": 3.6
+   }
+  },
+  "inputs": {
+   "sdc": "/private/tmp/claude-501/s/882774526231/scratchpad/flows26/aes/constraints.sdc",
+   "sdc_sha256": "4605fe121f475cc359ebaa1662e5179e54eb501e5fcb30037b066095134b30e1"
+  },
   "drc": 0,
   "density": 0,
   "lvs_klayout": true,
   "lvs_netgen": true,
   "antenna": 0,
-  "setup_wns_ns": -2.3212512569112773,
-  "setup_tns_ns": -397.4921126978542,
-  "hold_whs_ns": 0.10394307930800685,
+  "setup_wns_ns": -2.3915847756888686,
+  "setup_tns_ns": -465.4382753173323,
+  "hold_whs_ns": 0.05633105252809447,
   "setup_wns_by_process": {
-   "tt": 0.29274894448318506,
-   "ss": -2.3212512569112773,
-   "ff": 0.9625041036619708
+   "tt": 0.18104007694289867,
+   "ss": -2.3915847756888686,
+   "ff": 0.8663123796865152
   },
   "hold_whs_by_process": {
-   "tt": 0.47919475299701936,
-   "ss": 0.10394307930800685,
-   "ff": 0.3089197318722502
+   "tt": 0.46920046953553485,
+   "ss": 0.05633105252809447,
+   "ff": 0.301959799045186
   },
   "corners": [
    "ff_max",
@@ -189,25 +220,25 @@
   "drv_slew": 0,
   "drv_cap": 0,
   "drv_fanout": 0,
-  "cell_area_um2": 136156.8352,
-  "logic_insts": 19051.0,
-  "std_util": 0.5916757285776425,
-  "wirelength_um": 581826,
-  "power_total_w": 0.0636,
+  "cell_area_um2": 144259.6064,
+  "logic_insts": 19521.0,
+  "std_util": 0.6268866898651587,
+  "wirelength_um": 594302,
+  "power_total_w": 0.0666,
   "power_note": "vectorless default activity at the typical corner (OpenSTA), not a workload trace",
-  "judge_dir": "/private/tmp/claude-501/s/882774526231/scratchpad/bcost/aes/default/sipath.0/judge"
+  "judge_dir": "/private/tmp/claude-501/s/882774526231/scratchpad/flows26/aes/default/sipath.0/judge"
  },
  "own_report": {
-  "source": "/private/tmp/claude-501/s/882774526231/scratchpad/bcost/aes/default/sipath.0/run/signoff/0/signoff.json",
+  "source": "/private/tmp/claude-501/s/882774526231/scratchpad/flows26/aes/default/sipath.0/run/signoff/0/signoff.json",
   "setup_wns_by_process": {
-   "tt": 0.29274894448318506,
-   "ss": -2.3212512569112773,
-   "ff": 0.9625041036619708
+   "tt": 0.18104007694289867,
+   "ss": -2.3915847756888686,
+   "ff": 0.8663123796865152
   },
   "hold_whs_by_process": {
-   "tt": 0.47919475299701936,
-   "ss": 0.10394307930800685,
-   "ff": 0.3089197318722502
+   "tt": 0.46920046953553485,
+   "ss": 0.05633105252809447,
+   "ff": 0.301959799045186
   }
  },
  "pass": false

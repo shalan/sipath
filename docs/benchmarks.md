@@ -178,9 +178,11 @@ A timeout or a missing final GDS or database is a failed run.
 The table below adds columns from the runs' reports, and its DRC column
 counts the delivered GDS, where the records hold the judge's count (see below).
 
-Two workloads, measured 2026-12-08, one run each. The SiPath code was not
-committed: the records name `2af748ef76dc-dirty` (gcd8, and the ORFS and
-LibreLane runs) and `f20dc67f5304-dirty` (SiPath's aes). The tool versions
+Two workloads, measured 2026-12-14, one run each, from committed code. The
+records name `b83e083e9b87` (gcd8, and the ORFS and LibreLane aes runs, where
+it is the benchmark harness) and `57c946e51646` (SiPath's aes: the same code
+plus a lint fix, without which synthesis stopped on aes's `#1` delays with the
+image's Verilator 5.032, [#243](https://github.com/shalan/sipath/pull/243)). The tool versions
 differ by flow: SiPath and ORFS ran in the SiPath tools image (OpenROAD
 26Q4-2853, Yosys 0.68+, KLayout 0.30.13), LibreLane in its own (OpenROAD
 dcf3613, Yosys 0.62, KLayout 0.30.7).
@@ -190,27 +192,27 @@ dcf3613, Yosys 0.62, KLayout 0.30.7).
 
 The machine was an Apple-silicon Mac running native arm64 images with 12 CPUs
 and 24 GB per flow. Other jobs on the machine kept its load
-between 5 and 25 (one-minute average, taken as each flow finished) on 18
+between 2 and 24 (one-minute average, at the start and end of each flow) on 18
 cores, so wall times are indicative only.
 
 | workload | flow | passed | wall (s) | DRC | LVS KLayout / Netgen | antenna | setup WNS tt / ss / ff (ns) | flow's own report, tt / ss / ff | worst hold (ns) | DRV slew/cap/fanout | cell area (µm²) | wirelength (µm) | power (mW, vectorless) |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| gcd8 | SiPath | yes | 70 | 0 | ✓ / ✓ | 0 | +6.92 / +4.02 / +8.04 | +6.92 / +4.02 / +8.04 | +0.176 | 0/0/0 | 1,667 | 3,390 | 0.418 |
-| gcd8 | ORFS | no | 39 | 0 | ✓ / ✓ | 0 | +7.27 / +4.59 / +8.08 | +7.30 / – / – | +0.100 | 38/0/0 | 1,897 | 4,292 | 0.323 |
-| gcd8 | LibreLane | no | 78 | 0 | ✗ / ✓ | 0 | +6.61 / +3.37 / +7.78 | +6.61 / +3.37 / +7.78 | +0.181 | 33/0/0 | 2,308 | 4,098 | 0.439 |
-| aes | SiPath | no | 2,045 | 0 | ✓ / ✓ | 0 | +0.29 / −2.32 / +0.96 | +0.29 / −2.32 / +0.96 | +0.104 | 0/0/0 | 136,157 | 581,826 | 63.6 |
-| aes | ORFS | no | 672 | **18** | ✗ / ✓ | 0 | −0.31 / −4.01 / +0.77 | −0.17 / – / – | +0.282 | 1,449/1/0 | 116,652 | 577,164 | 65.7 |
-| aes | LibreLane | no | 962 | 0 | ✗ / ✓ | 0 | −2.01 / −6.31 / −0.44 | −1.98 / −6.31 / −0.42 | +0.282 | 3,580/0/12 | 115,501 | 595,245 | 65.4 |
+| gcd8 | SiPath | yes | 51 | 0 | ✓ / ✓ | 0 | +6.83 / +3.85 / +7.98 | +6.83 / +3.85 / +7.98 | +0.175 | 0/0/0 | 1,690 | 3,537 | 0.423 |
+| gcd8 | ORFS | no | 24 | 0 | ✓ / ✓ | 0 | +7.27 / +4.59 / +8.08 | +7.30 / – / – | +0.100 | 38/0/0 | 1,897 | 4,292 | 0.323 |
+| gcd8 | LibreLane | no | 48 | 0 | ✗ / ✓ | 0 | +6.61 / +3.37 / +7.78 | +6.61 / +3.37 / +7.78 | +0.181 | 33/0/0 | 2,308 | 4,098 | 0.439 |
+| aes | SiPath | no | 3,049 | 0 | ✓ / ✓ | 0 | +0.18 / −2.39 / +0.87 | +0.18 / −2.39 / +0.87 | +0.056 | 0/0/0 | 144,260 | 594,302 | 66.6 |
+| aes | ORFS | no | 834 | **18** | ✗ / ✓ | 0 | −0.31 / −4.01 / +0.77 | −0.17 / – / – | +0.282 | 1,449/1/0 | 116,652 | 577,164 | 65.7 |
+| aes | LibreLane | no | 933 | 0 | ✗ / ✓ | 0 | −2.01 / −6.31 / −0.44 | −1.98 / −6.31 / −0.42 | +0.282 | 3,580/0/12 | 115,501 | 595,245 | 65.4 |
 
 How to read the table:
 
-- **DRC is counted on the GDS each flow delivered** (the PDK's KLayout deck: FEOL, BEOL and off-grid). ORFS's aes layout has 18 errors (counted on the delivered GDS by a separate KLayout run, not recorded), all `m3.6` (metal-3 area below 0.240 µm²). ORFS's aes_8ns layout has 23 (below), and the other seven delivered layouts have none. The records say 0 for ORFS too: the judge checks a GDS it writes itself from the flow's routed database, and that copy has none of these errors. It is the GDS ORFS delivers that has them. The judge should check the delivered file ([#113](https://github.com/shalan/sipath/issues/113)). ORFS failed on other checks anyway, so no verdict changes.
+- **DRC is counted on the GDS each flow delivered** (the PDK's KLayout deck: FEOL, BEOL and off-grid). ORFS's aes layout has 18 errors (counted on the delivered GDS by a separate KLayout run, 2026-12-14, not recorded), all `m3.6` (metal-3 area below 0.240 µm²). ORFS's aes_8ns layout has 23 (below), and the other seven delivered layouts have none. The records say 0 for ORFS too: the judge checks a GDS it writes itself from the flow's routed database, and that copy has none of these errors. It is the GDS ORFS delivers that has them. The judge should check the delivered file ([#113](https://github.com/shalan/sipath/issues/113)). ORFS failed on other checks anyway, so no verdict changes.
 - **The judge agrees with each flow's own timing** wherever both analyse the same corner. SiPath's own signoff and the judge's, which reloads SiPath's routed database, give the same slack to the last digit, so starting from a database loses nothing. ORFS reports only the typical corner: on aes it reports −0.167 ns where the judge measures −0.153 at nominal RC (−0.31 is the worst RC corner). LibreLane reports nine corners, all within 30 ps of the judge. The differences in the table are therefore the layouts', not the measurement's.
 - **On `gcd8`, ORFS and LibreLane fail only on slew at the slow corner.** Checked per corner with OpenSTA: ORFS has 38 violations at ss and none at tt or ff; LibreLane has 33 at ss and none at tt or ff. Both repair design rules at the typical corner, and the judge checks all nine. Before the limits were added to the common SDC, ORFS also had 8 fanout violations and LibreLane 5; with the limits, both have none.
-- **On `aes`, no flow meets the slow corner at ORFS's 3.6 ns clock.** SiPath meets the typical and fast corners, and is 2.32 ns short at ss. ORFS misses typical by 0.17 ns by its own report, and LibreLane by 1.98 ns. SiPath got there with 17% more cell area and 3 times the wall time (its row was rerun on 2026-12-09 with the two changes below, at a load of 4 to 10):
-  - Most of the extra area buys slow-corner slack: SiPath repairs timing at all corners, ORFS at the typical corner only, and ends 1.7 ns further from the slow corner.
-  - Its formal equivalence check of synthesis, which the other flows do not run, took 72 s in this run (its step log; records hold no equivalence time), by induction over all 562 register and output pairs. That was the induction step alone, which is no proof ([#124](https://github.com/shalan/sipath/issues/124)): the check now also requires every pair to be equal after reset, which fails on the 160 S-box registers synthesis moved. The induction over undefined values ([#135](https://github.com/shalan/sipath/issues/135)) then proves it: a synthesis-only rerun at 3.6 ns (2026-12-10) is equivalent, the check taking 388 s, about 5 minutes more than the wall time in the table.
-  - Routing takes 13.5 minutes and post-route repair 16. Of those 16, 11 went to a setup repair that left the worst slack worse after its re-route (−2.32 to −2.35 ns). That attempt was retried without setup repair (see [flow](flow.md)). The first run kept such a repair: 3,280 cells upsized, 21,000 µm² more cell area, −2.67 ns at ss, and 109 slew violations, with driver sizing not yet on by default.
+- **On `aes`, no flow meets the slow corner at ORFS's 3.6 ns clock.** SiPath meets the typical and fast corners, and is 2.39 ns short at ss. ORFS misses typical by 0.17 ns by its own report, and LibreLane by 1.98 ns. SiPath got there with 24% more cell area than ORFS and 3.7 times its wall time:
+  - Most of the extra area buys slow-corner slack: SiPath repairs timing at all corners, ORFS at the typical corner only, and ends 1.6 ns further from the slow corner.
+  - Its formal equivalence check of synthesis, which the other flows do not run, proves the netlist equivalent by induction from reset over all 562 register and output pairs, with undefined RTL values as don't-cares ([#124](https://github.com/shalan/sipath/issues/124), [#135](https://github.com/shalan/sipath/issues/135)). Synthesis took 389 s with the proof (its step log; records hold no equivalence time).
+  - Detailed routing took 13.5 minutes and post-route repair 13, in two steps (607 s and 187 s).
 - **KLayout LVS fails on cells, not wiring.** On the ORFS and LibreLane aes layouts (and LibreLane's gcd8), KLayout's deck cannot compare some PDK-excluded cells those flows map to (`a2111oi_2`, `a21oi_2`, and others). Netgen, the open sky130 sign-off LVS, matches all six layouts. The judge's LVS passes when either engine matches, and a layout with one rewired pin fails Netgen (see [signoff](signoff.md)).
 - **LibreLane's aes fails metal density.** Its li1 covers 61.8% of the die, where the density deck allows at most 60%; LibreLane fills the empty rows with decaps. SiPath caps li1 at 58% when it places fill.
 - **Power is vectorless:** OpenSTA's default switching activity at the typical corner, not a workload trace.
@@ -220,17 +222,20 @@ clock period set to 8 ns, measured 2026-12-09, one run each). At 3.6 ns
 every flow's typical-corner critical path was 4 to 5.6 ns, and the slow
 corner is about twice as slow, so 8 ns is a clock the slow corner can meet.
 Load from other jobs was 3 to 25 (one-minute average) at the start and end
-of the runs. SiPath's row is a rerun of the same day with post-route driver
-sizing and buffering on by default, at a load of 2 to 5.
+of the runs. SiPath's row was measured 2026-12-14 at `57c946e51646`, at a load
+of 32 at its start and 23 at its end; its earlier run (2026-12-09, at a load of
+2 to 5) passed in 2,134 s with +0.33 ns at the slow corner and 91,530 µm².
 
 | workload | flow | passed | wall (s) | DRC | LVS KLayout / Netgen | antenna | setup WNS tt / ss / ff (ns) | flow's own report, tt / ss / ff | worst hold (ns) | DRV slew/cap/fanout | cell area (µm²) | wirelength (µm) | power (mW, vectorless) |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| aes_8ns | SiPath | yes | 2,134 | 0 | ✓ / ✓ | 0 | +3.07 / +0.33 / +4.03 | +3.07 / +0.33 / +4.03 | +0.309 | 0/0/0 | 91,530 | 518,673 | 21.4 |
+| aes_8ns | SiPath | yes | 6,278 | 0 | ✓ / ✓ | 0 | +2.71 / +0.03 / +3.74 | +2.71 / +0.03 / +3.74 | +0.309 | 0/0/0 | 94,190 | 529,087 | 21.9 |
 | aes_8ns | ORFS | no | 842 | **23** | ✗ / ✓ | 0 | +2.51 / −1.67 / +3.75 | +2.60 / – / – | +0.284 | 3,712/1/0 | 97,826 | 531,380 | 25.8 |
 | aes_8ns | LibreLane | no | 4,984 | 0 | ✗ / ✓ | 0 | +1.82 / −1.81 / +3.29 | +1.83 / −1.82 / +3.29 | +0.282 | 3,508/0/11 | 115,696 | 596,690 | 29.5 |
 
-- **Only SiPath passes.** It meets setup and hold on all nine corners with no design-rule violation, and has the smallest cell area (6% below ORFS, 21% below LibreLane), wirelength and power.
-- **SiPath's slew violations appear at detailed routing.** After clock-tree synthesis it had none, and design-rule repair on the global routes found none left. Extraction after detailed routing found 499 at the slow corner, the worst 0.23 ns over the 0.75 ns limit. The first run repaired timing only after routing and failed signoff on 494 of them, with 89,417 µm² of cells and +0.16 ns at the slow corner. Post-route repair now also sizes up their drivers, and buffers a driver already at its largest size (`route_repair` `drv_sizing`, on by default). In the rerun two passes took them to none, with 2.4% more cell area and +0.33 ns at the slow corner ([flow](flow.md)). Its equivalence check took 73 s by the induction step alone; the base check from reset does not hold, and the induction over undefined values was not rerun on this netlist (at 3.6 ns it proves aes, #135).
+- **Only SiPath passes.** It meets setup and hold on all nine corners with no design-rule violation, by 0.03 ns at the slow corner, and has the smallest cell area (4% below ORFS, 19% below LibreLane), wirelength and power.
+- **A first SiPath run on 2026-12-14 failed.** Its post-route repair hit the step's one-hour limit: after a third antenna round inserted one diode, the detailed router logged its guide processing and nothing more for 79 minutes, where the round before had routed in 143 s. It produced no layout, and its record was overwritten by the rerun in the table (the harness numbers runs by repeat index). The machine's load was about 90 when this was found. Its synthesis check was inconclusive, as in the rerun.
+- **SiPath's own verdict on the rerun is inconclusive.** The equivalence check found every one of the 562 register and output pairs inductive, but not all equal after reset, and its bounded check then timed out: synthesis took 2,213 s, against 389 s for the proof at 3.6 ns. The judge checks the layout only, so the row passes; SiPath's report says verification inconclusive. Detailed routing took 2,619 s (810 s at 3.6 ns, at a lower load).
+- **SiPath's slew violations appear at detailed routing.** After clock-tree synthesis it had none, and design-rule repair on the global routes found none left. Extraction after detailed routing found 499 at the slow corner, the worst 0.23 ns over the 0.75 ns limit. The first run repaired timing only after routing and failed signoff on 494 of them, with 89,417 µm² of cells and +0.16 ns at the slow corner. Post-route repair now also sizes up their drivers, and buffers a driver already at its largest size (`route_repair` `drv_sizing`, on by default). In the 2026-12-09 rerun two passes took them to none, with 2.4% more cell area and +0.33 ns at the slow corner ([flow](flow.md)).
 - **ORFS and LibreLane miss the slow corner by 1.7 and 1.8 ns.** ORFS reports the typical corner only, and LibreLane's own nine-corner report gives the judge's numbers. LibreLane's 83 minutes are mostly its post-CTS timing repair (71 minutes), which ended 0.43 ns short on its own analysis.
 - **ORFS's delivered GDS has 23 DRC errors**, again all `m3.6`, where the judge's copy from its database has none (as at 3.6 ns).
 - **The 3.6 ns findings hold:** KLayout LVS fails ORFS's and LibreLane's layouts on PDK-excluded cells while Netgen matches all three, and LibreLane's li1 density is 61.8% against the 60% limit.
@@ -242,10 +247,10 @@ records):
 
 | workload | flow | wall | judge | to a judged result |
 |---|---|---|---|---|
-| aes | SiPath | 2,045 | 104 | 2,149 |
-| aes | ORFS | 672 | 152 | 824 |
-| aes | LibreLane | 962 | 113 | 1,076 |
-| aes_8ns | SiPath (the only pass) | 2,134 | 93 | 2,226 |
+| aes | SiPath | 3,049 | 191 | 3,240 |
+| aes | ORFS | 834 | 174 | 1,008 |
+| aes | LibreLane | 933 | 98 | 1,031 |
+| aes_8ns | SiPath (the only pass) | 6,278 | 188 | 6,465 |
 | aes_8ns | ORFS | 842 | 115 | 957 |
 | aes_8ns | LibreLane | 4,984 | 100 | 5,083 |
 
