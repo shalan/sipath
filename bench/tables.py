@@ -19,7 +19,7 @@ sys.path.insert(0, os.path.join(ROOT, "bench"))
 sys.path.insert(0, ROOT)
 import records  # noqa: E402
 
-DOCS = {"orfs": "docs/benchmarks.md", "orfs_readme": "README.md", "aes_steps": "docs/benchmarks.md",
+DOCS = {"orfs": "docs/benchmarks.md", "flows_readme": "README.md", "aes_steps": "docs/benchmarks.md",
         "sipath_designs": "docs/benchmarks.md", "fallback": "docs/synthesis.md", "strategies": "docs/benchmarks.md"}
 
 
@@ -172,6 +172,67 @@ def table_orfs(short: bool = False) -> str:
     return "\n".join(lines)
 
 
+FLOW_ROWS = (("gcd8", "gcd8 (10 ns)"), ("aes_8ns", "aes (8 ns)"), ("aes", "aes (3.6 ns, ORFS's clock)"))
+FLOW_NAMES = (("sipath", "**SiPath**"), ("orfs", "ORFS"), ("librelane", "LibreLane"))
+
+
+def _flow_records(workload: str, flow: str, config: str = "default") -> list[dict]:
+    import glob
+    import json
+    recs = []
+    for path in glob.glob(os.path.join(ROOT, "bench", "results", "flows", workload, config, f"{flow}.*",
+                                       "record.json")):
+        with open(path) as f:
+            recs.append(json.load(f))
+    return sorted(recs, key=lambda r: r.get("started") or "")
+
+
+def _blocking(r) -> str:
+    """The judge's blocking checks, by name (setup, drv, density, ...); passes when there are none."""
+    names = []
+    for b in (r.get("judge") or {}).get("blocking") or []:
+        name = b.split(":", 1)[0].strip()
+        name = {"drv": "slew/cap/fanout"}.get(name, name)
+        if name not in names:
+            names.append(name)
+    return "fails: " + ", ".join(names) if names else "fails"
+
+
+def _mw(watts) -> str:
+    """Power in mW to three significant figures (0.418, 21.4)."""
+    if watts is None:
+        return "–"
+    return f"{watts * 1e3:#.3g}".rstrip(".")
+
+
+def table_flows() -> str:
+    """SiPath, ORFS and LibreLane under one judge (bench/flow_compare.py): the latest run of each flow on each
+    workload, its verdict over every run recorded."""
+    head = ("| design (clock) | flow | signoff, all 9 corners | setup WNS tt / ss / ff (ns) | slew / cap / fanout "
+            "violations | cell area (µm²) | wirelength (µm) | power (mW) | wall (s) | commit |")
+    lines = [head, "|" + "---|" * (head.count("|") - 1)]
+    for wl, label in FLOW_ROWS:
+        for flow, name in FLOW_NAMES:
+            recs = _flow_records(wl, flow)
+            if not recs:
+                continue
+            r, j = recs[-1], recs[-1].get("judge") or {}
+            passed = sum(1 for x in recs if x.get("pass"))
+            verdict = "**passes**" if r.get("pass") else _blocking(r)
+            if len(recs) > 1:
+                verdict += f" ({passed} of {len(recs)} runs pass)"
+            by = j.get("setup_wns_by_process") or {}
+            wns = " / ".join(_num(by.get(p), 2, sign=True) for p in ("tt", "ss", "ff"))
+            drv = " / ".join(_num(j.get(k)) for k in ("drv_slew", "drv_cap", "drv_fanout"))
+            power = j.get("power_total_w")
+            commit = r.get("sipath_commit") or "unrecorded"
+            commit = commit.replace("-dirty", "*")
+            lines.append(f"| {label} | {name} | {verdict} | {wns} | {drv} | {_num(j.get('cell_area_um2'))} | "
+                         f"{_num(j.get('wirelength_um'))} | {_mw(power)} | "
+                         f"{_num((r.get('flow_result') or {}).get('wall_s'))} | {commit} |")
+    return "\n".join(lines)
+
+
 def table_aes_steps() -> str:
     o = _one(_by("orfs_compare"), "aes", "orfs")
     _, done, _ = _repeats("aes")
@@ -273,7 +334,7 @@ def table_strategies() -> str:
     return "\n".join(lines)
 
 
-TABLES = {"orfs": lambda: table_orfs(False), "orfs_readme": lambda: table_orfs(True), "aes_steps": table_aes_steps,
+TABLES = {"orfs": lambda: table_orfs(False), "flows_readme": table_flows, "aes_steps": table_aes_steps,
           "sipath_designs": table_sipath_designs, "fallback": table_fallback, "strategies": table_strategies}
 
 

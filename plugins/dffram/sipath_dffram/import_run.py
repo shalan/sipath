@@ -7,11 +7,24 @@ import os
 import re
 import subprocess
 import sys
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 import yaml
 
 from . import RAM_TOP
+
+
+def antenna_multiple(value):
+    try:
+        multiple = Decimal(value)
+    except InvalidOperation:
+        multiple = None
+    if multiple is None or not multiple.is_finite() or multiple < 1:
+        raise argparse.ArgumentTypeError(
+            "expected a finite antenna multiple of at least 1"
+        )
+    return multiple
 
 
 def embedded_routing_limit(limit, routed_def):
@@ -94,7 +107,7 @@ def child_design(run, routed_dir=None):
         "mode": "macro",
         "pdk": pdk,
         "plugins": ["sipath_dffram"],
-        **{key: str(path) for key, path in views.items()},
+        **{key: str(path.resolve()) for key, path in views.items()},
         "die": die,
         "max_route_layer": limit,
         "supply_names": {"VDD": config["VDD_PIN"], "VSS": config["GND_PIN"]},
@@ -109,6 +122,13 @@ def build_child(args):
         raise ValueError("--word-rows selects the placement strategy for this build")
     if args.banked_dual_read and args.variant != "1RW1R":
         raise ValueError("--banked-dual-read requires --variant 1RW1R")
+    if args.propose_jumpers and args.antenna_feedback is None:
+        raise ValueError("--propose-jumpers requires --antenna-feedback MULTIPLE")
+    receiver_map = args.receiver_diode_map
+    if receiver_map is not None:
+        receiver_map = receiver_map.resolve()
+        if not receiver_map.is_file():
+            raise ValueError(f"missing receiver diode map {receiver_map}")
     root = args.dffram_root.resolve()
     pdk_root = args.pdk_root.resolve()
     inputs = ("models", "platforms", "librelane_plugin_dffram")
@@ -148,12 +168,20 @@ def build_child(args):
         command.append("--balance-mux-rows")
     if args.word_rows:
         command.extend(["--word-rows", args.word_rows])
+    if args.pin_placement is not None:
+        command.extend(["--pin-placement", args.pin_placement])
+    if args.antenna_feedback is not None:
+        command.extend(["--antenna-feedback", str(args.antenna_feedback)])
+    if receiver_map is not None:
+        command.extend(["--receiver-diode-map", str(receiver_map)])
+    if args.propose_jumpers:
+        command.append("--propose-jumpers")
     if args.variant == "1RW1R":
         command.extend(["-v", "1RW1R"])
     if args.banked_dual_read:
-        command.extend(
-            ["--banked-dual-read", "-c", "RT_MAX_LAYER=met4", "-c", "GRT_ADJUSTMENT=0"]
-        )
+        command.extend(["--banked-dual-read", "-c", "GRT_ADJUSTMENT=0"])
+    if args.banked_dual_read or args.propose_jumpers:
+        command.extend(["-c", "RT_MAX_LAYER=met4"])
     subprocess.run([*command, args.size], cwd=work, stdout=sys.stderr, check=True)
     words = args.size.split("x")[0]
     top = f"RAM{words}_1RW1R" if args.variant == "1RW1R" else f"RAM{words}"
@@ -204,6 +232,28 @@ def main():
     build.add_argument("--compact-read-drivers", action="store_true")
     build.add_argument("--balance-mux-rows", action="store_true")
     build.add_argument("--word-rows", choices=("edge", "byte", "paired", "columns"))
+    build.add_argument(
+        "--pin-placement",
+        choices=("ordered", "wirelength"),
+        help="select macro pin placement in the DFFRAM compiler",
+    )
+    build.add_argument(
+        "--antenna-feedback",
+        type=antenna_multiple,
+        metavar="MULTIPLE",
+        help="audit the detailed route and write a receiver map above the given ratio",
+    )
+    build.add_argument(
+        "--receiver-diode-map",
+        type=Path,
+        metavar="CSV",
+        help="place receiver diodes using a net,pin CSV from a previous build",
+    )
+    build.add_argument(
+        "--propose-jumpers",
+        action="store_true",
+        help="write a separate jumper candidate capped at met4 (requires --antenna-feedback)",
+    )
     args = parser.parse_args()
     try:
         run = build_child(args) if args.action == "build" else args.run

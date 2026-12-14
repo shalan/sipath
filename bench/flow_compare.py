@@ -1,7 +1,7 @@
 """SiPath, ORFS and LibreLane Classic on one workload, judged by the same checks (#113).
 
     python3 bench/flow_compare.py WORKLOAD [--flows sipath,orfs,librelane] [--config default|tuned]
-        [--repeat N] [--cpus 12] [--memory 24g] [--timeout S] [--out DIR] [--judge-only]
+        [--repeat N] [--cpus 12] [--memory 24g] [--timeout S] [--out DIR] [--judge-only [--run N,...]]
 
 WORKLOAD is a name under bench/workloads (gcd8, aes) or a workload.yaml. Every
 flow gets the same inputs and settings (RTL, SDC, core utilization, aspect,
@@ -27,7 +27,11 @@ cannot pair a few cells, sipath/pdks/sky130/lvs_exclude_*.cells; Netgen can);
 a flow finishing is not a pass. Excluded cells a layout uses are waived in the
 judge and recorded.
 
-Each run writes ``<out>/<workload>/<config>/<flow>.<n>/record.json``: the
+Each run writes ``<out>/<workload>/<config>/<flow>.<n>/record.json``, where
+``n`` is the next number free for that flow: a rerun adds a run and never
+replaces one, so a failed run stays in the scorecard (delete its directory to
+drop it). ``--judge-only`` judges recorded runs again in place: every run of
+each flow, or those ``--run`` names. The record holds the
 workload, flow, configuration and budget; images, tool versions and the PDK
 release; the SHA-256 of every input and of the final GDS, database and
 netlist; the flow's wall time and exit status (a timeout or a missing layout
@@ -447,16 +451,44 @@ def tool_versions(flow: str) -> dict:
     return dict((images["librelane_arm64"] if flow == "librelane" else images["sipath"]).get("tools", {}))
 
 
+def run_numbers(base: str, flow: str) -> list:
+    """The numbers of the run directories ``<flow>.<n>`` under ``base``, recorded or not."""
+    pre = f"{flow}."
+    try:
+        names = os.listdir(base)
+    except FileNotFoundError:
+        return []
+    return sorted(int(x[len(pre):]) for x in names
+                  if x.startswith(pre) and x[len(pre):].isdigit() and os.path.isdir(os.path.join(base, x)))
+
+
+def new_run_dir(out: str, workload: str, cfg: str, flow: str) -> tuple:
+    """Create the next free ``<flow>.<n>`` directory and return (n, path). An existing
+    directory, a failed or unfinished run included, is never reused: os.mkdir claims
+    the number, so two benchmarks writing to the same place take different ones."""
+    base = os.path.join(out, workload, cfg)
+    os.makedirs(base, exist_ok=True)
+    n = max(run_numbers(base, flow), default=-1) + 1
+    while True:
+        d = os.path.join(base, f"{flow}.{n}")
+        try:
+            os.mkdir(d)
+            return n, d
+        except FileExistsError:
+            n += 1
+
+
 def one(w: dict, flow: str, cfg: str, n: int, out: str, budget: dict, plat: str, judge_only: bool) -> dict:
-    d = os.path.join(out, w["name"], cfg, f"{flow}.{n}")
-    rec_path = os.path.join(d, "record.json")
+    """Run ``flow`` and judge it; with ``judge_only``, judge run ``n``'s recorded layout again."""
     if judge_only:
+        d = os.path.join(out, w["name"], cfg, f"{flow}.{n}")
+        rec_path = os.path.join(d, "record.json")
         with open(rec_path) as f:
             rec = json.load(f)
         r = rec["flow_result"]
     else:
-        shutil.rmtree(d, ignore_errors=True)
-        os.makedirs(d)
+        n, d = new_run_dir(out, w["name"], cfg, flow)
+        rec_path = os.path.join(d, "record.json")
         print(f"{w['name']} {cfg} {flow}.{n}: running ({budget['cpus']} CPUs, {budget['memory']}, "
               f"{budget['timeout']} s)", flush=True)
         started, load0 = time.strftime("%Y-%m-%dT%H:%M:%S%z"), [round(x, 1) for x in os.getloadavg()]
@@ -567,6 +599,10 @@ def main(argv) -> int:
     judge_only = "--judge-only" in args
     if judge_only:
         args.remove("--judge-only")
+    runs = opt("--run", None)
+    if runs is not None and not judge_only:
+        print("--run names recorded runs to judge again: use it with --judge-only")
+        return 2
     w = load_workload(args[0])
     w["sdc"] = common_sdc(w, out)
     budget = {"cpus": int(opt("--cpus", "12")), "memory": opt("--memory", "24g"),
@@ -576,7 +612,19 @@ def main(argv) -> int:
         print(f"--flows from {FLOWS}; --config default or tuned")
         return 2
     sys.path.insert(0, os.path.join(ROOT, "bench"))
-    recs = [one(w, f, cfg, n, out, budget, plat, judge_only) for n in range(repeat) for f in flows]
+    if judge_only:
+        base = os.path.join(out, w["name"], cfg)
+        recorded = lambda f, n: os.path.isfile(os.path.join(base, f"{f}.{n}", "record.json"))  # noqa: E731
+        todo = [(f, n) for f in flows
+                for n in ([int(x) for x in runs.split(",")] if runs else
+                          [k for k in run_numbers(base, f) if recorded(f, k)])]
+        missing = [f"{f}.{n}" for f, n in todo if not recorded(f, n)]
+        if missing or not todo:
+            print(f"no record to judge again under {base}: {', '.join(missing) or ', '.join(flows)}")
+            return 2
+        recs = [one(w, f, cfg, n, out, budget, plat, True) for f, n in todo]
+    else:
+        recs = [one(w, f, cfg, None, out, budget, plat, False) for _ in range(repeat) for f in flows]
     print(summary(out, w["name"]))
     return 0 if all(r["pass"] for r in recs) else 1
 
