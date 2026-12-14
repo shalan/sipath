@@ -292,3 +292,7 @@ The DFFRAM plugin builds SKY130 1RW and 1RW1R standard-cell RAMs, or imports an
 existing routed macro for extraction, signoff and parent integration. The
 dual-port benchmarks cover 128 × 32 and 256 × 32 embedded children.
 [DFFRAM plugin and verification](plugins/dffram/README.md)
+
+[SiFT](https://github.com/shalan/sift-dft), in its own repository, adds design for test: scan chains, ATPG
+with fault grading and compaction, transition faults with on-chip clock control, scan compression, boundary
+scan with a TAP, and pattern replay on the routed netlist, with three signoff checks.
