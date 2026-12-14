@@ -30,7 +30,7 @@ containing `sky130A`. The compiler job creates a new directory with its own
 build and products. Pass `--compiler-python /path/to/python` to select a
 separate LibreLane Python environment. The default is latch storage on
 SKY130A. This example builds a 1 KiB macro with four byte-write enables.
-With the DFFRAM 2026.12.12 compiler, add
+With the released DFFRAM compiler, add
 `--word-rows byte --compact-read-drivers` to the build command to put
 one word per row and its controls beside the corresponding byte. Use
 `--word-rows edge` to put controls at the bank edge, or
@@ -38,7 +38,7 @@ one word per row and its controls beside the corresponding byte. Use
 supports `--pack-control-columns` and `--balance-mux-rows` with its
 hierarchical placer. The release archive also provides pregenerated views
 for seven 1RW configurations, including 128 × 32 and 256 × 32, and a
-32 × 32 2R1W register file. [DFFRAM release and macro inventory](https://github.com/AUCOHL/DFFRAM/releases/tag/2026.12.12)
+32 × 32 2R1W register file. [DFFRAM 2026.12.13 release and macro inventory](https://github.com/AUCOHL/DFFRAM/releases/tag/2026.12.13)
 
 For a 1 KiB memory with a read/write port and an independent read port,
 build the banked 1RW1R variant with the same compiler.
@@ -55,6 +55,29 @@ setting the signal routing ceiling to met4. If an older build allowed met5,
 the importer checks the routed DEF. An unused met5 track grid is accepted.
 Met5 wires, shapes or vias require a new embedded route.
 [DFFRAM dual-port PPA and gate verification](https://github.com/AUCOHL/DFFRAM/blob/main/benchmarks/orram/1rw1r.md)
+
+### Build with routed antenna feedback
+
+Point `DFFRAM_ROOT` to a compiler checkout containing commit `cc09092` from DFFRAM #211 to use the pin-placement, antenna-feedback and jumper options. Ordinary builds also work with the released compiler. [Compiler revision and build guide](https://github.com/shalan/DFFRAM/blob/cc090928479d9bc93576f9ba171fd26d1431e1c9/docs/Usage.md#pin-placement-and-detailed-route-antenna-feedback)
+
+This example builds a 512-byte 1RW1R RAM twice. OpenROAD first assigns macro pins using the placed cells and reports receivers whose detailed-route antenna ratio exceeds twice the foundry limit. The second build uses that map to place diodes beside their receivers.
+
+```sh
+set -- --dffram-root "$DFFRAM_ROOT" --pdk-root "$PDK_ROOT" \
+  --variant 1RW1R --banked-dual-read --pin-placement wirelength --antenna-feedback 2
+sipath-dffram build 128x32 runs/ram128-base "$@" > ram128-base.yaml
+base=runs/ram128-base/build/sky130A-sky130_fd_sc_hd-latch/RAM128_1RW1R/runs/child
+sipath-dffram build 128x32 runs/ram128-diodes "$@" \
+  --receiver-diode-map "$base"/*-dffram-antennafeedback/receivers.csv \
+  --propose-jumpers > ram128-diodes.yaml
+sipath run ram128-diodes.yaml runs/ram128-child
+```
+
+The generated YAML selects the second build's detailed route. The feedback step writes `antenna.rpt`, `receivers.csv` and `other-terminals.csv`. The multiple selects diode targets. siPath's antenna signoff checks the nominal foundry rules.
+
+With `--propose-jumpers`, the feedback step also writes a separate `jumpers/ram.def` and `jumpers/jumps.csv`. The plugin caps these proposals at met4 to reserve met5 for the parent. To use a jumper candidate, reopen and verify it, then import its matching views using `--routed-dir`. Use the new macro's LEF when the pin placement changes. [Measured 128 × 32 and 1024 × 32 results](https://github.com/shalan/DFFRAM/blob/cc090928479d9bc93576f9ba171fd26d1431e1c9/benchmarks/1024x32/README.md#compiler-feedback-results)
+
+### Import a routed child
 
 To use an existing run, the equivalent import command is
 
