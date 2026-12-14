@@ -108,8 +108,9 @@ Netgen LVS, for the same source commit and child digest on each platform.
   3.12 and 3.14: the unit tests, a check that the generated reference is
   current, and a check of the wheel's contents (what it must carry and what it
   must not). Tests that need an open_pdks tree skip there, with the reason.
-  Alongside it, `fabulous-plugin` and `bambu-plugin` test those plugins, and
-  the Python 3.12 entry also runs the SiFT plugin's tests.
+  Alongside it, `fabulous-plugin` and `bambu-plugin` test those plugins. SiFT,
+  the design-for-test plugin, is tested in its own repository
+  ([shalan/sift-dft](https://github.com/shalan/sift-dft)), against sipath's main.
 - **`live`** runs nightly and on demand (a dispatch may name classes; each runs
   in its own group's job): the configured image (the qualified SiPath tools
   image, which carries Magic and cf-precheck) and the locked open_pdks
