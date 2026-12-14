@@ -77,6 +77,8 @@ The generated YAML selects the second build's detailed route. The feedback step 
 
 With `--propose-jumpers`, the feedback step also writes a separate `jumpers/ram.def` and `jumpers/jumps.csv`. The plugin caps these proposals at met4 to reserve met5 for the parent. To use a jumper candidate, reopen and verify it, then import its matching views using `--routed-dir`. Use the new macro's LEF when the pin placement changes. [Measured 128 × 32 and 1024 × 32 results](https://github.com/shalan/DFFRAM/blob/cc090928479d9bc93576f9ba171fd26d1431e1c9/benchmarks/1024x32/README.md#compiler-feedback-results)
 
+The `--routed-dir` import of the 128 × 32 candidate from DFFRAM #211 counted 4,096 storage bits and measured 27,377.67 bits/mm². The siPath Netgen signoff recipe below returned a unique LVS match and zero DRC or density markers. The peak antenna ratio was 1.77475×. siPath reported 13 nets above the nominal antenna limit, 9,637 slew violations, 8,421 capacitance violations and 385 fanout violations. [Netgen signoff recipe](#dual-port-signoff) · [Routed layout and timing measurements](https://github.com/shalan/DFFRAM/blob/cc090928479d9bc93576f9ba171fd26d1431e1c9/benchmarks/orram/compiler-feedback.csv)
+
 ### Import a routed child
 
 To use an existing run, the equivalent import command is
