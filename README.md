@@ -166,6 +166,7 @@ host's architecture by digest, so Apple silicon runs natively
 | [KLayout](https://github.com/KLayout/klayout) | 0.30.13 | GDS stream-out, DRC, density, standard-cell and full-device LVS, XOR, seal ring, chip check |
 | [Magic](https://github.com/RTimothyEdwards/magic) | 8.3.685 | chip assembly into a frame (`integrate`); optional Magic DRC and XOR |
 | [cf-precheck](https://pypi.org/project/cf-precheck/), with [Netgen](https://github.com/RTimothyEdwards/netgen) and [CVC](https://github.com/d-m-bailey/cvc) | 1.3.7 (Netgen 1.5.325, CVC 1.1.7) | ChipFoundry's tapeout precheck on harness designs: LVS (Netgen), OEB and ERC (CVC), XOR, DRC |
+| [Quaigh](https://github.com/Coloquinte/quaigh) | 0.0.6 | ATPG and fault simulation for the [SiFT](https://github.com/shalan/sift-dft) DFT plugin |
 | [open_pdks](https://github.com/RTimothyEdwards/open_pdks) via [ciel](https://github.com/fossi-foundation/ciel) | 8afc8346 | the Sky130 PDK: sky130A/B, hd and hs cells, IO, SRAM macros (`python3 -m sipath install-pdk`) |
 | CD-LNS macro placer (PyTorch) | vendored | the `cdlns` macro placement method (`python3 -m sipath setup-placer`) |
 
