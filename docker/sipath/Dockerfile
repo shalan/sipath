@@ -12,6 +12,7 @@
 #   /usr/bin/klayout                                        KLayout (Ruby and Python, Qt 6)
 #   /usr/local/bin/{magic,netgen,cvc_rv,cf-precheck}       Magic, Netgen, CVC, ChipFoundry's precheck
 #   iverilog, verilator                                     RTL simulation and lint (Ubuntu packages)
+#   /usr/local/bin/quaigh                                   Quaigh: ATPG and fault simulation (SiFT)
 ARG BASE=ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
 
 FROM ${BASE} AS ubuntu
@@ -90,6 +91,16 @@ RUN find /usr/lib/klayout -type f \( -name klayout -o -name 'strm*' -o -name '*.
     | cut -d: -f1 | sort -u > /usr/lib/klayout/runtime-packages.txt \
  && cat /usr/lib/klayout/runtime-packages.txt
 
+# --- Quaigh (ATPG and fault simulation, used by the SiFT DFT plugin), by cargo at a pinned version ---
+# A Rust toolchain image pinned by its index digest; the binary needs only glibc and libgcc at run time
+FROM rust:1.91-slim-bookworm@sha256:8514999d4786ef12efe89239e86b3d0a021b94b9d35108c8efe6c79ca7dc1a65 AS quaigh
+ARG QUAIGH_VERSION=0.0.6
+# openssl-sys (a dependency of Quaigh's crates) builds against the system OpenSSL
+RUN apt-get update && apt-get install -y --no-install-recommends pkg-config libssl-dev \
+ && rm -rf /var/lib/apt/lists/*
+RUN cargo install --locked quaigh --version "${QUAIGH_VERSION}" --root /opt/quaigh \
+ && /opt/quaigh/bin/quaigh --version
+
 # --- the image ----------------------------------------------------------------------------------
 FROM deps AS payload
 ARG MAGIC_TAG=8.3.685
@@ -141,7 +152,7 @@ RUN rm -rf /opt/orfs-python && /usr/bin/python3 -m venv /opt/orfs-python \
 
 FROM ubuntu AS runtime
 LABEL org.opencontainers.image.title="SiPath tools" \
-      org.opencontainers.image.description="OpenROAD, Yosys, KLayout, Magic, Netgen, CVC, cf-precheck, Icarus, Verilator for SiPath" \
+      org.opencontainers.image.description="OpenROAD, Yosys, KLayout, Magic, Netgen, CVC, cf-precheck, Icarus, Verilator, Quaigh for SiPath" \
       org.opencontainers.image.source="https://github.com/shalan/sipath" \
       org.opencontainers.image.licenses="Apache-2.0"
 COPY --from=runtime_components /tmp/runtime-packages.txt /tmp/runtime-packages.txt
@@ -161,6 +172,7 @@ COPY --from=payload /usr/local/share/scripts/cvc_rv /usr/local/share/scripts/cvc
 COPY --from=payload /usr/local/bin/magic /usr/local/bin/netgen /usr/local/bin/ext2sim /usr/local/bin/ext2spice /usr/local/bin/cvc* /usr/local/bin/*kisei /usr/local/bin/clean_cvc_log /usr/local/bin/calibre_cvc /usr/local/bin/expand_cells.py /usr/local/bin/
 COPY --from=payload /opt/precheck /opt/precheck
 COPY --from=runtime_components /opt/orfs-python /opt/orfs-python
+COPY --from=quaigh /opt/quaigh/bin/quaigh /usr/local/bin/quaigh
 ENV VIRTUAL_ENV=/opt/orfs-python \
     PATH=/OpenROAD-flow-scripts/tools/install/OpenROAD/bin:/OpenROAD-flow-scripts/tools/install/yosys/bin:/opt/orfs-python/bin:$PATH
 RUN /opt/precheck/bin/pip check && /opt/orfs-python/bin/pip check \
@@ -170,7 +182,7 @@ RUN /opt/precheck/bin/pip check && /opt/orfs-python/bin/pip check \
 # every tool answers (versions are compared with sipath/toolchain.json by `sipath qualify`)
 RUN openroad -version && yosys -V && yosys -Q -p "help read_slang" >/dev/null && klayout -b -v \
  && magic -dnull -noconsole --version && netgen -batch quit && command -v cvc_rv && cf-precheck --version \
- && iverilog -V 2>/dev/null | head -1 && verilator --version && python3 -c "import yaml"
+ && iverilog -V 2>/dev/null | head -1 && verilator --version && quaigh --version && python3 -c "import yaml"
 # Exercise the frontend options used by synthesis and simulate with the bundled Icarus.
 RUN printf '%s\n' 'module smoke; initial $finish; endmodule' > /tmp/smoke.v \
  && verilator --lint-only -Wall -Wno-fatal -Wfuture-BADVLTPRAGMA -Wwarn-BADVLTPRAGMA --top-module smoke /tmp/smoke.v \

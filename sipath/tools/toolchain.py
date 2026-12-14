@@ -22,6 +22,7 @@ PROBES = {
     "cf-precheck": ("cf-precheck --version", r"cf-precheck (\S+)"),
     "netgen": netgen.VERSION,
     "cvc": ("cvc_rv --version", r"Version (\S+)"),
+    "quaigh": ("quaigh --version", r"quaigh (\S+)"),
 }
 
 
