@@ -283,7 +283,7 @@ Versions are the ones locked in `sipath/toolchain.json` (images pinned by
 digest); `python3 -m sipath toolchain --check` compares what is installed.
 With Docker, runs use the SiPath tools image (`docker/sipath`), one image with
 every tool below, built from pinned sources and qualified on linux/amd64 and
-linux/arm64 alike: `ghcr.io/shalan/sipath-tools:26q4.1`, the child for the
+linux/arm64 alike: `ghcr.io/shalan/sipath-tools:26q4.2`, the child for the
 host's architecture by digest, so Apple silicon runs natively
 ([PDKs and runtimes](docs/pdks-and-runtimes.md#the-sipath-tools-image)).
 

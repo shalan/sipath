@@ -216,18 +216,22 @@ against the source commit and joins those immutable manifests under one tag on
 ghcr.io; its summary gives the digest and the qualification records that go
 into `images.sipath`.
 
-The lock holds `ghcr.io/shalan/sipath-tools:26q4.1` (index digest
-`sha256:0cf1d7fe…`), published by images run 48084137398 at `79a8a7c`; both
+The lock holds `ghcr.io/shalan/sipath-tools:26q4.2` (index digest
+`sha256:81cd3702…`), published by images run 49273964738 at `22d9d3b`; both
 children passed the full suite, all 13 classes, and OpenFrame's
 cf-precheck with Netgen LVS (12 checks passed; the precheck skipped its
 Magic DRC check). The records, with each class's time, are `images.sipath.qualified`.
-On an Apple silicon Mac (18 cores) with no `SIPATH_*` settings, the
-README's install steps selected the arm64 child (`sha256:e4642a8b…`), `doctor
---deep` and `toolchain --check` agreed with the lock, the pull took 402 s and
-`python3 -m sipath run sipath/examples/gcd8.yaml` took 136 s from RTL to a
+26q4.2 is 26q4.1 plus Quaigh 0.0.6 (ATPG and fault simulation, for the SiFT
+DFT plugin); every other tool is the same version.
+On an Apple silicon Mac (18 cores) with no `SIPATH_*` settings, SiPath
+selected the arm64 child (`sha256:adf95721…`), `doctor --deep` and
+`toolchain --check` agreed with the lock, and
+`python3 -m sipath run sipath/examples/gcd8.yaml` took 139 s from RTL to a
 signed-off GDS: equivalence, DRC, density, LVS, antenna, setup, hold, DRV and
-annotation passed (sky130A, open_pdks 8afc8346; 2026-12-08). That machine
-already had Python and the PDK installed.
+annotation passed (sky130A, open_pdks 8afc8346; 2026-12-14, with other jobs
+keeping the load average near 50). For 26q4.1 on the same Mac, following the
+README's install steps with Python and the PDK already installed, took 402 s
+for the first pull and 136 s for the same run.
 
 **A failed promotion changes nothing.** The publish job runs only after both
 architectures pass, and the lock changes only by a commit, so during a failed

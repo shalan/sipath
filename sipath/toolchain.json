@@ -2,8 +2,8 @@
  "about": "Tool images and PDK releases SiPath is tested with (P1.6). Config defaults come from here; `python3 -m sipath toolchain --check` compares the configured images and the installed PDK trees against it.",
  "images": {
   "sipath": {
-   "ref": "ghcr.io/shalan/sipath-tools@sha256:0cf1d7fec8a18fe453967ca0c1a2bcfc2110e750b58cfaf30fc346abe97bae4c",
-   "tag": "ghcr.io/shalan/sipath-tools:26q4.1 (docker/sipath/Dockerfile at 79a8a7c; images workflow run 48084137398, full suite on native amd64 and arm64)",
+   "ref": "ghcr.io/shalan/sipath-tools@sha256:81cd37026ba19001c208b94fdd30f77e9ce0bfb8a06587b245f653af3b12a8d6",
+   "tag": "ghcr.io/shalan/sipath-tools:26q4.2 (docker/sipath/Dockerfile at 22d9d3b; images workflow run 49273964738, full suite on native amd64 and arm64)",
    "platforms": [
     "linux/amd64",
     "linux/arm64"
@@ -22,15 +22,15 @@
    },
    "qualified": {
     "amd64": {
-     "image": "ghcr.io/shalan/sipath-tools@sha256:952bc53bbacaf8b19ff53d0b07b32684cc87d75c12699574c3069c22bd3142b0",
-     "digest": "sha256:952bc53bbacaf8b19ff53d0b07b32684cc87d75c12699574c3069c22bd3142b0",
+     "image": "ghcr.io/shalan/sipath-tools@sha256:ad83d705f094f3b9ec9b61133e0a70edaa2e27c26cbbcab957872ff6142eb015",
+     "digest": "sha256:ad83d705f094f3b9ec9b61133e0a70edaa2e27c26cbbcab957872ff6142eb015",
      "platform": "linux/amd64",
      "arch": "amd64",
-     "sipath": "79a8a7cd2757",
+     "sipath": "22d9d3bec3e5",
      "suite": "full",
-     "date": "2026-12-08",
+     "date": "2026-12-14",
      "host": "Linux x86_64",
-     "runtime_image": "ghcr.io/shalan/sipath-tools@sha256:952bc53bbacaf8b19ff53d0b07b32684cc87d75c12699574c3069c22bd3142b0",
+     "runtime_image": "ghcr.io/shalan/sipath-tools@sha256:ad83d705f094f3b9ec9b61133e0a70edaa2e27c26cbbcab957872ff6142eb015",
      "executables": {
       "openroad": "/OpenROAD-flow-scripts/tools/install/OpenROAD/bin/openroad",
       "yosys": "/OpenROAD-flow-scripts/tools/install/yosys/bin/yosys",
@@ -40,7 +40,8 @@
       "magic": "/usr/local/bin/magic",
       "netgen": "/usr/local/bin/netgen",
       "cvc": "/usr/local/bin/cvc_rv",
-      "cf-precheck": "/usr/local/bin/cf-precheck"
+      "cf-precheck": "/usr/local/bin/cf-precheck",
+      "quaigh": "/usr/local/bin/quaigh"
      },
      "pdks": {
       "sky130A": {
@@ -69,7 +70,8 @@
       "magic": "8.3.685",
       "netgen": "1.5.325",
       "cvc": "1.1.7",
-      "cf-precheck": "1.3.7"
+      "cf-precheck": "1.3.7",
+      "quaigh": "0.0.6"
      },
      "tool_mismatches": {},
      "classes": {
@@ -77,84 +79,84 @@
        "ok": true,
        "tests": 16,
        "skipped": 0,
-       "seconds": 377.4
+       "seconds": 398.5
       },
       "LiveHardenedParent": {
        "ok": true,
-       "tests": 1,
+       "tests": 2,
        "skipped": 0,
-       "seconds": 75.1
+       "seconds": 163.1
       },
       "LiveClkmix": {
        "ok": true,
-       "tests": 1,
+       "tests": 3,
        "skipped": 0,
-       "seconds": 18.5
+       "seconds": 59.8
       },
       "LiveSoftMacro": {
        "ok": true,
        "tests": 13,
        "skipped": 0,
-       "seconds": 57.3
+       "seconds": 63.3
       },
       "LiveUart": {
        "ok": true,
        "tests": 1,
        "skipped": 0,
-       "seconds": 65.6
+       "seconds": 84.3
       },
       "LiveHs": {
        "ok": true,
        "tests": 1,
        "skipped": 0,
-       "seconds": 46.7
+       "seconds": 53.9
       },
       "LiveRtl": {
        "ok": true,
-       "tests": 5,
+       "tests": 9,
        "skipped": 0,
-       "seconds": 63.9
-      },
-      "LiveIhp": {
-       "ok": true,
-       "tests": 3,
-       "skipped": 0,
-       "seconds": 14.0
-      },
-      "LiveDanglingNets": {
-       "ok": true,
-       "tests": 1,
-       "skipped": 0,
-       "seconds": 13.9
-      },
-      "LiveMagic": {
-       "ok": true,
-       "tests": 1,
-       "skipped": 0,
-       "seconds": 3.6
-      },
-      "MacroPdnNames": {
-       "ok": true,
-       "tests": 1,
-       "skipped": 0,
-       "seconds": 0.8
-      },
-      "OpenRoad": {
-       "ok": true,
-       "tests": 7,
-       "skipped": 0,
-       "seconds": 13.6
+       "seconds": 177.9
       },
       "LiveOpenFrame": {
        "ok": true,
        "tests": 1,
        "skipped": 0,
-       "seconds": 924.2
+       "seconds": 1001.2
+      },
+      "LiveDanglingNets": {
+       "ok": true,
+       "tests": 1,
+       "skipped": 0,
+       "seconds": 15.6
+      },
+      "LiveMagic": {
+       "ok": true,
+       "tests": 1,
+       "skipped": 0,
+       "seconds": 4.9
+      },
+      "MacroPdnNames": {
+       "ok": true,
+       "tests": 1,
+       "skipped": 0,
+       "seconds": 0.7
+      },
+      "LiveIhp": {
+       "ok": true,
+       "tests": 4,
+       "skipped": 0,
+       "seconds": 26.7
+      },
+      "OpenRoad": {
+       "ok": true,
+       "tests": 8,
+       "skipped": 0,
+       "seconds": 17.3
       }
      },
-     "source_commit": "79a8a7cd2757a249379b0bd17d6a0d83cf982c89",
+     "source_commit": "22d9d3bec3e5cbe0f60aa2c33051ab171dd917ec",
      "openframe_precheck": {
-      "image": "ghcr.io/shalan/sipath-tools@sha256:952bc53bbacaf8b19ff53d0b07b32684cc87d75c12699574c3069c22bd3142b0",
+      "image": "ghcr.io/shalan/sipath-tools@sha256:ad83d705f094f3b9ec9b61133e0a70edaa2e27c26cbbcab957872ff6142eb015",
       "pass": true,
       "passed": [
        "illegal_cellname_check",
@@ -178,15 +180,15 @@
      "qualified": true
     },
     "arm64": {
-     "image": "ghcr.io/shalan/sipath-tools@sha256:e4642a8bc01181582a44b0fc7de4622b51e4811a8c7f80c2df59d1900422ea31",
-     "digest": "sha256:e4642a8bc01181582a44b0fc7de4622b51e4811a8c7f80c2df59d1900422ea31",
+     "image": "ghcr.io/shalan/sipath-tools@sha256:adf95721a20bbd0f2088ffc8c440780bf373f03687522f2f1e616398435b51bc",
+     "digest": "sha256:adf95721a20bbd0f2088ffc8c440780bf373f03687522f2f1e616398435b51bc",
      "platform": "linux/arm64",
      "arch": "arm64",
-     "sipath": "79a8a7cd2757",
+     "sipath": "22d9d3bec3e5",
      "suite": "full",
-     "date": "2026-12-08",
+     "date": "2026-12-14",
      "host": "Linux aarch64",
-     "runtime_image": "ghcr.io/shalan/sipath-tools@sha256:e4642a8bc01181582a44b0fc7de4622b51e4811a8c7f80c2df59d1900422ea31",
+     "runtime_image": "ghcr.io/shalan/sipath-tools@sha256:adf95721a20bbd0f2088ffc8c440780bf373f03687522f2f1e616398435b51bc",
      "executables": {
       "openroad": "/OpenROAD-flow-scripts/tools/install/OpenROAD/bin/openroad",
       "yosys": "/OpenROAD-flow-scripts/tools/install/yosys/bin/yosys",
@@ -196,7 +198,8 @@
       "magic": "/usr/local/bin/magic",
       "netgen": "/usr/local/bin/netgen",
       "cvc": "/usr/local/bin/cvc_rv",
-      "cf-precheck": "/usr/local/bin/cf-precheck"
+      "cf-precheck": "/usr/local/bin/cf-precheck",
+      "quaigh": "/usr/local/bin/quaigh"
      },
      "pdks": {
       "sky130A": {
@@ -225,7 +228,8 @@
       "magic": "8.3.685",
       "netgen": "1.5.325",
       "cvc": "1.1.7",
-      "cf-precheck": "1.3.7"
+      "cf-precheck": "1.3.7",
+      "quaigh": "0.0.6"
      },
      "tool_mismatches": {},
      "classes": {
@@ -233,49 +237,49 @@
        "ok": true,
        "tests": 16,
        "skipped": 0,
-       "seconds": 285.8
+       "seconds": 282.0
       },
       "LiveHardenedParent": {
        "ok": true,
-       "tests": 1,
+       "tests": 2,
        "skipped": 0,
-       "seconds": 66.1
+       "seconds": 140.8
       },
       "LiveClkmix": {
        "ok": true,
-       "tests": 1,
+       "tests": 3,
        "skipped": 0,
-       "seconds": 16.2
+       "seconds": 53.5
       },
       "LiveSoftMacro": {
        "ok": true,
        "tests": 13,
        "skipped": 0,
-       "seconds": 47.5
+       "seconds": 48.6
       },
       "LiveUart": {
        "ok": true,
        "tests": 1,
        "skipped": 0,
-       "seconds": 55.0
+       "seconds": 67.5
       },
       "LiveHs": {
        "ok": true,
        "tests": 1,
        "skipped": 0,
-       "seconds": 42.6
+       "seconds": 43.6
       },
-      "LiveRtl": {
+      "LiveOpenFrame": {
        "ok": true,
-       "tests": 5,
+       "tests": 1,
        "skipped": 0,
-       "seconds": 51.9
+       "seconds": 733.9
       },
       "LiveIhp": {
        "ok": true,
-       "tests": 3,
+       "tests": 4,
        "skipped": 0,
-       "seconds": 12.2
+       "seconds": 22.9
       },
       "LiveDanglingNets": {
        "ok": true,
@@ -287,30 +291,30 @@
        "ok": true,
        "tests": 1,
        "skipped": 0,
-       "seconds": 3.4
+       "seconds": 3.3
       },
       "MacroPdnNames": {
        "ok": true,
        "tests": 1,
        "skipped": 0,
-       "seconds": 0.5
+       "seconds": 0.6
+      },
+      "LiveRtl": {
+       "ok": true,
+       "tests": 9,
+       "skipped": 0,
+       "seconds": 152.8
       },
       "OpenRoad": {
        "ok": true,
-       "tests": 7,
+       "tests": 8,
        "skipped": 0,
-       "seconds": 12.1
-      },
-      "LiveOpenFrame": {
-       "ok": true,
-       "tests": 1,
-       "skipped": 0,
-       "seconds": 732.7
+       "seconds": 16.4
       }
      },
-     "source_commit": "79a8a7cd2757a249379b0bd17d6a0d83cf982c89",
+     "source_commit": "22d9d3bec3e5cbe0f60aa2c33051ab171dd917ec",
      "openframe_precheck": {
-      "image": "ghcr.io/shalan/sipath-tools@sha256:e4642a8bc01181582a44b0fc7de4622b51e4811a8c7f80c2df59d1900422ea31",
+      "image": "ghcr.io/shalan/sipath-tools@sha256:adf95721a20bbd0f2088ffc8c440780bf373f03687522f2f1e616398435b51bc",
       "pass": true,
       "passed": [
        "illegal_cellname_check",
