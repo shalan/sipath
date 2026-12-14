@@ -10621,6 +10621,46 @@ class FlowComparison(unittest.TestCase):
         row = [r for r in fc.summary(d).splitlines() if "| orfs |" in r][0].split("|")
         self.assertEqual([c.strip() for c in row[4:9]], ["3", "1", "120", "40", "0.40"])  # timeout: no wall
 
+    def test_a_rerun_adds_a_run_and_keeps_the_ones_recorded(self):
+        import contextlib
+        import io
+        from unittest import mock
+        import flow_compare as fc
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        walls = iter([111.0, 222.0, 333.0])
+
+        def no_layout(w, cfg, run_dir, budget, plat):  # a failed run: the judge is not started
+            return {"exit": 1, "wall_s": next(walls), "timed_out": False, "gds": None, "odb": None, "netlist": None}
+        base = os.path.join(d, "gcd8", "default")
+        os.makedirs(os.path.join(base, "sipath.1"))  # unfinished (no record): never reused, numbers go on after it
+        rtl = os.path.join(d, "gcd8.v")
+        with open(rtl, "w") as f:
+            f.write("module gcd8; endmodule\n")
+        w = {"name": "gcd8", "path": rtl, "rtl": [rtl], "sdc_source": rtl}  # no PDK needed: numbering only
+        with mock.patch.dict(fc.RUNNERS, {"sipath": no_layout}), mock.patch.object(fc, "judge") as judge, \
+                mock.patch.object(fc, "load_workload", lambda name: dict(w)), \
+                mock.patch.object(fc, "common_sdc", lambda w, out: rtl), \
+                mock.patch.object(fc, "_pdk_release", lambda: None), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(fc.main(["gcd8", "--flows", "sipath", "--out", d]), 1)
+            self.assertEqual(fc.main(["gcd8", "--flows", "sipath", "--out", d, "--repeat", "2"]), 1)
+            judge.assert_not_called()
+            self.assertEqual(sorted(os.listdir(base)), ["sipath.1", "sipath.2", "sipath.3", "sipath.4"])
+            self.assertFalse(os.listdir(os.path.join(base, "sipath.1")))
+            rec = {n: json.load(open(os.path.join(base, f"sipath.{n}", "record.json"))) for n in (2, 3, 4)}
+            self.assertEqual({n: (r["repeat"], r["flow_result"]["wall_s"]) for n, r in rec.items()},
+                             {2: (2, 111.0), 3: (3, 222.0), 4: (4, 333.0)})
+            # --judge-only judges recorded runs again, in place: each one named, and only recorded ones
+            self.assertEqual(fc.main(["gcd8", "--flows", "sipath", "--out", d, "--judge-only", "--run", "1"]), 2)
+            self.assertEqual(fc.main(["gcd8", "--flows", "sipath", "--out", d, "--run", "2"]), 2)
+            self.assertEqual(fc.main(["gcd8", "--flows", "sipath", "--out", d, "--judge-only", "--run", "2,4"]), 1)
+            with mock.patch.object(fc, "one", wraps=fc.one) as rejudge:  # all recorded runs: not the unfinished one
+                self.assertEqual(fc.main(["gcd8", "--flows", "sipath", "--out", d, "--judge-only"]), 1)
+            self.assertEqual([c.args[3] for c in rejudge.call_args_list], [2, 3, 4])
+            self.assertEqual(fc.run_numbers(base, "sipath"), [1, 2, 3, 4])
+            self.assertEqual(json.load(open(os.path.join(base, "sipath.4", "record.json")))["flow_result"]["wall_s"],
+                             333.0)
+
     def test_the_scorecard_counts_violations_as_the_verdict_does(self):
         import flow_compare as fc
         m = {"drv_slew": 491, "drv_cap": 0, "drv_fanout": 0}  # the extraction step's count

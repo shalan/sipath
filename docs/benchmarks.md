@@ -172,6 +172,10 @@ Each record (`record.json`) holds:
 - each flow's own timing report.
 
 A timeout or a missing final GDS or database is a failed run.
+A rerun adds a run (`<flow>.<n>`, the next number free) beside those already
+recorded and never replaces one, so a failed run stays in the scorecard until
+its directory is deleted. `--judge-only` judges recorded runs again in place
+(all of them, or those `--run 0,2` names).
 `--repeat N` gives the pass count and the wall-time spread, and
 `--config tuned` adds what each flow's own reference configuration sets
 (`tuned:` in the workload). `--summary` prints the scorecard from the committed records: `python3 bench/flow_compare.py --summary --out bench/results/flows`.
