@@ -103,7 +103,8 @@ def orfs_config(w: str, d: str) -> dict:
             "orfs_unmapped": unmapped}
 
 
-ORFS_PLATFORM = {"sky130A": "sky130hd", "sky130A_hs": "sky130hs", "ihp-sg13g2": "ihp-sg13g2"}
+ORFS_PLATFORM = {"sky130A": "sky130hd", "sky130A_hs": "sky130hs", "ihp-sg13g2": "ihp-sg13g2",
+                 "ihp-sg13g2-orfs": "ihp-sg13g2"}
 
 
 def sipath_design(path: str) -> tuple[str, dict]:

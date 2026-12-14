@@ -1,4 +1,4 @@
-"""Pad-ring genericity check on a second IO library: IHP SG13G2 (ORFS).
+"""Pad-ring genericity check on a second IO library: IHP SG13G2.
 
     python3 -m sipath.examples.ihp_ring [workdir]
 
@@ -79,7 +79,7 @@ def run(workdir: str, runner=None) -> Flow:
         raise FileNotFoundError("OpenROAD not available")
     pdk = ihp_pdk(runner.platform_root())
     design = make_design(pdk)
-    runner.mount(workdir, *design.input_files(), *pdk.files())
+    runner.mount(workdir, *design.input_files(), *pdk.trees(), *pdk.files())
     flow = Flow(design, pdk, workdir, lambda d: OpenRoadSession(d, runner), runner_prefixes=runner.runner_prefixes())
     flow.step("floorplan", steps.floorplan)
     return flow

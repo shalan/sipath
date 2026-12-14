@@ -141,6 +141,12 @@ class Pdk:
     def tie_cells(self) -> list[tuple[str, str]]:
         return [t for t in (self.tie_hi, self.tie_lo) if t]
 
+    def trees(self) -> list[str]:
+        """Directories a container mounts whole besides ``files``: a pinned PDK's release tree, whose
+        decks read files beside themselves (IHP's DRC deck its rule values from libs.tech/klayout/python)."""
+        tree = (self.release or {}).get("tree")
+        return [os.path.realpath(tree)] if tree and os.path.isdir(tree) else []
+
     def files(self) -> list[str]:
         out = [self.tech_lef, *self.cell_lefs, self.liberty, self.rcx_rules]
         for c in self.corners:

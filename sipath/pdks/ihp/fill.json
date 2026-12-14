@@ -1,0 +1,141 @@
+{
+ "_comment": "Metal fill for OpenROAD density_fill (sipath fill step) on IHP SG13G2, after the PDK's own filler (libs.tech/klayout/tech/macros/sg13g2_filler_Metal.lym, sg13g2_filler_TopMetal.lym): Metal1-5 squares of 3.5 um, then 1 um, 1.5 um apart on Metal1/2 and 2 um on Metal3-5, kept 0.42 um (MnFil.c; 0.45 here) from other metal; TopMetal1/2 rectangles 5 x 10 um, long side along the layer's direction, 3.05 um apart and from other metal (TMnFil.b/c are 3; the PDK's filler uses 3.05 because the exact minimum gave random violations). space_to_outline keeps fill as far from the macro's edge as from metal. Fill goes to datatype 22 (Metal<n>:filler).",
+ "layers": {
+  "Metal1": {
+   "layer": 8,
+   "name": "Metal1",
+   "dir": "H",
+   "datatype": 22,
+   "space_to_outline": 0.45,
+   "non-opc": {
+    "datatype": 22,
+    "width": [
+     3.5,
+     1.0
+    ],
+    "height": [
+     3.5,
+     1.0
+    ],
+    "space_to_fill": 1.5,
+    "space_to_non_fill": 0.45
+   }
+  },
+  "Metal2": {
+   "layer": 10,
+   "name": "Metal2",
+   "dir": "V",
+   "datatype": 22,
+   "space_to_outline": 0.45,
+   "non-opc": {
+    "datatype": 22,
+    "width": [
+     3.5,
+     1.0
+    ],
+    "height": [
+     3.5,
+     1.0
+    ],
+    "space_to_fill": 1.5,
+    "space_to_non_fill": 0.45
+   }
+  },
+  "Metal3": {
+   "layer": 30,
+   "name": "Metal3",
+   "dir": "H",
+   "datatype": 22,
+   "space_to_outline": 0.45,
+   "non-opc": {
+    "datatype": 22,
+    "width": [
+     3.5,
+     1.0
+    ],
+    "height": [
+     3.5,
+     1.0
+    ],
+    "space_to_fill": 2.0,
+    "space_to_non_fill": 0.45
+   }
+  },
+  "Metal4": {
+   "layer": 50,
+   "name": "Metal4",
+   "dir": "V",
+   "datatype": 22,
+   "space_to_outline": 0.45,
+   "non-opc": {
+    "datatype": 22,
+    "width": [
+     3.5,
+     1.0
+    ],
+    "height": [
+     3.5,
+     1.0
+    ],
+    "space_to_fill": 2.0,
+    "space_to_non_fill": 0.45
+   }
+  },
+  "Metal5": {
+   "layer": 67,
+   "name": "Metal5",
+   "dir": "H",
+   "datatype": 22,
+   "space_to_outline": 0.45,
+   "non-opc": {
+    "datatype": 22,
+    "width": [
+     3.5,
+     1.0
+    ],
+    "height": [
+     3.5,
+     1.0
+    ],
+    "space_to_fill": 2.0,
+    "space_to_non_fill": 0.45
+   }
+  },
+  "TopMetal1": {
+   "layer": 126,
+   "name": "TopMetal1",
+   "dir": "V",
+   "datatype": 22,
+   "space_to_outline": 3.05,
+   "non-opc": {
+    "datatype": 22,
+    "width": [
+     5.0
+    ],
+    "height": [
+     10.0
+    ],
+    "space_to_fill": 3.05,
+    "space_to_non_fill": 3.05
+   }
+  },
+  "TopMetal2": {
+   "layer": 134,
+   "name": "TopMetal2",
+   "dir": "H",
+   "datatype": 22,
+   "space_to_outline": 3.05,
+   "non-opc": {
+    "datatype": 22,
+    "width": [
+     10.0
+    ],
+    "height": [
+     5.0
+    ],
+    "space_to_fill": 3.05,
+    "space_to_non_fill": 3.05
+   }
+  }
+ }
+}

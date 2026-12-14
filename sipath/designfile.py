@@ -277,7 +277,7 @@ def build(d: Design, workdir: str, runner, config=None, resume: bool = False, ex
     from . import blackbox
     models = blackbox.generate(d, pdk, os.path.join(os.path.abspath(workdir), "models"))  # opt-in only
     os.makedirs(workdir, exist_ok=True)  # a runner mounts only what exists: a new runs/x/y would be left out
-    runner.mount(workdir, *d.input_files(), *d.rtl_includes, *pdk.files())
+    runner.mount(workdir, *d.input_files(), *d.rtl_includes, *pdk.trees(), *pdk.files())
     prov = runner.provenance() if hasattr(runner, "provenance") else {}
     prov = dict(prov, sipath=sipath_identity())  # recorded; not part of the input fingerprint
     from . import toolchain

@@ -87,6 +87,13 @@ def install_pdk(argv) -> int:
     return subprocess.run(cmd).returncode
 
 
+def optional_pdk_family(variant: str) -> str | None:
+    """The locked PDK family of ``variant`` when it is not the default (first) one, else None."""
+    from .toolchain import lock
+    fams = list(lock().get("pdks", {}).items())
+    return next((f for f, e in fams[1:] if variant in e.get("variants", [])), None)
+
+
 def validate() -> int:
     import glob
     from . import demo, designfile
@@ -113,7 +120,14 @@ def validate() -> int:
         except FileNotFoundError as e:  # e.g. a parent of a macro not hardened yet
             print(f"skipped: {os.path.basename(path)}: {e}")
             continue
-        pdk = load_pdk(d.pdk, runner) if runner else load_pdk(d.pdk, platforms=ORFS_PLATFORMS)
+        try:
+            pdk = load_pdk(d.pdk, runner) if runner else load_pdk(d.pdk, platforms=ORFS_PLATFORMS)
+        except ValueError as e:  # an optional PDK family (not the lock's first) that is not installed
+            fam = optional_pdk_family(d.pdk)
+            if fam is None:
+                raise
+            print(f"skipped: {os.path.basename(path)}: {e} (install it: python3 -m sipath install-pdk {fam})")
+            continue
         designfile.resolve_srams(d, pdk)  # as a run does: sram: names the PDK's macro views
         d.validate(pdk, runner_prefixes=prefixes)
         problems = designfile.flow_problems(d, spec if spec else designfile.default_flow(d, pdk))

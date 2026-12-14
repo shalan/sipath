@@ -153,13 +153,15 @@ def check(deep: bool = False) -> Report:  # noqa: C901 (one list of independent 
 
     # PDKs: the locked open_pdks release and the views the runs read
     from ..pdk import load as load_pdk
-    for fam, e in toolchain.lock().get("pdks", {}).items():
+    for k, (fam, e) in enumerate(toolchain.lock().get("pdks", {}).items()):
         for i, variant in enumerate(e.get("variants", [])):
-            required = i == 0  # the family's first variant is the one the examples use
+            # the default family's first variant is the one most examples use; the others are optional
+            required = k == 0 and i == 0
             try:
                 pdk = load_pdk(variant)
             except Exception as ex:  # noqa: BLE001 (a PDK that does not load is a finding)
-                rep.add("FAIL" if required else "warn", f"pdk {variant}", str(ex).splitlines()[0][:200],
+                rep.add("FAIL" if required else "warn", f"pdk {variant}", str(ex).splitlines()[0][:200]
+                        + ("" if required else f" (optional: designs on {variant})"),
                         f"python3 -m sipath install-pdk {fam}")
                 continue
             st = toolchain.pdk_status(pdk)
