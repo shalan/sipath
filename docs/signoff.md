@@ -9,7 +9,11 @@ check can also run as a step of its own.
   labelled. A cell no GDS defines (a LEF-only macro) makes DRC/LVS impossible
   and fails them. Each macro's GDS keeps its own cells: names that clash with
   a library or another macro are renamed, not merged; library GDS load
-  first-definition-wins.
+  first-definition-wins. When the chain's `fill` step asked for it, the PDK's
+  `feol_fill_deck` fills the transistor layers on this GDS, around hardened
+  macros and pads. The fill is added to every GDS the checks read, and `xor`
+  leaves those layers out, since Magic streams the DEF, which has no such
+  fill. The summary's `feol_fill` gives the shapes per layer.
 - **DRC.** open_pdks `sky130A_mr.drc`, its rule groups in parallel processes
   (`drc_split`; aes 209 s to 156 s); every marker counts, also by owner (`top`
   or the macro or library whose cell it is in). Metal density with the PDK's

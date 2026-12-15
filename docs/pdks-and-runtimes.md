@@ -95,10 +95,26 @@ Signoff runs the PDK's own decks:
 The decks read files beside themselves (the DRC deck its rule values), so a
 Docker run mounts the pinned release's whole tree. The fill step adds
 Metal1–TopMetal2 fill with OpenROAD after the PDK's own filler (squares 0.42 µm
-from metal, TopMetal 3 µm). Activ and GatPoly fill, which the density deck also
-asks for, are not added yet: a top-level IHP die fails density, while an
-embedded macro reports it. `sipath/examples/ihp_add8.yaml` runs a soft macro
-through signoff.
+from metal, TopMetal 3 µm). It also asks for Activ and GatPoly fill, which
+signoff adds to the streamed GDS with `sipath/pdks/ihp/feol_fill.drc`: the
+OpenROAD database has no transistor layers, but the GDS has every cell's. The
+deck uses the PDK's own filler pattern (`sg13g2_filler_ActGatP.lym`): 3.4 µm
+Activ squares on a 5 µm raster, each crossed by a 5 × 1.4 µm GatPoly bar. It
+keeps the PDK's keep-out distances and fills the die, or the fill step's
+`area`, leaving out hardened macros and pads, which carry their own fill. The
+fill is computed once, then added to every GDS signoff checks.
+
+On gcd8 the fill passes the main deck's filler rules and the width, space and
+end-cap rules of the PDK's `sg13g2_maximal.drc`, and LVS still matches. Inside
+the standard-cell rows the well keep-outs leave no room for the pattern, so
+the fill goes around the core. Measured Activ density:
+
+- 6 µm margin: from 30.2% to 32.3% (minimum 35%);
+- 40 µm margin: 39.5% (GatPoly 24.8%).
+
+Metal fill does not reach IHP's metal minimums yet (Metal2 16% on gcd8), so a
+top-level IHP die still fails density, while an embedded macro reports it.
+`sipath/examples/ihp_add8.yaml` runs a soft macro through signoff.
 
 `pdk: ihp-sg13g2-orfs` is the earlier description from the ORFS platform files
 in the image: place and route, without signoff

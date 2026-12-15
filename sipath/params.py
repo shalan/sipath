@@ -303,6 +303,8 @@ STEP_PARAMS: dict[str, list[Param]] = {
         Param("layers", "list[str]", None, "layers to fill (default: the fill rules' layers up to the "
               "design's top routing layer)"),
         Param("area", "list[float]", None, "fill only inside [x0, y0, x1, y1] (default: the die)", unit="um"),
+        Param("feol", "bool", True, "also the transistor layers' fill (IHP: Activ, GatPoly) where the PDK gives "
+              "signoff.feol_fill_deck: signoff runs the deck on the streamed GDS, which has the cells' layouts"),
     ],
     "integrate": [
         Param("drc", "bool", False, "full-chip KLayout DRC of the assembled chip (slow; the frame's IO cells "

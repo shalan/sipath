@@ -1,0 +1,88 @@
+# Activ and GatPoly fill for IHP SG13G2 (sipath signoff, after the fill step).
+#
+# klayout -b -r feol_fill.drc -rd input=<gds> -rd topcell=<cell> -rd output=<gds>
+#         [-rd region="x1 y1 x2 y2"] [-rd exclude="x1 y1 x2 y2;..."]   (um)
+#
+# The patterns, steps and keep-out distances are the PDK's own filler
+# (libs.tech/klayout/tech/macros/sg13g2_filler_ActGatP.lym): Activ squares of
+# 3.4 um on a 5 um raster, every column 2.5 um higher than the last, and
+# GatPoly bars 5 x 1.4 um on the same raster. The PDK fills inside the seal
+# ring (EdgeSeal holes); here the region is the die (or the given box), inside
+# EdgeSeal holes when the layout has a seal ring, minus the excluded boxes
+# (hardened macros, which carry their own fill). The keep-outs also cover the
+# rules the PDK filler leaves to the DRC deck: nBuLay like NWell (AFil.d,
+# GFil.e), the whole PWell:block area (AFil.i, AFil.j) and existing fill
+# (AFil.b, GFil.c).
+#
+# The output holds only the fill: the top cell with instances of
+# <topcell>_AFIL (Activ:filler, 1/22) and <topcell>_GFIL (GatPoly:filler, 5/22).
+
+source($input, $topcell)
+target($output, $topcell)
+deep
+
+def um_box(spec)
+  x1, y1, x2, y2 = spec.split.map(&:to_f)
+  box(x1, y1, x2, y2)
+end
+
+activ          = input(1, 0)
+activ_filler   = input(1, 22)
+activ_nofill   = input(1, 23)
+gatpoly        = input(5, 0)
+gatpoly_filler = input(5, 22)
+gatpoly_nofill = input(5, 23)
+cont           = input(6, 0)
+nsd_block      = input(7, 21)
+psd            = input(14, 0)
+trans          = input(26, 0)
+salblock       = input(28, 0)
+nwell          = input(31, 0)
+nbulay         = input(32, 0)
+edgeseal       = input(39, 0)
+pwell_block    = input(46, 21)
+
+region = $region && !$region.empty? ? polygon_layer.tap { |r| r.insert(um_box($region)) } : extent
+region = region.sized(-1.0.um)   # off the die edge (Activ:filler keeps 0.42 um from Activ)
+unless edgeseal.is_empty?
+  region &= edgeseal.holes
+end
+($exclude || "").split(";").map(&:strip).reject(&:empty?).each do |b|
+  region -= polygon_layer.tap { |r| r.insert(um_box(b)) }
+end
+
+def ring(layer, d)
+  layer.sized(d, "square_limit") - layer.sized(-d, "square_limit")
+end
+
+wells = nwell | nbulay
+
+# Activ:filler keep-outs (AFil.c, c1, e, d, i/j, b; Activ:nofill)
+excl_act = (gatpoly | cont).sized(1.1, "square_limit") |
+           activ.sized(0.42, "square_limit") |
+           trans.sized(1.0, "square_limit") |
+           ring(wells, 1.0) |
+           pwell_block.sized(1.5, "square_limit") |
+           activ_filler.sized(1.0, "square_limit") |
+           activ_nofill
+
+# GatPoly:filler keep-outs (GFil.d, f, e, c; GatPoly:nofill)
+excl_gp = (activ | gatpoly | cont | psd | nsd_block | salblock).sized(1.1, "square_limit") |
+          trans.sized(1.1, "square_limit") |
+          ring(wells, 1.1) |
+          gatpoly_filler.sized(0.8, "square_limit") |
+          gatpoly_nofill
+
+act_fill = fill_pattern("#{$topcell}_AFIL")
+act_fill.shape(1, 22, box(0, 0, 3.4, 3.4))
+act_fill.origin(-0.8, 0)
+act_fill.dim(5, 3.4)
+
+gp_fill = fill_pattern("#{$topcell}_GFIL")
+gp_fill.shape(5, 22, box(0, 0, 5, 1.4))
+gp_fill.origin(0, -1)
+gp_fill.dim(5, 3.4)
+
+free = region - excl_act - excl_gp
+free.fill(act_fill, hstep(5.0, 2.5), vstep(0, 5.0))
+free.fill(gp_fill, hstep(10.0, 0), vstep(5.0, 2.5))
