@@ -23,7 +23,8 @@ def fill(ctx):
     design's shapes; the signoff density check measures the result. Fill is
     floating metal in the DEF FILLS section, streamed to the PDK's fill
     datatypes. params: layers (default: those in the rules up to the design's
-    top routing layer), area (um; default: the die)."""
+    top routing layer), area (um; default: the die), feol (the PDK's
+    transistor-layer fill deck, run by signoff on the GDS)."""
     s, p = ctx.session, ctx.params
     rules = (ctx.pdk.signoff or {}).get("fill_rules")
     if not rules:
@@ -53,6 +54,9 @@ def fill(ctx):
     ctx.metrics["fill_shapes"] = sum(counts.values())
     if not counts:
         raise RuntimeError("density_fill inserted no fill")
+    if p.get("feol", True) and (ctx.pdk.signoff or {}).get("feol_fill_deck"):
+        # OpenROAD's database has no transistor layers: signoff fills them on the streamed GDS
+        ctx.outputs["feol_fill"] = {"area": p.get("area")}
 
 def views(ctx):
     """Hardened-macro views of the signed-off design, in views/ (P2.1): the

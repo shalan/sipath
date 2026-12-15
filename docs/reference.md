@@ -386,6 +386,7 @@ Set per attempt in `variants` (design file `flow:` or MCP `run_step`), or as def
 |---|---|---|---|---|
 | `layers` | list[str] | – |  | layers to fill (default: the fill rules' layers up to the design's top routing layer) |
 | `area` | list[float] | – |  | fill only inside [x0, y0, x1, y1] (default: the die) [um] |
+| `feol` | bool | true |  | also the transistor layers' fill (IHP: Activ, GatPoly) where the PDK gives signoff.feol_fill_deck: signoff runs the deck on the streamed GDS, which has the cells' layouts |
 | `threads` | int | – | 1.. | OpenROAD threads for this step's attempts (set_thread_count; signoff: also KLayout DRC); unset: the run's threads, shared among the attempts running at once |
 
 ### integrate

@@ -1503,6 +1503,105 @@ class SignoffPdkDecks(unittest.TestCase):
             self.assertEqual(res["metal_density"], want)
 
 
+class FeolFill(unittest.TestCase):
+    """Transistor-layer fill (IHP Activ, GatPoly): asked for by the fill step, run by signoff with the PDK's
+    deck on the streamed GDS (OpenROAD's database has no transistor layers), around macros and pads."""
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.d)
+        self.rules = os.path.join(self.d, "fill.json")
+        with open(self.rules, "w") as f:
+            json.dump({"layers": {"Metal1": {}}}, f)
+
+    def fill_ctx(self, signoff, params):
+        return types.SimpleNamespace(pdk=types.SimpleNamespace(name="p", signoff=signoff, layers=["Metal1"]),
+                                     design=types.SimpleNamespace(max_route_layer="Metal1"), params=params,
+                                     session=None, outputs={}, metrics={}, path=lambda n: os.path.join(self.d, n))
+
+    def test_the_fill_step_asks_for_it_when_the_pdk_has_the_deck(self):
+        from unittest import mock
+        from sipath.steps import finish
+        with mock.patch.object(finish.finish_ops, "density_fill"), \
+                mock.patch.object(finish.finish_ops, "fill_counts", return_value=["Metal1", "4"]):
+            asked = self.fill_ctx({"fill_rules": self.rules, "feol_fill_deck": "feol.drc"}, {"area": [0, 0, 9, 9]})
+            finish.fill(asked)
+            off = self.fill_ctx({"fill_rules": self.rules, "feol_fill_deck": "feol.drc"}, {"feol": False})
+            finish.fill(off)
+            none = self.fill_ctx({"fill_rules": self.rules}, {})
+            finish.fill(none)
+        self.assertEqual(asked.outputs["feol_fill"], {"area": [0, 0, 9, 9]})  # the same area as the metal fill
+        self.assertEqual(asked.outputs["fill"], {"Metal1": 4})
+        self.assertNotIn("feol_fill", off.outputs)
+        self.assertNotIn("feol_fill", none.outputs)
+        from sipath import params
+        self.assertTrue(params.resolve("fill", {})["feol"])
+
+    def signoff_ctx(self, keepout=""):
+        return types.SimpleNamespace(pdk=types.SimpleNamespace(name="p", signoff={"feol_fill_deck": "/pdk/feol.drc"}),
+                                     design=types.SimpleNamespace(top="t"),
+                                     session=types.SimpleNamespace(value=lambda tcl: keepout),
+                                     path=lambda n: os.path.join(self.d, n))
+
+    def test_signoff_runs_the_deck_on_the_gds_around_macros_and_pads(self):
+        from unittest import mock
+        from sipath import signoff
+        from sipath.tools.openroad.ops import db as db_ops
+        runs = []
+
+        def deck(ctx, args, log):
+            runs.append(args)
+            with open(os.path.join(self.d, "feol_fill.gds"), "wb") as f:
+                f.write(b"gds")
+        ctx = self.signoff_ctx("10.0000 10.0000 40.0000 30.0000;0.0000 0.0000 5.0000 5.0000")
+        runner = mock.Mock()
+        with mock.patch.object(signoff, "run_tool", deck), mock.patch.object(signoff, "_runner", return_value=runner), \
+                mock.patch.object(signoff, "add_gds", return_value={"1/22": 6, "5/22": 6}) as add, \
+                mock.patch.object(db_ops, "dbu", return_value=1000), \
+                mock.patch.object(db_ops, "die_box", return_value=(0, 0, 100000, 50000)):
+            res = signoff.feol_fill(ctx, "/w/t.gds", {"area": None})
+            area = signoff.feol_fill(self.signoff_ctx(), "/w/t.gds", {"area": [1, 2, 3, 4]})
+        args = runs[0]
+        self.assertEqual(args[:4], ["klayout", "-b", "-r", "/pdk/feol.drc"])
+        self.assertIn("input=/w/t.gds", args)
+        self.assertIn("topcell=t", args)
+        self.assertIn("region=0.0000 0.0000 100.0000 50.0000", args)  # the die
+        self.assertIn("exclude=10.0000 10.0000 40.0000 30.0000;0.0000 0.0000 5.0000 5.0000", args)
+        self.assertIn("region=1.0000 2.0000 3.0000 4.0000", runs[1])  # the fill step's area
+        self.assertIn("exclude=", runs[1])
+        runner.mount.assert_called_with("/pdk/feol.drc")
+        add.assert_called_with(mock.ANY, "/w/t.gds", os.path.join(self.d, "feol_fill.gds"))
+        self.assertEqual((res["shapes"], res["excluded"], area["excluded"]), ({"1/22": 6, "5/22": 6}, 2, 0))
+        # every GDS streamed after it gets the same fill; xor leaves its layers out
+        self.assertEqual((ctx.feol_fill_gds, ctx.feol_fill_shapes), (res["gds"], {"1/22": 6, "5/22": 6}))
+
+    def test_a_deck_that_writes_nothing_fails_signoff(self):
+        from unittest import mock
+        from sipath import signoff
+        with mock.patch.object(signoff, "run_tool"), mock.patch.object(signoff, "_runner"):
+            with self.assertRaisesRegex(signoff.SignoffError, "wrote no GDS"):
+                signoff.feol_fill(self.signoff_ctx(), "/w/t.gds", {"area": [0, 0, 1, 1]})
+
+    def test_only_a_fill_step_in_the_chain_asks_for_it(self):
+        from sipath import signoff
+
+        def chain(outputs):
+            def ancestor_output(k):
+                if k not in outputs:
+                    raise KeyError(k)
+                return outputs[k]
+            return types.SimpleNamespace(ancestor_output=ancestor_output)
+        self.assertEqual(signoff.feol_fill_request(chain({"feol_fill": {"area": None}})), {"area": None})
+        self.assertIsNone(signoff.feol_fill_request(chain({"fill": {"Metal1": 3}})))
+
+    def test_the_keepout_query_lists_blocks_and_pads_in_microns(self):
+        from sipath import signoff
+        tcl = signoff.FEOL_KEEPOUT_TCL
+        self.assertIn("isBlock", tcl)
+        self.assertIn("PAD*", tcl)
+        self.assertTrue(tcl.rstrip().endswith("join $__o {;}"))
+
+
 @unittest.skipUnless(IHP, "no IHP-Open-PDK ihp-sg13g2 tree ($PDK_ROOT or ~/.ciel)")
 class IhpFidelity(unittest.TestCase):
     """ihp-sg13g2 from IHP-Open-PDK: its views, its three corners, the PDK's own signoff decks, the
@@ -1523,8 +1622,10 @@ class IhpFidelity(unittest.TestCase):
         self.assertTrue(c["ss_nom"].liberty.endswith("slow_1p08V_125C.lib") and c["ff_nom"].liberty.endswith(
             "fast_1p32V_m40C.lib"))
         so = p.signoff
-        for k in ("drc_deck", "density_deck", "lvs_full_deck", "magic_rc", "netgen_setup", "klayout_tech"):
+        for k in ("drc_deck", "density_deck", "lvs_full_deck", "magic_rc", "netgen_setup", "klayout_tech",
+                  "feol_fill_deck"):
             self.assertTrue(os.path.isfile(so[k]), k)
+        self.assertIn(so["feol_fill_deck"], p.files())  # mounted for KLayout
         self.assertNotIn("lvs_deck", so)  # the lvs check runs the PDK's deck (lvs_full_deck)
         self.assertEqual(so["drc_threads_var"], "threads")
         st = pdk_status(p)

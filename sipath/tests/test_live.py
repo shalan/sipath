@@ -1529,6 +1529,32 @@ class LiveIhpSignoff(unittest.TestCase):
         v = _read_json(os.path.join(self.wd, "run", "graph.json"))["verification"]
         self.assertEqual((v["execution"], v["verification"]), ("completed", "passed"), v)
 
+    def test_activ_and_gatpoly_fill_meet_the_pdk_s_filler_rules(self):
+        from sipath.tools import process
+        from sipath.tools.run import command
+        a = self.flow.steps["signoff"].selected
+        s = _read_json(a.outputs["signoff"])
+        shapes = s["feol_fill"]["shapes"]
+        self.assertGreater(shapes["1/22"], 0)  # Activ:filler squares, each crossed by a GatPoly:filler bar
+        self.assertEqual(shapes["5/22"], shapes["1/22"])
+        self.assertEqual(s["gds"]["file"], os.path.join(a.dir, "gcd8.gds"))
+        with open(os.path.join(a.dir, "drc.log")) as fh:
+            log = fh.read()
+        for rule in ("AFil.c1", "AFil.c", "AFil.d", "AFil.e", "GFil.d", "GFil.e"):  # the main table's filler rules
+            self.assertIn(f"Executing rule {rule}\n", log)
+        # the width, space and end-cap rules are only in the PDK's maximal deck
+        deck = os.path.join(os.path.dirname(self.flow.pdk.signoff["drc_deck"]), "rule_decks", "sg13g2_maximal.drc")
+        wd = os.path.join(self.wd, "maximal")
+        os.makedirs(wd, exist_ok=True)
+        runner = self.flow.runner
+        if hasattr(runner, "mount"):
+            runner.mount(wd, a.dir, os.path.dirname(deck))
+        out = process.run(command(runner, wd, ["klayout", "-b", "-r", deck, "-rd", f"input={s['gds']['file']}",
+                                               "-rd", "topcell=gcd8", "-rd", f"report={wd}/max.lyrdb"]),
+                          os.path.join(wd, "max.log"), cwd=wd).output
+        for rule in ("AFil.a", "AFil.a1", "AFil.b", "AFil.i", "GFil.a", "GFil.b", "GFil.c", "GFil.f", "GFil.j"):
+            self.assertIn(f"Rule {rule}: 0 error(s)", out)
+
     def test_the_pdk_s_lvs_finds_one_gate_rewired(self):
         from sipath import lvs_full
         a = self.flow.steps["signoff"].selected

@@ -14,8 +14,9 @@ Part of the [SiPath documentation](../README.md#documentation).
   supply pads, but there is no 3.3 V cell region, level shifting or
   voltage-aware check, and 3.3 V supplies from wrapper pins are not routed.
 - PDKs: Sky130 and IHP SG13G2, each with its PDK's signoff decks; no gf180mcu
-  yet. IHP gets metal fill but no Activ or GatPoly fill, so a top-level IHP die
-  fails the density check. No gate-level simulation.
+  yet. IHP gets Activ and GatPoly fill, but its metal fill falls short of the
+  metal density minimums, so a top-level IHP die fails the density check. No
+  gate-level simulation.
 - Seven sky130 HD cells are kept out of synthesis and sizing: the KLayout LVS
   deck cannot pair them.
 - A PDK whose slow and fast corner files are not found (the ORFS platform tree

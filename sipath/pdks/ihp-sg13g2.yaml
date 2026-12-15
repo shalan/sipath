@@ -144,6 +144,8 @@ signoff:
   density_deck: ${pdk_root}/${variant}/libs.tech/klayout/tech/drc/rule_decks/density.drc
   # metal fill (fill step): OpenROAD density_fill, after the PDK's own filler; fill to datatype 22
   fill_rules: ${here}/ihp/fill.json
+  # Activ and GatPoly fill (fill step, run by signoff on the GDS): the PDK's filler patterns
+  feol_fill_deck: ${here}/ihp/feol_fill.drc
   fill_gds: {Metal1: [8, 22], Metal2: [10, 22], Metal3: [30, 22], Metal4: [50, 22], Metal5: [67, 22],
              TopMetal1: [126, 22], TopMetal2: [134, 22]}
   magic_rc: ${pdk_root}/${variant}/libs.tech/magic/ihp-sg13g2.magicrc

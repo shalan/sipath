@@ -142,7 +142,77 @@ def stream_gds(ctx, def_path: str, out: str, abstract: tuple[str, ...] = ()) -> 
     with open(out + ".json") as f:
         res = json.load(f)
     res["macros_without_gds"] = missing_views
+    if getattr(ctx, "feol_fill_gds", None):  # computed on the first GDS of this signoff: every GDS gets it
+        res["feol_fill"] = add_gds(ctx, out, ctx.feol_fill_gds)
     return res
+
+
+ADD_GDS = os.path.join(HERE, "klayout", "add_gds.py")
+
+
+def add_gds(ctx, base: str, add: str) -> dict:
+    """Add the top cell of GDS ``add`` (instances of its fill cells) to the top
+    cell of GDS ``base``, in place; returns the shapes added per layer ("L/D")."""
+    tag = os.path.splitext(os.path.basename(base))[0]
+    cfg_path, res = ctx.path(f"{tag}.add.cfg.json"), ctx.path(f"{tag}.add.json")
+    with open(cfg_path, "w") as f:
+        json.dump({"base": base, "add": add, "top": ctx.design.top, "out_json": res}, f, indent=1)
+    if os.path.exists(res):
+        os.remove(res)
+    klayout.batch(ctx, ADD_GDS, ctx.path(f"{tag}.add.log"), {"cfg_file": cfg_path}, error=SignoffError)
+    if not os.path.isfile(res):
+        raise SignoffError(f"KLayout did not add {add} to {base} (log {ctx.path(tag + '.add.log')})")
+    with open(res) as f:
+        return json.load(f)
+
+
+FEOL_KEEPOUT_TCL = r"""set __o {}; set __u [[ord::get_db_block] getDbUnitsPerMicron]
+foreach __i [[ord::get_db_block] getInsts] {
+  set __m [$__i getMaster]
+  if {[$__m isBlock] || [string match PAD* [$__m getType]]} {
+    set __b [$__i getBBox]
+    lappend __o [format "%.4f %.4f %.4f %.4f" [expr {[$__b xMin] / double($__u)}] [expr {[$__b yMin] / double($__u)}] [expr {[$__b xMax] / double($__u)}] [expr {[$__b yMax] / double($__u)}]]
+  }
+}
+join $__o {;}
+"""
+
+
+def feol_fill_request(ctx) -> dict | None:
+    """The fill step's request for transistor-layer fill (its outputs), None when no ancestor asked."""
+    try:
+        return ctx.ancestor_output("feol_fill")
+    except (KeyError, AttributeError):
+        return None
+
+
+def feol_fill(ctx, gds: str, request: dict) -> dict:
+    """Transistor-layer fill (IHP: Activ, GatPoly) with the PDK's deck
+    (signoff.feol_fill_deck) on the streamed GDS: OpenROAD's database has no
+    transistor layers, the GDS has every cell's. Region: the fill step's area,
+    else the die; hardened macros and pad cells are left out (they carry their
+    own fill and keep-outs). Computed once, added to ``gds`` and to every GDS
+    streamed after it in this attempt (the DRC and LVS views)."""
+    from .tools.openroad.ops import db as db_ops
+    so, d = _cfg(ctx), ctx.design
+    if request.get("area"):
+        region = [float(v) for v in request["area"]]
+    else:
+        u = db_ops.dbu(ctx.session)
+        region = [v / u for v in db_ops.die_box(ctx.session)]
+    keepout = [b for b in (ctx.session.value(FEOL_KEEPOUT_TCL) or "").split(";") if b.strip()]
+    out = ctx.path("feol_fill.gds")
+    if os.path.exists(out):
+        os.remove(out)
+    _runner(ctx).mount(so["feol_fill_deck"])
+    run_tool(ctx, ["klayout", "-b", "-r", so["feol_fill_deck"], "-rd", f"input={gds}", "-rd", f"topcell={d.top}",
+                   "-rd", f"output={out}", "-rd", f"region={' '.join(f'{v:.4f}' for v in region)}",
+                   "-rd", f"exclude={';'.join(keepout)}"], ctx.path("feol_fill.log"))
+    if not os.path.isfile(out) or os.path.getsize(out) == 0:
+        raise SignoffError(f"the transistor-layer fill deck wrote no GDS at {out} (log {ctx.path('feol_fill.log')})")
+    shapes = add_gds(ctx, gds, out)
+    ctx.feol_fill_gds, ctx.feol_fill_shapes = out, shapes
+    return {"gds": out, "deck": so["feol_fill_deck"], "region": region, "excluded": len(keepout), "shapes": shapes}
 
 
 # ----------------------------------------------------------------------- DRC
@@ -543,6 +613,8 @@ quit -noprompt
     with open(cfg_path, "w") as f:
         # Magic's DEF reader skips the FILLS section: the fill datatypes are not compared
         fill = [f"{g}/{dt}" for g, dt in (so.get("fill_gds") or {}).values()]
+        # nor the transistor-layer fill signoff added to the KLayout GDS
+        fill += sorted(((getattr(ctx, "feol_fill_shapes", None) or {})))
         json.dump({"a": klayout_gds, "b": mgds, "top": d.top, "out": res,
                    "ignore": list(so.get("xor_ignore", [])) + fill}, f, indent=1)
     klayout.batch(ctx, XOR, ctx.path("xor.log"), {"cfg_file": cfg_path}, error=SignoffError)
@@ -1132,6 +1204,7 @@ def run(ctx) -> dict:
     if bad:
         raise ValueError(f"unknown signoff checks {bad}; known: {list(ALL_CHECKS) + sorted(registry.CHECKS)}")
     s.run(tcl.global_connect(d, ctx.pdk))  # cells added after the PDN (CTS, fill, ties) on the supplies
+    ctx.feol_fill_gds = ctx.feol_fill_shapes = None  # set by feol_fill once the first GDS is streamed
     if d.harness:  # the template's pin shapes, clipped to the die for routing since floorplan
         from . import harness as harness_mod
         ctx.metrics["harness_pins_restored"] = int(
@@ -1157,6 +1230,11 @@ def run(ctx) -> dict:
                                                                               "labels", "macros_without_gds", "empty_defined",
                                                                               "renamed")}}
         timings["gds"] = round(time.time() - t, 1)
+        feol = feol_fill_request(ctx) if _cfg(ctx).get("feol_fill_deck") else None
+        if feol is not None and not g["empty"] and not g["orphan"]:  # fill needs every cell's layout
+            t = time.time()
+            summary["feol_fill"] = feol_fill(ctx, summary["gds"]["file"], feol)
+            timings["feol_fill"] = round(time.time() - t, 1)
         if g["empty"] or g["orphan"]:
             # LVS can still run when the only cells without layout are black
             # boxes (LVS uses their LEF abstracts)
