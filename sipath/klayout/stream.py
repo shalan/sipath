@@ -24,8 +24,10 @@ if cfg.get("fill_gds"):  # DEF FILLS (metal fill) on the PDK's fill datatypes
         base = f.read()
     map_file = cfg["out"] + ".map"
     with open(map_file, "w") as f:
-        f.write(base.rstrip("\n") + "\n" + "".join(f"{lname} FILL {g} {dt}\n"
-                                                    for lname, (g, dt) in cfg["fill_gds"].items()))
+        # FILLOPC: density_fill's second ("opc") class, e.g. IHP's gap fill, on the same datatype
+        f.write(base.rstrip("\n") + "\n" + "".join(f"{lname} {purpose} {g} {dt}\n"
+                                                    for lname, (g, dt) in cfg["fill_gds"].items()
+                                                    for purpose in ("FILL", "FILLOPC")))
     opt.lefdef_config.produce_fills = True
 opt.lefdef_config.map_file = map_file
 opt.lefdef_config.lef_files = cfg["lefs"]

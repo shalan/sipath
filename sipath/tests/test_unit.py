@@ -1516,7 +1516,7 @@ class FeolFill(unittest.TestCase):
 
     def fill_ctx(self, signoff, params):
         return types.SimpleNamespace(pdk=types.SimpleNamespace(name="p", signoff=signoff, layers=["Metal1"]),
-                                     design=types.SimpleNamespace(max_route_layer="Metal1"), params=params,
+                                     design=types.SimpleNamespace(max_route_layer="Metal1", is_core=False), params=params,
                                      session=None, outputs={}, metrics={}, path=lambda n: os.path.join(self.d, n))
 
     def test_the_fill_step_asks_for_it_when_the_pdk_has_the_deck(self):
@@ -3927,6 +3927,62 @@ class HardenedViewsAndFill(unittest.TestCase):
             self.assertEqual([layer["layer"], layer["datatype"]], p.signoff["fill_gds"][name])
         for k in ("density_deck", "fill_rules", "magic_rc"):
             self.assertIn(p.signoff[k], p.files())  # mounted for the tools
+
+    def _fill(self, fill_area, is_core, params=None):
+        from sipath.steps import finish
+        rules = os.path.join(self.tmp, "rules.json")
+        lay = lambda o: {"space_to_outline": o, "non-opc": {"width": [4.0], "height": [4.0]}}  # noqa: E731
+        with open(rules, "w") as f:
+            json.dump({"layers": {"M1": lay(0.45), "M2": lay(0.45), "TM1": lay(3.05)}}, f)
+        so = {"fill_rules": rules, **({"fill_area": fill_area} if fill_area else {})}
+        s = FakeSession(self.tmp, responses={"getDbUnitsPerMicron": "1000", "getDieArea": "0 0 100000 80000",
+                                             "getFills": "M1 5 TM1 2"})
+        ctx = types.SimpleNamespace(session=s, params=params or {}, outputs={}, metrics={},
+                                    pdk=types.SimpleNamespace(name="p", signoff=so, layers=["M1", "M2", "TM1"]),
+                                    design=types.SimpleNamespace(is_core=is_core, max_route_layer="M2"),
+                                    path=lambda n: os.path.join(self.tmp, n))
+        finish.fill(ctx)
+        calls = [c for c in s.scripts if "density_fill" in c]
+        used = []
+        for c in calls:
+            path = re.search(r"-rules (\S+)", c).group(1).strip("{}")
+            with open(path) as f:
+                used.append(sorted(json.load(f)["layers"]))
+        return calls, used, s, ctx
+
+    def test_fill_area_die_per_outline_and_core_default(self):
+        # die: one density_fill per space_to_outline, each inset from the die; a top level fills every layer
+        calls, used, s, ctx = self._fill("die", is_core=True)
+        self.assertEqual(used, [["M1", "M2"], ["TM1"]])
+        self.assertIn("-area {0.45 0.45 99.55 79.55}", calls[0])
+        self.assertIn("-area {3.05 3.05 96.95 76.95}", calls[1])
+        self.assertEqual((ctx.outputs["fill"], ctx.metrics["fill_shapes"]), ({"M1": 5, "TM1": 2}, 7))
+        # block pins and special wires' tech vias are fill obstructions while it runs, removed after
+        made = [x for x in s.scripts if "dbObstruction_create" in x]
+        self.assertEqual(len(made), 2)
+        self.assertTrue(all("getBPins" in x and "getTechVia" in x and "setFillObstruction" in x for x in made))
+        self.assertTrue(all("dbObstruction_destroy" in c for c in calls))
+        # an embedded macro: up to its top routing layer; core (the default): density_fill's own area
+        calls, used, _, _ = self._fill(None, is_core=False)
+        self.assertEqual(used, [["M1", "M2"]])
+        self.assertNotIn("-area", calls[0])
+        calls, used, _, _ = self._fill("die", is_core=False, params={"area": [1, 2, 3, 4]})
+        self.assertEqual((used, len(calls)), ([["M1", "M2"]], 1))
+        self.assertIn("-area {1 2 3 4}", calls[0])
+        with self.assertRaisesRegex(ValueError, "not die or core"):
+            self._fill("chip", is_core=True)
+
+    def test_ihp_fill_rules_keep_the_pdk_pattern_in_open_area(self):
+        from sipath import pdk
+        with open(os.path.join(os.path.dirname(pdk.__file__), "pdks", "ihp", "fill.json")) as f:
+            rules = json.load(f)["layers"]
+        for n in ("Metal1", "Metal2", "Metal3", "Metal4", "Metal5"):
+            big, gap = rules[n]["non-opc"], rules[n]["opc"]
+            d = big["space_to_fill"]
+            self.assertEqual(big["width"], [1 + d + 1])  # sg13g2_filler_Metal.lym: 1 + d + 1 um, d apart
+            self.assertGreaterEqual(min(gap["space_to_fill"], gap["space_to_non_fill"], big["space_to_non_fill"]),
+                                    0.42)  # MnFil.b, MnFil.c
+            self.assertGreaterEqual(min(gap["width"] + gap["height"]), 1.0)  # MnFil.a1
 
 
 class ExploreMode(unittest.TestCase):

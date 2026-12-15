@@ -4,9 +4,31 @@ from __future__ import annotations
 from ..tcl import q, tcl_parse, tcl_words
 
 
-def density_fill(s, rules: str, area: str = ""):
-    """``density_fill`` with a rules file (``area``: the -area option text, or empty)."""
-    s.run(f"density_fill -rules {q(rules)}{area}")
+def density_fill(s, rules: str, area: str = "", obstruct_unseen: bool = False):
+    """``density_fill`` with a rules file (``area``: the -area option text, or empty). ``obstruct_unseen``:
+    metal density_fill does not keep away from is a fill obstruction while it runs, removed after, whether
+    or not it succeeds: the block pins' boxes, and the boxes of tech vias in special wires (it reads a
+    special wire's via only as a block via; the analog router's special wires use the LEF's vias)."""
+    if not obstruct_unseen:
+        s.run(f"density_fill -rules {q(rules)}{area}")
+        return
+    s.run("set ::__fill_obs {}; set __b [ord::get_db_block]\n"
+          "proc ::__fill_obstruct {l x0 y0 x1 y1} {\n"
+          "  if {$l eq \"NULL\" || $l eq \"\" || [$l getType] ne \"ROUTING\"} return\n"
+          "  set o [odb::dbObstruction_create [ord::get_db_block] $l $x0 $y0 $x1 $y1]\n"
+          "  $o setFillObstruction; lappend ::__fill_obs $o }\n"
+          "foreach __t [$__b getBTerms] { foreach __p [$__t getBPins] { foreach __x [$__p getBoxes] {\n"
+          "  ::__fill_obstruct [$__x getTechLayer] [$__x xMin] [$__x yMin] [$__x xMax] [$__x yMax] } } }\n"
+          "foreach __n [$__b getNets] { foreach __w [$__n getSWires] { foreach __x [$__w getWires] {\n"
+          "  if {![$__x isVia]} continue; set __v [$__x getTechVia]; if {$__v eq \"NULL\"} continue\n"
+          "  set __bb [$__v getBBox]\n"
+          "  set __dx [expr {[$__x xMin] - [$__bb xMin]}]; set __dy [expr {[$__x yMin] - [$__bb yMin]}]\n"
+          "  foreach __vb [$__v getBoxes] {\n"
+          "    ::__fill_obstruct [$__vb getTechLayer] [expr {[$__vb xMin] + $__dx}] [expr {[$__vb yMin] + $__dy}] \\\n"
+          "      [expr {[$__vb xMax] + $__dx}] [expr {[$__vb yMax] + $__dy}] } } } }")
+    s.run(f"set __rc [catch {{density_fill -rules {q(rules)}{area}}} __msg __opts]\n"
+          "foreach __o $::__fill_obs { odb::dbObstruction_destroy $__o }; set ::__fill_obs {}\n"
+          "if {$__rc} { return -options $__opts $__msg }")
 
 
 def fill_counts(s) -> list:

@@ -10,7 +10,7 @@ import re
 from .. import analog, params
 from ..tools.openroad import heatmap as heatmaps
 from ..tools.openroad import tcl
-from ..tools.openroad.ops import finish as finish_ops
+from ..tools.openroad.ops import db, finish as finish_ops
 from .common import _timing_gate, grid_nets, power_checks, ppa_summary, reports, run_rcx
 from .analog_route import analog_coupling
 
@@ -22,13 +22,23 @@ def fill(ctx):
     (signoff.fill_rules), squares on each routing layer kept apart from the
     design's shapes; the signoff density check measures the result. Fill is
     floating metal in the DEF FILLS section, streamed to the PDK's fill
-    datatypes. params: layers (default: those in the rules up to the design's
-    top routing layer), area (um; default: the die), feol (the PDK's
-    transistor-layer fill deck, run by signoff on the GDS)."""
+    datatypes. params: layers (default: every layer in the rules for a
+    top-level design, else those up to the design's top routing layer), area
+    (um; default: the PDK's signoff.fill_area), feol (the PDK's
+    transistor-layer fill deck, run by signoff on the GDS). fill_area "die"
+    fills the die, each layer kept its rules' space_to_outline from the edge
+    (OpenROAD's density_fill reads but does not apply it); "core" (the
+    default) fills the core rows' area, density_fill's own default. Block pins and the tech vias
+    of special wires (the analog router's) are fill obstructions while it
+    runs: density_fill does not see them."""
     s, p = ctx.session, ctx.params
-    rules = (ctx.pdk.signoff or {}).get("fill_rules")
+    so = ctx.pdk.signoff or {}
+    rules = so.get("fill_rules")
     if not rules:
         raise ValueError(f"PDK {ctx.pdk.name} has no signoff.fill_rules: no metal fill")
+    mode = so.get("fill_area", "core")
+    if mode not in ("die", "core"):
+        raise ValueError(f"PDK {ctx.pdk.name}: signoff.fill_area is {mode!r}, not die or core")
     with open(rules) as f:
         data = json.load(f)
     if p.get("layers"):
@@ -36,25 +46,40 @@ def fill(ctx):
         if unknown:
             raise ValueError(f"fill.layers {unknown} not in the fill rules ({sorted(data['layers'])})")
         keep = set(p["layers"])
+    elif ctx.design.is_core:  # top level: no parent fills the layers above the routing
+        keep = set(data["layers"])
     else:  # up to the design's top routing layer: an embedded macro leaves the layers above to its parent
         stack = list(ctx.pdk.layers)
         top = ctx.design.max_route_layer
         keep = {ly for ly in data["layers"] if ly not in stack or top not in stack
                 or stack.index(ly) <= stack.index(top)}
-    if keep != set(data["layers"]):
-        data["layers"] = {k: v for k, v in data["layers"].items() if k in keep}
-        rules = ctx.path("fill_rules.json")
-        with open(rules, "w") as f:
-            json.dump(data, f, indent=1)
-    area = f" -area {{{' '.join(f'{v:g}' for v in p['area'])}}}" if p.get("area") else ""
-    finish_ops.density_fill(s, rules, area)
+    layers = {k: v for k, v in data["layers"].items() if k in keep}
+    if p.get("area"):
+        runs = [(layers, " ".join(f"{v:g}" for v in p["area"]))]
+    elif mode == "die":  # one density_fill per space_to_outline: -area is one box for every layer
+        u = db.dbu(s)
+        x0, y0, x1, y1 = (v / u for v in db.die_box(s))
+        by: dict[float, dict] = {}
+        for k, v in layers.items():
+            by.setdefault(float(v.get("space_to_outline", 0)), {})[k] = v
+        runs = [(group, f"{x0 + o:g} {y0 + o:g} {x1 - o:g} {y1 - o:g}") for o, group in sorted(by.items())
+                if x1 - x0 > 2 * o and y1 - y0 > 2 * o]
+    else:
+        runs = [(layers, None)]
+    for i, (group, area) in enumerate(runs):
+        path = rules
+        if group != data["layers"]:
+            path = ctx.path("fill_rules.json" if len(runs) == 1 else f"fill_rules.{i}.json")
+            with open(path, "w") as f:
+                json.dump({**data, "layers": group}, f, indent=1)
+        finish_ops.density_fill(s, path, f" -area {{{area}}}" if area else "", obstruct_unseen=True)
     per = finish_ops.fill_counts(s)
     counts = {per[i]: int(per[i + 1]) for i in range(0, len(per), 2)}
     ctx.outputs["fill"] = counts
     ctx.metrics["fill_shapes"] = sum(counts.values())
     if not counts:
         raise RuntimeError("density_fill inserted no fill")
-    if p.get("feol", True) and (ctx.pdk.signoff or {}).get("feol_fill_deck"):
+    if p.get("feol", True) and so.get("feol_fill_deck"):
         # OpenROAD's database has no transistor layers: signoff fills them on the streamed GDS
         ctx.outputs["feol_fill"] = {"area": p.get("area")}
 
