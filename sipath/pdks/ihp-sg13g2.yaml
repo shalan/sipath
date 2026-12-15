@@ -144,6 +144,9 @@ signoff:
   density_deck: ${pdk_root}/${variant}/libs.tech/klayout/tech/drc/rule_decks/density.drc
   # metal fill (fill step): OpenROAD density_fill, after the PDK's own filler; fill to datatype 22
   fill_rules: ${here}/ihp/fill.json
+  # the whole die, each layer its rules' space_to_outline from the edge: Mn.j/TMn.c are global minimums
+  # (35%, 25%) over the whole die, which a die with free area outside its core rows misses with core fill
+  fill_area: die
   # Activ and GatPoly fill (fill step, run by signoff on the GDS): the PDK's filler patterns
   feol_fill_deck: ${here}/ihp/feol_fill.drc
   fill_gds: {Metal1: [8, 22], Metal2: [10, 22], Metal3: [30, 22], Metal4: [50, 22], Metal5: [67, 22],
