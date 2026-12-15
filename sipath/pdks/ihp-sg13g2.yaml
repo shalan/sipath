@@ -9,13 +9,14 @@ vars:
   pdk_root: {env: PDK_ROOT, default: "~/.ciel"}
   variant: {default: ihp-sg13g2, must_exist: false}
   scl: {default: sg13g2_stdcell, must_exist: false}
+  rcx_file: {default: openrcx/IHP_rcx_patterns.rules, must_exist: false}
 
 # the IHP-Open-PDK release this tree is (ciel's versions/<commit>), checked against sipath/toolchain.json
 release: {family: ihp-sg13g2, tree: "${pdk_root}/${variant}"}
 tech_lef: ${pdk_root}/${variant}/libs.ref/${scl}/lef/sg13g2_tech.lef
 cell_lef: ${pdk_root}/${variant}/libs.ref/${scl}/lef/sg13g2_stdcell.lef
 liberty: ${pdk_root}/${variant}/libs.ref/${scl}/lib/sg13g2_stdcell_typ_1p20V_25C.lib
-rcx_rules: ${pdk_root}/${variant}/libs.tech/librelane/openrcx/IHP_rcx_patterns.rules
+rcx_rules: ${pdk_root}/${variant}/libs.tech/librelane/${rcx_file}
 site: CoreSite
 tracks_file: ${pdk_root}/${variant}/libs.tech/librelane/${scl}/tracks.info
 
@@ -106,9 +107,9 @@ rc: |
 # three process corners share it
 typical_corner: tt_nom
 corners:
-  - {name: tt_nom, process: tt, rc: nom, liberty: "${pdk_root}/${variant}/libs.ref/${scl}/lib/sg13g2_stdcell_typ_1p20V_25C.lib", rcx_rules: "${pdk_root}/${variant}/libs.tech/librelane/openrcx/IHP_rcx_patterns.rules"}
-  - {name: ss_nom, process: ss, rc: nom, liberty: "${pdk_root}/${variant}/libs.ref/${scl}/lib/sg13g2_stdcell_slow_1p08V_125C.lib", rcx_rules: "${pdk_root}/${variant}/libs.tech/librelane/openrcx/IHP_rcx_patterns.rules"}
-  - {name: ff_nom, process: ff, rc: nom, liberty: "${pdk_root}/${variant}/libs.ref/${scl}/lib/sg13g2_stdcell_fast_1p32V_m40C.lib", rcx_rules: "${pdk_root}/${variant}/libs.tech/librelane/openrcx/IHP_rcx_patterns.rules"}
+  - {name: tt_nom, process: tt, rc: nom, liberty: "${pdk_root}/${variant}/libs.ref/${scl}/lib/sg13g2_stdcell_typ_1p20V_25C.lib", rcx_rules: "${pdk_root}/${variant}/libs.tech/librelane/${rcx_file}"}
+  - {name: ss_nom, process: ss, rc: nom, liberty: "${pdk_root}/${variant}/libs.ref/${scl}/lib/sg13g2_stdcell_slow_1p08V_125C.lib", rcx_rules: "${pdk_root}/${variant}/libs.tech/librelane/${rcx_file}"}
+  - {name: ff_nom, process: ff, rc: nom, liberty: "${pdk_root}/${variant}/libs.ref/${scl}/lib/sg13g2_stdcell_fast_1p32V_m40C.lib", rcx_rules: "${pdk_root}/${variant}/libs.tech/librelane/${rcx_file}"}
 
 io:
   lef_dir: ${pdk_root}/${variant}/libs.ref/sg13g2_io/lef

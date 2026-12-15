@@ -12,6 +12,8 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from sipath import designfile
+from sipath.pdk import load as load_pdk
+from sipath.toolchain import lock, pdk_status
 from sipath_dffram import dffram_density
 from sipath_dffram.import_run import build_child, child_design, embedded_routing_limit
 
@@ -62,6 +64,24 @@ class DfframPluginTest(unittest.TestCase):
     def test_placement_only_snapshot_is_rejected(self):
         self.state.unlink()
         with self.assertRaisesRegex(ValueError, "no detailed-routing result"):
+            child_design(self.run_dir)
+
+    def test_native_ihp_snapshot_keeps_layers_supplies_and_clock_gates(self):
+        self.state.unlink()
+        cfg = self.run_dir / "resolved.json"
+        run = json.loads(cfg.read_text())
+        run.update(PDK="ihp-sg13g2", STD_CELL_LIBRARY="sg13g2_stdcell", RT_MAX_LAYER="Metal5")
+        cfg.write_text(json.dumps(run))
+        metrics = self.final / "metrics.json"
+        metrics.write_text(json.dumps({**json.loads(metrics.read_text()), "route__wirelength": 1200}))
+        child = child_design(self.run_dir)
+        self.assertEqual(child["pdk"], "ihp-sg13g2-dffram")
+        self.assertEqual(child["max_route_layer"], "Metal5")
+        self.assertTrue(child["is_core"])
+        self.assertEqual(child["allow_excluded"], ["sg13g2_lgcp_1"])
+        self.assertEqual(child["supply_names"], {"VDD": "VPWR", "VSS": "VGND"})
+        cfg.write_text(json.dumps({**run, "STD_CELL_LIBRARY": "sky130_fd_sc_hd"}))
+        with self.assertRaisesRegex(ValueError, "SG13G2"):
             child_design(self.run_dir)
 
     def test_embedded_layer_checks_routed_geometry(self):
@@ -185,6 +205,36 @@ class DfframPluginTest(unittest.TestCase):
             self.assertEqual(cmd[cmd.index("--receiver-diode-map") + 1], str(receiver_map))
             self.assertIn("--propose-jumpers", cmd)
             self.assertIn("RT_MAX_LAYER=met4", cmd)
+
+        args.pdk = "ihp-sg13g2"
+        args.workdir = self.run_dir / "ihp-job"
+        args.variant = "1RW1R"
+        args.word_rows = args.antenna_feedback = args.receiver_diode_map = None
+        args.compact_read_drivers = args.propose_jumpers = False
+        pdk_dir = pdk_root / args.pdk
+        excludes = pdk_dir / "libs.tech/librelane/sg13g2_stdcell/pnr_exclude.cells"
+        excludes.parent.mkdir(parents=True)
+        excludes.write_text("sg13g2_lgcp_1\n")
+        (excludes.parent / "tracks.info").write_text("Metal2 X 0.0 0.48\nMetal2 Y 0.0 0.42\n")
+        versions = lock()["pdks"][args.pdk]
+        (pdk_dir / "SOURCES").write_text(f"IHP-Open-PDK {versions['version']}\n")
+        with self.assertRaisesRegex(RuntimeError, "requires ihp-sg13g2"):
+            build_child(args)
+        self.assertFalse(args.workdir.exists())
+        (pdk_dir / "SOURCES").write_text(f"IHP-Open-PDK {versions['profiles']['dffram']}\n")
+        profile = load_pdk("ihp-sg13g2-dffram", pdk_root=str(pdk_root))
+        self.assertTrue(pdk_status(profile)["match"])
+        self.assertFalse(pdk_status(load_pdk("ihp-sg13g2", pdk_root=str(pdk_root)))["match"])
+        self.assertEqual({c.name for c in profile.analysis_corners()}, {"ss_nom", "tt_nom", "ff_nom"})
+        self.assertTrue(all(c.rcx_rules.endswith("/librelane/IHP_rcx_patterns.rules")
+                            for c in profile.analysis_corners()))
+        with patch("sipath_dffram.import_run.subprocess.run") as invoke:
+            produced = build_child(args)
+            cmd = invoke.call_args.args[0]
+            self.assertEqual(cmd[cmd.index("-s") + 1], "sg13g2_stdcell")
+            self.assertIn("DRT_ANTENNA_REPAIR_ITERS=1", cmd)
+            self.assertNotIn("RT_MAX_LAYER=met4", cmd)
+            self.assertEqual(produced, args.workdir / "build/ihp-sg13g2-sg13g2_stdcell-dff/RAM256_1RW1R/runs/child")
 
     def test_invalid_feedback_options_fail_before_creating_a_job(self):
         work = self.run_dir / "invalid-job"

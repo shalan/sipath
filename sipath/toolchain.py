@@ -63,18 +63,30 @@ def runtime_defaults(target=None):
                 magic_image=images["magic"]["ref"], precheck_image=images["precheck"]["ref"])
 
 
-def pdk_release(tree: str) -> str | None:
-    """The open_pdks release (commit) of an installed PDK tree: its SOURCES
-    file (``open_pdks <commit>``), else ciel's ``versions/<commit>/`` in the
-    tree's real path; None when neither says."""
+def pdk_release(tree: str, variants=()) -> str | None:
+    """The release of an installed tree or a variant in a foundry Git checkout."""
     src = os.path.join(tree, "SOURCES")
     if os.path.isfile(src):
         with open(src, errors="replace") as f:
-            m = re.search(r"^open_pdks\s+([0-9a-f]{7,40})\b", f.read(), re.M)
+            m = re.search(r"^(?:open_pdks|IHP-Open-PDK)\s+([0-9a-f]{7,40})\b", f.read(), re.M)
         if m:
             return m.group(1)
     m = re.search(r"/versions/([0-9a-f]{7,40})/", os.path.realpath(tree) + "/")
-    return m.group(1) if m else None
+    if m:
+        return m.group(1)
+    # LibreLane uses a Git checkout of the foundry PDK directly. Only probe
+    # the expected repository root, never an unrelated enclosing workspace.
+    root, variant = os.path.split(os.path.realpath(tree))
+    if variant in variants and os.path.isdir(os.path.join(tree, "libs.ref")) and os.path.exists(os.path.join(root, ".git")):
+        import subprocess
+        try:
+            head = subprocess.check_output(["git", "-C", root, "rev-parse", "--verify", "HEAD"],
+                                           stderr=subprocess.DEVNULL, text=True).strip()
+        except (OSError, subprocess.CalledProcessError):
+            return None
+        if re.fullmatch(r"[0-9a-f]{40}", head):
+            return head
+    return None
 
 
 def pdk_status(pdk) -> dict | None:
@@ -87,8 +99,9 @@ def pdk_status(pdk) -> dict | None:
     if not entry:
         return None
     tree = rel.get("tree", "")
-    got = pdk_release(tree) if tree and os.path.isdir(tree) else None
-    want = entry["version"]
+    got = pdk_release(tree, entry.get("variants", ())) if tree and os.path.isdir(tree) else None
+    profile = rel.get("profile")
+    want = entry["profiles"][profile] if profile else entry["version"]
     missing = [lib for lib in entry.get("libraries", [])
                if tree and os.path.isdir(tree) and not os.path.isdir(os.path.join(tree, "libs.ref", lib))]
     return {"family": family, "tree": tree, "version": got, "locked": want,
@@ -100,6 +113,9 @@ def require_pdk(pdk, config) -> dict | None:
     unknown one) and ``config.require_pdk_release`` is on."""
     st = pdk_status(pdk)
     if st and not st["match"] and getattr(config, "require_pdk_release", True):
+        if (pdk.release or {}).get("profile"):
+            raise RuntimeError(f"PDK {pdk.name} requires {st['family']} at {st['locked']}; "
+                               f"point PDK_ROOT to that checkout (found {st['version']} in {st['tree']})")
         found = f"release {st['version']}" if st["version"] else "no release (no SOURCES file, not a ciel version)"
         raise RuntimeError(f"PDK {pdk.name}: {st['tree']} has {found}; SiPath is locked to open_pdks "
                            f"{st['locked']} ({LOCK}). Run `python3 -m sipath install-pdk {st['family']}`, or set "

@@ -404,6 +404,7 @@
   "ihp-sg13g2": {
    "source": "IHP-Open-PDK, installed by ciel (`python3 -m sipath install-pdk ihp-sg13g2`)",
    "version": "e73adb4045731ddec21634146d536380057f6a26",
+   "profiles": {"dffram": "c4b8b4e5e7a05f375cca3815d51b3a37721fbf5c"},
    "variants": [
     "ihp-sg13g2"
    ],
