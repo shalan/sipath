@@ -316,7 +316,7 @@ verdict and report.
 | [SiFT](https://github.com/shalan/sift-dft) (own repository) | design for test: scan chains, ATPG with fault grading and compaction, transition faults with on-chip clock control, scan compression, boundary scan with a TAP, and pattern replay on the routed netlist, with three signoff checks |
 | [Bambu HLS](plugins/bambu/README.md) | C to silicon: compiles a C function (a CRC-8 accelerator in the example) and feeds its Verilog into the reference flow |
 | [FABulous](plugins/fabulous/README.md) | eFPGA: hardens two tile types and assembles a four-tile SKY130 fabric, checking the configuration chain and each tile's placement |
-| [DFFRAM](plugins/dffram/README.md) | SKY130 1RW and 1RW1R standard-cell RAMs, built or imported from an existing routed macro, with extraction, signoff and parent integration (128 × 32 and 256 × 32 dual-port children benchmarked) |
+| [DFFRAM](plugins/dffram/README.md) | Build or import SKY130 HD and IHP SG13G2 1RW and 1RW1R RAMs. Four [pregenerated SG13G2 macros](plugins/dffram/README.md#ihp-sg13g2) cover 128 × 32 and 256 × 32 with three timing corners. All four passed detailed routing in test parents. |
 
 The [UART/FIFO example](docs/uart-fifo.md) exercises a single-clock serial
 peripheral, reusable macro export, and OpenFrame echo integration.
