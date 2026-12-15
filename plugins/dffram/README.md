@@ -73,9 +73,10 @@ sipath run ihp-child.yaml runs/ihp-child
 
 The routed child uses the core routing stack for assessment. Its explicit
 clock-gate allowance covers the `sg13g2_lgcp_1` cells that DFFRAM instantiates
-on byte-write enables. All four bundles were loaded into separate parents
-through RTL synthesis, macro placement and power-grid generation. Each parent
-connected both supplies and reported zero special-net shorts. A fresh plugin
+on byte-write enables. Separate RTL parents connected both supplies on each
+of the four macros with zero special-net shorts. Test parents registering the
+macro outputs also completed detailed routing with zero routing violations
+and zero unrouted nets. A fresh plugin
 build of the 128 × 32 1RW macro reproduced its released routed DEF and gate
 netlist byte for byte.
 [Layout, timing and verification results](https://github.com/AUCOHL/DFFRAM/blob/main/benchmarks/ihp/README.md)
@@ -83,7 +84,7 @@ netlist byte for byte.
 ## Run a child
 
 Install siPath and the plugin from the root of the siPath checkout. Building
-a child also requires a DFFRAM checkout, SKY130 open_pdks and a Python
+a SKY130 child also requires a DFFRAM checkout, SKY130 open_pdks and a Python
 environment with the DFFRAM compiler's LibreLane dependencies.
 [DFFRAM compiler and setup](https://github.com/AUCOHL/DFFRAM)
 
