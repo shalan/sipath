@@ -137,7 +137,8 @@ def run(runner, gds: str, top: str, schematic: str, workdir: str, deck: str, thr
     report = os.path.join(workdir, f"{top}.full.lvsdb")
     extracted = os.path.join(workdir, f"{top}.full.extracted.cir")
     log = os.path.join(workdir, "lvs_full.log")
-    args = ["klayout", "-b", "-r", deck, "-rd", f"input={gds}", "-rd", f"top_cell={top}", "-rd", f"report={report}",
+    args = ["klayout", "-b", "-r", deck, "-rd", f"input={gds}", "-rd", f"top_cell={top}", "-rd", f"topcell={top}",
+            "-rd", f"report={report}",
             "-rd", f"schematic={schematic}", "-rd", f"target_netlist={extracted}", "-rd", f"thr={threads}"]
     for k, v in {**DECK_DEFAULTS, **(options or {})}.items():
         args += ["-rd", f"{k}={v}"]

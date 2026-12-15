@@ -13,8 +13,9 @@ Part of the [SiPath documentation](../README.md#documentation).
 - No second voltage domain: 3.3 V analog supplies reach macro pins from
   supply pads, but there is no 3.3 V cell region, level shifting or
   voltage-aware check, and 3.3 V supplies from wrapper pins are not routed.
-- PDKs: Sky130 has signoff decks; IHP SG13G2 routes to DEF and SPEF without
-  them; no gf180mcu yet. No gate-level simulation.
+- PDKs: Sky130 and IHP SG13G2, each with its PDK's signoff decks; no gf180mcu
+  yet. IHP gets metal fill but no Activ or GatPoly fill, so a top-level IHP die
+  fails the density check. No gate-level simulation.
 - Seven sky130 HD cells are kept out of synthesis and sizing: the KLayout LVS
   deck cannot pair them.
 - A PDK whose slow and fast corner files are not found (the ORFS platform tree

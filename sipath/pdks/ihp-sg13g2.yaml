@@ -1,34 +1,46 @@
-# IHP SG13G2 (130 nm BiCMOS) standard cells + sg13g2 IO pads, from an
-# OpenROAD-flow-scripts platform tree. Variables: ${platforms}, ${here}.
-# Values follow the ORFS platform (config.mk, pdn.tcl, setRC.tcl, make_tracks.tcl).
+# IHP SG13G2 (130 nm BiCMOS) from an IHP-Open-PDK tree (ciel): the source of
+# truth for every view. Standard cells: sg13g2_stdcell; IO: sg13g2_io.
+# Settings follow the PDK's own reference flow configuration
+# (libs.tech/librelane/config.tcl and sg13g2_stdcell/config.tcl).
+# Variables: ${pdk_root} ($PDK_ROOT, default ~/.ciel), ${variant} (ihp-sg13g2).
+# The same PDK from an OpenROAD-flow-scripts platform tree: ihp-sg13g2-orfs.
 name: ihp-sg13g2
-tech_lef: ${platforms}/ihp-sg13g2/lef/sg13g2_tech.lef
-cell_lef: ${platforms}/ihp-sg13g2/lef/sg13g2_stdcell.lef
-liberty: ${platforms}/ihp-sg13g2/lib/sg13g2_stdcell_typ_1p20V_25C.lib
-rcx_rules: ${platforms}/ihp-sg13g2/rcx_patterns.rules
+vars:
+  pdk_root: {env: PDK_ROOT, default: "~/.ciel"}
+  variant: {default: ihp-sg13g2, must_exist: false}
+  scl: {default: sg13g2_stdcell, must_exist: false}
+
+# the IHP-Open-PDK release this tree is (ciel's versions/<commit>), checked against sipath/toolchain.json
+release: {family: ihp-sg13g2, tree: "${pdk_root}/${variant}"}
+tech_lef: ${pdk_root}/${variant}/libs.ref/${scl}/lef/sg13g2_tech.lef
+cell_lef: ${pdk_root}/${variant}/libs.ref/${scl}/lef/sg13g2_stdcell.lef
+liberty: ${pdk_root}/${variant}/libs.ref/${scl}/lib/sg13g2_stdcell_typ_1p20V_25C.lib
+rcx_rules: ${pdk_root}/${variant}/libs.tech/librelane/openrcx/IHP_rcx_patterns.rules
 site: CoreSite
+tracks_file: ${pdk_root}/${variant}/libs.tech/librelane/${scl}/tracks.info
 
 layers: [Metal1, Metal2, Metal3, Metal4, Metal5, TopMetal1, TopMetal2]
 local_layers: []
 route:
-  min_layer: Metal2         # ORFS MIN_ROUTING_LAYER (Metal1 carries the rails and cell pins)
-  max_layer_core: Metal5    # ORFS MAX_ROUTING_LAYER; TopMetal1/2 are for power
+  min_layer: Metal2         # RT_MIN_LAYER (Metal1 carries the rails and cell pins)
+  max_layer_core: Metal5    # TopMetal1/2 carry the power grid
   max_layer_macro: Metal4   # an embedded macro leaves Metal5 and up to its parent
-  pin_layers: [Metal3, Metal2]
-  layer_adjustments: {}
+  pin_layers: [Metal3, Metal2]   # IO_PIN_H_LAYER, IO_PIN_V_LAYER
+  layer_adjustments: {}     # GRT_LAYER_ADJUSTMENTS: 0 on every layer
 
 cells:
-  tap: ""                   # no well taps in this library (ORFS tapcell.tcl only cuts rows)
+  tap: ""                   # no well taps in this library (FP_TAPCELL_DIST 0)
   tap_distance: 0
   endcap: ""
-  fill: [sg13g2_fill_1, sg13g2_fill_2, sg13g2_decap_4, sg13g2_decap_8]
+  fill: [sg13g2_decap_8, sg13g2_decap_4, sg13g2_fill_2, sg13g2_fill_1]   # DECAP_CELLS, then FILL_CELLS
   tie_hi: [sg13g2_tiehi, L_HI]
   tie_lo: [sg13g2_tielo, L_LO]
   synth_buffer: [sg13g2_buf_1, A, X]
   diode: sg13g2_antennanp
-  cts_buffers: [sg13g2_buf_4, sg13g2_buf_8]
+  cts_buffers: [sg13g2_buf_8, sg13g2_buf_4, sg13g2_buf_2]
   cts_root_buffer: sg13g2_buf_16
-  dont_use: [sg13g2_lgcp_1, sg13g2_sighold, sg13g2_slgcp_1, sg13g2_dfrbp_2]
+  # the PDK's place-and-route exclusions (gate-clock cells, sighold, sdfbbp_1, dfrbp_2): never used
+  exclude_files: ["${pdk_root}/${variant}/libs.tech/librelane/${scl}/pnr_exclude.cells"]
 
 power:
   pins:
@@ -36,12 +48,29 @@ power:
     - {pin: "^VSS$", net: VSS, kind: ground}
   voltages: {core: 1.2, analog: 3.3}
 
+# design rules from the PDK's reference configuration, applied before the design SDC. It sets no
+# transition or capacitance limit: the Liberty's apply (default_max_transition 2.51 ns, 0.3 pF)
+constraints:
+  max_fanout: 10            # MAX_FANOUT_CONSTRAINT (the Liberty's default_max_fanout is 8)
+  driving_cell: [sg13g2_buf_4, X]   # SYNTH_DRIVING_CELL
+  output_load: 0.006        # pF (OUTPUT_CAP_LOAD 6 fF)
+
+repair_margins: {setup: 0.025, hold_place: 0.1, hold_route: 0.05, slew: 15, cap: 10, fanout: 1}
+
 pdn:
   rail_layer: Metal1
-  rail_width: 0.44
-  straps: [{layer: Metal4, width: 1.8, pitch: 25.2, offset: 12.6}]
-  connects: [[Metal1, Metal4]]
+  rail_width: 0.44          # PDN_RAIL_WIDTH
+  # PDN_V*/H*: TopMetal1 vertical and TopMetal2 horizontal straps
+  straps: [{layer: TopMetal1, width: 2.2, pitch: 75.6, offset: 13.6},
+           {layer: TopMetal2, width: 2.2, pitch: 75.6, offset: 13.6}]
+  connects: [[Metal1, TopMetal1], [TopMetal1, TopMetal2]]
+  # an embedded macro stays below Metal5: Metal4 straps (the ORFS platform's), its parent connects to them
+  straps_macro: [{layer: Metal4, width: 1.8, pitch: 25.2, offset: 12.6}]
+  connects_macro: [[Metal1, Metal4]]
   ring_layers: [TopMetal1, TopMetal2]
+  ring_width: 5.0           # PDN_CORE_RING_*
+  ring_spacing: 2.0
+  ring_core_offset: 4.5
   via_pitch: 1.6
   via_inset: 0.8
 
@@ -56,40 +85,33 @@ analog:
     spacing: {Metal4: 0.6, Metal5: 0.6, TopMetal1: 1.6}
   launch_layer: Metal4
 
+# estimation RC per um: the PDK's LAYERS_RC and VIAS_R
 rc: |
   set_layer_rc -layer Metal1 -resistance 8.54576E-03 -capacitance 1e-10
-  set_layer_rc -layer Metal2 -resistance 4.40000E-04 -capacitance 1.69121E-04
-  set_layer_rc -layer Metal3 -resistance 4.40000E-04 -capacitance 1.82832E-04
-  set_layer_rc -layer Metal4 -resistance 4.39998E-04 -capacitance 1.66454E-04
-  set_layer_rc -layer Metal5 -resistance 4.40004E-04 -capacitance 8.57431E-05
-  set_wire_rc -signal -resistance 2.07259E-03 -capacitance 1.73072E-04
-  set_wire_rc -clock -resistance 2.48603E-03 -capacitance 1.44812E-04
+  set_layer_rc -layer Metal2 -resistance 2.53519E-03 -capacitance 1.69121E-04
+  set_layer_rc -layer Metal3 -resistance 1.54329E-03 -capacitance 1.82832E-04
+  set_layer_rc -layer Metal4 -resistance 6.31424E-04 -capacitance 1.66454E-04
+  set_layer_rc -layer Metal5 -resistance 6.84051E-04 -capacitance 8.57431E-05
+  set_layer_rc -via Cont -resistance 2.2E-3
   set_layer_rc -via Via1 -resistance 2.0E-3
   set_layer_rc -via Via2 -resistance 2.0E-3
   set_layer_rc -via Via3 -resistance 2.0E-3
   set_layer_rc -via Via4 -resistance 2.0E-3
   set_layer_rc -via TopVia1 -resistance 0.4E-3
   set_layer_rc -via TopVia2 -resistance 0.22E-3
-tracks: |
-  make_tracks Metal1 -x_offset 0.0 -x_pitch 0.48 -y_offset 0.0 -y_pitch 0.42
-  make_tracks Metal2 -x_offset 0.0 -x_pitch 0.48 -y_offset 0.0 -y_pitch 0.42
-  make_tracks Metal3 -x_offset 0.0 -x_pitch 0.48 -y_offset 0.0 -y_pitch 0.42
-  make_tracks Metal4 -x_offset 0.0 -x_pitch 0.48 -y_offset 0.0 -y_pitch 0.42
-  make_tracks Metal5 -x_offset 0.0 -x_pitch 0.48 -y_offset 0.0 -y_pitch 0.42
-  make_tracks TopMetal1 -x_offset 1.64 -x_pitch 3.28 -y_offset 1.64 -y_pitch 3.28
-  make_tracks TopMetal2 -x_offset 2.0 -x_pitch 4.0 -y_offset 2.0 -y_pitch 4.0
+  set_wire_rc -signal -layer Metal2
+  set_wire_rc -clock -layer Metal4
 
-# the ORFS tree has one RCX rule file: all three corners use it (Liberty differs)
+# signoff corners: the PDK's STA_CORNERS. It ships one OpenRCX rule set (nominal interconnect), so the
+# three process corners share it
+typical_corner: tt_nom
 corners:
-  - {name: ss, liberty: "${platforms}/ihp-sg13g2/lib/sg13g2_stdcell_slow_1p08V_125C.lib",
-     rcx_rules: "${platforms}/ihp-sg13g2/rcx_patterns.rules"}
-  - {name: tt, liberty: "${platforms}/ihp-sg13g2/lib/sg13g2_stdcell_typ_1p20V_25C.lib",
-     rcx_rules: "${platforms}/ihp-sg13g2/rcx_patterns.rules"}
-  - {name: ff, liberty: "${platforms}/ihp-sg13g2/lib/sg13g2_stdcell_fast_1p32V_m40C.lib",
-     rcx_rules: "${platforms}/ihp-sg13g2/rcx_patterns.rules"}
+  - {name: tt_nom, process: tt, rc: nom, liberty: "${pdk_root}/${variant}/libs.ref/${scl}/lib/sg13g2_stdcell_typ_1p20V_25C.lib", rcx_rules: "${pdk_root}/${variant}/libs.tech/librelane/openrcx/IHP_rcx_patterns.rules"}
+  - {name: ss_nom, process: ss, rc: nom, liberty: "${pdk_root}/${variant}/libs.ref/${scl}/lib/sg13g2_stdcell_slow_1p08V_125C.lib", rcx_rules: "${pdk_root}/${variant}/libs.tech/librelane/openrcx/IHP_rcx_patterns.rules"}
+  - {name: ff_nom, process: ff, rc: nom, liberty: "${pdk_root}/${variant}/libs.ref/${scl}/lib/sg13g2_stdcell_fast_1p32V_m40C.lib", rcx_rules: "${pdk_root}/${variant}/libs.tech/librelane/openrcx/IHP_rcx_patterns.rules"}
 
 io:
-  lef_dir: ${platforms}/ihp-sg13g2/lef
+  lef_dir: ${pdk_root}/${variant}/libs.ref/sg13g2_io/lef
   masters: [sg13g2_Corner, sg13g2_Filler200, sg13g2_Filler400, sg13g2_Filler1000, sg13g2_Filler2000,
             sg13g2_Filler4000, sg13g2_Filler10000, sg13g2_IOPadIn, sg13g2_IOPadOut4mA, sg13g2_IOPadOut16mA,
             sg13g2_IOPadOut30mA, sg13g2_IOPadTriOut4mA, sg13g2_IOPadTriOut16mA, sg13g2_IOPadTriOut30mA,
@@ -104,3 +126,33 @@ io:
          sg13g2_Filler200]
 
 sram: {}
+
+# physical signoff with KLayout (sipath.signoff): GDS from the routed DEF and the PDK's decks
+signoff:
+  klayout_tech: ${pdk_root}/${variant}/libs.tech/klayout/tech/sg13g2.lyt
+  klayout_map: ${pdk_root}/${variant}/libs.tech/klayout/tech/sg13g2.map
+  cell_gds: ["${pdk_root}/${variant}/libs.ref/${scl}/gds/sg13g2_stdcell.gds"]
+  cell_cdl: ["${pdk_root}/${variant}/libs.ref/${scl}/cdl/sg13g2_stdcell.cdl"]
+  io_gds: ["${pdk_root}/${variant}/libs.ref/sg13g2_io/gds/sg13g2_io.gds"]
+  io_cdl: ["${pdk_root}/${variant}/libs.ref/sg13g2_io/cdl/sg13g2_io.cdl"]
+  lvs_blackbox: ["sg13g2_IOPad*", "sg13g2_Corner", "sg13g2_Filler*"]
+  # the PDK's DRC deck, its switches as the PDK's reference flow passes them (KLAYOUT_DRC_DEFINES)
+  drc_deck: ${pdk_root}/${variant}/libs.tech/klayout/tech/drc/ihp-sg13g2.drc
+  drc_options: {run_mode: deep, no_recommended: true}
+  drc_threads_var: threads   # the deck reads $threads
+  density_deck: ${pdk_root}/${variant}/libs.tech/klayout/tech/drc/rule_decks/density.drc
+  # metal fill (fill step): OpenROAD density_fill, after the PDK's own filler; fill to datatype 22
+  fill_rules: ${here}/ihp/fill.json
+  fill_gds: {Metal1: [8, 22], Metal2: [10, 22], Metal3: [30, 22], Metal4: [50, 22], Metal5: [67, 22],
+             TopMetal1: [126, 22], TopMetal2: [134, 22]}
+  magic_rc: ${pdk_root}/${variant}/libs.tech/magic/ihp-sg13g2.magicrc
+  netgen_setup: ${pdk_root}/${variant}/libs.tech/netgen/ihp-sg13g2_setup.tcl
+  # the PDK's KLayout LVS deck: every device class
+  lvs_full_deck: ${pdk_root}/${variant}/libs.tech/klayout/tech/lvs/sg13g2.lvs
+  lvs_full_cell_spice: ["${pdk_root}/${variant}/libs.ref/${scl}/spice/sg13g2_stdcell.spice"]
+  lvs_threads: 8
+  # drawing layer -> text layer (the map's NAME lines), low to high: supply nets get one label on the highest
+  label_layers: {Metal1: [8, 0, 8, 25], Metal2: [10, 0, 10, 25], Metal3: [30, 0, 30, 25],
+                 Metal4: [50, 0, 50, 25], Metal5: [67, 0, 67, 25], TopMetal1: [126, 0, 126, 25],
+                 TopMetal2: [134, 0, 134, 25]}
+  device_prefix: ""

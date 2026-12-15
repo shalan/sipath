@@ -1234,7 +1234,7 @@ class Validation(unittest.TestCase):
         with self.assertRaises(MissingInput) as cm:
             d.validate(pdk, check_pdk_files=False)
         self.assertIn("cannot use met5 straps", str(cm.exception))
-        ihp = load_pdk("ihp-sg13g2", platforms="/p")
+        ihp = load_pdk("ihp-sg13g2-orfs", platforms="/p")
         d2 = Design("x", "x", __file__, __file__, "macro", floorplan_def=__file__).resolve(ihp)
         self.assertEqual((d2.min_route_layer, d2.max_route_layer, d2.pdn.rail_layer), ("Metal2", "Metal4", "Metal1"))
 
@@ -1408,7 +1408,7 @@ class PdkFiles(unittest.TestCase):
     def test_both_pdks_load(self):
         for name, site, tap, ties in (("sky130hd", "unithd", "sky130_fd_sc_hd__tapvpwrvgnd_1",
                                        [("sky130_fd_sc_hd__conb_1", "HI"), ("sky130_fd_sc_hd__conb_1", "LO")]),
-                                      ("ihp-sg13g2", "CoreSite", "", [("sg13g2_tiehi", "L_HI"),
+                                      ("ihp-sg13g2-orfs", "CoreSite", "", [("sg13g2_tiehi", "L_HI"),
                                                                        ("sg13g2_tielo", "L_LO")])):
             p = load_pdk(name, platforms="/p")
             self.assertEqual((p.site, p.tap_cell, p.tie_cells()), (site, tap, ties))
@@ -1416,7 +1416,7 @@ class PdkFiles(unittest.TestCase):
             self.assertIn(p.min_layer, p.layers)
             self.assertTrue(p.power_pins and p.pdn_defaults["straps"] and p.analog_defaults["ndr"])
             self.assertTrue(p.io_corner in p.io_lefs and all(f in p.io_lefs for f in p.io_fill))
-        ihp = load_pdk("ihp-sg13g2", platforms="/p")
+        ihp = load_pdk("ihp-sg13g2-orfs", platforms="/p")
         self.assertEqual([c.name for c in ihp.corners], ["ss", "tt", "ff"])
         self.assertIn("place_tapcells", tcl.endcaps_and_taps(sky130hd("/p")))
         self.assertNotIn("place_", tcl.endcaps_and_taps(ihp))  # no endcap/tap cells in that library
@@ -1447,6 +1447,93 @@ class PdkFiles(unittest.TestCase):
                         if re.search(r"sky130|sg13g2|\bmet[1-5]\b|\bli1\b|\bMetal[1-5]\b", line, re.I):
                             bad.append(f"{f}:{k}: {line.strip()}")
         self.assertEqual(bad, [])
+
+
+class SignoffPdkDecks(unittest.TestCase):
+    """Signoff runs each PDK's own decks as they are written: the DRC deck's thread variable, the PDK's
+    LVS deck when there is no standard-cell one, the density deck's log in either PDK's format."""
+
+    def ctx(self, signoff, d):
+        return types.SimpleNamespace(pdk=types.SimpleNamespace(name="p", signoff=signoff), params={},
+                                     drc_threads=6, job_threads=4, config=None, processes=None,
+                                     design=types.SimpleNamespace(top="t", mode="macro"),
+                                     path=lambda n: os.path.join(d, n))
+
+    def test_the_drc_deck_gets_its_threads_under_its_own_variable(self):
+        from unittest import mock
+        from sipath import signoff
+        seen = []
+        with mock.patch.object(signoff, "_drc_run", lambda ctx, gds, opts, tag, top=None: seen.append(opts) or "r"), \
+                mock.patch.object(signoff, "parse_lyrdb", return_value={"count": 0, "by_rule": {}}):
+            signoff.drc(self.ctx({"drc_deck": "d", "drc_options": {"run_mode": "deep"}}, "/w"), "g.gds")
+            signoff.drc(self.ctx({"drc_deck": "d", "drc_threads_var": "threads"}, "/w"), "g.gds")
+            signoff.drc(self.ctx({"drc_deck": "d", "drc_threads_var": "threads",
+                                  "drc_groups": [{"no_beol": True}, {"no_feol": True}]}, "/w"), "g.gds")
+        self.assertEqual(seen[:2], [{"run_mode": "deep", "thr": 6}, {"threads": 6}])  # thr: open_pdks' decks
+        self.assertEqual(seen[2:], [{"threads": 3, "no_beol": True}, {"threads": 3, "no_feol": True}])
+
+    def test_without_a_standard_cell_deck_lvs_runs_the_pdk_deck_on_the_same_netlists(self):
+        from unittest import mock
+        from sipath import lvs_full, signoff
+        prep = dict(gds="/w/t.gds", cdl="/w/t.cdl", bb={}, joins=(0, ""), abstract_shorts={}, info={"ties": 0})
+        got = {"match": False, "report": "/w/lvs/t.full.lvsdb", "log": "/w/lvs/lvs_full.log", "errors": 2,
+               "first_errors": ["net a"], "exit": 0, "seconds": 1.0}
+        with mock.patch.object(signoff, "_runner", return_value="R"), \
+                mock.patch.object(lvs_full, "run", return_value=got) as run:
+            res = signoff.lvs_compare(self.ctx({"lvs_full_deck": "/pdk/deck.lvs", "lvs_threads": 8}, "/w"), prep)
+            self.assertEqual(run.call_args.args, ("R", "/w/t.gds", "t", "/w/t.cdl", "/w/lvs", "/pdk/deck.lvs", 4,
+                                                  None))
+            self.assertEqual((res["match"], res["errors"], res["deck"], res["cdl"], res["ties"]),
+                             (False, 2, "/pdk/deck.lvs", "/w/t.cdl", 0))
+            with self.assertRaisesRegex(signoff.SignoffError, "no signoff.lvs_deck or signoff.lvs_full_deck"):
+                signoff.lvs_compare(self.ctx({"lvs_threads": 8}, "/w"), prep)
+
+    def test_the_density_log_gives_each_layer_s_density_in_either_format(self):
+        from unittest import mock
+        from sipath import signoff
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        open(os.path.join(d, "density.lyrdb"), "w").close()
+        ihp = ("2026 : Metal2     Density % =  5.68%  [Min = 35.00%,  Max = 60.00%]\n"
+               "2026 : TopMetal1  Density % =  0.00%  [Min = 25.00%,  Max = 70.00%]\n")
+        for log, want in ((ihp, {"Metal2": 0.0568, "TopMetal1": 0.0}), ("met1_ca_density is 0.62\n", {"met1": 0.38})):
+            with mock.patch.object(signoff, "run_tool", return_value=log), \
+                    mock.patch.object(signoff, "parse_lyrdb", return_value={"count": 0, "by_rule": {}}):
+                res = signoff.density(self.ctx({"density_deck": "dens.drc"}, d), "g.gds")
+            self.assertEqual(res["metal_density"], want)
+
+
+@unittest.skipUnless(IHP, "no IHP-Open-PDK ihp-sg13g2 tree ($PDK_ROOT or ~/.ciel)")
+class IhpFidelity(unittest.TestCase):
+    """ihp-sg13g2 from IHP-Open-PDK: its views, its three corners, the PDK's own signoff decks, the
+    release pinned in toolchain.json; the ORFS platform copy stays as ihp-sg13g2-orfs."""
+
+    def test_views_corners_and_signoff_decks_come_from_the_pinned_tree(self):
+        from sipath.toolchain import pdk_status
+        p = load_pdk("ihp-sg13g2")
+        tree = os.path.realpath(p.release["tree"])
+        self.assertEqual(p.trees(), [tree])
+        own = os.path.realpath(os.path.join(os.path.dirname(__file__), "..", "pdks"))  # SiPath's fill rules
+        self.assertTrue(all(os.path.isfile(f) and os.path.realpath(f).startswith((tree + os.sep, own + os.sep))
+                            for f in p.files()))
+        self.assertTrue(all(os.path.realpath(f).startswith(tree + os.sep) for f in (p.tech_lef, p.liberty)))
+        self.assertEqual([c.name for c in p.corners], ["tt_nom", "ss_nom", "ff_nom"])
+        self.assertEqual(p.typical().name, "tt_nom")
+        c = {x.name: x for x in p.corners}
+        self.assertTrue(c["ss_nom"].liberty.endswith("slow_1p08V_125C.lib") and c["ff_nom"].liberty.endswith(
+            "fast_1p32V_m40C.lib"))
+        so = p.signoff
+        for k in ("drc_deck", "density_deck", "lvs_full_deck", "magic_rc", "netgen_setup", "klayout_tech"):
+            self.assertTrue(os.path.isfile(so[k]), k)
+        self.assertNotIn("lvs_deck", so)  # the lvs check runs the PDK's deck (lvs_full_deck)
+        self.assertEqual(so["drc_threads_var"], "threads")
+        st = pdk_status(p)
+        self.assertTrue(st["match"], st)
+        self.assertEqual(st["missing_libraries"], [])
+        self.assertTrue(p.excluded("sg13g2_sighold") and not p.excluded("sg13g2_buf_4"))  # pnr_exclude.cells
+        self.assertEqual(p.constraints["max_fanout"], 10)
+        orfs = load_pdk("ihp-sg13g2-orfs", platforms="/p")
+        self.assertEqual((orfs.name, orfs.signoff), ("ihp-sg13g2-orfs", {}))
 
 
 @unittest.skipUnless(SKY130A, "no open_pdks sky130A tree ($PDK_ROOT or ~/.ciel)")
@@ -4045,7 +4132,7 @@ class DesignFiles(unittest.TestCase):
             designfile.design_from_dict({"name": "x", "top": "x", "mode": "macro", "netlist": "a.v", "sdc": "a.sdc",
                                          "bogus": 1}, "/b")
         d = designfile.design_from_dict({"name": "x", "top": "x", "mode": "macro", "netlist": "a.v", "sdc": "s.sdc",
-                                         "floorplan_def": "f.def", "pdk": "ihp-sg13g2"}, "/b")
+                                         "floorplan_def": "f.def", "pdk": "ihp-sg13g2-orfs"}, "/b")
         self.assertEqual((d.netlist, d.floorplan_def), ("/b/a.v", "/b/f.def"))
         self.assertEqual([s["step"] for s in designfile.default_flow(d)],
                          ["floorplan", "physical", "place", "cts", "route_analog", "route_digital", "route_repair",
@@ -4799,7 +4886,7 @@ class Verdict(unittest.TestCase):
 class Doctor(unittest.TestCase):
     """B1.4: sipath doctor, in stand-in environments (no Docker, no OpenROAD, a PDK of another release)."""
 
-    def run_doctor(self, runner=None, pdks=None, status=None):
+    def run_doctor(self, runner=None, pdks=None, status=None, missing=None):
         import io
         from contextlib import redirect_stdout
         from unittest import mock
@@ -4811,8 +4898,13 @@ class Doctor(unittest.TestCase):
         from types import SimpleNamespace
         from sipath import pdk as pdk_mod
         fake = SimpleNamespace(name="sky130A", files=lambda: [])  # no PDK tree needed here
+
+        def load(name, *a, **k):
+            if name == missing:  # a PDK whose tree is not installed
+                raise ValueError(f"PDK {name}: exclude list /pdk/{name}/x.cells not found")
+            return fake
         with mock.patch.object(doctor, "_docker", lambda rep: False), \
-                mock.patch.object(pdk_mod, "load", lambda *a, **k: fake), \
+                mock.patch.object(pdk_mod, "load", load), \
                 mock.patch.object(session, "find_openroad", lambda cfg=None: runner), \
                 mock.patch.object(toolchain, "lock", lambda: lock), \
                 mock.patch.object(toolchain, "pdk_status", lambda pdk: status), redirect_stdout(buf):
@@ -4887,6 +4979,28 @@ class Doctor(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("FAIL  pdk sky130A: /pdk/sky130A is 0123, locked 8afc8346", out)
         self.assertIn("install-pdk sky130", out)
+
+    def test_validate_skips_only_the_optional_pdk_families(self):
+        from unittest import mock
+        from sipath import __main__ as cli, toolchain
+        lock = dict(toolchain.lock(), pdks={"sky130": {"variants": ["sky130A", "sky130B"]},
+                                           "ihp-sg13g2": {"variants": ["ihp-sg13g2"]}})
+        with mock.patch.object(toolchain, "lock", lambda: lock):
+            self.assertEqual([cli.optional_pdk_family(v) for v in ("sky130A", "sky130B", "ihp-sg13g2", "sky130hd")],
+                             [None, None, "ihp-sg13g2", None])
+
+    def test_a_pdk_family_after_the_default_is_optional(self):
+        from sipath.session import NativeRunner
+        tree = NativeRunner("/t/sipath-bin/openroad", bindir="/t/sipath-bin", platforms="/t/p")
+        pdks = {"sky130": {"variants": ["sky130A"], "version": "8afc"},
+                "ihp-sg13g2": {"variants": ["ihp-sg13g2"], "version": "e73a"}}
+        rc, out = self.run_doctor(runner=tree, pdks=pdks, status={"tree": "/pdk/sky130A", "version": "8afc",
+                                                                  "locked": "8afc", "match": True,
+                                                                  "missing_libraries": []}, missing="ihp-sg13g2")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("warn  pdk ihp-sg13g2:", out)
+        self.assertIn("(optional: designs on ihp-sg13g2)", out)
+        self.assertIn("install-pdk ihp-sg13g2", out)
 
 
 class Processes(unittest.TestCase):
@@ -9420,17 +9534,17 @@ class PlatformCopy(unittest.TestCase):
             def host_platforms(self, names):
                 seen.append(names)
                 return "/host/copy"
-        pdk = load_pdk("ihp-sg13g2", Runner())
+        pdk = load_pdk("ihp-sg13g2-orfs", Runner())
         self.assertEqual(seen, [["ihp-sg13g2"]])
         self.assertEqual(pdk.liberty, "/host/copy/ihp-sg13g2/lib/sg13g2_stdcell_typ_1p20V_25C.lib")
         self.assertTrue(all(c.liberty.startswith("/host/copy/") for c in pdk.corners))
-        pdk = load_pdk("ihp-sg13g2", Runner(), platforms="/mine")  # an explicit tree: no copy
+        pdk = load_pdk("ihp-sg13g2-orfs", Runner(), platforms="/mine")  # an explicit tree: no copy
         self.assertEqual((len(seen), pdk.liberty.split("/ihp-sg13g2/")[0]), (1, "/mine"))
 
         class Native:
             def platform_root(self):
                 return "/native/platforms"
-        self.assertTrue(load_pdk("ihp-sg13g2", Native()).liberty.startswith("/native/platforms/"))
+        self.assertTrue(load_pdk("ihp-sg13g2-orfs", Native()).liberty.startswith("/native/platforms/"))
 
 
 class McpJobs(unittest.TestCase):

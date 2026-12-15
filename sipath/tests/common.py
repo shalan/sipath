@@ -128,6 +128,7 @@ IHP_CELLS = {  # second library: different names, pins and function syntax
 
 
 SKY130A = os.path.isdir(os.path.expanduser(os.environ.get("PDK_ROOT", "~/.ciel")) + "/sky130A")
+IHP = os.path.isdir(os.path.expanduser(os.environ.get("PDK_ROOT", "~/.ciel")) + "/ihp-sg13g2")
 
 
 class KillableSession(FakeSession):

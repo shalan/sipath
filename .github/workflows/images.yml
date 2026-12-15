@@ -105,6 +105,9 @@ jobs:
       - name: Locked open_pdks release (ciel)
         run: python -m sipath install-pdk
 
+      - name: Locked IHP-Open-PDK release (ciel)
+        run: python -m sipath install-pdk ihp-sg13g2
+
       - name: Qualify linux/${{ matrix.arch }}
         env:
           ARCH: ${{ matrix.arch }}

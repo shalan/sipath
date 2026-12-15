@@ -404,13 +404,14 @@ def drc(ctx, gds: str, owners: dict | None = None, top: str | None = None) -> di
     share = getattr(ctx, "drc_threads", None) or getattr(ctx, "job_threads", None)  # DRC's share in signoff
     total = int(share) if share else max(4, int(getattr(ctx, "threads", None) or getattr(_runner(ctx), "threads", 1) or 1))
     groups = list(so.get("drc_groups") or []) if (ctx.params or {}).get("drc_split", True) else []
+    tv = so.get("drc_threads_var", "thr")  # the deck's thread-count variable: $thr in open_pdks' decks
     if len(groups) < 2:
-        base.setdefault("thr", total)  # the open_pdks decks read $thr
+        base.setdefault(tv, total)
         rpt = _drc_run(ctx, gds, base, "", top)
         return {**parse_lyrdb(rpt, owners, top or ctx.design.top), "report": rpt}
     from concurrent.futures import ThreadPoolExecutor
     thr = max(1, total // len(groups)) if share else max(2, -(-total // len(groups)))  # the groups run at once
-    runs = [{**base, "thr": thr, **g} for g in groups]
+    runs = [{**base, tv: thr, **g} for g in groups]
     with ThreadPoolExecutor(max_workers=len(runs)) as ex:
         rpts = list(ex.map(lambda kv: _drc_run(ctx, gds, kv[1], f"_{kv[0]}", top), enumerate(runs)))
     parts = [parse_lyrdb(r, owners, top or ctx.design.top) for r in rpts]
@@ -430,13 +431,17 @@ def density(ctx, gds: str) -> dict:
     so = _cfg(ctx)
     rpt = ctx.path("density.lyrdb")
     log = run_tool(ctx, ["klayout", "-b", "-r", so["density_deck"], "-rd", f"input={gds}",
-                         "-rd", f"top_cell={ctx.design.top}", "-rd", f"report={rpt}"], ctx.path("density.log"))
+                         "-rd", f"top_cell={ctx.design.top}", "-rd", f"topcell={ctx.design.top}",
+                         "-rd", f"report={rpt}"], ctx.path("density.log"))
     if not os.path.isfile(rpt):
         raise SignoffError(f"density check wrote no report at {rpt}")
     text = log or ""
     # "<layer>_ca_density is <clear area fraction>": metal density = 1 - clear area
     dens = {m.group(1): round(1 - float(m.group(2)), 4)
             for m in re.finditer(r"(\w+?)_ca_density is (-?[\d.eE+-]+)", text)}
+    # IHP's deck: "<layer>  Density % = <percent>%  [Min = ..., Max = ...]"
+    dens.update({m.group(1): round(float(m.group(2)) / 100, 4)
+                 for m in re.finditer(r"(\w+)\s+Density % =\s*(-?[\d.]+)%", text)})
     return {**parse_lyrdb(rpt, None, ctx.design.top), "report": rpt, "metal_density": dens}
 
 
@@ -738,6 +743,18 @@ def lvs_compare(ctx, prep: dict) -> dict:
     so, d = _cfg(ctx), ctx.design
     gds, cdl, bb, joins = prep["gds"], prep["cdl"], prep["bb"], prep["joins"]
     abstract_shorts, info = prep["abstract_shorts"], prep["info"]
+    if not so.get("lvs_deck"):  # no standard-cell deck: the PDK's own (every device class) on the same netlists
+        if not so.get("lvs_full_deck"):
+            raise SignoffError(f"PDK {ctx.pdk.name} gives no signoff.lvs_deck or signoff.lvs_full_deck: no LVS")
+        from . import lvs_full as lf
+        cfg = getattr(ctx, "config", None)
+        res = lf.run(_runner(ctx), gds, d.top, cdl, ctx.path("lvs"), so["lvs_full_deck"],
+                     _share(ctx, so.get("lvs_threads", 4)), so.get("lvs_full_options"),
+                     timeout=getattr(cfg, "tool_timeout", None), tracker=getattr(ctx, "processes", None))
+        return {"match": res["match"], "report": res["report"], "cdl": cdl, "log": res["log"],
+                "errors": res["errors"], "first_errors": res["first_errors"], "gds": gds, "blackboxed": bb,
+                "abstract_shorts": abstract_shorts, "deck": so["lvs_full_deck"],
+                **({"reason": res["reason"]} if "reason" in res else {}), **info}
     rpt = ctx.path("lvs.lvsdb")
     out = run_tool(ctx, ["klayout", "-b", "-rd", f"in_gds={gds}", "-rd", f"cdl_file={cdl}", "-rd", f"report_file={rpt}",
                          "-rd", f"target_netlist={ctx.path(d.top + '.extracted.cir')}",

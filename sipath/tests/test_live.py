@@ -1423,11 +1423,16 @@ class LiveIhp(unittest.TestCase):
         self.assertEqual(f.steps["route_digital"].selected.metrics["drc"], 0)
         self.assertEqual(f.steps["route_digital"].selected.metrics["antenna_violations"], 0)
         self.assertTrue(ex.metrics["timing_met"])
-        self.assertEqual(set(ex.outputs["spef_corners"]), {"ss", "tt", "ff"})
+        self.assertEqual(set(ex.outputs["spef_corners"]), {"ss_nom", "tt_nom", "ff_nom"})
         self.assertEqual(ex.metrics["analog_nets_in_spef"], 2)
         with open(ex.outputs["def_"]) as fh:
             text = fh.read()
         self.assertIn("sg13g2_dfrbpq_1", text)
+        self.assertTrue(f.steps["fill"].selected.metrics["fill_shapes"] > 0)
+        s = _read_json(f.steps["signoff"].selected.outputs["signoff"])  # the PDK's decks, analog nets and all
+        self.assertTrue(s["pass"], s["failures"])
+        self.assertEqual((s["drc"]["count"], s["lvs"]["match"], s["antenna"]["violations"]), (0, True, 0))
+        self.assertEqual(s["lvs"]["deck"], f.pdk.signoff["lvs_full_deck"])
         self.assertNotIn("sky130", text)
         self.assertNotRegex(text, r"ROUTED (Metal5|TopMetal)")  # embedded macro: Metal4 at most
         ph = f.steps["physical"].selected
@@ -1437,7 +1442,7 @@ class LiveIhp(unittest.TestCase):
 
     def test_eco_with_liberty_equivalence_on_ihp(self):
         f = self.flow
-        head = f.steps["extract"].selected
+        head = f.steps["signoff"].selected  # the head of the chain: signoff follows extract
         e = f.eco("eco_ihp", head, [{"op": "resize", "inst": "u_add.c_3", "master": "sg13g2_a21o_2"}],
                   max_patch_nets=60)
         a = e.selected
@@ -1467,7 +1472,7 @@ class LiveIhp(unittest.TestCase):
             self.addCleanup(_rmtree, str(root))
         rtl = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "examples", "rtl"))
         desc = root / "gcd8.yaml"
-        desc.write_text(yaml.safe_dump({"name": "gcd8", "top": "gcd8", "mode": "macro", "pdk": "ihp-sg13g2",
+        desc.write_text(yaml.safe_dump({"name": "gcd8", "top": "gcd8", "mode": "macro", "pdk": "ihp-sg13g2-orfs",
             "rtl": [os.path.join(rtl, "gcd8.v")], "sdc": os.path.join(rtl, "gcd8.sdc"), "core_utilization": 0.35,
             "core_margin": 6.0, "is_core": False,
             "flow": [{"step": s} for s in ("synth", "floorplan", "physical", "place")]}))
@@ -1481,6 +1486,67 @@ class LiveIhp(unittest.TestCase):
         self.assertIn("sg13g2_", text)
         self.assertNotIn("sky130", text)
         self.assertTrue(os.path.isfile(f.steps["place"].selected.checkpoint))  # OpenROAD read the same copy
+
+
+@LIVE
+@unittest.skipUnless(IHP, "no IHP-Open-PDK ihp-sg13g2 tree ($PDK_ROOT or ~/.ciel)")
+class LiveIhpSignoff(unittest.TestCase):
+    """gcd8 from RTL on IHP-Open-PDK through signoff, judged by the PDK's own decks: its KLayout DRC
+    (main table), its density deck (an embedded macro: reported), its full-device KLayout LVS against the
+    reference netlist, antennas and timing at the three corners."""
+
+    @classmethod
+    def setUpClass(cls):
+        import yaml
+        from sipath import designfile
+        cls.wd = _workdir("ihp_signoff")
+        if not KEEP:
+            cls.addClassCleanup(_rmtree, cls.wd)
+        rtl = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "examples", "rtl"))
+        desc = os.path.join(cls.wd, "gcd8.yaml")
+        os.makedirs(cls.wd, exist_ok=True)
+        with open(desc, "w") as fh:
+            yaml.safe_dump({"name": "gcd8", "top": "gcd8", "mode": "macro", "pdk": "ihp-sg13g2",
+                            "rtl": [os.path.join(rtl, "gcd8.v")], "sdc": os.path.join(rtl, "gcd8.sdc"),
+                            "core_utilization": 0.35, "core_margin": 6.0, "is_core": False}, fh)
+        cls.flow = designfile.run(desc, os.path.join(cls.wd, "run"), RUNNER)
+
+    def test_signoff_passes_on_the_pdk_s_own_decks(self):
+        f = self.flow
+        so = f.pdk.signoff
+        a = f.steps["signoff"].selected
+        s = _read_json(a.outputs["signoff"])
+        self.assertTrue(s["pass"], s["failures"])
+        self.assertEqual((s["drc"]["count"], s["lvs"]["match"], s["antenna"]["violations"]), (0, True, 0))
+        with open(os.path.join(a.dir, "drc.log")) as fh:
+            self.assertIn("KLayout DRC run for tables 'main' completed", fh.read())  # the deck ran to its end
+        self.assertEqual(s["lvs"]["deck"], so["lvs_full_deck"])
+        with open(s["lvs"]["log"]) as fh:
+            self.assertIn("Netlists match", fh.read())
+        self.assertEqual(s["density"]["scope"], "embedded macro: informational")
+        self.assertIn("Metal2", s["density"]["metal_density"])
+        self.assertEqual(set(f.steps["extract"].selected.outputs["spef_corners"]), {"tt_nom", "ss_nom", "ff_nom"})
+        v = _read_json(os.path.join(self.wd, "run", "graph.json"))["verification"]
+        self.assertEqual((v["execution"], v["verification"]), ("completed", "passed"), v)
+
+    def test_the_pdk_s_lvs_finds_one_gate_rewired(self):
+        from sipath import lvs_full
+        a = self.flow.steps["signoff"].selected
+        with open(os.path.join(a.dir, "gcd8.cdl")) as fh:
+            good = fh.read()
+        top = re.search(r"^\.SUBCKT gcd8 .*?^\.ENDS", good, re.S | re.M | re.I).group(0)
+        line = next(ln for ln in top.splitlines() if re.match(r"X\S+ (\S+) (\S+) .*sg13g2_nand2_1\s*$", ln)
+                    and ln.split()[1] != ln.split()[2])
+        w = line.split()
+        bad = good.replace(line, " ".join([w[0], w[2], w[1], *w[3:]]), 1)  # its output Y and input A swapped
+        self.assertNotEqual(bad, good)
+        bad_cdl = os.path.join(self.wd, "bad.cdl")
+        with open(bad_cdl, "w") as fh:
+            fh.write(bad)
+        res = lvs_full.run(self.flow.runner, os.path.join(a.dir, "gcd8.gds"), "gcd8", bad_cdl, os.path.join(self.wd, "bad_lvs"),
+                           self.flow.pdk.signoff["lvs_full_deck"], 4)
+        self.assertNotIn("reason", res)  # the deck gave its verdict
+        self.assertFalse(res["match"], res)
 
 
 @LIVE

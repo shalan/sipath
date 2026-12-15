@@ -37,7 +37,7 @@ jobs:
             classes: LiveOpenFrame LiveMagic LiveRouteSearchOpenFrame LiveOpenFrameUart
           - group: blocks
             classes: >-
-              LiveRtl LiveEquivalence LiveMacroEquivalence LiveSoftMacro LiveHs LiveResume LiveMcp LiveIhp LiveIhpRing LiveScale OpenRoad
+              LiveRtl LiveEquivalence LiveMacroEquivalence LiveSoftMacro LiveHs LiveResume LiveMcp LiveIhp LiveIhpSignoff LiveIhpRing LiveScale OpenRoad
               LiveMacroPlacers LiveAdaptive LiveCancel LiveBudget LiveFork LiveDocs LiveBoundedSearch LiveHardenedParent
               LiveRouteSearchMacro LiveUart LiveClkmix LiveDanglingNets MacroPdnNames LiveCrashBundle LiveFanoutHeadroom LiveAntennaRecovery
     env:
@@ -62,6 +62,9 @@ jobs:
 
       - name: Locked open_pdks release (ciel)
         run: python -m sipath install-pdk
+
+      - name: Locked IHP-Open-PDK release (ciel)
+        run: python -m sipath install-pdk ihp-sg13g2
 
       - name: Pull the configured physical-design runtime
         id: runtime

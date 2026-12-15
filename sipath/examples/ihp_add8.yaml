@@ -3,6 +3,7 @@
 # Same flow code as the Sky130 examples; everything PDK-specific (layers, PDN,
 # cells, corners, RC) comes from sipath/pdks/ihp-sg13g2.yaml. No tap or endcap
 # cells in this library. Embedded macro: routing and straps up to Metal4.
+# Signoff runs IHP-Open-PDK's own KLayout DRC and LVS decks.
 name: ihp_add8
 top: ihp_add8
 mode: macro
@@ -48,4 +49,6 @@ flow:
 - step: route_digital
   score: drc_then_slack
 - step: route_repair
+- step: fill
 - step: extract
+- step: signoff

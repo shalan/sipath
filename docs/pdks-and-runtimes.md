@@ -73,9 +73,36 @@ the image once per image (into `~/.cache/sipath/platforms/<image id>`,
 the copy. It needs the copy because it reads some of those files itself, such
 as the Liberty for synthesis and lint. OpenROAD reads the same copy.
 
-**IHP SG13G2** (`pdk: ihp-sg13g2`): standard cells and sg13g2 IO pads from the
-ORFS platform tree; routes to a DEF and three-corner SPEF and closes a pad ring
-(`sipath/examples/ihp_ring.py`), without signoff decks.
+**IHP SG13G2** (`pdk: ihp-sg13g2`): IHP-Open-PDK, installed by ciel
+(`python3 -m sipath install-pdk ihp-sg13g2`) and pinned in `toolchain.json`
+like Sky130. The description (`sipath/pdks/ihp-sg13g2.yaml`) takes everything
+from the PDK:
+
+- the `sg13g2_stdcell` views and its three corners, `tt_nom`, `ss_nom` (1.08 V,
+  125 °C) and `ff_nom` (1.32 V, −40 °C), each with the PDK's OpenRCX rules;
+- tracks and the cells place and route leave out (`pnr_exclude.cells`) from
+  the PDK's LibreLane configuration;
+- the sg13g2 IO pads, for pad rings (`sipath/examples/ihp_ring.py`).
+
+Signoff runs the PDK's own decks:
+
+- the KLayout DRC deck (main rule table, deep mode);
+- its density deck;
+- its full-device KLayout LVS against the netlist written from the design,
+  which is the `lvs` check here, as the PDK has no standard-cell-only deck;
+- antennas and timing at the three corners.
+
+The decks read files beside themselves (the DRC deck its rule values), so a
+Docker run mounts the pinned release's whole tree. The fill step adds
+Metal1–TopMetal2 fill with OpenROAD after the PDK's own filler (squares 0.42 µm
+from metal, TopMetal 3 µm). Activ and GatPoly fill, which the density deck also
+asks for, are not added yet: a top-level IHP die fails density, while an
+embedded macro reports it. `sipath/examples/ihp_add8.yaml` runs a soft macro
+through signoff.
+
+`pdk: ihp-sg13g2-orfs` is the earlier description from the ORFS platform files
+in the image: place and route, without signoff
+decks.
 
 ## Setup
 
