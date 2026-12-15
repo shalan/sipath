@@ -356,22 +356,38 @@ def measure(r: dict, cfg: dict, lib: str, tag: str, w: str) -> dict:
     out["wirelength_um"] = def_wirelength(r.get("def"))
     if out["wirelength_um"] is None and "error" not in out:
         out["error"] = f"no routed wirelength: final DEF {r.get('def')} missing or without routing"
-    # KLayout DRC with the PDK deck on the flow's GDS (when SiPath has a deck for the PDK)
+    # KLayout DRC with the PDK deck on the flow's GDS (when SiPath has a deck for the PDK), with the options
+    # SiPath's signoff gives it (signoff.drc_options)
     from sipath.pdk import load
-    deck = cfg["drc_deck"] if "drc_deck" in cfg else load("sky130A").signoff["drc_deck"]
+    so = load(cfg.get("pdk") or "sky130A").signoff or {}
+    deck = cfg["drc_deck"] if "drc_deck" in cfg else so.get("drc_deck")
     gds = r.get("gds")
     if deck and gds and os.path.isfile(gds):
         top = cfg["top"]
-        docker(["klayout", "-b", "-r", deck, "-rd", f"input={gds}", "-rd", f"topcell={top}", "-rd", f"report={rpt}",
-                "-rd", "feol=true", "-rd", "beol=true", "-rd", "offgrid=true", "-rd", "floating_met=false",
-                "-rd", "seal=false", "-rd", "thr=4"], sorted({BENCH, os.path.dirname(deck), os.path.dirname(gds)}),
-               os.path.join(w, f"drc_{tag}.log"), image, plat)
-        if os.path.isfile(rpt):
+        opts = {**(so.get("drc_options") or {}), so.get("drc_threads_var", "thr"): 4}
+        args = ["klayout", "-b", "-r", deck, "-rd", f"input={gds}", "-rd", f"topcell={top}", "-rd", f"report={rpt}"]
+        for k, v in opts.items():
+            args += ["-rd", f"{k}={str(v).lower() if isinstance(v, bool) else v}"]
+        dlog = os.path.join(w, f"drc_{tag}.log")
+        rc = docker(args, sorted({BENCH, pdk_tree(deck), os.path.dirname(gds)}), dlog, image, plat)
+        if rc != 0 or not os.path.isfile(rpt):  # a deck that stopped early can leave an empty report: not a pass
+            out.setdefault("error", f"KLayout DRC failed (exit {rc}, {dlog})")
+        else:
             p = parse_lyrdb(rpt, None, top)
             out.update(klayout_drc=p["count"], klayout_drc_rules=p["by_rule"])
-        elif "error" not in out:
-            out["error"] = f"KLayout DRC wrote no report ({os.path.join(w, f'drc_{tag}.log')})"
     return out
+
+
+def pdk_tree(deck: str) -> str:
+    """The PDK variant directory holding the deck (the one with libs.tech), mounted whole: decks read files
+    beside and above themselves (IHP's its tech JSON under libs.tech/klayout/python); the deck's own directory
+    when it is not inside one."""
+    d = os.path.dirname(os.path.abspath(deck))
+    while d != os.path.dirname(d):
+        if os.path.isdir(os.path.join(d, "libs.tech")):
+            return d
+        d = os.path.dirname(d)
+    return os.path.dirname(os.path.abspath(deck))
 
 
 def def_wirelength(path: str) -> int | None:

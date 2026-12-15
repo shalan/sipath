@@ -8103,6 +8103,35 @@ class BenchmarkIntegrity(unittest.TestCase):
         self.assertNotIn("klayout_drc", out)
         # both tools ran in the SiPath tools image, whose OpenROAD reads SiPath's databases (the ORFS image's refuses)
         self.assertEqual(images, [oc.measure_image()[0]] * 2)
+
+    def test_a_drc_deck_that_stops_early_is_not_a_clean_layout(self):
+        """IHP's deck writes an empty report, then stops when it cannot read its tech JSON: an error, not 0."""
+        from unittest import mock
+        import orfs_compare as oc
+        with tempfile.TemporaryDirectory() as td:
+            pdk = os.path.join(td, "pdk", "v")
+            deck = os.path.join(pdk, "libs.tech", "klayout", "tech", "drc", "deck.drc")
+            os.makedirs(os.path.dirname(deck))
+            for n in ("x.odb", "x.spef", "x.gds"):
+                open(os.path.join(td, n), "w").close()
+            mounted = []
+
+            def docker(args, mounts, log=None, image=oc.IMAGE, platform="linux/amd64"):
+                if "klayout" in args:
+                    mounted.extend(mounts)
+                    rpt = next(a.split("=", 1)[1] for a in args if a.startswith("report="))
+                    with open(rpt, "w") as fh:
+                        fh.write("<report-database><items></items></report-database>")
+                    return 1
+                with open(log, "w") as fh:
+                    fh.write("BENCH 1.0 0.0 10 20.0\n")
+                return 0
+            r = {"odb": os.path.join(td, "x.odb"), "spef": os.path.join(td, "x.spef"), "gds": os.path.join(td, "x.gds")}
+            with mock.patch.object(oc, "docker", docker):
+                out = oc.measure(r, {"sdc": os.path.join(td, "x.sdc"), "top": "t", "drc_deck": deck}, "lib", "t", td)
+        self.assertNotIn("klayout_drc", out)
+        self.assertIn("error", out)
+        self.assertIn(pdk, mounted)  # the PDK tree, not only the deck's directory
         self.assertIsNone(out["wirelength_um"])
 
     def test_an_orfs_run_starts_from_an_empty_work_directory(self):
