@@ -1,0 +1,7 @@
+# Native DFFRAM uses LibreLane 3.0.17's IHP-Open-PDK revision. Its
+# extraction rules live directly under libs.tech/librelane.
+extends: ihp-sg13g2
+name: ihp-sg13g2-dffram
+release: {profile: dffram}
+vars:
+  rcx_file: {default: IHP_rcx_patterns.rules, must_exist: false}

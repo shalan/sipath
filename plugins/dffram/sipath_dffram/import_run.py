@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Create a siPath design for a routed SKY130 HD 1RW or 1RW1R DFFRAM run."""
+"""Build or import a routed SKY130 HD or IHP SG13G2 DFFRAM child."""
 
 import argparse
 import json
@@ -13,6 +13,12 @@ from pathlib import Path
 import yaml
 
 from . import RAM_TOP
+
+CELL_LIBRARIES = {
+    "sky130A": "sky130_fd_sc_hd",
+    "sky130B": "sky130_fd_sc_hd",
+    "ihp-sg13g2": "sg13g2_stdcell",
+}
 
 
 def antenna_multiple(value):
@@ -57,17 +63,21 @@ def child_design(run, routed_dir=None):
     if (
         config["BUILDING_BLOCKS"] != "ram"
         or not RAM_TOP.fullmatch(top)
-        or pdk not in ("sky130A", "sky130B")
-        or config["STD_CELL_LIBRARY"] != "sky130_fd_sc_hd"
+        or pdk not in CELL_LIBRARIES
+        or config["STD_CELL_LIBRARY"] != CELL_LIBRARIES[pdk]
     ):
-        raise ValueError("the adapter expects a SKY130 HD 1RW or 1RW1R RAM run")
+        raise ValueError("expected a SKY130 HD or IHP SG13G2 1RW or 1RW1R RAM run")
 
+    ihp = pdk == "ihp-sg13g2"
     final = run / "final"
     metrics = json.loads((final / "metrics.json").read_text())
     die = [float(x) for x in metrics["design__die__bbox"].split()]
     if routed_dir is None:
-        if not any(run.glob("*-openroad-detailedrouting/state_out.json")) or (
-            "route__drc_errors" not in metrics
+        # A resumed LibreLane signoff snapshot carries its detailed-route metrics
+        # forward, while the detailed-routing step directory stays in the prior run.
+        if "route__drc_errors" not in metrics or not (
+            any(run.glob("*-openroad-detailedrouting/state_out.json"))
+            or metrics.get("route__wirelength", 0) > 0
         ):
             raise ValueError("the selected snapshot has no detailed-routing result")
         views = {
@@ -76,7 +86,7 @@ def child_design(run, routed_dir=None):
             "sdc": final / "sdc" / f"{top}.sdc",
         }
         routed_def = final / "def" / f"{top}.def"
-        limit = embedded_routing_limit(config["RT_MAX_LAYER"], routed_def)
+        limit = config["RT_MAX_LAYER"]
     else:
         # The common-router benchmark routes the producer's placed DEF in
         # a separate OpenROAD build. Its abstract is written after closure.
@@ -97,7 +107,9 @@ def child_design(run, routed_dir=None):
             "sdc": routed_dir / "ram.sdc",
         }
         routed_def = routed_dir / "ram.def"
-        limit = embedded_routing_limit("met5", routed_def)
+        limit = config["RT_MAX_LAYER"] if ihp else "met5"
+    if not ihp:
+        limit = embedded_routing_limit(limit, routed_def)
     for path in views.values():
         if not path.is_file() or not path.stat().st_size:
             raise ValueError(f"missing or empty DFFRAM view {path}")
@@ -105,7 +117,12 @@ def child_design(run, routed_dir=None):
         "name": top,
         "top": top,
         "mode": "macro",
-        "pdk": pdk,
+        "pdk": "ihp-sg13g2-dffram" if ihp else pdk,
+        # The native IHP database uses Metal5 signals and TopMetal1 power.
+        # Its extraction/signoff child needs access to the core routing stack.
+        # DFFRAM also instantiates the PDK's positive clock gate per write
+        # byte. Allow just that master when validating this routed netlist.
+        **({"is_core": True, "allow_excluded": ["sg13g2_lgcp_1"]} if ihp else {}),
         "plugins": ["sipath_dffram"],
         **{key: str(path.resolve()) for key, path in views.items()},
         "die": die,
@@ -124,6 +141,11 @@ def build_child(args):
         raise ValueError("--banked-dual-read requires --variant 1RW1R")
     if args.propose_jumpers and args.antenna_feedback is None:
         raise ValueError("--propose-jumpers requires --antenna-feedback MULTIPLE")
+    if args.pdk == "ihp-sg13g2" and (
+        args.banked_dual_read or args.receiver_diode_map or args.antenna_feedback is not None
+    ):
+        raise ValueError("banked dual-read and receiver-feedback builds require SKY130 HD; "
+                         "SG13G2 uses native bank controls and antenna diodes")
     receiver_map = args.receiver_diode_map
     if receiver_map is not None:
         receiver_map = receiver_map.resolve()
@@ -138,6 +160,11 @@ def build_child(args):
         raise ValueError(f"missing DFFRAM compiler sources under {root}")
     if not (pdk_root / args.pdk).is_dir():
         raise ValueError(f"missing {args.pdk} under {pdk_root}")
+    if args.pdk == "ihp-sg13g2":
+        from sipath.pdk import load
+        from sipath.toolchain import require_pdk
+
+        require_pdk(load("ihp-sg13g2-dffram", pdk_root=str(pdk_root)), None)
 
     # Each compiler job owns its build and products directories. Different
     # widths with the same word count share a master name in the compiler.
@@ -145,7 +172,7 @@ def build_child(args):
     work.mkdir(parents=True, exist_ok=False)
     for name in inputs:
         (work / name).symlink_to(root / name, target_is_directory=True)
-    scl = "sky130_fd_sc_hd"
+    scl = CELL_LIBRARIES[args.pdk]
     command = [
         args.compiler_python,
         str(root / "dffram.py"),
@@ -182,6 +209,8 @@ def build_child(args):
         command.extend(["--banked-dual-read", "-c", "GRT_ADJUSTMENT=0"])
     if args.banked_dual_read or args.propose_jumpers:
         command.extend(["-c", "RT_MAX_LAYER=met4"])
+    if args.pdk == "ihp-sg13g2":
+        command.extend(["-c", "DRT_THREADS=4", "-c", "DRT_ANTENNA_REPAIR_ITERS=1"])
     subprocess.run([*command, args.size], cwd=work, stdout=sys.stderr, check=True)
     words = args.size.split("x")[0]
     top = f"RAM{words}_1RW1R" if args.variant == "1RW1R" else f"RAM{words}"
@@ -224,7 +253,7 @@ def main():
         default=os.environ.get("PDK_ROOT"),
         required=not os.environ.get("PDK_ROOT"),
     )
-    build.add_argument("--pdk", choices=("sky130A", "sky130B"), default="sky130A")
+    build.add_argument("--pdk", choices=CELL_LIBRARIES, default="sky130A")
     build.add_argument("--storage", choices=("latch", "dff"), default="latch")
     build.add_argument("--variant", choices=("1RW", "1RW1R"), default="1RW")
     build.add_argument("--banked-dual-read", action="store_true")
@@ -258,7 +287,7 @@ def main():
     try:
         run = build_child(args) if args.action == "build" else args.run
         design = child_design(run, args.routed_dir if args.action == "import" else None)
-    except (OSError, KeyError, ValueError, subprocess.CalledProcessError) as e:
+    except (OSError, KeyError, ValueError, RuntimeError, subprocess.CalledProcessError) as e:
         parser.exit(1, f"{e}\n")
     yaml.safe_dump(design, sys.stdout, sort_keys=False)
 

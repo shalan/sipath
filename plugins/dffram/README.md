@@ -1,7 +1,7 @@
 # DFFRAM plugin for siPath
 
-This plugin builds a SKY130 HD 1RW or 1RW1R RAM from its word count and
-width, or imports an existing routed run as a siPath child. DFFRAM owns
+This plugin builds SKY130 HD and IHP SG13G2 1RW or 1RW1R RAM from its
+word count and width, or imports an existing routed run as a siPath child. DFFRAM owns
 elaboration, structured placement and routing.
 The plugin imports the exact run's OpenDB, gate netlist and SDC and registers
 a `dffram_density` step through `sipath.plugins`. The step counts physical
@@ -10,6 +10,75 @@ and measures the die area. siPath then runs extraction and its normal signoff.
 A parent always sees a hard macro. If a views directory already exists for
 the required shape and port configuration, bind the parent instance directly
 to that directory as shown below.
+
+## IHP SG13G2
+
+Four pregenerated latch macros provide byte writes at 128 × 32 (512 B)
+and 256 × 32 (1 KiB), with either one read/write port or an additional
+independent read port. Each archive includes its siPath `macro.yaml`,
+GDS, LEF, gate netlists, CDL, extracted SPICE, nominal SPEF, and Liberty
+and SDF for `tt_nom`, `ss_nom` and `ff_nom`.
+[Verified IHP macro downloads](https://github.com/AUCOHL/DFFRAM/releases/tag/ihp-sg13g2-x32-v1)
+
+Install siPath and this plugin with `python -m pip install . ./plugins/dffram`
+from the siPath repository. Use the IHP-Open-PDK revision that produced the
+layouts. The `ihp-sg13g2-dffram` siPath profile checks this revision and
+loads its matching extraction rules. The following example obtains the 1 KiB
+dual-port macro from the release. Run it from your parent project.
+
+```sh
+git clone https://github.com/IHP-GmbH/IHP-Open-PDK.git ihp-pdk
+git -C ihp-pdk checkout --detach c4b8b4e5e7a05f375cca3815d51b3a37721fbf5c
+export PDK_ROOT="$PWD/ihp-pdk"
+bundle=ihp-sg13g2-256x32-1rw1r
+mkdir -p views
+gh release download ihp-sg13g2-x32-v1 --repo AUCOHL/DFFRAM \
+    --pattern "$bundle.tar.gz" --pattern SHA256SUMS --dir views
+(cd views && grep "  $bundle.tar.gz$" SHA256SUMS | sha256sum -c -)
+tar -xzf "views/$bundle.tar.gz" -C views
+(cd "views/$bundle" && sha256sum -c SHA256SUMS)
+```
+
+Instantiate `RAM256_1RW1R` in the parent RTL as in the example below.
+Use the following entries in the parent design. The child routes signals
+through Metal5. Its LEF exposes vertical `VPWR` and `VGND` pins on
+TopMetal1, where the parent's horizontal TopMetal2 straps can reach them.
+The manifests record the child's electrical signoff findings. The per-instance
+opt-in allows parent integration with those findings recorded.
+
+```yaml
+pdk: ihp-sg13g2-dffram
+is_core: true
+macros:
+  - inst: u_ram
+    views: views/ihp-sg13g2-256x32-1rw1r
+    location: [60, 60]
+    grid_connects: [[TopMetal1, TopMetal2]]
+    allow_failed_signoff: true
+```
+
+For a source build, install LibreLane 3.0.17 in the compiler environment,
+point `DFFRAM_ROOT` to the [native compiler](https://github.com/AUCOHL/DFFRAM/commit/ce066b858ae6b608af7dfb14f99f23821e709788),
+and use the same `PDK_ROOT`. The CLI selects the native cell library,
+four routing threads and one jumper-repair pass. Omit `--variant 1RW1R`
+for a single port. A full or resumed signoff run can also be imported.
+
+```sh
+sipath-dffram build 128x32 runs/ihp-compiler --pdk ihp-sg13g2 --variant 1RW1R \
+    --dffram-root "$DFFRAM_ROOT" --pdk-root "$PDK_ROOT" \
+    --compiler-python /path/to/librelane3/bin/python > ihp-child.yaml
+sipath-dffram import runs/ihp-compiler/build/ihp-sg13g2-sg13g2_stdcell-latch/RAM128_1RW1R/runs/child > ihp-child.yaml
+sipath run ihp-child.yaml runs/ihp-child
+```
+
+The routed child uses the core routing stack for assessment. Its explicit
+clock-gate allowance covers the `sg13g2_lgcp_1` cells that DFFRAM instantiates
+on byte-write enables. All four bundles were loaded into separate parents
+through RTL synthesis, macro placement and power-grid generation. Each parent
+connected both supplies and reported zero special-net shorts. A fresh plugin
+build of the 128 × 32 1RW macro reproduced its released routed DEF and gate
+netlist byte for byte.
+[Layout, timing and verification results](https://github.com/AUCOHL/DFFRAM/blob/main/benchmarks/ihp/README.md)
 
 ## Run a child
 
