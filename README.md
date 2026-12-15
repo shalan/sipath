@@ -17,7 +17,10 @@ a netlist) and a short YAML design file. It returns a routed, extracted layout
 and a GDS that passed timing on all nine corners, DRC, LVS, antennas, metal
 density and the slew, capacitance and fanout limits. If any of those checks
 fails, the run fails and says which one. It runs OpenROAD, Yosys, KLayout,
-Magic and Netgen from images locked by digest, on Sky130 and IHP SG13G2.
+Magic and Netgen from images locked by digest, on Sky130. IHP SG13G2 support
+is newer: runs use the PDK's own signoff decks, and a top-level die meets the
+density rules only with free area around its core
+([known limits](docs/limits.md)).
 
 **In a head-to-head benchmark, only SiPath's layouts passed signoff.**
 SiPath, OpenROAD-flow-scripts (ORFS) and LibreLane got the same RTL,
