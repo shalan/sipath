@@ -257,6 +257,10 @@ def _signoff(a: dict, checks: dict, notes: list, changed=lambda earlier, later: 
             st, detail = "skipped", str(v["skipped"])
         else:
             st, detail = "passed", ""
+            w = v.get("worst") if c == "antenna" else None
+            if w:  # the margin of a clean check: the worst ratio against its limit
+                detail = (f"0 violations; worst ratio {w['ratio']:g} of its limit ({w['value']:g} / {w['limit']:g}, "
+                          f"{w['kind']}, {w['layer']}, net {w['net']})")
         prev = checks.get(c)
         if c not in required and prev and prev["required"] and not changed(prev["attempt"], a["id"]):
             notes.append(f"{c}: {a['id']} ran it as informational ({st}); {prev['attempt']}'s required result "

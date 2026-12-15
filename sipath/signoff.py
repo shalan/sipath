@@ -1334,8 +1334,9 @@ def run(ctx) -> dict:
         futs = [ex.submit(timed, k, f) for k, f in jobs.items()]
         if "antenna" in checks:  # needs this session: runs here while the others run
             from .steps import check_antennas
+            from .steps.common import antenna_max_ratio
             n = check_antennas(ctx)
-            summary["antenna"] = {"violations": n}
+            summary["antenna"] = {"violations": n, "worst": antenna_max_ratio(ctx)}
         for fu in futs:
             fu.result()
     if errors:
@@ -1376,7 +1377,10 @@ def run(ctx) -> dict:
         failures.append(f"lvs: netlists do not match ({summary['lvs'].get('reason') or summary['lvs'].get('errors')} "
                         f"errors, e.g. {summary['lvs'].get('first_errors', [])[:3]})")
     if summary.get("antenna", {}).get("violations"):
-        failures.append(f"antenna: {summary['antenna']['violations']} violations")
+        w = summary["antenna"].get("worst") or {}
+        failures.append(f"antenna: {summary['antenna']['violations']} violations"
+                        + (f"; worst ratio {w['ratio']:g} of its limit ({w['value']:g} / {w['limit']:g}, {w['kind']}, "
+                           f"{w['layer']}, net {w['net']})" if w else ""))
     if "sta" in results:
         st = results["sta"]
         summary["timing"] = st
@@ -1428,6 +1432,8 @@ def run(ctx) -> dict:
             m[f"metal_density_{layer}"] = v
     if "antenna" in summary:
         m["antenna_signoff"] = summary["antenna"]["violations"]
+        if summary["antenna"].get("worst"):
+            m["antenna_max_ratio"] = summary["antenna"]["worst"]["ratio"]
     if "timing" in summary:
         st = summary["timing"]
         for c, v in st["corners"].items():

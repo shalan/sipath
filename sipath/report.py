@@ -314,7 +314,8 @@ NAMES = {"insts": "design__instance__count", "std_util": "design__instance__util
          "power_total_w": "power__total", "power_internal_w": "power__internal__total",
          "power_switching_w": "power__switching__total", "power_leakage_w": "power__leakage__total",
          "ir_worst_mV": "ir__drop__worst", "mem_peak_mb": "mem__peak",
-         "drc_signoff": "klayout__drc_error__count", "antenna_signoff": "antenna__violating__nets__signoff"}
+         "drc_signoff": "klayout__drc_error__count", "antenna_signoff": "antenna__violating__nets__signoff",
+         "antenna_max_ratio": "antenna__max_ratio"}
 
 
 def metrics2(g: dict, verification: dict | None = None) -> dict:

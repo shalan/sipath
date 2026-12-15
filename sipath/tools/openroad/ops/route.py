@@ -75,8 +75,9 @@ def route_nets(s, nets, drc_report: str, iters: int, congestion_report: str | No
     return s.run(tcl.route_subset(nets, drc_report, iters, congestion_report))
 
 
-def check_antennas(s, report: str):
-    return s.run(f"check_antennas -report_file {q(report)}")
+def check_antennas(s, report: str, verbose: bool = False):
+    """``verbose``: every pin's ratios on every layer, not only the violations (for the worst ratio)."""
+    return s.run(f"check_antennas{' -verbose' if verbose else ''} -report_file {q(report)}")
 
 
 def write_def(s, path: str):
