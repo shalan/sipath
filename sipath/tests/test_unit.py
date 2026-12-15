@@ -8089,7 +8089,10 @@ class BenchmarkIntegrity(unittest.TestCase):
             with open(os.path.join(td, "final_t.def"), "w") as fh:
                 fh.write("stale")
 
-            def docker(args, mounts, log=None):
+            images = []
+
+            def docker(args, mounts, log=None, image=oc.IMAGE, platform="linux/amd64"):
+                images.append(image)
                 if log:
                     open(log, "w").close()  # the tools ran but wrote nothing
                 return 0
@@ -8098,6 +8101,8 @@ class BenchmarkIntegrity(unittest.TestCase):
                 out = oc.measure(r, {"sdc": os.path.join(td, "x.sdc"), "top": "t", "drc_deck": "deck.drc"}, "lib", "t", td)
         self.assertIn("error", out)
         self.assertNotIn("klayout_drc", out)
+        # both tools ran in the SiPath tools image, whose OpenROAD reads SiPath's databases (the ORFS image's refuses)
+        self.assertEqual(images, [oc.measure_image()[0]] * 2)
         self.assertIsNone(out["wirelength_um"])
 
     def test_an_orfs_run_starts_from_an_empty_work_directory(self):

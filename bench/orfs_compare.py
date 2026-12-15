@@ -52,14 +52,27 @@ BENCH = os.path.join(ROOT, "runs", "bench")
 from sipath.toolchain import image as _locked  # noqa: E402
 
 IMAGE = _locked("orfs")  # the locked ORFS image (sipath/toolchain.json)
+
+
+def measure_image() -> tuple[str, str]:
+    """(image, platform) that measures both flows' layouts: the locked SiPath tools image's child for this host.
+    Its OpenROAD is the one SiPath runs, so it reads SiPath's databases (the ORFS image's older OpenROAD
+    refuses their newer schema) as well as ORFS's; it carries ORFS's tree at the same path."""
+    from sipath.toolchain import host_platform, lock, qualified_record
+    plat = host_platform()
+    rec = qualified_record(lock()["images"]["sipath"], plat)
+    if not rec:
+        raise SystemExit(f"no qualified SiPath tools image for {plat} in sipath/toolchain.json")
+    return rec["image"], plat
 ORFS = "/OpenROAD-flow-scripts/flow"
 
 
-def docker(args: list[str], mounts: list[str], log: str | None = None) -> int:
-    cmd = ["docker", "run", "--rm", "--platform", "linux/amd64"]
+def docker(args: list[str], mounts: list[str], log: str | None = None, image: str = IMAGE,
+           platform: str = "linux/amd64") -> int:
+    cmd = ["docker", "run", "--rm", "--platform", platform]
     for m in mounts:
         cmd += ["-v", f"{m}:{m}"]
-    cmd += [IMAGE, *args]
+    cmd += [image, *args]
     with open(log or os.devnull, "w") as f:
         return subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT).returncode
 
@@ -330,7 +343,9 @@ def measure(r: dict, cfg: dict, lib: str, tag: str, w: str) -> dict:
     mounts = sorted({BENCH, os.path.abspath(w), os.path.dirname(lib), os.path.dirname(r["odb"]), os.path.dirname(r["spef"]),
                      os.path.dirname(cfg["sdc"])})  # w: the measurement script (another bench's directory)
     mounts = [m for m in mounts if os.path.exists(m)]  # an image path (IHP's platform files) is not mounted over
-    docker([f"{ORFS}/../tools/install/OpenROAD/bin/openroad", "-no_splash", "-no_init", "-exit", script], mounts, log)
+    image, plat = measure_image()
+    docker([f"{ORFS}/../tools/install/OpenROAD/bin/openroad", "-no_splash", "-no_init", "-exit", script], mounts, log,
+           image, plat)
     with open(log) as f:
         m = re.search(r"BENCH (\S+) (\S+) (\d+) (\S+)", f.read())
     if m:
@@ -350,7 +365,7 @@ def measure(r: dict, cfg: dict, lib: str, tag: str, w: str) -> dict:
         docker(["klayout", "-b", "-r", deck, "-rd", f"input={gds}", "-rd", f"topcell={top}", "-rd", f"report={rpt}",
                 "-rd", "feol=true", "-rd", "beol=true", "-rd", "offgrid=true", "-rd", "floating_met=false",
                 "-rd", "seal=false", "-rd", "thr=4"], sorted({BENCH, os.path.dirname(deck), os.path.dirname(gds)}),
-               os.path.join(w, f"drc_{tag}.log"))
+               os.path.join(w, f"drc_{tag}.log"), image, plat)
         if os.path.isfile(rpt):
             p = parse_lyrdb(rpt, None, top)
             out.update(klayout_drc=p["count"], klayout_drc_rules=p["by_rule"])
@@ -412,7 +427,7 @@ def main_sipath_designs(paths: list[str], argv) -> list:
         for tag in ("orfs", "sipath"):
             res[tag]["measured"] = measure(res[tag], cfg, cfg["lib"], tag, w)
         with open(os.path.join(w, "compare.json"), "w") as f:
-            json.dump({"config": cfg, "orfs_image": IMAGE, **res}, f, indent=1)
+            json.dump({"config": cfg, "orfs_image": IMAGE, "measure_image": measure_image()[0], **res}, f, indent=1)
         _records(w)
         rows.append((d, cfg, res))
     return rows
@@ -446,7 +461,7 @@ def main(argv):
         if "orfs" in res:
             res["orfs"]["drt_drc"] = drt_count(res["orfs"].get("drt_rpt", ""))
         with open(os.path.join(w, "compare.json"), "w") as f:
-            json.dump({"config": cfg, "orfs_image": IMAGE, **res}, f, indent=1)
+            json.dump({"config": cfg, "orfs_image": IMAGE, "measure_image": measure_image()[0], **res}, f, indent=1)
         _records(w)
         rows.append((d, cfg, res))
     lines = ["| design | flow | WNS (ns) | TNS (ns) | wirelength (um) | cells | cell area (um2) | DRT DRC | KLayout DRC | wall (s) |",
