@@ -259,6 +259,9 @@ STEP_PARAMS: dict[str, list[Param]] = {
               "PPA from global-route parasitics (explore mode)"),
         Param("iters", "int", 64, _ITERS, min=1),
         Param("max_drc", "int", 0, "routing DRC violations allowed", min=0),
+        Param("antenna_repair", "bool", True, "insert diodes for antenna violations; false: no diodes "
+              "(nor the antenna_rounds), and violations are allowed and reported: signoff's antenna check gives "
+              "the worst ratio against its limit (leave antenna out of signoff's require to sign off with them)"),
         Param("antenna_rounds", "int", 3, "antenna repair rounds", min=0),
         Param("max_antenna", "int", 0, "antenna violations allowed", min=0),
         Param("pin_access", "bool", False, "pin access analysis before global routing, as ORFS (off: with it "
@@ -291,6 +294,9 @@ STEP_PARAMS: dict[str, list[Param]] = {
               "again by as much as the last pass added, would take more than this share of the core (legalization "
               "fails above 100%, DPL-0038); the passes stop and the limit is reported as not met by sizing in this "
               "core", min=0.1, max=1.0),
+        Param("antenna_repair", "bool", True, "insert diodes for antenna violations; false: no diodes "
+              "(nor the antenna_rounds), and violations are allowed and reported: signoff's antenna check gives "
+              "the worst ratio against its limit (leave antenna out of signoff's require to sign off with them)"),
         Param("antenna_rounds", "int", 3, "antenna repair rounds", min=0),
         Param("max_antenna", "int", 0, "antenna violations allowed", min=0),
         Param("fillers", "list[str]", None, "cells for the empty sites (default: the PDK's fill list, decaps "

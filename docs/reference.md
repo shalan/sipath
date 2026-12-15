@@ -353,6 +353,7 @@ Set per attempt in `variants` (design file `flow:` or MCP `run_step`), or as def
 | `detailed` | bool | true |  | detailed routing; off: stop after global routing and its repair, with PPA from global-route parasitics (explore mode) |
 | `iters` | int | 64 | 1.. | detailed-router iterations |
 | `max_drc` | int | 0 | 0.. | routing DRC violations allowed |
+| `antenna_repair` | bool | true |  | insert diodes for antenna violations; false: no diodes (nor the antenna_rounds), and violations are allowed and reported: signoff's antenna check gives the worst ratio against its limit (leave antenna out of signoff's require to sign off with them) |
 | `antenna_rounds` | int | 3 | 0.. | antenna repair rounds |
 | `max_antenna` | int | 0 | 0.. | antenna violations allowed |
 | `pin_access` | bool | false |  | pin access analysis before global routing, as ORFS (off: with it this OpenROAD build segfaults in a post-route repair_antennas after a re-route, mcu8) |
@@ -372,6 +373,7 @@ Set per attempt in `variants` (design file `flow:` or MCP `run_step`), or as def
 | `setup_repair` | bool | true |  | repair setup by sizing on extracted parasitics; a pass whose re-route leaves the worst slack worse than it found it (by more than 1 ps) is retried without it (aes at 3.6 ns: 3,280 cells sized, cell area +15%, worst slack -2.32 to -2.67 ns after the re-route); hold repair and driver sizing run either way |
 | `drv_passes` | int | 3 | 1.. | with drv_sizing: route_repair passes in all, each a fresh process from the previous one (<step>_2, <step>_3), while slew or capacitance violations remain: legalizing the sized drivers moves neighbours, and their re-routed nets can cross the limit; none after a pass with rounds 0 or one that changed no cell |
 | `drv_max_util` | float | 0.9 | 0.1..1.0 | with drv_sizing: no further route_repair pass when the cells, grown again by as much as the last pass added, would take more than this share of the core (legalization fails above 100%, DPL-0038); the passes stop and the limit is reported as not met by sizing in this core |
+| `antenna_repair` | bool | true |  | insert diodes for antenna violations; false: no diodes (nor the antenna_rounds), and violations are allowed and reported: signoff's antenna check gives the worst ratio against its limit (leave antenna out of signoff's require to sign off with them) |
 | `antenna_rounds` | int | 3 | 0.. | antenna repair rounds |
 | `max_antenna` | int | 0 | 0.. | antenna violations allowed |
 | `fillers` | list[str] | – |  | cells for the empty sites (default: the PDK's fill list, decaps first); e.g. fill cells only where most rows are empty and decaps would only add LVS devices |

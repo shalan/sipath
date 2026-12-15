@@ -51,7 +51,8 @@ def route_digital(ctx):
         ppa_summary(ctx, "global routing")
         reports(ctx, "route")
         return
-    if ctx.pdk.diode_cell:  # 1.4: antenna repair on the global routes
+    repair_ant = p.get("antenna_repair", True)
+    if ctx.pdk.diode_cell and repair_ant:  # 1.4: antenna repair on the global routes
         with antenna_release(ctx):
             r = route_ops.repair_antennas(s, ctx.pdk.diode_cell, 3)
         m = re.findall(r"Inserted (\d+) diodes", r.output)
@@ -70,11 +71,11 @@ def route_digital(ctx):
         raise RuntimeError(f"{nums['drc']} DRC violations after detailed routing (see drc.rpt)")
     _check_unrouted(ctx)
     ctx.metrics["antenna_violations"] = check_antennas(ctx)
-    rounds = antenna_loop(ctx, p.get("antenna_rounds", 3))
+    rounds = antenna_loop(ctx, p.get("antenna_rounds", 3) if repair_ant else 0)
     ctx.metrics["antenna_rounds"] = rounds
     if frozen and analog.signature(s, frozen) != before:
         raise RuntimeError("antenna repair modified frozen analog nets")
-    if ctx.metrics["antenna_violations"] > p.get("max_antenna", 0):
+    if repair_ant and ctx.metrics["antenna_violations"] > p.get("max_antenna", 0):
         raise RuntimeError(f"{ctx.metrics['antenna_violations']} antenna violations (see antenna.rpt)")
     min_area_repair(ctx)
     # rank route variants on extracted parasitics, not placement estimates
@@ -106,10 +107,12 @@ def route_repair(ctx):
     d = ctx.design
     frozen = list(d.analog_nets) + list(d.analog_supplies)
     before = analog.signature(s, frozen) if frozen else ""
-    ctx.metrics["antenna_rounds"] = antenna_loop(ctx, p.get("antenna_rounds", 3), "repair_antenna")
+    repair_ant = p.get("antenna_repair", True)
+    ctx.metrics["antenna_rounds"] = antenna_loop(ctx, p.get("antenna_rounds", 3) if repair_ant else 0,
+                                                 "repair_antenna")
     if frozen and analog.signature(s, frozen) != before:
         raise RuntimeError("antenna repair modified frozen analog nets")
-    if ctx.metrics["antenna_violations"] > p.get("max_antenna", 0):
+    if repair_ant and ctx.metrics["antenna_violations"] > p.get("max_antenna", 0):
         raise RuntimeError(f"{ctx.metrics['antenna_violations']} antenna violations after post-route repair")
     min_area_repair(ctx, "repair")
     insert_fillers(ctx, p.get("fillers"))

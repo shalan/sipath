@@ -585,6 +585,50 @@ def check_antennas(ctx) -> int:
     ctx.outputs.setdefault("reports", {})["antenna"] = rpt
     return int(m[-1])
 
+
+def antenna_worst(path: str) -> dict | None:
+    """The worst antenna ratio in OpenROAD's ``check_antennas -verbose`` report, as a share of its limit:
+    {ratio, net, pin, layer, kind, value, limit}; None when no ratio has a limit. Each "... area ratio: v" is
+    followed by its "Required ratio: r (kind)"; r 0 is no limit."""
+    best = None
+    net = pin = layer = None
+    val = None
+    with open(path) as fh:
+        for ln in fh:
+            s = ln.strip()
+            if s.startswith("Net:"):
+                net = s[4:].strip()
+            elif s.startswith("Pin:"):
+                pin = s[4:].strip()
+            elif s.startswith("Layer:"):
+                layer = s[6:].strip()
+            elif "area ratio:" in s:
+                try:
+                    val = float(s.rsplit(":", 1)[1])
+                except ValueError:
+                    val = None
+            elif s.startswith("Required ratio:"):
+                m = re.match(r"Required ratio:\s*([\d.]+)\s*\(([^)]*)\)", s)
+                if m and val is not None and float(m.group(1)) > 0:
+                    lim = float(m.group(1))
+                    if best is None or val / lim > best["ratio"]:
+                        best = {"ratio": round(val / lim, 4), "net": net, "pin": pin, "layer": layer,
+                                "kind": m.group(2).strip(), "value": val, "limit": lim}
+                val = None
+    return best
+
+
+def antenna_max_ratio(ctx) -> dict | None:
+    """``antenna_worst`` of the current database: a verbose check into a scratch report (every pin on every
+    layer: tens of MB on picorv32), parsed and removed."""
+    tmp = ctx.path("antenna_verbose.rpt")
+    try:
+        route_ops.check_antennas(ctx.session, tmp, verbose=True)
+        return antenna_worst(tmp) if os.path.isfile(tmp) else None
+    finally:
+        with contextlib.suppress(OSError):
+            os.remove(tmp)
+
 def timing_met(wns, whs):
     """True/False for the constrained slacks; None when neither setup nor hold has a constrained path."""
     if wns is None and whs is None:

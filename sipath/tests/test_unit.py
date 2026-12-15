@@ -10942,3 +10942,59 @@ class FlowComparison(unittest.TestCase):
             json.dump({"finish__timing__setup__ws": -0.167, "finish__timing__hold__ws": 0.44}, f)
         self.assertEqual(fc.own_report("orfs", {}, d)["setup_wns_by_process"], {"tt": -0.167})
         self.assertEqual(fc.own_report("sipath", {"odb": os.path.join(d, "none", "x.odb")}, d), {"source": None})
+
+
+class AntennaRatio(unittest.TestCase):
+    """antenna_repair: false leaves the violations; signoff reports the worst ratio against its limit."""
+    REPORT = """Net: n1
+  Pin:   u1/A (sky130_fd_sc_hd__buf_1)
+    Layer: met1
+      Partial area ratio:    2.90
+      Required ratio:    0.00 (Gate area)
+      Partial area ratio:   14.02
+      Required ratio:  400.00 (Side area)
+
+Net: n2
+  Pin:   u2/A (sky130_fd_sc_hd__xor2_1)
+    Layer: met3
+      Partial area ratio:  396.27
+      Required ratio:  400.00 (Side area)
+    Layer: via2
+      Cumulative area ratio:    7.50
+      Required ratio:    6.00 (Gate area) (VIOLATED)
+"""
+
+    def test_worst_ratio(self):
+        from sipath.steps.common import antenna_worst
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "a.rpt")
+            with open(p, "w") as f:
+                f.write(self.REPORT)
+            w = antenna_worst(p)
+            self.assertEqual((w["ratio"], w["net"], w["layer"], w["kind"], w["limit"]), (1.25, "n2", "via2", "Gate area", 6.0))
+            with open(p, "w") as f:
+                f.write(self.REPORT.split("Layer: via2")[0])
+            self.assertEqual((antenna_worst(p)["ratio"], antenna_worst(p)["pin"]), (0.9907, "u2/A (sky130_fd_sc_hd__xor2_1)"))
+            with open(p, "w") as f:
+                f.write("Net: n\n  Pin: u/A\n    Layer: li1\n      Partial area ratio: 1.0\n      Required ratio: 0.00 (Gate area)\n")
+            self.assertIsNone(antenna_worst(p))
+
+    def test_param_and_verdict(self):
+        from sipath.params import STEP_PARAMS
+        for step in ("route_digital", "route_repair"):
+            self.assertIn("antenna_repair", [p.name for p in STEP_PARAMS[step]])
+        from sipath import verdict
+        w = {"ratio": 1.25, "net": "n2", "pin": "u2/A", "layer": "via2", "kind": "Gate area", "value": 7.5, "limit": 6.0}
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "signoff.json")
+            for fails, req, want in (([], ["antenna"], ("passed", "0 violations; worst ratio 1.25 of its limit")),
+                                     (["antenna: 3 violations; worst ratio 1.25 of its limit (7.5 / 6, Gate area, via2, net n2)"],
+                                      [], ("failed", "antenna: 3 violations; worst ratio 1.25"))):
+                with open(p, "w") as f:
+                    json.dump({"pass": not (set(req) & {"antenna"} and fails), "checks": ["antenna"], "required": req,
+                               "failures": fails, "antenna": {"violations": 3 if fails else 0, "worst": w}}, f)
+                checks = {}
+                verdict._signoff({"id": "signoff.0", "outputs": {"signoff": p}}, checks, [])
+                c = checks["antenna"]
+                self.assertEqual((c["status"], c["required"]), (want[0], bool(req)))
+                self.assertTrue(c["detail"].startswith(want[1]), c["detail"])
