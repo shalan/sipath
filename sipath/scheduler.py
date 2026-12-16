@@ -689,12 +689,13 @@ class Flow:
         code = fp_mod.step_code(fn)
         if declared_name(fn, name) != "signoff":
             return code
-        from .registry import CHECKS
+        from .registry import CHECKS, SignoffCheck
         names = {c for variant in resolved for c in variant.get("checks", ()) if c in CHECKS}
         if not names:
             return code
         # The resolved variants already include the effective require policy.
-        return fp_mod.digest({"step": code, "checks": {c: fp_mod.step_code(CHECKS[c]) for c in sorted(names)}})
+        callbacks = {c: CHECKS[c].fn if isinstance(CHECKS[c], SignoffCheck) else CHECKS[c] for c in names}
+        return fp_mod.digest({"step": code, "checks": {c: fp_mod.step_code(f) for c, f in callbacks.items()}})
 
     def _attempt_fp(self, name, params, parent, fn=None) -> str:
         resolved = self._resolve(fn, name, params)

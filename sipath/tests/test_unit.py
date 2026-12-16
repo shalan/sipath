@@ -1832,6 +1832,25 @@ class TypedConfig(unittest.TestCase):
         self.assertEqual(r["checks"], list(params.SIGNOFF_CHECKS) + list(before) + ["t160_check"])
         self.assertIn("t160_check", r["require"])
 
+    def test_check_policy_belongs_to_the_registered_name(self):
+        from sipath import params, registry
+        def shared(ctx, summary):
+            return {"pass": False}
+        before = dict(registry.CHECKS)
+        self.addCleanup(lambda: (registry.CHECKS.clear(), registry.CHECKS.update(before),
+                                 registry._refresh_signoff_params()))
+        for order in (("mandatory", "diagnostic"), ("diagnostic", "mandatory")):
+            for name in order:
+                self.assertIs(registry.register_check(name, shared, required=name == "mandatory", replace=True), shared)
+            self.assertFalse(hasattr(shared, "required"))
+            default = params.resolve("signoff", {})["require"]
+            self.assertIn("mandatory", default)
+            self.assertNotIn("diagnostic", default)
+            self.assertEqual(params.resolve("signoff", {"require": ["diagnostic"]})["require"], ["diagnostic"])
+            self.assertEqual(registry.CHECKS["mandatory"](None, {}), {"pass": False})
+        registry.register_check("diagnostic", shared, required=True, replace=True)
+        self.assertTrue({"mandatory", "diagnostic"} <= set(params.resolve("signoff", {})["require"]))
+
     def test_declarations_cover_steps_and_dataclasses(self):
         import dataclasses
         from sipath import params, schema, steps
@@ -3051,7 +3070,7 @@ class Plugins(unittest.TestCase):
             fn = steps.STEPS["signoff"]
             def identities():
                 return [Flow._step_code(fn, "audit", [{"checks": [c]}]) for c in ("custom258", "drc")]
-            with patch.dict(registry.CHECKS, custom258=plugin.check), patch.object(
+            with patch.dict(registry.CHECKS, custom258=registry.SignoffCheck(plugin.check, True)), patch.object(
                     sysconfig, "get_paths", return_value={**sysconfig.get_paths(), "purelib": td}):
                 before, other = identities()
                 helper.write_text("ok = False\n")

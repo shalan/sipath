@@ -206,6 +206,16 @@ def score(fn: Callable):
 
 
 # ---------------------------------------------------------------------- checks
+@dataclass(frozen=True)
+class SignoffCheck:
+    """A callable may serve several names, each with its own default policy."""
+    fn: Callable
+    required: bool
+
+    def __call__(self, ctx, summary):
+        return self.fn(ctx, summary)
+
+
 def _refresh_signoff_params():
     """The signoff ``checks`` / ``require`` parameters accept the registered checks."""
     allowed = tuple(_params.SIGNOFF_CHECKS) + tuple(_params.SIGNOFF_OPTIONAL) + tuple(CHECKS)
@@ -230,8 +240,7 @@ def register_check(name: str, fn: Callable, required: bool = False, replace: boo
         raise RegistryError(f"invalid or reserved signoff check name {name!r}")
     if (name in CHECKS or name in _params.SIGNOFF_CHECKS + _params.SIGNOFF_OPTIONAL) and not replace:
         raise RegistryError(f"signoff check {name!r} is already registered")
-    fn.required = bool(required)
-    CHECKS[name] = fn
+    CHECKS[name] = SignoffCheck(fn, bool(required))
     _refresh_signoff_params()
     return fn
 
