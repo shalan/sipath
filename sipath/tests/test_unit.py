@@ -8138,6 +8138,18 @@ class BenchmarkIntegrity(unittest.TestCase):
         self.assertNotIn("9.000", row)
         self.assertIn("0 of 1", row)
 
+    def test_layout_pass_and_producer_proof_are_independent(self):
+        from unittest.mock import patch
+        import tables
+        rec = {"pass": True, "flow_result": {"exit": 3, "equivalence": {"result": "inconclusive (timeout)"}}}
+        with patch.object(tables, "_flow_records", return_value=[rec]):
+            self.assertIn("| **passes** | 3 | inconclusive (timeout) |", tables.table_flows())
+        self.assertEqual(tables._equivalence({}), "unreported")
+        def proof(result):
+            return tables._equivalence({"equivalence": {"result": result}})
+        self.assertEqual(proof("equivalent for 10 cycles from reset"), "bounded (10 cycles)")
+        self.assertEqual(proof("equivalent by induction from reset"), "proved by induction")
+
     def test_three_flow_rows_give_the_judges_verdict_and_their_code(self):
         from unittest import mock
         import tables
