@@ -1,4 +1,5 @@
 """Run with SIPATH_PLUGIN_LIVE=1 and a qualified SiPath runtime."""
+from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
@@ -36,7 +37,8 @@ def verify_c_and_rtl(source, rtl):
 @unittest.skipUnless(os.getenv("SIPATH_PLUGIN_LIVE") == "1", "set SIPATH_PLUGIN_LIVE=1 for physical signoff")
 class LiveBambu(unittest.TestCase):
     def test_hls_signoff_resume_and_header_change(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        keep = os.environ.get("SIPATH_PLUGIN_KEEP")
+        with (nullcontext(tempfile.mkdtemp(dir=keep)) if keep else tempfile.TemporaryDirectory()) as tmp:
             root = Path(tmp)
             fixture = root / "example"
             shutil.copytree(HERE.parent / "examples", fixture)

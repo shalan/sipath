@@ -1,0 +1,67 @@
+name: plugin-live
+
+on:
+  schedule:
+    - cron: "43 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  physical:
+    strategy:
+      fail-fast: false
+      matrix:
+        plugin: [bambu, fabulous]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      PDK_ROOT: /home/runner/pdk
+      SIPATH_RUNTIME: docker
+      SIPATH_PLATFORM: linux/amd64
+      SIPATH_THREADS: "2"
+      SIPATH_PLUGIN_LIVE: "1"
+      PLUGIN: ${{ matrix.plugin }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install the distribution and HDL simulation tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y iverilog yosys
+          python -m pip install . "./plugins/$PLUGIN"
+          # FABulous uses ciel 3.x. Keep the pinned PDK installer isolated.
+          python -m venv "$RUNNER_TEMP/pdk-installer"
+          "$RUNNER_TEMP/pdk-installer/bin/python" -m pip install "ciel==2.6.1"
+      - name: Install the locked SKY130A release and pull the qualified runtime
+        working-directory: ${{ runner.temp }}
+        run: |
+          python_bin="$(command -v python)"
+          PATH="$RUNNER_TEMP/pdk-installer/bin:$PATH" "$python_bin" -I -m sipath install-pdk
+          image="$(python -I -c 'from sipath.config import Config; print(Config.load().image)')"
+          docker pull --platform "$SIPATH_PLATFORM" "$image"
+      - name: Build the checksum-pinned Bambu compiler
+        if: matrix.plugin == 'bambu'
+        run: docker build --platform linux/amd64 -t sipath-bambu:2026.11 plugins/bambu/docker
+      - name: Exercise installed plugin through physical signoff and resume
+        working-directory: ${{ runner.temp }}
+        shell: bash
+        run: |
+          export SIPATH_PLUGIN_KEEP="$RUNNER_TEMP/plugin-runs"
+          mkdir -p "$SIPATH_PLUGIN_KEEP"
+          python -I "$GITHUB_WORKSPACE/scripts/plugin_live.py" "$PLUGIN" 2>&1 | tee "$SIPATH_PLUGIN_KEEP/test.log"
+      - name: Keep failed physical runs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.plugin }}-physical-logs
+          retention-days: 7
+          path: |
+            ${{ runner.temp }}/plugin-runs/**/*.log
+            ${{ runner.temp }}/plugin-runs/**/graph.json
+            ${{ runner.temp }}/plugin-runs/**/signoff.json
+            ${{ runner.temp }}/plugin-runs/**/report.md
+            ${{ runner.temp }}/plugin-runs/**/error.txt
