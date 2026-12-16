@@ -1,11 +1,20 @@
 {
- "backfilled": true,
+ "backfilled": false,
  "design": "ihp_add8",
+ "exported": {
+  "at": "2026-12-16 02:06",
+  "by": {
+   "code_digest": "646af577c53e91df",
+   "commit": "4609abbe6907",
+   "version": "0.1.0"
+  }
+ },
  "flow": "orfs",
  "inputs": {
-  "sipath/examples/ihp_add8.yaml": "a1f130ce1be4302f",
+  "sipath/examples/ihp_add8.yaml": "e853bf8c07c9a50a",
   "sipath/examples/inputs/ihp_add8.sdc": "66f961044651d46e"
  },
+ "inputs_note": "hashed at export: ORFS's run records no input hashes (these are SiPath's copies of the image's design files, fetched once)",
  "kind": "orfs_compare",
  "machine": {
   "arch": "arm64",
@@ -16,24 +25,21 @@
   "os": "Darwin 25.6.0",
   "python": "3.14.7"
  },
- "measured": "2026-10-16",
+ "measured": "2026-12-16",
+ "measured_with": "ghcr.io/shalan/sipath-tools@sha256:adf95721a20bbd0f2088ffc8c440780bf373f03687522f2f1e616398435b51bc",
  "metrics": {
   "cell_area_um2": 2097.4,
   "cells": 117,
-  "drc_klayout": null,
+  "drc_klayout": 0,
   "drc_router": 0,
   "exit": 0,
   "routed_wirelength_um": 2252,
   "tns_tt_ns": 0.0,
-  "wall_s": 138.4,
-  "wns_tt_ns": 8.412
+  "wall_s": 139.3,
+  "wns_tt_ns": 8.408
  },
+ "outcome": "completed",
  "overrides": {},
- "provenance_gaps": [
-  "toolchain: the lock at export, not recorded by the run",
-  "machine.image_platform: not recorded by the run",
-  "machine: the exporting machine, not necessarily the one that ran"
- ],
  "seeds": null,
  "sipath": null,
  "source": "runs/bench/ihp_add8/orfs",
@@ -41,10 +47,10 @@
   "cts": 2.7,
   "finish": 10.9,
   "floorplan": 2.2,
-  "place": 4.5,
+  "place": 5.0,
   "route": 6.8,
   "synth": 1.1,
-  "tools": 28.2
+  "tools": 28.7
  },
  "steps": null,
  "toolchain": {
