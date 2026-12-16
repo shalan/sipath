@@ -23,6 +23,7 @@ and returns:
 
 A later signoff can recheck the same rule. Step checks with the same name
 keep all results from the most recent layout on which that check ran.
+A required result stays stale until a required rerun on a newer layout.
 
 Any step, a plugin's included, adds checks of its own by recording
 ``ctx.outputs["checks"] = {name: {"status", "required", "detail", "evidence"}}``
@@ -414,7 +415,7 @@ def verify(g: dict) -> dict:
         i, j = position.get(earlier), position.get(later)
         return i is None or j is None or any(_modifies(x) for x in chain[i + 1:j])
     last_change = -1
-    checked_on = {}
+    checked_on, required_on = {}, {}
     for i, a in enumerate(chain):
         if _modifies(a):
             last_change = i
@@ -423,6 +424,10 @@ def verify(g: dict) -> dict:
         recorded = (a.get("outputs") or {}).get("checks")
         if isinstance(recorded, dict):
             checked_on.update(dict.fromkeys(recorded, last_change))
+            for name, result in recorded.items():
+                # Malformed results are treated as required by _step_checks.
+                if not isinstance(result, dict) or result.get("required") is not False:
+                    required_on[name] = last_change
         if a.get("step") == "synth" or "equiv" in (a.get("outputs") or {}):
             rtl = True
             _equivalence(a, checks, notes, omitted)
@@ -441,7 +446,14 @@ def verify(g: dict) -> dict:
     # Reserve core names first. Keep every producer on the latest layout
     # checked for this name, even if one of them is only advisory.
     for i, a in enumerate(chain):
-        step_checks.update(_step_checks(a, checks, lambda name: checked_on[name] <= i))
+        recorded = (a.get("outputs") or {}).get("checks")
+
+        def current(name):
+            result = recorded[name]
+            advisory = isinstance(result, dict) and result.get("required") is False
+            return (checked_on if advisory else required_on)[name] <= i
+
+        step_checks.update(_step_checks(a, checks, current))
     # a check holds for the design it saw: one followed by a change (an ECO, a re-route) is stale, not passed
     for name, c in checks.items():
         if name == "equivalence" or name.startswith("signoff evidence ("):
