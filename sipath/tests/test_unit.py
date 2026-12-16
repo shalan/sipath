@@ -6431,6 +6431,51 @@ class RunHeadFollowUp(unittest.TestCase):
             self.assertEqual(limits.run_metrics(td, until="route")["wns_ns"], 3.0)
             self.assertEqual(viz.checkpoints(td, "route@place.0.0")[0][0], "route@place.0.0")  # alternatives by name
 
+    def test_changed_scoring_helper_reranks_retained_candidates(self):
+        import importlib
+        import sys
+        from pathlib import Path
+        from sipath import scores
+        calls = []
+
+        def measure(ctx):
+            calls.append(ctx.params["x"])
+            ctx.metrics["quality"] = ctx.params["x"]
+
+        def consume(ctx):
+            ctx.outputs["winner"] = ctx.parent.params["x"]
+            ctx.metrics["wns"] = 1.0
+
+        with tempfile.TemporaryDirectory() as td, unittest.mock.patch.dict(scores.SCORES):
+            pkg = Path(td, "ranking290")
+            pkg.mkdir()
+            (pkg / "__init__.py").write_text("from .ranking import rank\n")
+            (pkg / "ranking.py").write_text("from . import helper\ndef rank(m): return helper.value(m)\n")
+            helper = pkg / "helper.py"
+            helper.write_text("def value(m): return m['quality']\n")
+            sys.path.insert(0, td)
+            self.addCleanup(sys.path.remove, td)
+            self.addCleanup(lambda: [sys.modules.pop(m) for m in list(sys.modules) if m.startswith("ranking290")])
+            policy = importlib.import_module("ranking290")
+            scores.SCORES["policy290"] = policy.rank
+
+            def run(folder, resume):
+                f = self.flow(os.path.join(td, folder), resume=resume)
+                self.addCleanup(f.close)
+                r = f.step("measure", measure, variants=[{"x": 1}, {"x": 2}], score="policy290")
+                decision = f.decide("compare", r.attempts, "policy290")
+                child = f.step("consume", consume, score="setup_wns", parent=r.selected)
+                return r.selected.id, decision.id, child.selected.outputs["winner"], child.resumed
+
+            self.assertEqual(run("cached", False), ("measure.1", "measure.1", 2, False))
+            helper.write_text("def value(m): return -m['quality']\n")
+            importlib.reload(policy.helper)
+            changed = run("cached", True)
+            self.assertEqual(changed, ("measure.0", "measure.0", 1, False))
+            self.assertEqual(run("cached", True)[-1], True)
+            self.assertEqual(calls, [1, 2])
+            self.assertEqual(changed, run("fresh", False))
+
     def test_a_changed_decide_score_decides_again(self):
         from sipath import designfile
         with tempfile.TemporaryDirectory() as td:

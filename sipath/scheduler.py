@@ -703,7 +703,8 @@ class Flow:
 
     def _step_fp(self, name, variants, score, parent, fn=None) -> str:
         resolved = [self._resolve(fn, name, v) for v in variants]
-        return fp_mod.step(self.inputs["digest"], name, resolved, score, parent.fingerprint if parent else None,
+        policy = {"name": score, "code": fp_mod.step_code(score_mod.get(score))}
+        return fp_mod.step(self.inputs["digest"], name, resolved, policy, parent.fingerprint if parent else None,
                            None, self._step_code(fn, name, resolved))
 
     def _recorded(self, name, parent, variants, score, fn=None) -> StepRun | None:
@@ -726,6 +727,19 @@ class Flow:
             run.reused = True
             self._advance_head(run.selected, name, save=True)
             return run
+        # A selection policy can change independently of the work it ranks.
+        # Reuse only a complete, intact sweep of the exact requested attempts.
+        # Adaptive rounds, retries and incomplete sweeps take the normal rerun path.
+        if same_call and not run.rounds:
+            sweep = [a for a in run.attempts if a.status != "stale"]
+            if len(sweep) == len(variants) and all(
+                    a.status in ("selected", "kept", "rejected") and not a.error and a.parent is parent
+                    and a.fingerprint == self._attempt_fp(name, v, parent, fn)
+                    for a, v in zip(sweep, variants)):
+                for a in sweep:
+                    a.status = "ok"
+                return self._select(name, sweep, score, score_mod.get(score), parent=parent, variants=variants,
+                                    fingerprint=self._step_fp(name, variants, score, parent, fn))
         if self._reuse_after_same_parent(run, name, parent, variants, score, fn):
             return run
         if run.parent != pid:
@@ -1150,7 +1164,9 @@ class Flow:
         # finish time (an attempt rebuilt under the same id has another finish time); anything else decides again
         # (over the reused candidates when only the policy changed) and replaces the old decision
         now = sorted((a.id, a.fingerprint, a.finished_at) for a in candidates)
+        score_code = fp_mod.step_code(fn)
         rec = next((d for d in self.decisions if d["at"] == at and d.get("complete") and d.get("score") == score
+                    and d.get("score_code") == score_code
                     and sorted((c["attempt"], c.get("fingerprint"), c.get("finished_at"))
                                for c in d["candidates"]) == now), None)
         if rec is not None:
@@ -1179,7 +1195,8 @@ class Flow:
             if not ok:
                 raise StepFailed(f"decide at {at}: no branch has a {score} score")
             best = max(ok, key=lambda x: x[0])[1]
-        self.decisions.append({"at": at, "score": score, "winner": best.id, "complete": True,
+        self.decisions.append({"at": at, "score": score, "score_code": score_code,
+                               "winner": best.id, "complete": True,
                                **({"why": why} if why else {}),
                                "candidates": [{"attempt": a.id, "score": s if isinstance(s, (int, float, type(None)))
                                                else list(s), "fingerprint": a.fingerprint,
@@ -1319,7 +1336,8 @@ class Flow:
         score = score or "drc_then_slack"
         params = {"ops": ops, "max_patch_nets": max_patch_nets}
         efp = fp_mod.attempt(self.inputs["digest"], name,  # eco's declarations, and what accepts its result
-                             {**self._resolve(None, "eco", params), "_score": score, "_max_slack_loss": max_slack_loss},
+                             {**self._resolve(None, "eco", params), "_score": score,
+                              "_score_code": fp_mod.step_code(score_mod.get(score)), "_max_slack_loss": max_slack_loss},
                              parent.fingerprint, None)
         run = self.steps.get(name)
         if run is not None and run.resumed and not run.reused:
