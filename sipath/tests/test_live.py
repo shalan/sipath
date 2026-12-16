@@ -1848,7 +1848,7 @@ class LiveMcp(unittest.TestCase):
             self.assertFalse(err, txt)
             parent = out["selected"]
         uris = {r["uri"] for r in c.rpc("resources/list")["result"]["resources"]}
-        for k in ("def", "spef", "spef/ss", "spef/ff"):
+        for k in ("def", "spef", "spef/ss_nom", "spef/tt_nom", "spef/ff_nom"):
             self.assertIn(f"flow://{rid}/{parent}/{k}", uris)
         spef = c.rpc("resources/read", {"uri": f"flow://{rid}/{parent}/spef"})["result"]["contents"][0]["text"]
         self.assertTrue(spef.startswith("*SPEF"))
