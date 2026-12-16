@@ -4938,6 +4938,29 @@ class Verdict(unittest.TestCase):
             self.assertEqual([n for n, c in v["checks"].items() if c["status"] == "stale"], ["other"])
             self.assertEqual(v["verification"], "omitted")
 
+    def test_advisory_after_eco_cannot_refresh_a_required_check(self):
+        from sipath import verdict
+        with tempfile.TemporaryDirectory() as td:
+            for old, new in (("passed", "passed"), ("failed", "passed"), ("passed", "failed")):
+                g = self.chain(td, {"result": "equivalent for 10 cycles from reset"}, self.signoff(td, "full"))
+                def add(step, kind="step", **out):
+                    prev = g["attempts"][-1]["id"]
+                    g["attempts"].append(dict(id=step+".0", step=step, kind=kind, parent=prev, outputs=out, params={}))
+                    g["steps"][step] = dict(selected=step+".0", parent=prev)
+                add("before", check_only="scan", checks={"scan": {"status": old}})
+                add("edit", "eco")
+                add("again", check_only="signoff", signoff=self.signoff(td, "updated"))
+                add("audit", check_only="scan", checks={"scan": {"status": new, "required": False}})
+                result = verdict.verify(g)
+                self.assertEqual(result["verification"], "omitted")
+                self.assertEqual(result["checks"]["scan"]["status"], "stale")
+                self.assertTrue(result["checks"]["scan"]["required"])
+                self.assertEqual(result["checks"]["audit:scan"]["status"], new)
+                add("rerun", check_only="scan", checks={"scan": {"status": "passed"}})
+                result = verdict.verify(g)
+                self.assertEqual((result["verification"], result["omitted"]), ("passed", []))
+                self.assertEqual(result["checks"]["rerun:scan"]["attempt"], "rerun.0")
+
     def test_a_step_records_its_own_checks(self):
         """#219: a step's outputs["checks"] join the verdict: a required failure fails it (and the exit status),
         a passed result without its evidence file is inconclusive, a skipped required one is omitted, an optional
