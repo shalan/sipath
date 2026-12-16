@@ -13,6 +13,7 @@ from pathlib import Path
 import yaml
 
 from . import RAM_TOP
+from .layers import embedded_routing_limit
 
 CELL_LIBRARIES = {
     "sky130A": "sky130_fd_sc_hd",
@@ -31,29 +32,6 @@ def antenna_multiple(value):
             "expected a finite antenna multiple of at least 1"
         )
     return multiple
-
-
-def embedded_routing_limit(limit, routed_def):
-    if limit != "met5":
-        return limit
-    # DFFRAM can allow met5 during routing without putting a wire there.
-    # Its SKY130 DEF also records pin shapes, supply routes, via definitions
-    # and blockages. A met5 track grid alone has no physical geometry.
-    top_metal = re.compile(r"\b(?:met5|via4|M4M5\w*)\b", re.IGNORECASE)
-    has_nets = complete = False
-    with routed_def.open() as stream:
-        for line in stream:
-            if line.startswith("NETS "):
-                has_nets = True
-            if line.startswith("END DESIGN"):
-                complete = True
-            if not line.lstrip().startswith("TRACKS ") and top_metal.search(line):
-                raise ValueError(
-                    "SKY130 reserves met5 for the parent. Rebuild the embedded macro with RT_MAX_LAYER=met4."
-                )
-    if not has_nets or not complete:
-        raise ValueError(f"incomplete routed DEF {routed_def}")
-    return "met4"
 
 
 def child_design(run, routed_dir=None):
