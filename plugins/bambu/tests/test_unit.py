@@ -12,6 +12,22 @@ EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "crc8.yaml"
 
 
 class BambuPlugin(unittest.TestCase):
+    def test_compiler_period_matches_the_selected_port(self):
+        from sipath_bambu.hls import generate
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            c = root / "example.c"
+            c.write_text("int example(int i) { return i; }\n")
+            sdc = root / "top.sdc"
+            sdc.write_text("create_clock -name virtual -period 2\ncreate_clock -period 1.25e1 [get_ports clk]\n")
+            design = SimpleNamespace(top="example", generator_inputs=[str(c)], generator_tool={"binary": "bambu"},
+                                     sdc=str(sdc), clock_ports=["clk"])
+            ctx = SimpleNamespace(design=design, dir=td, path=lambda n: str(root / n), outputs={}, metrics={})
+            (root / "example.v").write_text("module example; endmodule\n")
+            with patch("sipath_bambu.hls.run_tool", return_value="test") as tool:
+                generate(ctx)
+            self.assertIn("--clock-period=12.5", tool.call_args.args[1])
+
     def test_generator_owns_the_rtl_and_tracks_its_headers(self):
         design, steps = designfile.load(str(EXAMPLE))
         self.assertEqual([s["step"] for s in steps[:2]], ["bambu_hls", "synth"])
