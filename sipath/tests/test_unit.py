@@ -6543,6 +6543,37 @@ class ResumeIntegrity(unittest.TestCase):
         return Flow(Design("fake", "fake", "x.v", "x.sdc", "macro", floorplan_def="x.def"), sky130hd("/p"), td,
                     demo.fake_factory(), validate_inputs=False, config=Config(**cfg), resume=resume)
 
+    def test_explicit_log_evidence_and_log_checkpoints_are_digested(self):
+        from pathlib import Path
+        from sipath.scheduler import artifacts_changed
+
+        def check(ctx):
+            ev, ck, log = (ctx.path(n) for n in ("scan.log", "result.log", "console.log"))
+            for path in ev, ck, log:
+                Path(path).write_text("PASS")
+            ctx.metrics["wns"] = 0.0
+            ctx.outputs.update(checkpoint=ck, log=log, checks={"scan": {"status": "passed", "evidence": [ev]}})
+        check.tool = True
+
+        with tempfile.TemporaryDirectory() as td:
+            def execute(resume):
+                f = self.flow(td, resume=resume)
+                return f, f.step("audit", check, score="setup_wns")
+            _, first = execute(False)
+            a = first.selected
+            ev = a.outputs["checks"]["scan"]["evidence"][0]
+            self.assertEqual(set(a.artifacts), {ev, a.checkpoint})
+            Path(a.outputs["log"]).write_text("FAIL")
+            f, intact = execute(True)
+            self.assertTrue(intact.resumed)
+            Path(ev).write_text("FAIL")
+            self.assertIn("scan.log", artifacts_changed(intact.selected))
+            self.assertEqual(f.verification()["verification"], "inconclusive")
+            _, rerun = execute(True)
+            self.assertFalse(rerun.resumed)
+            Path(rerun.selected.checkpoint).write_text("FAIL")
+            self.assertFalse(execute(True)[1].resumed)
+
     def test_a_reused_eco_is_the_result(self):
         with tempfile.TemporaryDirectory() as td:
             f = self.flow(td)

@@ -343,6 +343,11 @@ def _step_checks(a: dict, checks: dict) -> list[str]:
         if missing and st == "passed":  # a result without its file is not a pass (#104)
             st, detail = "inconclusive", f"evidence missing: {missing[:3]}; recorded as passed" + (
                 f" ({detail})" if detail else "")
+        if files and st == "passed" and isinstance(a.get("artifacts"), dict):
+            from .fingerprint import file_hash
+            bad = [f for f in files if a["artifacts"].get(os.path.abspath(f)) != file_hash(f)]
+            if bad:
+                st, detail = "inconclusive", f"evidence changed or unrecorded: {bad[:3]}"
         checks[key] = {"status": st, "required": v.get("required", True), "attempt": a["id"],
                        "detail": detail[:300]}
     return names
