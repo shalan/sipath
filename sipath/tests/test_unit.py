@@ -8214,6 +8214,22 @@ class BenchmarkIntegrity(unittest.TestCase):
         self.assertEqual(proof("equivalent for 10 cycles from reset"), "bounded (10 cycles)")
         self.assertEqual(proof("equivalent by induction from reset"), "proved by induction")
 
+    def test_bounded_proof_labels_preserve_clock_units(self):
+        import tables
+
+        def label(result, **fields):
+            return tables._equivalence({"equivalence": {"result": result, **fields}})
+
+        clocks = {"domains": ["a", "b"]}
+        self.assertEqual(label("equivalent for 1 cycle from reset"), "bounded (1 cycle)")
+        self.assertEqual(label("equivalent for 20 samples from reset"), "bounded (20 samples)")
+        self.assertEqual(label("equivalent for 14 samples from reset", clocks=clocks, depth=7, samples=14),
+                         "bounded (14 samples)")
+        for text in ("equivalent for 10 cycles from reset", "equivalent for 20 samples from reset"):
+            self.assertIn("inconclusive", label(text, clocks=clocks, depth=10))
+        self.assertIn("inconclusive", label("equivalent for 14 samples from reset", clocks=clocks, depth=10,
+                                            samples=14))
+
     def test_three_flow_rows_give_the_judges_verdict_and_their_code(self):
         from unittest import mock
         import tables
