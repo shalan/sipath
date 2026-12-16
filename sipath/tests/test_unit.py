@@ -4849,6 +4849,23 @@ class Verdict(unittest.TestCase):
         g["steps"][step] = {"selected": f"{step}.0", "parent": "signoff.0"}
         return g
 
+    def test_plugin_pass_flag_must_be_boolean(self):
+        from sipath import verdict
+        with tempfile.TemporaryDirectory() as td:
+            for result in (None, {}, {"pass": "false"}, {"pass": "true"}, {"pass": 0},
+                           {"pass": 1}, {"pass": None}, {"pass": []}):
+                with self.subTest(result=result), self.assertRaisesRegex(ValueError, "Boolean"):
+                    verdict.validate_check_result("custom", result)
+                path = self.signoff(td, "report", checks=["custom"], custom=result)
+                with self.assertRaisesRegex(ValueError, "Boolean"):
+                    verdict.signoff_evidence({"signoff": path}, {})
+                self.assertEqual(verdict.exit_code(verdict.verify(self.chain(td, None, path))), 3)
+            for flag in (True, False):
+                verdict.validate_check_result("custom", {"pass": flag})
+                path = self.signoff(td, "report", checks=["custom"], custom={"pass": flag},
+                                    failures=[] if flag else ["custom: failed"])
+                self.assertIs(verdict.signoff_evidence({"signoff": path}, {})["pass"], flag)
+
     def test_duplicate_step_checks_preserve_each_producer(self):
         from sipath import verdict
         failure = {"status": "failed", "required": True}

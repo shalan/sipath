@@ -1399,8 +1399,8 @@ def run(ctx) -> dict:
             continue
         t = time.time()
         res = fn(ctx, summary)
-        if not isinstance(res, dict) or "pass" not in res:
-            raise ValueError(f"signoff check {name} returned {res!r}; expected a dict with 'pass'")
+        from .verdict import validate_check_result
+        validate_check_result(name, res)
         summary[name] = res
         timings[name] = round(time.time() - t, 1)
         if not res["pass"]:
