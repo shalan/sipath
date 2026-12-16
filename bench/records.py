@@ -230,6 +230,7 @@ def from_orfs_compare(design_dir: str, backfilled: bool = False) -> list[dict]:
     with open(os.path.join(design_dir, "compare.json")) as f:
         c = json.load(f)
     cfg, out = c["config"], []
+    judge = {"measured_with": c["measure_image"]} if c.get("measure_image") else {}  # the image that measured both
     design = os.path.basename(os.path.normpath(design_dir))
     ins = inputs([*(cfg.get("rtl") or []), cfg.get("sdc"), cfg.get("design_file")])
     for flow in ("orfs", "sipath"):
@@ -254,6 +255,7 @@ def from_orfs_compare(design_dir: str, backfilled: bool = False) -> list[dict]:
                                         "copies of the image's design files, fetched once)",
                             toolchain_={"orfs": c.get("orfs_image")} if c.get("orfs_image") else None,
                             image_platform="linux/amd64", outcome=outcome, **({"failure": failure} if failure else {}),
+                            **judge,
                             **({"orfs_unmapped": cfg["orfs_unmapped"]} if cfg.get("orfs_unmapped") else {})))
         elif run:
             metrics.update(drc_router=run["router_drc"], wns_worst_ns=run["worst_setup"])
@@ -264,7 +266,7 @@ def from_orfs_compare(design_dir: str, backfilled: bool = False) -> list[dict]:
                             measured=_mtime_date(os.path.join(run_dir, "graph.json")), backfilled=backfilled,
                             overrides={"flow": cfg.get("flow")} if cfg.get("flow") else {},
                             image_platform=run["image_platform"], toolchain_=run["toolchain"], outcome=outcome,
-                            **({"failure": failure} if failure else {})))
+                            **({"failure": failure} if failure else {}), **judge))
     return out
 
 

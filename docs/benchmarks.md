@@ -261,7 +261,8 @@ records):
 
 ## SiPath's own designs through ORFS
 
-Measured 2026-10-19 (ORFS: its 2026-10-16 runs, measured again). `python3 bench/orfs_compare.py sipath/examples/gcd8.yaml sipath/examples/dp8.yaml ...`
+Measured 2026-10-19 (ORFS: its 2026-10-16 runs, measured again); ihp_add8
+rerun 2026-12-16. `python3 bench/orfs_compare.py sipath/examples/gcd8.yaml sipath/examples/dp8.yaml ...`
 goes the other way: ORFS gets a generated `config.mk` with the design's netlist
 (`SYNTH_NETLIST_FILES`) or RTL, SDC, floorplan DEF (or utilization and margin)
 and top routing layer, on its platform for the PDK. It also gets what SiPath
@@ -270,8 +271,11 @@ do-not-touch (`POST_FLOORPLAN_TCL`; without it ORFS's repair fails on dp8's
 input-to-output analog net, RSZ-0074) and, where the design fixes its straps or
 on IHP (the platform's core ring does not fit a macro's margin, PDN-0351),
 SiPath's power grid (`PDN_TCL`). SiPath runs the design's own flow with
-signoff added (sky130; IHP has no signoff decks here). Same measurement as
-above; 12 threads, Rosetta.
+signoff added, with the PDK's own decks on IHP. Same measurement as above;
+12 threads, Rosetta. The ihp_add8 rows are measured, and their GDS checked by
+IHP's KLayout DRC deck (550 rules), in the SiPath tools image (native arm64):
+the ORFS image's OpenROAD cannot read the databases of the OpenROAD SiPath
+runs now. ORFS itself still runs in its image under Rosetta.
 
 <!-- table:sipath_designs -->
 | design | flow | WNS (ns) | wirelength (µm) | cells | cell area (µm²) | DRT / KLayout DRC | wall (s) | signoff |
@@ -282,19 +286,20 @@ above; 12 threads, Rosetta.
 | dp8 | SiPath | 5.812 | 7,230 | 111 | 1,790 | 0 / 0 | 67 | passed |
 | dp8_hs | ORFS | 7.658 | 5,816 | 151 | 2,610 | 0 / 0 | 150 (tools 47) | — |
 | dp8_hs | SiPath | 7.514 | 7,328 | 111 | 2,442 | 0 / 0 | 81 | passed |
-| ihp_add8 | ORFS | 8.412 | 2,252 | 117 | 2,097 | 0 / – | 138 (tools 28) | — |
-| ihp_add8 | SiPath | 8.487 | 2,743 | 89 | 2,054 | 0 / – | 19 | completed |
+| ihp_add8 | ORFS | 8.408 | 2,252 | 117 | 2,097 | 0 / 0 | 139 (tools 29) | — |
+| ihp_add8 | SiPath | 8.453 | 2,817 | 89 | 2,054 | 0 / 0 | 31 | passed |
 <!-- /table -->
 
 Timing is met with similar slack everywhere (TNS 0). SiPath uses 2–18% less
 cell area: ORFS buffers every port (49 port buffers on dp8, which ends with 40
 more cells than SiPath's) and SiPath does not for an embedded macro.
 On gcd8 (plain placement) SiPath's wire is 18% shorter; on the datapath designs
-it is 26–30% longer, the cost of the structured placement the design file asks
+it is 25–30% longer, the cost of the structured placement the design file asks
 for (slices and arrays at a fixed origin, a cluster) and of the analog nets on
 a wider non-default rule. ORFS's wall time is mostly per-stage process start-up
 under Rosetta (its own stage times, from its logs, add up to 28–66 s); SiPath's includes
-signoff (KLayout DRC, LVS, nine-corner STA: 19–24 s). mcu8 and ihp_ring (pad
+signoff (KLayout DRC, LVS, nine-corner STA: 19–24 s on sky130, 16 s on
+ihp_add8). mcu8 and ihp_ring (pad
 rings, hard macros, analog supplies) are not compared: they would need ORFS
 footprint scripts written for them.
 
