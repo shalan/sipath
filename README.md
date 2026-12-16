@@ -22,25 +22,30 @@ is newer: runs use the PDK's own signoff decks, and a top-level die meets the
 density rules only with free area around its core
 ([known limits](docs/limits.md)).
 
-**In a head-to-head benchmark, only SiPath's layouts passed signoff.**
-SiPath, OpenROAD-flow-scripts (ORFS) and LibreLane got the same RTL,
-constraints and CPU budget, and one independent judge checked every layout
-they produced. Where SiPath passed, the other two flows failed, and SiPath's
-layouts were the smallest. At ORFS's own 3.6 ns clock for aes, no flow passed,
-and SiPath came closest. The method is under [Results](#results).
+**SiPath passed the common layout checks on gcd8 and 8 ns AES.**
+SiPath, OpenROAD-flow-scripts (ORFS) and LibreLane received the same RTL,
+constraints and CPU budget. The judge used SiPath extraction and signoff
+on each routed database, including a fresh GDS stream and nine timing
+corners. The originating flow's exit code and RTL equivalence result are
+reported separately. The 8 ns AES layout passed while SiPath exited 3
+because its equivalence check timed out. No layout passed at 3.6 ns.
+
+The table shows one recorded run per row. “Unreported” means the record
+contains no equivalence result. See [Results](#results) for the treatment
+of the original GDS, run times and repeat counts.
 
 <!-- table:flows_readme -->
-| design (clock) | flow | signoff, all 9 corners | setup WNS tt / ss / ff (ns) | slew / cap / fanout violations | cell area (µm²) | wirelength (µm) | power (mW) | wall (s) | commit |
-|---|---|---|---|---|---|---|---|---|---|
-| gcd8 (10 ns) | **SiPath** | **passes** | +6.83 / +3.85 / +7.98 | 0 / 0 / 0 | 1,690 | 3,537 | 0.423 | 51 | b83e083e9b87 |
-| gcd8 (10 ns) | ORFS | fails: slew/cap/fanout | +7.27 / +4.59 / +8.08 | 38 / 0 / 0 | 1,897 | 4,292 | 0.323 | 24 | b83e083e9b87 |
-| gcd8 (10 ns) | LibreLane | fails: slew/cap/fanout | +6.61 / +3.37 / +7.78 | 33 / 0 / 0 | 2,308 | 4,098 | 0.439 | 48 | b83e083e9b87 |
-| aes (8 ns) | **SiPath** | **passes** | +2.71 / +0.03 / +3.74 | 0 / 0 / 0 | 94,190 | 529,087 | 21.9 | 6,278 | 57c946e51646 |
-| aes (8 ns) | ORFS | fails: setup, slew/cap/fanout | +2.51 / −1.67 / +3.75 | 3,712 / 1 / 0 | 97,826 | 531,380 | 25.8 | 842 | c44e592202d4 |
-| aes (8 ns) | LibreLane | fails: density, setup, slew/cap/fanout | +1.82 / −1.81 / +3.29 | 3,508 / 0 / 11 | 115,696 | 596,690 | 29.5 | 4,984 | c44e592202d4 |
-| aes (3.6 ns, ORFS's clock) | **SiPath** | fails: setup | +0.18 / −2.39 / +0.87 | 0 / 0 / 0 | 144,260 | 594,302 | 66.6 | 3,049 | 57c946e51646 |
-| aes (3.6 ns, ORFS's clock) | ORFS | fails: setup, slew/cap/fanout | −0.31 / −4.01 / +0.77 | 1,449 / 1 / 0 | 116,652 | 577,164 | 65.7 | 834 | b83e083e9b87 |
-| aes (3.6 ns, ORFS's clock) | LibreLane | fails: density, setup, slew/cap/fanout | −2.01 / −6.31 / −0.44 | 3,580 / 0 / 12 | 115,501 | 595,245 | 65.4 | 933 | b83e083e9b87 |
+| design (clock) | flow | common layout judge | flow exit | RTL equivalence | setup WNS tt / ss / ff (ns) | slew / cap / fanout violations | cell area (µm²) | wirelength (µm) | power (mW) | wall (s) | commit |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| gcd8 (10 ns) | **SiPath** | **passes** | 0 | bounded (10 cycles) | +6.83 / +3.85 / +7.98 | 0 / 0 / 0 | 1,690 | 3,537 | 0.423 | 51 | b83e083e9b87 |
+| gcd8 (10 ns) | ORFS | fails: slew/cap/fanout | 0 | unreported | +7.27 / +4.59 / +8.08 | 38 / 0 / 0 | 1,897 | 4,292 | 0.323 | 24 | b83e083e9b87 |
+| gcd8 (10 ns) | LibreLane | fails: slew/cap/fanout | 0 | unreported | +6.61 / +3.37 / +7.78 | 33 / 0 / 0 | 2,308 | 4,098 | 0.439 | 48 | b83e083e9b87 |
+| aes (8 ns) | **SiPath** | **passes** | 3 | inconclusive (timeout) | +2.71 / +0.03 / +3.74 | 0 / 0 / 0 | 94,190 | 529,087 | 21.9 | 6,278 | 57c946e51646 |
+| aes (8 ns) | ORFS | fails: setup, slew/cap/fanout | 0 | unreported | +2.51 / −1.67 / +3.75 | 3,712 / 1 / 0 | 97,826 | 531,380 | 25.8 | 842 | c44e592202d4 |
+| aes (8 ns) | LibreLane | fails: density, setup, slew/cap/fanout | 0 | unreported | +1.82 / −1.81 / +3.29 | 3,508 / 0 / 11 | 115,696 | 596,690 | 29.5 | 4,984 | c44e592202d4 |
+| aes (3.6 ns, ORFS's clock) | **SiPath** | fails: setup | 1 | proved by induction | +0.18 / −2.39 / +0.87 | 0 / 0 / 0 | 144,260 | 594,302 | 66.6 | 3,049 | 57c946e51646 |
+| aes (3.6 ns, ORFS's clock) | ORFS | fails: setup, slew/cap/fanout | 0 | unreported | −0.31 / −4.01 / +0.77 | 1,449 / 1 / 0 | 116,652 | 577,164 | 65.7 | 834 | b83e083e9b87 |
+| aes (3.6 ns, ORFS's clock) | LibreLane | fails: density, setup, slew/cap/fanout | 2 | unreported | −2.01 / −6.31 / −0.44 | 3,580 / 0 / 12 | 115,501 | 595,245 | 65.4 | 933 | b83e083e9b87 |
 <!-- /table -->
 
 ## Why SiPath
@@ -165,8 +170,9 @@ Other commands:
 - the same top routing layer and power-grid style;
 - the same Docker CPU, memory and time budget.
 
-Then one judge checks every final layout the same way. A layout passes when it
-has:
+The common judge reads each producer's database and netlist, runs extraction
+and streams its own GDS. A pass applies to that reconstructed layout. The
+judge evaluates all of the following conditions.
 
 - no KLayout DRC errors, and metal density within the limits;
 - an LVS match (KLayout or Netgen);
@@ -192,7 +198,7 @@ are only indicative.
 
 What the table shows:
 
-- **SiPath's layouts passed; the other flows' layouts did not.**
+- **Only SiPath passed the layout checks on gcd8 and 8 ns AES.**
   - On gcd8, ORFS and LibreLane failed only on slew violations at the slow
     corner, because they repair design rules at the typical corner only.
   - On aes at 8 ns, SiPath met setup and hold on all nine corners with no
@@ -210,9 +216,9 @@ What the table shows:
 - **SiPath reports the same numbers as the judge.** SiPath's own signoff and
   the judge give the same slack to the last digit. ORFS reports the typical
   corner only.
-- **A clean run takes more wall time.** SiPath took longer than ORFS and
+- **SiPath took more wall time.** SiPath took longer than ORFS and
   LibreLane on every workload in the table. Its wall time includes its own
-  signoff, repair at every corner and the equivalence proof. Its aes runs
+  signoff, repair at every corner and the equivalence check. Its aes runs
   shared the machine with other jobs (one-minute load up to 32 on 18 cores at
   the start or end of a run): an earlier aes run at 8 ns took 2,134 s at a
   load of 2 to 5. A first run at 8 ns in this

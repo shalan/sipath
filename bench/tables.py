@@ -205,10 +205,23 @@ def _mw(watts) -> str:
     return f"{watts * 1e3:#.3g}".rstrip(".")
 
 
+def _equivalence(flow_result: dict) -> str:
+    """The producer's proof scope, independent of the layout judge."""
+    result = (flow_result.get("equivalence") or {}).get("result") or ""
+    if result.startswith("inconclusive"):
+        return "inconclusive (timeout)" if "timeout" in result else "inconclusive"
+    bounded = re.match(r"equivalent for (\d+) cycles?", result)
+    if bounded:
+        return f"bounded ({bounded[1]} cycles)"
+    if result.startswith("equivalent by "):
+        return "proved by induction"
+    return result.replace("|", "/") or "unreported"
+
+
 def table_flows() -> str:
     """SiPath, ORFS and LibreLane under one judge (bench/flow_compare.py): the latest run of each flow on each
     workload, its verdict over every run recorded."""
-    head = ("| design (clock) | flow | signoff, all 9 corners | setup WNS tt / ss / ff (ns) | slew / cap / fanout "
+    head = ("| design (clock) | flow | common layout judge | flow exit | RTL equivalence | setup WNS tt / ss / ff (ns) | slew / cap / fanout "
             "violations | cell area (µm²) | wirelength (µm) | power (mW) | wall (s) | commit |")
     lines = [head, "|" + "---|" * (head.count("|") - 1)]
     for wl, label in FLOW_ROWS:
@@ -227,7 +240,9 @@ def table_flows() -> str:
             power = j.get("power_total_w")
             commit = r.get("sipath_commit") or "unrecorded"
             commit = commit.replace("-dirty", "*")
-            lines.append(f"| {label} | {name} | {verdict} | {wns} | {drv} | {_num(j.get('cell_area_um2'))} | "
+            producer = r.get("flow_result") or {}
+            lines.append(f"| {label} | {name} | {verdict} | {_num(producer.get('exit'))} | "
+                         f"{_equivalence(producer)} | {wns} | {drv} | {_num(j.get('cell_area_um2'))} | "
                          f"{_num(j.get('wirelength_um'))} | {_mw(power)} | "
                          f"{_num((r.get('flow_result') or {}).get('wall_s'))} | {commit} |")
     return "\n".join(lines)
