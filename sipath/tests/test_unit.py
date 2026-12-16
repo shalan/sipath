@@ -4830,6 +4830,23 @@ class Verdict(unittest.TestCase):
             v = verdict.verify(g)  # the layout changed: the informational rerun is what was checked on it
             self.assertEqual(v["checks"]["setup"]["attempt"], "timing_audit.0")
 
+    def test_signoff_cannot_replace_core_verdict_or_metadata(self):
+        from sipath import registry, verdict
+        for name in ("equivalence", "precheck", "precheck:area", "signoff evidence (audit.0)",
+                     "timing", "checks", "required", "gds", "seconds", "pass", "failures", ""):
+            with self.subTest(name=name), self.assertRaisesRegex(registry.RegistryError, "reserved"):
+                registry.register_check(name, lambda ctx, summary: {"pass": True}, replace=True)
+        with tempfile.TemporaryDirectory() as td:
+            for order in (["equivalence", "drc"], ["drc", "equivalence"]):
+                path = self.signoff(td, "collision", checks=order, equivalence={"pass": True})
+                graph = self.chain(td, {"result": "inconclusive (3 of 27 signal pairs unproven)"}, path)
+                result = verdict.verify(graph)
+                self.assertEqual(verdict.exit_code(result), 3)
+                self.assertEqual(result["checks"]["equivalence"]["attempt"], "synth.0")
+                self.assertIn("reserved", result["checks"]["signoff evidence (signoff.0)"]["detail"])
+                with self.assertRaisesRegex(ValueError, "reserved"):
+                    verdict.signoff_evidence({"signoff": path}, {})
+
     def test_driver_repair_stop_is_a_note(self):
         """#134: the reason driver-repair passes stopped short of the core is in the verdict's notes."""
         from sipath import verdict
