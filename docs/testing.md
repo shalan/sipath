@@ -111,6 +111,13 @@ Netgen LVS, for the same source commit and child digest on each platform.
   Alongside it, `fabulous-plugin` and `bambu-plugin` test those plugins. SiFT,
   the design-for-test plugin, is tested in its own repository
   ([shalan/sift-dft](https://github.com/shalan/sift-dft)), against sipath's main.
+- **`plugin-live`** runs nightly and on manual dispatch. Separate jobs install
+  Bambu and FABulous from distributions and run their physical suites outside
+  the checkout with SKY130A and the locked AMD64 image. Skipped or empty suites
+  fail qualification. A failed job retains its run logs for seven days.
+  To repeat locally, install the plugin and its prerequisites, then run
+  `SIPATH_PLUGIN_LIVE=1 python -I scripts/plugin_live.py bambu` (or `fabulous`).
+  Set `SIPATH_PLUGIN_KEEP` to an existing directory to preserve the work.
 - **`live`** runs nightly and on demand (a dispatch may name classes; each runs
   in its own group's job): the configured image (the qualified SiPath tools
   image, which carries Magic and cf-precheck) and the locked open_pdks

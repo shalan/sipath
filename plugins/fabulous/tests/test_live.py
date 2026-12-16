@@ -1,4 +1,5 @@
 """Routed hierarchy, strict grid signoff and incremental tile builds on SKY130A."""
+from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
@@ -15,7 +16,8 @@ EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 @unittest.skipUnless(os.getenv("SIPATH_PLUGIN_LIVE") == "1", "set SIPATH_PLUGIN_LIVE=1 for physical signoff")
 class LiveFabric(unittest.TestCase):
     def test_four_instances_and_selective_tile_rebuild(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        keep = os.environ.get("SIPATH_PLUGIN_KEEP")
+        with (nullcontext(tempfile.mkdtemp(dir=keep)) if keep else tempfile.TemporaryDirectory()) as tmp:
             root = Path(tmp).resolve()
             source, work = root / "example", root / "build"
             shutil.copytree(EXAMPLES, source)
