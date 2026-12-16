@@ -184,21 +184,16 @@ def dont_use(pdk, d) -> list[str]:
 
 def clock_period_ps(sdc: str, port: str | None = None) -> float | None:
     """Read a whole numeric create_clock period in ns, with simple Tcl bindings.
-    Without a port use the first clock. A requested port must have exactly one definition.
+    Without a port use the first clock if possible branches agree on its period.
+    A requested port must have exactly one definition.
     Leave full Tcl evaluation to STA.
     """
     import math
-    from .sdc import _PORTS, _SET, _subst, clock_commands
-    env, periods = {}, []
+    from .sdc import _PORTS, _subst, clock_definitions
+    periods = []
     with open(sdc) as f:
-        commands = clock_commands(f.read())
-    for line in commands:
-        binding = _SET.fullmatch(line)
-        if binding:
-            env[binding[1]] = _subst(binding[2], env)
-            continue
-        if not re.match(r"^create_clock\s", line):
-            continue
+        definitions = clock_definitions(f.read(), first_only=port is None)
+    for line, env in definitions:
         if port is not None:
             expanded = _subst(line, env)
             targets = [name for p in _PORTS.findall(expanded) for name in p.strip('{}"').split()]
@@ -216,8 +211,8 @@ def clock_period_ps(sdc: str, port: str | None = None) -> float | None:
         if not math.isfinite(ps) or ps <= 0:
             return None
         periods.append(ps)
-        if port is None:
-            return ps
+    if port is None and len(set(periods)) == 1:
+        return periods[0]
     return periods[0] if len(periods) == 1 else None
 
 

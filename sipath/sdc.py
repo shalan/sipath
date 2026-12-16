@@ -163,12 +163,8 @@ def _subst(text: str, env: dict[str, str]) -> str:
     return re.sub(r"\$\{?(\w+)\}?", lambda m: env.get(m.group(1), m.group(0)), text)
 
 
-def clock_commands(text: str) -> list[str]:
-    """Split top-level Tcl commands without evaluating SDC or substitutions.
-
-    Clock discovery and period extraction must see identical command boundaries.
-    Leave the conservative dependency scanner independent of this limited reader.
-    """
+def _split_tcl(text: str, *, words=False) -> list[str]:
+    """Split a script into commands or a single command into its top-level words."""
     text = text.replace("\\\n", " ")
     commands, stack = [], []
     start, escaped, comment = 0, False, False
@@ -192,9 +188,9 @@ def clock_commands(text: str) -> list[str]:
             continue
         elif ch in ('"', "{"):
             stack.append('"' if ch == '"' else "}")
-        elif not stack and ch == "#" and not text[start:i].strip():
+        elif not stack and not words and ch == "#" and not text[start:i].strip():
             comment = True
-        elif not stack and ch in ";\n":
+        elif not stack and (ch.isspace() if words else ch in ";\n"):
             if command := text[start:i].strip():
                 commands.append(command)
             start = i + 1
@@ -205,19 +201,83 @@ def clock_commands(text: str) -> list[str]:
     return commands
 
 
+def clock_commands(text: str) -> list[str]:
+    """Split at command boundaries without executing Tcl or its substitutions."""
+    return _split_tcl(text)
+
+
+def _clock_bodies(command, env):
+    """Visit script arguments only. Conditions, list data and other braced words are not scripts."""
+    words = _split_tcl(command, words=True)
+    if words[0] == "foreach":
+        if len(words) < 4 or not words[-1].startswith("{"):
+            return
+        body = words[-1][1:-1]
+        # Resolve simple literal lists. For computed collections still find
+        # literal clocks in the body, without guessing the iteration values.
+        if len(words) == 4 and re.fullmatch(r"\w+", words[1]) and re.fullmatch(r"\{[-.\w\s]*\}", words[2]):
+            for value in words[2][1:-1].split():
+                yield body, {**env, words[1]: value}
+        else:
+            local = env.copy()
+            for varlist in words[1:-1:2]:
+                for var in varlist.strip("{}").split():
+                    local.pop(var, None)
+            yield body, local
+        return
+
+    # if expression ?then? body ?elseif expression ?then? body ...? ?else? ?body?
+    i = 0
+    while i < len(words) and words[i] in ("if", "elseif"):
+        i += 2  # skip the condition
+        if i < len(words) and words[i] == "then":
+            i += 1
+        if i >= len(words) or not words[i].startswith("{"):
+            return
+        yield words[i][1:-1], env.copy()
+        i += 1
+    if i < len(words) and words[i] == "else":
+        i += 1
+    if i == len(words) - 1 and words[i].startswith("{"):
+        yield words[i][1:-1], env.copy()
+
+
+def clock_definitions(text, env=None, *, first_only=False):
+    """Visit create_clock commands with their bindings, including possible alternatives.
+
+    For ABC, consider the first clock in each branch before choosing a period.
+    For port discovery, keep all clocks. No conditions or substitutions are executed.
+    """
+    if env is None:
+        env = {}
+    for line in clock_commands(text):
+        if binding := _SET.fullmatch(line):
+            env[binding[1]] = _subst(binding[2], env).strip()
+        elif re.match(r"^create_clock\s", line):
+            yield line, env.copy()
+            if first_only:
+                return
+        elif re.match(r"^(?:if|foreach)\s", line):
+            changed = set()
+            found = False
+            for body, local in _clock_bodies(line, env):
+                for definition in clock_definitions(body, local, first_only=first_only):
+                    found = True
+                    yield definition
+                changed.update(k for k in env if env[k] != local.get(k))
+            if first_only and found:
+                return
+            # A conditional assignment can make an earlier value uncertain.
+            for key in changed:
+                env.pop(key)
+
+
 def clock_ports(path: str) -> list[str]:
     """Clock ports of the ``create_clock`` commands of an SDC file, in order, each once."""
-    env: dict[str, str] = {}
     out: list[str] = []
     with open(path, errors="replace") as f:
-        commands = clock_commands(f.read())
-    for line in commands:
-        m = _SET.match(line)
-        if m:
-            env[m.group(1)] = _subst(m.group(2), env).strip()
-            continue
-        if not re.match(r"^\s*create_clock\b", line):
-            continue
+        definitions = clock_definitions(f.read())
+    for line, env in definitions:
         for p in _PORTS.findall(_subst(line, env)):
             for name in p.strip("{}\"").split():
                 if not name.startswith("$") and name not in out:
