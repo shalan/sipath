@@ -88,6 +88,7 @@ def _download(host, repo, layer, path, log, tries: int = 8) -> str:
     if os.path.isfile(path) and _sha256(path) == layer["digest"]:
         return path
     part = path + ".part"
+    last_error = None
     for attempt in range(1, tries + 1):
         start = os.path.getsize(part) if os.path.isfile(part) else 0
         try:
@@ -100,10 +101,16 @@ def _download(host, repo, layer, path, log, tries: int = 8) -> str:
                         f.write(b)
             if os.path.getsize(part) >= layer.get("size", 0):
                 break
-            log(f"    cut at {os.path.getsize(part) / 1e6:.0f} MB, resuming")
-        except (OSError, urllib.error.URLError, http.client.HTTPException) as e:
-            log(f"    try {attempt}: {e}; resuming")
+            last_error = EOFError(f"short response, expected {layer['size']} bytes")
+        except (OSError, urllib.error.URLError, http.client.HTTPException) as exc:
+            last_error = exc
+        if attempt < tries:
+            log(f"    try {attempt}: {last_error}, resuming")
             time.sleep(min(30, 2 * attempt))
+    else:
+        received = os.path.getsize(part) if os.path.isfile(part) else 0
+        raise RuntimeError(f"layer {layer['digest']}: download failed after {tries} attempts "
+                           f"({received} bytes received): {last_error}") from last_error
     if _sha256(part) != layer["digest"]:
         os.remove(part)
         raise RuntimeError(f"layer {layer['digest']}: downloaded data does not match its digest")
