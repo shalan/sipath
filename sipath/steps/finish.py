@@ -167,10 +167,9 @@ def views(ctx):
             a = a.parent
         report = a and (a.outputs or {}).get("signoff")
         ref = os.path.join(os.path.dirname(report), f"{top}.cdl") if report else None
-        from ..verdict import signoff_evidence
+        from ..verdict import signoff_evidence, signoff_failures
         from ..fingerprint import file_hash
-        lvs_failed = any(f.split(":")[0] == "lvs" for f in (signoff_evidence(a.outputs, a.metrics) or {})
-                         .get("failures", [])) if a is not None else False
+        lvs_failed = a is not None and "lvs" in signoff_failures(signoff_evidence(a.outputs, a.metrics) or {})
         if not ref or not os.path.isfile(ref):
             if not lvs_failed:  # a failed LVS may stop before writing it (views then go unpublished)
                 raise RuntimeError(f"views: LVS passed in {lvs_by} but its reference netlist {ref} is missing: "

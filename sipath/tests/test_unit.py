@@ -5077,6 +5077,26 @@ class Verdict(unittest.TestCase):
                                                         "params": {}, "outputs": {}, "status": st}])
                 self.assertEqual(verdict.verify(g2)["execution"], want)
 
+    def test_signoff_failure_uses_the_full_check_id(self):
+        from sipath import verdict
+        with tempfile.TemporaryDirectory() as td:
+            for extra in ({}, {"failure_ids": ["soc:scan"]}):
+                path = self.signoff(td, "scan", checks=["soc", "soc:scan"], required=["soc:scan"],
+                                    failures=["soc:scan: reason: detail"], **extra)
+                graph = self.chain(td, {"result": "equivalent for 10 cycles from reset"}, path)
+                result = verdict.verify(graph)
+                self.assertEqual(verdict.exit_code(result), 1)
+                self.assertEqual(result["checks"]["soc:scan"]["status"], "failed")
+                self.assertEqual(result["checks"]["soc"]["status"], "passed")
+                attempt = types.SimpleNamespace(id="test", outputs={"signoff": path}, metrics={}, parent=None)
+                self.assertFalse(verdict.layout_verdict(attempt)["pass"])
+                _write_json(path, dict(_read_json(path), **{"pass": True}))
+                self.assertEqual(verdict.exit_code(verdict.verify(graph)), 3)
+            for extra in ({}, {"failure_ids": []}, {"failure_ids": ["missing"]}):
+                path = self.signoff(td, "bad", checks=["soc", "soc: scan"], failures=["soc: scan: bad"], **extra)
+                with self.assertRaises(ValueError):
+                    verdict.signoff_evidence({"signoff": path}, {})
+
     def test_a_change_after_a_check_makes_it_stale(self):
         """An ECO after signoff: the signoff described the design before it; the run does not inherit its pass."""
         from sipath import verdict

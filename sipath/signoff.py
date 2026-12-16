@@ -1200,6 +1200,8 @@ def run(ctx) -> dict:
     checks = list(p.get("checks", DEFAULT_CHECKS))
     required = [c for c in p.get("require", DEFAULT_REQUIRED) if c in checks]
     from . import registry
+    if "failure_ids" in checks:
+        raise ValueError("failure_ids is reserved for signoff metadata")
     bad = sorted(set(checks) - set(ALL_CHECKS) - set(registry.CHECKS))
     if bad:
         raise ValueError(f"unknown signoff checks {bad}; known: {list(ALL_CHECKS) + sorted(registry.CHECKS)}")
@@ -1394,6 +1396,9 @@ def run(ctx) -> dict:
                 failures.append(f"harness: {summary['harness']['reason']}, e.g. {summary['harness']['missing'][:3]}")
         else:
             summary["harness"] = {"pass": True, "skipped": "no harness"}
+    # Built-in messages have fixed, colon-free rule names. Capture plugin IDs
+    # directly, before rendering messages that may themselves contain colons.
+    failure_ids = [message.partition(":")[0] for message in failures]
     for name, fn in registry.CHECKS.items():  # plugin checks, after the built-in ones
         if name not in checks:
             continue
@@ -1405,9 +1410,11 @@ def run(ctx) -> dict:
         timings[name] = round(time.time() - t, 1)
         if not res["pass"]:
             failures.append(f"{name}: {res.get('reason') or 'failed'}")
+            failure_ids.append(name)
     timings["wall"] = round(time.time() - t0, 1)
     summary["failures"] = failures
-    failed_required = [f for f in failures if f.split(":")[0] in required]
+    summary["failure_ids"] = failure_ids
+    failed_required = [f for c, f in zip(failure_ids, failures) if c in required]
     summary["pass"] = not failed_required
     summary["seconds"] = timings
     path = ctx.path("signoff.json")
