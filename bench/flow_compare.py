@@ -51,6 +51,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -503,18 +504,38 @@ def one(w: dict, flow: str, cfg: str, n: int, out: str, budget: dict, plat: str,
                "flow_result": r}
     layout_ok = bool(r.get("odb") and os.path.isfile(r["odb"]) and r.get("gds") and os.path.isfile(r["gds"]))
     rec.setdefault("load_avg_end", [round(x, 1) for x in os.getloadavg()])
-    rec["outputs"] = {k: sha256(r.get(k)) for k in ("gds", "odb", "netlist")}
+    outputs = {k: sha256(r.get(k)) for k in ("gds", "odb", "netlist")}
+    if judge_only:
+        recorded = rec.get("outputs") or {}
+        changed = [k for k, h in outputs.items() if not h or recorded.get(k) != h]
+        if changed:
+            reason = "missing, changed or unrecorded producer artifacts: " + ", ".join(changed)
+            print(f"{w['name']} {cfg} {flow}.{n}: REPLAY REFUSED ({reason}). Original record retained.", flush=True)
+            return {**rec, "pass": False, "judge": {"pass": False, "reason": reason},
+                    "artifact_integrity": {"pass": False, "changed": changed}}
+    else:
+        rec["outputs"] = outputs
+    rec["artifact_integrity"] = {"pass": all(outputs.values())}
     if r.get("timed_out"):
         rec["judge"] = {"pass": False, "reason": f"timed out after {r['wall_s']} s"}
     elif not layout_ok:
         rec["judge"] = {"pass": False, "reason": "no final GDS and database (a missing file is a failed run)"}
     else:
         print(f"{w['name']} {cfg} {flow}.{n}: flow exit {r['exit']} in {r['wall_s']} s; judging", flush=True)
-        rec["judge"] = judge(w, r, d, budget, plat)
-    rec["own_report"] = own_report(flow, r, d)
+        where = d
+        if judge_only:
+            where = tempfile.mkdtemp(prefix="replay-", dir=d)
+            rec.setdefault("judge_history", []).append(rec["judge"])
+        rec["judge"] = judge(w, r, where, budget, plat)
+        rec["judge"]["provenance"] = {"directory": os.path.relpath(where, d), "sipath_commit": _commit(),
+                                      "tools": tool_versions("sipath"), "platform": plat,
+                                      "sdc_sha256": sha256(w["sdc"])}
+    if not judge_only:
+        rec["own_report"] = own_report(flow, r, d)
     rec["pass"] = bool(rec["judge"].get("pass"))
-    with open(rec_path, "w") as f:
+    with tempfile.NamedTemporaryFile(mode="w", dir=d, delete=False) as f:
         json.dump(rec, f, indent=1)
+    os.replace(f.name, rec_path)
     j = rec["judge"]
     print(f"{w['name']} {cfg} {flow}.{n}: {'PASS' if rec['pass'] else 'FAIL'}"
           + (f" ({'; '.join(j.get('blocking') or [])[:200] or j.get('reason', '')})" if not rec["pass"] else ""),
