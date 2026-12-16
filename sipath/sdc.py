@@ -223,11 +223,15 @@ def _clock_values(text, env):
     return tuple(_subst(text, {**fixed, key: value}) for value in env[key])
 
 
-def clock_targets(line, env, *, bare=False):
-    """Expand each target separately. A single create_clock can name several possible ports."""
+def clock_targets(line, env, *, bare=False, last=False):
+    """Expand each target separately. A single create_clock can name several possible ports; ``last`` takes the
+    alternative assigned last in the file that has no unresolved variable."""
     words = _split_tcl(line, words=True)
     for i, word in enumerate(words):
-        for value in _clock_values(word, env):
+        values = _clock_values(word, env)
+        if last:
+            values = [value for value in values if "$" not in value][-1:]
+        for value in values:
             targets = _PORTS.findall(value)
             if bare and not targets and i == len(words) - 1:
                 targets = [value]
@@ -261,13 +265,15 @@ def _clock_branches(branches, env, first_only):
     exits = []
     for body, local in branches:
         if not (yield from clock_definitions(body, local, first_only=first_only)):
-            exits.append(local)
+            # a path that assigns nothing keeps the values from before the block: they come first
+            exits.insert(len(exits) if body.strip() else 0, local)
     if not exits:
         return True
     # A missing binding contributes no literal (e.g. a guarded default).
     # An explicit dynamic assignment remains an unresolved alternative.
     for name in set().union(*exits):
-        env[name] = tuple(dict.fromkeys(value for local in exits for value in local.get(name, ())))
+        values = [value for local in exits for value in local.get(name, ())]
+        env[name] = tuple(dict.fromkeys(reversed(values)))[::-1]  # each once, where it was assigned last
     return False
 
 
@@ -316,12 +322,15 @@ def clock_definitions(text, env=None, *, first_only=False):
 
 
 def clock_ports(path: str) -> list[str]:
-    """Clock ports of the ``create_clock`` commands of an SDC file, in order, each once."""
+    """Clock ports of the ``create_clock`` commands of an SDC file, in order, each once.
+
+    A command whose port was chosen in a conditional makes one clock, so it gives one port: the literal assigned
+    last. Returning every alternative would name ports the netlist lacks, and CTS stops on those."""
     out: list[str] = []
     with open(path, errors="replace") as f:
         definitions = clock_definitions(f.read())
     for line, env in definitions:
-        for name in clock_targets(line, env):
+        for name in clock_targets(line, env, last=True):
             if "$" not in name and name not in out:
                 out.append(name)
     return out

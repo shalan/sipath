@@ -4633,16 +4633,26 @@ class SdcClocks(unittest.TestCase):
                             "elseif {$b} {set pins [get_ports {clk0 clk1}]} "
                             "else {set pins [get_ports clk]}\n"
                             "set targets $pins; create_clock -period 5 $targets\n")
-            self.assertEqual(sdc.clock_ports(path), ["CLK", "clk0", "clk1", "clk"])
-            for port in sdc.clock_ports(path):
+            self.assertEqual(sdc.clock_ports(path), ["clk"])  # one clock: CTS stops on a port the netlist lacks
+            for port in ("CLK", "clk0", "clk1", "clk"):
                 self.assertEqual(synth.clock_period_ps(path, port), 5000)
             path.write_text("set pin a; if {$mode} {set pin b}; set pins [get_ports $pin]\n"
                             "set pin c; create_clock -period 5 $pins; create_clock -period 7 [get_ports $pin]")
-            self.assertCountEqual(sdc.clock_ports(path), ["a", "b", "c"])
+            self.assertEqual(sdc.clock_ports(path), ["b", "c"])
             self.assertEqual(synth.clock_period_ps(path, "c"), 7000)
             path.write_text("if {$mode} {set bank A; set bit 0} else {set bank B; set bit 1}\n"
                             "create_clock -period 5 [get_ports ${bank}${bit}]")
             self.assertTrue(set(sdc.clock_ports(path)) <= {"A0", "B1"})  # never invent A1 or B0
+            for block, port in (
+                    ("set pin clk; if {$gl} {set pin clk_gl}", "clk_gl"),
+                    ("set pin clk; if {$gl} {set pin clk_gl} else {}", "clk_gl"),
+                    ("set pin a; if {$x} {set pin b} else {set pin a}", "a"),
+                    ("if {$x} {set pin wb} else {set pin $::env(PIN)}", "wb"),  # resolved when Tcl runs: not a name
+                    ("set pin clk; if {$x} {if {$y} {set pin deep}}", "deep"),
+                    ("set pin clk; foreach p $list {set pin last}", "last")):
+                with self.subTest(block=block):
+                    path.write_text(block + "\ncreate_clock -period 5 [get_ports $pin]\n")
+                    self.assertEqual(sdc.clock_ports(path), [port])
 
     def test_clock_period_after_a_block_requires_agreement(self):
         from pathlib import Path

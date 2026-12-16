@@ -120,9 +120,10 @@ core_utilization: 0.4
 `examples/gcd8.yaml` is the same design with its flow spelled out, at 0.35
 utilization, a 6 µm core margin and `is_core: false`. Field notes:
 - **Clock ports.** SiPath reads simple SDC bindings without executing Tcl.
-  If branches select different ports, it collects each possible literal port.
-  When an SDC covers several netlists, set `clock_ports` to the ports present
-  in this design (for example, `clock_ports: [wb_clk_i]`). SiPath infers a
+  If branches assign different ports to the variable a `create_clock` uses,
+  it takes the last literal one. When an SDC covers several netlists, set
+  `clock_ports` to the ports present in this design (for example,
+  `clock_ports: [wb_clk_i]`). SiPath infers a
   period only when all alternatives resolve to the same number.
 - **Another flow's layout.** `layout: final.odb` (a routed OpenROAD database,
   from ORFS or LibreLane) with `netlist:` its final netlist starts the run
