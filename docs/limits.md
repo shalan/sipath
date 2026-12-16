@@ -4,8 +4,12 @@ Part of the [SiPath documentation](../README.md#documentation).
 
 - RTL-to-netlist equivalence is a proof only by register correspondence:
   from reset, or by induction with the RTL's never-set registers undefined
-  (their values are don't-cares); otherwise it is bounded (10 cycles from
-  reset). A design whose synthesis merges, duplicates or re-encodes
+  (their values are don't-cares). A [bounded check](synthesis.md) covers
+  `equiv_depth` cycles for one clock domain (10 by default). With multiple
+  domains it covers `2 × equiv_depth` samples (20 by default). Idle clocks
+  and reset can reduce the number of active edges in each domain. Rerun
+  older multi-clock checks that lack a recorded sample bound.
+  A design whose synthesis merges, duplicates or re-encodes
   registers can stay inconclusive. aes, whose S-box registers Yosys moves,
   is proven by the induction over undefined values.
 - Full-device LVS with the PDK's deck runs but matches neither dp8 nor the

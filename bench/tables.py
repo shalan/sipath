@@ -207,12 +207,18 @@ def _mw(watts) -> str:
 
 def _equivalence(flow_result: dict) -> str:
     """The producer's proof scope, independent of the layout judge."""
-    result = (flow_result.get("equivalence") or {}).get("result") or ""
+    eq = flow_result.get("equivalence") or {}
+    result = eq.get("result") or ""
     if result.startswith("inconclusive"):
         return "inconclusive (timeout)" if "timeout" in result else "inconclusive"
-    bounded = re.match(r"equivalent for (\d+) cycles?", result)
+    bounded = re.match(r"equivalent for (\d+) (cycle|sample)s?\b", result)
     if bounded:
-        return f"bounded ({bounded[1]} cycles)"
+        count, unit = int(bounded[1]), bounded[2]
+        domains = (eq.get("clocks") or {}).get("domains") or []
+        if len(domains) > 1 and (unit != "sample" or eq.get("samples") != count
+                                 or type(eq.get("depth")) is not int or count != 2 * eq["depth"]):
+            return "inconclusive (unverified sample bound)"
+        return f"bounded ({count} {unit}{'' if count == 1 else 's'})"
     if result.startswith("equivalent by "):
         return "proved by induction"
     return result.replace("|", "/") or "unreported"
