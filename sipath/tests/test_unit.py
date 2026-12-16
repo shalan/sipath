@@ -6776,8 +6776,11 @@ class ResumeIntegrity(unittest.TestCase):
     def test_steps_after_a_rerun_with_identical_outputs_are_reused(self):
         """#220: a step that runs again on resume and writes the same files, outputs and metrics keeps the steps
         after it; they move to its new attempt, the run says so, and the next resume reuses them as usual."""
-        def same(ctx):  # the same result whatever its parameters
+        def same(ctx):  # an implementation change can preserve the entire result
             ctx.session.responses["::flow_metrics"] = "insts 100 wns 0.1 tns 0 whs 0.1 hpwl_um 1000 std_util 0.5"
+
+        def equivalent(ctx):
+            same(ctx)
 
         def chain(f, k, fp=same, place_k=1):
             a = f.step("floorplan", fp, variants=[{"k": k}])
@@ -6786,7 +6789,7 @@ class ResumeIntegrity(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             a, b, c = chain(self.flow(td), 1)
             f2 = self.flow(td, resume=True)
-            a2, b2, c2 = chain(f2, 2)  # floorplan's variants changed: it runs again, to the same result
+            a2, b2, c2 = chain(f2, 1, fp=equivalent)  # identical parameters, new implementation
             self.assertEqual(a2.selected.id, "floorplan.1")
             self.assertEqual((b2.selected.id, c2.selected.id), (b.selected.id, c.selected.id))
             self.assertTrue(b2.resumed and c2.resumed)
@@ -6801,7 +6804,7 @@ class ResumeIntegrity(unittest.TestCase):
             self.assertEqual(next(x for x in g["attempts"] if x["id"] == "place.0")["parent"], "floorplan.1")
             self.assertEqual(f2.verification()["head"], c.selected.id)
             f3 = self.flow(td, resume=True)  # the next resume: nothing runs again
-            a3, b3, c3 = chain(f3, 2)
+            a3, b3, c3 = chain(f3, 1, fp=equivalent)
             self.assertEqual((a3.selected.id, b3.selected.id, c3.selected.id), ("floorplan.1", "place.0", "cts.0"))
             self.assertEqual((f3.stale, f3.reused), ([], []))
 
@@ -6828,6 +6831,36 @@ class ResumeIntegrity(unittest.TestCase):
             a2, b2, c2 = chain(f2, 2, place_k=2, fp=same)  # the same floorplan, but place itself changed
             self.assertEqual((b2.selected.id, c2.selected.id), ("place.1", "cts.1"))
             self.assertEqual(f2.reused, [])
+
+    def test_resume_respects_parent_and_ancestor_policy(self):
+        from sipath import verdict
+
+        def fixed(ctx):
+            ctx.metrics.update(wns=0.0, margin_ns=1.5)
+
+        def check(ctx):
+            parent = ctx.parent
+            if parent.step == "middle":
+                parent = parent.parent
+            bound = parent.params["bound"]
+            ctx.metrics["wns"] = 0.0
+            status = "passed" if parent.metrics["margin_ns"] >= bound else "failed"
+            ctx.outputs.update(bound=bound, checks={"margin": {"status": status}})
+
+        def run(td, bound, resume, extra):
+            f = self.flow(td, resume=resume)
+            self.addCleanup(f.close)
+            parent = f.step("policy", fixed, variants=[{"bound": bound}], score="setup_wns").selected
+            if extra:
+                parent = f.step("middle", fixed, parent=parent, score="setup_wns").selected
+            result = f.step("check", check, parent=parent, score="setup_wns")
+            return result.resumed, result.selected.outputs["bound"], verdict.exit_code(f.verification())
+
+        for extra in (False, True):
+            with tempfile.TemporaryDirectory() as td, tempfile.TemporaryDirectory() as clean:
+                self.assertEqual(run(td, 1, False, extra), (False, 1, 0))
+                self.assertEqual(run(td, 2, True, extra), run(clean, 2, False, extra))
+                self.assertEqual(run(td, 2, True, extra), (True, 2, 1))
 
     def test_resume_preserves_semantic_seconds(self):
         """#259: a changed producer clock must invalidate its consumer even with identical checkpoint bytes."""
