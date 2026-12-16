@@ -502,6 +502,33 @@ class LiveEquivalence(unittest.TestCase):
                 with self.subTest(top=top, mode=mode), self.assertRaisesRegex(RuntimeError, "differs from the RTL"):
                     self.check(top, gate, {"equiv": mode})
 
+    def test_bounded_check_finds_a_difference_on_the_seventh_clock_edge(self):
+        """#269: a short trace cannot reach the alarm. Both bounded paths must reach it at default depth."""
+        header = ("module late_edge(ca, cb, rst_n, q, alarm);\n  input ca;\n  input cb;\n  input rst_n;\n"
+                  "  output q;\n  output alarm;\n")
+        self.RTL = {"late_edge": header + """
+  reg q, alarm;
+  reg [2:0] k;
+  always @(posedge ca or negedge rst_n) if (!rst_n) q <= 0; else q <= 1;
+  always @(posedge cb or negedge rst_n)
+    if (!rst_n) begin k <= 0; alarm <= 0; end
+    else begin k <= k + 1; alarm <= (k == 6); end
+endmodule
+"""}
+        # The gate netlist ties the alarm's D low and eliminates the unused counter.
+        gate = header + """  wire hi, lo;
+  sky130_fd_sc_hd__conb_1 tie (.HI(hi), .LO(lo));
+  sky130_fd_sc_hd__dfrtp_1 qa (.CLK(ca), .D(hi), .RESET_B(rst_n), .Q(q));
+  sky130_fd_sc_hd__dfrtp_1 qb (.CLK(cb), .D(lo), .RESET_B(rst_n), .Q(alarm));
+endmodule
+"""
+        for mode in ("bounded", "auto"):
+            with self.subTest(mode=mode), self.assertRaisesRegex(RuntimeError, "differs from the RTL within 20 samples"):
+                self.check("late_edge", gate, {"equiv": mode})
+        short = self.check("late_edge", gate, {"equiv": "bounded", "equiv_depth": 5})
+        self.assertEqual(short["result"], "equivalent for 10 samples from reset")
+        self.assertEqual((short["depth"], short["samples"]), (5, 10))
+
     def test_a_register_moved_across_a_clock_crossing_is_found(self):
         """b takes din through a register of its own clock instead of a: equal whenever both clocks tick
         together (the old check proved it), different once clk_a stops while clk_b runs."""

@@ -517,8 +517,8 @@ def equiv_script(pdk, d, netlist: str, rtlil: str, json_path: str, fe: str = "yo
 
 
 def bounded_sat_script(rtlil: str, flops: dict, depth: int, reset: tuple[str, int] | None, timeout: int) -> str:
-    """Yosys script: the miter of ``equiv_script`` checked from power-up for ``depth`` clock cycles, reset held
-    in the first: equal outputs in every cycle of every input sequence, wherever the RTL's are defined. The
+    """Yosys script: the miter of ``equiv_script`` checked from power-up for ``depth`` SAT steps, reset held
+    in the first: equal outputs in every step of every input sequence, wherever the RTL's are defined. The
     RTL's flops start undefined (``-set-all-undef-at 1``: a register it never set is a don't-care); the
     netlist's start at any defined value (``-set-def-at 1``), as hardware powers up: every power-up state is
     covered, without the netlist's gates spreading an undefined value further than the RTL's muxes do (#157:
@@ -1158,7 +1158,8 @@ def _equivalence(ctx, netlist: str, macro_sep: str = "__", ticks: bool = False) 
     pair is equal for ``INDUCT_SEQ`` cycles, they stay equal for every input sequence) and the base from reset
     (``_base``: every pair equal in those first cycles, for every input sequence and power-up state). When
     pairs stay unproven, the base does not hold or either times out, the bounded miter from reset for
-    ``equiv_depth`` cycles decides (a counterexample fails the step). A netlist register that powers up in
+    ``equiv_depth`` cycles (twice as many samples for multiple domains) decides. A counterexample fails
+    the step. A netlist register that powers up in
     a state the RTL cannot be in (#124: an unreset flop where the RTL has a constant) passes the step but
     fails the base, and the bounded check finds the difference. A register synthesis moved through
     logic (aes: the S-box output registered instead of its input) has no RTL register to share its power-up
@@ -1201,15 +1202,15 @@ def _equivalence(ctx, netlist: str, macro_sep: str = "__", ticks: bool = False) 
     res = _bounded(ctx, netlist, depth, reset, timeout, macro_sep, ticks)
     if res["result"].startswith("inconclusive"):  # no counterexample within the time: prove it another way
         ind = _induct(ctx, netlist, timeout, reset, macro_sep, ticks)
-        res = {**ind, "bounded": {"result": res["result"], "depth": depth, "log": res["log"]}, "depth": depth,
-               "reset": res["reset"]}
+        bounded = {k: res[k] for k in ("result", "depth", "samples", "log") if k in res}
+        res = {**ind, "bounded": bounded, "depth": depth, "reset": res["reset"]}
         return _on_inconclusive(res, p, timeout)
     return res
 
 
 def _bounded(ctx, netlist: str, depth: int, reset: tuple[str, int] | None, timeout: int, macro_sep: str = "__",
              ticks: bool = False) -> dict:
-    """The miter from reset for ``depth`` cycles: equivalent, or inconclusive (timeout); a counterexample raises.
+    """The bounded miter from reset: equivalent, or inconclusive (timeout); a counterexample raises.
     The miter is built first (equiv_miter.*: its RTLIL and flop names), then checked (equiv.*)."""
     import json
     d, pdk = ctx.design, ctx.pdk
@@ -1228,9 +1229,13 @@ def _bounded(ctx, netlist: str, depth: int, reset: tuple[str, int] | None, timeo
     except Exception as e:  # noqa: BLE001
         raise RuntimeError(f"synth: equivalence check did not run to a result: the miter was not built "
                            f"(log {ctx.path('equiv_miter.log')}): {str(e)[:300]}") from e
+    # With clk2fflogic, a clock must return to the opposite level between active edges.
+    # Budget two samples per depth unit. Reset and idle clocks can reduce the actual edge count.
+    steps = 2 * depth if ticks else depth
+    bound = f"{steps} samples" if ticks else f"{depth} cycles"
     script = ctx.path("equiv.ys")
     with open(script, "w") as f:
-        f.write(bounded_sat_script(rtlil, flops, depth, reset, timeout))
+        f.write(bounded_sat_script(rtlil, flops, steps, reset, timeout))
     log = ctx.path("equiv.log")
     try:
         yosys.script(ctx, script, log, ctx.path("equiv.out"))
@@ -1246,16 +1251,18 @@ def _bounded(ctx, netlist: str, depth: int, reset: tuple[str, int] | None, timeo
             text = fh.read()
     res = {"depth": depth, "reset": f"{reset[0]}={reset[1]}" if reset else None, "log": log,
            "flops": {k: len(v) for k, v in flops.items()}}
+    if ticks:
+        res["samples"] = steps
     if "SAT proof finished - no model found: SUCCESS" in text:
         if "SAT solving finished - model found:" not in text:  # the assumptions contradict: a proof of nothing
             raise RuntimeError(f"synth: equivalence check did not run to a result: no power-up state satisfies "
                                f"its assumptions (log {log})")
-        res["result"] = f"equivalent for {depth} cycles from reset"
+        res["result"] = f"equivalent for {bound} from reset"
     elif "FAIL" in text and "model found" in text:
         tail = text[text.rfind("Time Signal Name"):][:3000] if "Time Signal Name" in text else text[-3000:]
         hint = "" if reset else (" (no reset port recognised, so the RTL's registers start undefined and the "
                                  "netlist's at any value; name it with equiv_reset, e.g. PRESETn:0)")
-        raise RuntimeError(f"synth: the netlist differs from the RTL within {depth} cycles from reset{hint} "
+        raise RuntimeError(f"synth: the netlist differs from the RTL within {bound} from reset{hint} "
                            f"(log {log}):\n{tail}")
     elif "timeout" in text.lower() or "Interrupted" in text:
         res["result"] = "inconclusive (timeout)"

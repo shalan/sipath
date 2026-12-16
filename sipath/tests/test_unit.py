@@ -2495,13 +2495,36 @@ class RtlEquivalence(unittest.TestCase):
         self.assertEqual(synth.clock_tick_lines(False), [])
         self.assertEqual(synth.clock_tick_lines(True), ["clk2fflogic"])
 
+    def test_bounded_multi_clock_depth_counts_two_samples_per_unit(self):
+        from sipath import synth, verdict
+        with unittest.mock.patch.dict(CLOCKS_OK, domains=["a rise", "b rise"]), \
+                unittest.mock.patch.object(synth, "bounded_sat_script", wraps=synth.bounded_sat_script) as sat:
+            for mode in ("bounded", "auto"):
+                with self.subTest(mode=mode):
+                    r, _ = self._equivalence({"equiv": mode, "equiv_depth": 7}, self.INDUCT_UNPROVEN, True,
+                                             self.BOUNDED_PASS)
+                    self.assertEqual(sat.call_args.args[2], 14)
+                    self.assertEqual((r["depth"], r["samples"], r["result"]),
+                                     (7, 14, "equivalent for 14 samples from reset"))
+                    for samples, status in ((14, "passed"), (7, "inconclusive")):
+                        checks = {}
+                        verdict._equivalence({"id": "synth.0", "outputs": {"equiv": dict(r, samples=samples)}},
+                                             checks, [], [])
+                        self.assertEqual(checks["equivalence"]["status"], status)
+            r, _ = self._equivalence({"equiv": "bounded"}, self.INDUCT_PROVEN, False)
+            self.assertEqual((r["bounded"]["depth"], r["bounded"]["samples"]), (10, 20))
+            self.assertEqual(r["result"], self.PROVEN)
+            checks = {}
+            verdict._equivalence({"id": "synth.0", "outputs": {"equiv": r}}, checks, [], [])
+            self.assertEqual(checks["equivalence"]["status"], "passed")
+
     def test_recorded_clock_assumptions(self):
         from sipath import verdict
         result = {"result": "equivalent for 10 cycles from reset", "clock_gates_as_enables": {"gates": 1}}
         for evidence, status in (({}, "inconclusive"), ({"domains": ["a rise", "b rise"]}, "inconclusive"),
                                  ({"domains": ["clk rise"]}, "passed"),
                                  ({"domains": ["a rise", "b rise"], "model": "clocks tick independently"}, "inconclusive"),
-                                 ({"domains": ["a rise", "b rise"], "model": verdict.CLOCK_MODEL}, "passed"),
+                                 ({"domains": ["a rise", "b rise"], "model": verdict.CLOCK_MODEL}, "inconclusive"),
                                  ({"domains": ["a rise", "b rise"], "model": "something else"}, "inconclusive")):
             checks = {}
             verdict._equivalence({"id": "synth.0", "outputs": {"equiv": dict(result, clocks=evidence)}},
