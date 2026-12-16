@@ -163,6 +163,28 @@ def _equivalence(a: dict, checks: dict, notes: list, omitted: list):
                      "them is checked, their insides are not")
 
 
+def signoff_failures(report: dict) -> dict[str, str]:
+    """Last diagnostic per failed check, keyed by its complete ID."""
+    messages = report.get("failures", [])
+    checks = set(report.get("checks", []))
+    if "failure_ids" in report:
+        ids = report["failure_ids"]
+        if (not isinstance(ids, list) or len(ids) != len(messages)
+                or any(not isinstance(c, str) or c not in checks or not msg.startswith(c + ": ")
+                       for c, msg in zip(ids, messages))):
+            raise ValueError("invalid signoff failure_ids")
+    else:
+        # Older reports have only rendered messages. Never guess between two
+        # registered names that both match a message (e.g. "soc" and "soc: x").
+        ids = []
+        for msg in messages:
+            matches = [c for c in checks if msg.startswith(c + ": ")]
+            if len(matches) != 1:
+                raise ValueError(f"unknown or ambiguous signoff failure {msg!r}")
+            ids.append(matches[0])
+    return dict(zip(ids, messages))
+
+
 def signoff_evidence(outputs, metrics):
     """Read the report promised by a completed check, including aliased steps."""
     if "signoff" not in outputs and "signoff_pass" not in metrics:
@@ -182,7 +204,7 @@ def signoff_evidence(outputs, metrics):
         if not set(report["required"]).issubset(report["checks"]):
             raise ValueError("required checks missing from signoff")
         # signoff writes pass = no required check among the failures: a report saying otherwise was changed
-        failed_required = sorted({f.split(":")[0] for f in report["failures"]} & set(report["required"]))
+        failed_required = sorted(set(signoff_failures(report)) & set(report["required"]))
         if report["pass"] == bool(failed_required):
             raise ValueError(f"pass: {str(report['pass']).lower()} contradicts the failed required checks "
                              f"{failed_required or 'listed (none)'}")
@@ -229,7 +251,7 @@ def layout_verdict(attempt) -> dict:
         a = a.parent
     checks = {}
     for aid, s in reversed(reports):  # earliest first: later results win, but an informational one never
-        failed = {f.split(":")[0]: f for f in s["failures"]}  # replaces a required one (#104)
+        failed = signoff_failures(s)  # replaces a required one (#104)
         for c in s["checks"]:
             if c not in s["required"] and checks.get(c, (False,))[0]:
                 continue
@@ -267,7 +289,7 @@ def _signoff(a: dict, checks: dict, notes: list, changed=lambda earlier, later: 
     if s is None:
         return None
     required = set(s.get("required") or [])
-    failed = {f.split(":")[0]: f for f in s.get("failures") or []}
+    failed = signoff_failures(s)
     for c in s.get("checks") or []:
         v = s.get("timing" if c in TIMING else c)
         v = v if isinstance(v, dict) else {}
