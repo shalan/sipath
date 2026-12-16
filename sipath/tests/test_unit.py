@@ -6676,6 +6676,27 @@ class ResumeIntegrity(unittest.TestCase):
             self.assertEqual((b2.selected.id, c2.selected.id), ("place.1", "cts.1"))
             self.assertEqual(f2.reused, [])
 
+    def test_resume_preserves_semantic_seconds(self):
+        """#259: a changed producer clock must invalidate its consumer even with identical checkpoint bytes."""
+        def emit(ctx):
+            ctx.outputs["clock"] = {"period_s": ctx.params["ns"] * 1e-9}
+            ctx.metrics["wns"] = 0.0
+
+        def consume(ctx):
+            ctx.outputs["period_ns"] = round(ctx.parent.outputs["clock"]["period_s"] * 1e9)
+            ctx.metrics["wns"] = 0.0
+
+        def chain(f, ns):
+            p = f.step("emit", emit, variants=[{"ns": ns}], score="setup_wns").selected
+            return f.step("consume", consume, parent=p, score="setup_wns")
+
+        with tempfile.TemporaryDirectory() as td:
+            self.assertEqual(chain(self.flow(td), 10).selected.outputs["period_ns"], 10)
+            current = chain(self.flow(td, resume=True), 20)
+            self.assertFalse(current.resumed)
+            self.assertEqual(current.selected.outputs["period_ns"], 20)
+            self.assertTrue(chain(self.flow(td, resume=True), 20).resumed)
+
     def test_same_result_compares_what_later_steps_read(self):
         """#220: files by content and their path in the attempt's directory (its id as <id>), outputs and metrics
         without run measures, up the chain."""
@@ -6694,6 +6715,11 @@ class ResumeIntegrity(unittest.TestCase):
                 return a
             a0, a1 = att(0, "x", {"wns": 1, "mem_peak_mb": 10}), att(1, "x", {"wns": 1, "mem_peak_mb": 99})
             self.assertTrue(same_result(a0, a1))
+            for record in (a1.metrics, a1.outputs):
+                for key in ("period_s", "nested"):
+                    record[key] = 1e-9 if key == "period_s" else {"seconds": 1}
+                    self.assertFalse(same_result(a0, a1))
+                    del record[key]
             self.assertFalse(same_result(a0, att(2, "y", {"wns": 1})))  # other bytes
             self.assertFalse(same_result(a0, att(3, "x", {"wns": 2})))  # another metric
             self.assertFalse(same_result(att(4, "x", {}, parent=a0), att(5, "x", {}, parent=att(6, "z", {}))))

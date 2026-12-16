@@ -262,7 +262,7 @@ def artifacts_changed(a: "Attempt") -> str | None:
 
 
 # values that measure the run, not its result: equal results may differ in them (#220)
-_RUN_KEYS = ("mem_peak_mb", "openroad_threads", "seconds")
+_RUN_METRICS = ("mem_peak_mb", "openroad_threads", "seconds")
 
 
 def _own_path(a: "Attempt", path: str) -> str | None:
@@ -272,12 +272,10 @@ def _own_path(a: "Attempt", path: str) -> str | None:
     return "<attempt>/" + os.path.relpath(full, root).replace(a.id, "<id>") if full.startswith(root) else None
 
 
-def _result_view(v, a: "Attempt"):
-    """``v`` (``a``'s outputs or metrics) without what measures the run (``_RUN_KEYS``, keys ending in ``_s``)
-    and with paths of ``a``'s own files as ``_own_path``: what a later step can read."""
+def _result_view(v, a: "Attempt", *, metrics=False):
+    """Normalize attempt-local paths. Only known top-level run metrics are volatile (#259)."""
     if isinstance(v, dict):
-        return {k: _result_view(x, a) for k, x in v.items()
-                if not (isinstance(k, str) and (k in _RUN_KEYS or k.endswith("_s")))}
+        return {k: _result_view(x, a) for k, x in v.items() if not (metrics and k in _RUN_METRICS)}
     if isinstance(v, (list, tuple)):
         return [_result_view(x, a) for x in v]
     if isinstance(v, str) and os.path.isabs(v):
@@ -297,8 +295,11 @@ def same_result(old: "Attempt | None", new: "Attempt | None") -> bool:
 
     def files(a):
         return {_own_path(a, f) or f: h for f, h in a.artifacts.items()}
+    def view(a, key):
+        return _result_view(getattr(a, key), a, metrics=key == "metrics")
+
     if files(old) != files(new) or old.capabilities != new.capabilities or any(
-            not _same(_result_view(getattr(old, k), old), _result_view(getattr(new, k), new))
+            not _same(view(old, k), view(new, k))
             for k in ("outputs", "metrics", "checkpoint")):
         return False
     return artifacts_changed(old) is None and same_result(old.parent, new.parent)
