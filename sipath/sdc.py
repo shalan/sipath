@@ -163,14 +163,55 @@ def _subst(text: str, env: dict[str, str]) -> str:
     return re.sub(r"\$\{?(\w+)\}?", lambda m: env.get(m.group(1), m.group(0)), text)
 
 
+def clock_commands(text: str) -> list[str]:
+    """Split top-level Tcl commands without evaluating SDC or substitutions.
+
+    Clock discovery and period extraction must see identical command boundaries.
+    Leave the conservative dependency scanner independent of this limited reader.
+    """
+    text = text.replace("\\\n", " ")
+    commands, stack = [], []
+    start, escaped, comment = 0, False, False
+    for i, ch in enumerate(text):
+        if comment:
+            if ch == "\n":
+                comment, start = False, i + 1
+            continue
+        if escaped:
+            escaped = False
+        elif ch == "\\":
+            escaped = True
+        elif stack and ch == stack[-1]:
+            stack.pop()
+        elif stack and stack[-1] == "}":
+            if ch == "{":
+                stack.append("}")
+        elif ch == "[":
+            stack.append("]")
+        elif stack and stack[-1] == '"':
+            continue
+        elif ch in ('"', "{"):
+            stack.append('"' if ch == '"' else "}")
+        elif not stack and ch == "#" and not text[start:i].strip():
+            comment = True
+        elif not stack and ch in ";\n":
+            if command := text[start:i].strip():
+                commands.append(command)
+            start = i + 1
+    if stack or escaped:
+        return []  # incomplete input cannot establish a unique port or period
+    if not comment and (command := text[start:].strip()):
+        commands.append(command)
+    return commands
+
+
 def clock_ports(path: str) -> list[str]:
     """Clock ports of the ``create_clock`` commands of an SDC file, in order, each once."""
     env: dict[str, str] = {}
     out: list[str] = []
     with open(path, errors="replace") as f:
-        text = f.read().replace("\\\n", " ")  # continued lines
-    for line in text.splitlines():
-        line = line.split("#", 1)[0] if not line.lstrip().startswith("#") else ""
+        commands = clock_commands(f.read())
+    for line in commands:
         m = _SET.match(line)
         if m:
             env[m.group(1)] = _subst(m.group(2), env).strip()

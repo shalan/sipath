@@ -10338,6 +10338,27 @@ class FrontEnd(unittest.TestCase):
             sdc.write_text(sdc.read_text() + "create_clock -period 3 [get_ports clk]\n")
             self.assertIsNone(clock_period_ps(sdc, "clk"))
 
+    def test_clock_commands_keep_ports_and_periods_together(self):
+        from pathlib import Path
+        from sipath.sdc import clock_commands, clock_ports
+        from sipath.synth import clock_period_ps
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td, "multiple.sdc")
+            for sep in ("; ", "\n", ";\\\n  "):
+                path.write_text(sep.join(["set p 5", "create_clock -name io_virtual -period 40",
+                                          "create_clock -name core -period $p [get_ports clk]"])
+                                + "; # ignore ; create_clock -period 2 [get_ports other]\n")
+                self.assertEqual(clock_ports(path), ["clk"])
+                self.assertEqual(clock_period_ps(path, "clk"), 5000)
+                self.assertEqual(clock_period_ps(path), 40000)
+            for atom in ('"a;b"', "{a;b}", "[list {a;b}]", r"a\;b", '"[list "a;b"]"'):
+                line = "set label " + atom
+                self.assertEqual(clock_commands(line + "; set p 5"), [line, "set p 5"])
+            path.write_text("create_clock -period 5 [get_ports clk]; create_clock -period 4 [get_ports clk]")
+            self.assertIsNone(clock_period_ps(path, "clk"))
+            path.write_text("create_clock -period 5 [get_ports clk]; set label {unterminated")
+            self.assertIsNone(clock_period_ps(path, "clk"))
+
     def test_clock_period_from_tcl_variables(self):
         from sipath import synth
         with tempfile.TemporaryDirectory() as td:

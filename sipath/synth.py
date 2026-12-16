@@ -188,12 +188,11 @@ def clock_period_ps(sdc: str, port: str | None = None) -> float | None:
     Leave full Tcl evaluation to STA.
     """
     import math
-    from .sdc import _PORTS, _SET, _statements, _subst
+    from .sdc import _PORTS, _SET, _subst, clock_commands
     env, periods = {}, []
     with open(sdc) as f:
-        lines = _statements(f.read())
-    for _, raw in lines:
-        line = re.sub(r";\s*(?:#.*)?$", "", raw).strip()
+        commands = clock_commands(f.read())
+    for line in commands:
         binding = _SET.fullmatch(line)
         if binding:
             env[binding[1]] = _subst(binding[2], env)
