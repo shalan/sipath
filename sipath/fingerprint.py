@@ -296,7 +296,7 @@ def step_code(fn) -> str | None:
 
 def local_module_files(path: str, module: str = "") -> list[str]:
     """``path`` and the source files of the modules it imports, transitively, that are the user's own: not the
-    standard library, installed packages or sipath (its code identity covers sipath, but for its examples and
+    standard library, unrelated installed packages or sipath (its code identity covers sipath, but for its examples and
     tests). Resolve ordinary imports statically, including imports inside a function (whether or not they ran
     yet); never execute a helper. Sorted, ``path`` included.
 
@@ -309,6 +309,12 @@ def local_module_files(path: str, module: str = "") -> list[str]:
     skip = {os.path.realpath(sysconfig.get_paths()[k]) + os.sep for k in ("stdlib", "platstdlib", "purelib", "platlib")}
     here = os.path.dirname(os.path.realpath(__file__))
     own = [os.path.join(here, d) + os.sep for d in ("examples", "tests")]
+
+    # An installed plugin owns its package helpers too. Restrict this exception to
+    # its package tree, never the entire site-packages directory of a single-file module.
+    package = sys.modules.get(module.partition(".")[0])
+    if module and not module.startswith("sipath."):
+        own.extend(os.path.realpath(p) + os.sep for p in getattr(package, "__path__", ()))
 
     def local(f):
         r = os.path.realpath(f)

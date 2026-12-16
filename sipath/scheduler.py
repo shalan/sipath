@@ -673,13 +673,28 @@ class Flow:
         d = params_mod.DECLARED.get(name)
         return {k: p.default for k, p in sorted(d.items())} if d else None
 
+    @staticmethod
+    def _step_code(fn, name, resolved):
+        """Signoff dispatches to check functions outside the built-in step's module (#258)."""
+        code = fp_mod.step_code(fn)
+        if declared_name(fn, name) != "signoff":
+            return code
+        from .registry import CHECKS
+        names = {c for variant in resolved for c in variant.get("checks", ()) if c in CHECKS}
+        if not names:
+            return code
+        # The resolved variants already include the effective require policy.
+        return fp_mod.digest({"step": code, "checks": {c: fp_mod.step_code(CHECKS[c]) for c in sorted(names)}})
+
     def _attempt_fp(self, name, params, parent, fn=None) -> str:
-        return fp_mod.attempt(self.inputs["digest"], name, self._resolve(fn, name, params),
-                              parent.fingerprint if parent else None, None, fp_mod.step_code(fn))
+        resolved = self._resolve(fn, name, params)
+        return fp_mod.attempt(self.inputs["digest"], name, resolved, parent.fingerprint if parent else None,
+                              None, self._step_code(fn, name, [resolved]))
 
     def _step_fp(self, name, variants, score, parent, fn=None) -> str:
-        return fp_mod.step(self.inputs["digest"], name, [self._resolve(fn, name, v) for v in variants], score,
-                           parent.fingerprint if parent else None, None, fp_mod.step_code(fn))
+        resolved = [self._resolve(fn, name, v) for v in variants]
+        return fp_mod.step(self.inputs["digest"], name, resolved, score, parent.fingerprint if parent else None,
+                           None, self._step_code(fn, name, resolved))
 
     def _recorded(self, name, parent, variants, score, fn=None) -> StepRun | None:
         """The recorded result of an identical step, if this flow was resumed. A recorded step whose fingerprint
