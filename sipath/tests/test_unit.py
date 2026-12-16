@@ -3019,6 +3019,37 @@ class Plugins(unittest.TestCase):
         self.assertIn("a macro's supply adapter changed",
                       fingerprint.changes({"supply_adapters": code}, {"supply_adapters": {"u_adc": "x@0"}}))
 
+    def test_signoff_identity_includes_only_active_checker_implementations(self):
+        """#258: a registration module can stay unchanged as the installed checker evolves."""
+        import importlib
+        import sysconfig
+        from pathlib import Path
+        from unittest.mock import patch
+        from sipath import registry, steps
+        with tempfile.TemporaryDirectory() as td:
+            pkg = Path(td, "check258")
+            pkg.mkdir()
+            (pkg / "__init__.py").write_text("from .rules import check\n")
+            rules, helper = pkg / "rules.py", pkg / "helper.py"
+            rules.write_text("from .helper import ok\ndef check(ctx, summary): return {'pass': ok}\n")
+            helper.write_text("ok = True\n")
+            sys.path.insert(0, td)
+            self.addCleanup(sys.path.remove, td)
+            self.addCleanup(lambda: [sys.modules.pop(m) for m in list(sys.modules) if m.startswith("check258")])
+            plugin = importlib.import_module("check258")
+            fn = steps.STEPS["signoff"]
+            def identities():
+                return [Flow._step_code(fn, "audit", [{"checks": [c]}]) for c in ("custom258", "drc")]
+            with patch.dict(registry.CHECKS, custom258=plugin.check), patch.object(
+                    sysconfig, "get_paths", return_value={**sysconfig.get_paths(), "purelib": td}):
+                before, other = identities()
+                helper.write_text("ok = False\n")
+                after, same = identities()
+                self.assertNotEqual(before, after)
+                self.assertEqual(other, same)
+                rules.write_text("def check(ctx, summary): return {'pass': False}\n")
+                self.assertNotEqual(after, identities()[0])
+
     def test_an_edited_helper_module_changes_the_code_identity(self):
         """#104: a supply adapter (or plugin step) importing a helper module of its own: an edit to the helper
         changes the code identity (it drew other wiring and resume reused the old connections). Only the user's

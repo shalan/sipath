@@ -63,6 +63,10 @@ pkg.x`) counts as a file without what it imports, so a plugin whose
 of them; a name taken from the package itself (`from pkg import f`) follows
 the `__init__` and its imports.
 
+Signoff fingerprints the enabled plugin check functions and their package
+helpers, including installed plugins. Changing a checker reruns signoff
+and its consumers while keeping the unaffected layout steps.
+
 A step adds its own results to the run's verdict (#219) with
 `ctx.outputs["checks"] = {"dft": {"status": "passed", "required": True,
 "detail": "...", "evidence": [path]}}`. Status is passed, failed,
