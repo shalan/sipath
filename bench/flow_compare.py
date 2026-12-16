@@ -571,7 +571,11 @@ def summary(out: str, workload: str | None = None) -> str:
     for r in recs:
         groups.setdefault((r["workload"], r["config"], r["flow"]), []).append(r)
     for (wl, cfg, flow), rs in sorted(groups.items()):
-        walls = [r["flow_result"]["wall_s"] for r in rs if not r["flow_result"].get("timed_out")]
+        # Use each completed run's own CPU allocation. As for wall time,
+        # a timeout counts toward runs but contributes no duration sample.
+        measured = [r for r in rs if not r["flow_result"].get("timed_out")]
+        walls = [r["flow_result"]["wall_s"] for r in measured]
+        hours = [r["flow_result"]["wall_s"] * r["budget"]["cpus"] / 3600 for r in measured]
         passed = [r for r in rs if r["pass"]]
         med = statistics.median(walls) if walls else None
         last = (passed or rs)[-1]["judge"]
@@ -588,7 +592,7 @@ def summary(out: str, workload: str | None = None) -> str:
         own_setup = tsf(own.get("setup_wns_by_process"))
         rows.append(f"| {wl} | {cfg} | {flow} | {len(rs)} | {len(passed)} | {f(med)} | "
                     f"{f(max(walls) - min(walls) if walls else None)} | "
-                    f"{f(med * rs[0]['budget']['cpus'] / 3600 if med else None, '{:.2f}')} | {f(last.get('drc'), '{}')} | "
+                    f"{f(statistics.median(hours) if hours else None, '{:.2f}')} | {f(last.get('drc'), '{}')} | "
                     f"{lvs} | {f(last.get('antenna'), '{}')} | {tsf(last.get('setup_wns_by_process'))} | {own_setup} | "
                     f"{f(last.get('hold_whs_ns'), '{:+.3f}')} | {drv} | {f(last.get('cell_area_um2'))} | "
                     f"{f(last.get('wirelength_um'))} | {f(power * 1e3 if power is not None else None, '{:.3f}')} |")

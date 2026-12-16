@@ -11369,6 +11369,21 @@ class FlowComparison(unittest.TestCase):
                     self.assertEqual(proof["method"], None if workload == "gcd8" else
                                      ("bounded" if cfg == "tuned" else "induction"))
 
+    def test_median_core_hours_uses_each_runs_budget(self):
+        from pathlib import Path
+        import flow_compare as fc
+        runs = [(100, 2, False), (300, 8, False), (9999, 32, True)]
+        for samples, expected in ((runs, "0.36"), (runs[::-1], "0.36"), (runs[-1:], "–"),
+                                  ([(0, 2, False)], "0.00")):
+            with tempfile.TemporaryDirectory() as td:
+                for i, (wall, cpus, timeout) in enumerate(samples):
+                    folder = Path(td, "test", "default", f"sipath.{i}")
+                    folder.mkdir(parents=True)
+                    record = {"workload": "test", "config": "default", "flow": "sipath", "budget": {"cpus": cpus},
+                              "flow_result": {"wall_s": wall, "timed_out": timeout}, "pass": False, "judge": {}}
+                    (folder / "record.json").write_text(json.dumps(record))
+                self.assertEqual(fc.summary(td).splitlines()[-1].split("|")[8].strip(), expected)
+
     def test_the_scorecard_counts_passes_and_timeouts(self):
         import flow_compare as fc
         d = tempfile.mkdtemp()
