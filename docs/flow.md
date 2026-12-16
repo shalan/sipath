@@ -74,8 +74,14 @@ inconclusive or skipped; required defaults to true. Such a check counts as
 signoff's do: a required one that failed fails the verification and the exit
 status, a later change to the design makes it stale, and a passed one whose
 evidence file is missing is inconclusive. A name sipath uses for its own
-checks (`drc`, `equivalence`, ...) is kept apart as `<step>:<name>`. A plugin
-adds a part to the run report after its Steps table with
+checks (`drc`, `equivalence`, ...) is kept apart as `<step>:<name>`.
+On the same layout, separate steps that publish the same check name retain
+separate results. The later name is qualified with its step, so an advisory
+pass cannot replace a required failure. After an ECO or another layout
+change, rerunning `scan` replaces the stale step results for `scan` even
+if the step name changed. Other stale checks still need to run again.
+
+A plugin adds a part to the run report after its Steps table with
 `@registry.report_section("Title")`: the function gets what the report is
 made from (`run["chain"]`, the result's attempts, first step first;
 `run["verification"]`; `run["workdir"]`) and returns Markdown, or None to
