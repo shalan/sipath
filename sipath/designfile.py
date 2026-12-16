@@ -389,6 +389,11 @@ def run(path_or_design, workdir: str, runner=None, overrides: dict | None = None
     if problems:  # before any step runs
         from .scheduler import MissingPrerequisite
         raise MissingPrerequisite("the flow cannot run as listed:\n  " + "\n  ".join(problems))
+    from .steps.finish import check_fill_layers, fill
+    for name, _, fn, item in items:
+        if fn is fill:
+            for variant in item.get("variants") or [{}]:
+                check_fill_layers(d, flow.pdk, flow._resolve(fn, name, variant).get("layers"))
     return run_items(flow, items, cfg)
 
 

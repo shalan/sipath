@@ -17,6 +17,19 @@ from .analog_route import analog_coupling
 log = logging.getLogger("sipath")
 
 
+def check_fill_layers(design, pdk, layers):
+    """Embedded metal fill must leave the upper routing layers to the parent."""
+    if design.is_core or not layers:
+        return
+    stack = list(pdk.layers)
+    top = design.max_route_layer
+    if top not in stack:
+        raise ValueError(f"embedded macro has no valid top routing layer ({top})")
+    forbidden = sorted(set(layers).intersection(stack[stack.index(top) + 1:]))
+    if forbidden:
+        raise ValueError(f"embedded macro cannot fill {forbidden} above {top}: reserved for the parent")
+
+
 def fill(ctx):
     """Metal fill: OpenROAD density_fill with the PDK's fill rules
     (signoff.fill_rules), squares on each routing layer kept apart from the
@@ -46,6 +59,7 @@ def fill(ctx):
         if unknown:
             raise ValueError(f"fill.layers {unknown} not in the fill rules ({sorted(data['layers'])})")
         keep = set(p["layers"])
+        check_fill_layers(ctx.design, ctx.pdk, keep)
     elif ctx.design.is_core:  # top level: no parent fills the layers above the routing
         keep = set(data["layers"])
     else:  # up to the design's top routing layer: an embedded macro leaves the layers above to its parent
@@ -75,6 +89,7 @@ def fill(ctx):
         finish_ops.density_fill(s, path, f" -area {{{area}}}" if area else "", obstruct_unseen=True)
     per = finish_ops.fill_counts(s)
     counts = {per[i]: int(per[i + 1]) for i in range(0, len(per), 2)}
+    check_fill_layers(ctx.design, ctx.pdk, counts)
     ctx.outputs["fill"] = counts
     ctx.metrics["fill_shapes"] = sum(counts.values())
     if not counts:
@@ -126,6 +141,9 @@ def views(ctx):
     if not signed["pass"]:
         log.warning("views: made from a design without passing signoff (%s): `sipath harden` will not publish them",
                     signed["failures"] or "no signoff report")
+    # Also cover imported checkpoints and custom fill producers.
+    if not d.is_core:
+        check_fill_layers(d, ctx.pdk, finish_ops.fill_counts(s)[::2])
     out = ctx.path("views")
     os.makedirs(out, exist_ok=True)
     top = d.top
