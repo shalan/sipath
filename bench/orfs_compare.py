@@ -186,7 +186,9 @@ def sipath_design(path: str) -> tuple[str, dict]:
         flow.append({"step": "signoff", "variants": [{"fail_on_violation": False}]})
     return d.name, {"top": d.top, "sdc": d.sdc, "platform": platform, "pdk": d.pdk, "design_file": os.path.abspath(path),
                     "flow": flow, "lib": pdk.typical().liberty, "typical": pdk.typical().name,
-                    "drc_deck": (pdk.signoff or {}).get("drc_deck"), "top_layer": top_layer}
+                    "drc_deck": (pdk.signoff or {}).get("drc_deck"), "top_layer": top_layer,
+                    "drc_options": (pdk.signoff or {}).get("drc_options") or {},
+                    "drc_threads_var": (pdk.signoff or {}).get("drc_threads_var", "thr")}
 
 
 def run_orfs_config(w: str, d: str) -> dict:
@@ -358,9 +360,13 @@ def measure(r: dict, cfg: dict, lib: str, tag: str, w: str) -> dict:
         out["error"] = f"no routed wirelength: final DEF {r.get('def')} missing or without routing"
     # KLayout DRC with the PDK deck on the flow's GDS (when SiPath has a deck for the PDK), with the options
     # SiPath's signoff gives it (signoff.drc_options)
-    from sipath.pdk import load
-    so = load(cfg.get("pdk") or "sky130A").signoff or {}
-    deck = cfg["drc_deck"] if "drc_deck" in cfg else so.get("drc_deck")
+    if "drc_deck" in cfg:  # a SiPath design: its PDK's, from sipath_design
+        so = {"drc_deck": cfg["drc_deck"], "drc_options": cfg.get("drc_options"),
+              "drc_threads_var": cfg.get("drc_threads_var", "thr")}
+    else:  # ORFS's sky130hd designs
+        from sipath.pdk import load
+        so = load("sky130A").signoff or {}
+    deck = so.get("drc_deck")
     gds = r.get("gds")
     if deck and gds and os.path.isfile(gds):
         top = cfg["top"]
