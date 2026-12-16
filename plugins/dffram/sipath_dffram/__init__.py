@@ -2,8 +2,13 @@
 """Measure the actual capacity and footprint of a routed DFFRAM child."""
 
 import re
+import tempfile
+from pathlib import Path
 
 from sipath import registry
+from sipath.tools.openroad.tclquote import q
+
+from .layers import embedded_routing_limit
 
 
 RAM_TOP = re.compile(r"RAM([1-9]\d*)(_1RW1R)?")
@@ -22,6 +27,13 @@ def dffram_density(ctx):
     top = RAM_TOP.fullmatch(ctx.design.top)
     if top is None:
         raise ValueError("dffram_density expects a 1RW or 1RW1R DFFRAM child")
+    if ctx.pdk.name in ("sky130A", "sky130B") and not ctx.design.is_core:
+        # Check the database used for extraction even when its companion DEF
+        # was absent, outdated or copied from another routing pass.
+        with tempfile.TemporaryDirectory(dir=ctx.dir) as td:
+            snapshot = Path(td) / "routed.def"
+            ctx.session.run(f"write_def {q(str(snapshot))}")
+            embedded_routing_limit("met5", snapshot)
     counts = ctx.session.value(r"""
         set block [ord::get_db_block]
         if {![design_is_routed]} {error "DFFRAM has disconnected signal routing"}

@@ -89,7 +89,8 @@ class DfframPluginTest(unittest.TestCase):
         prefix = (
             "TRACKS Y 1700 DO 17 STEP 3400 LAYER met5 ;\n"
             "VIAS 1 ;\n- via4_5_1600 + VIARULE M3M4_PR + LAYERS met3 via3 met4 ;\nEND VIAS\n"
-            "NETS 1 ;\n"
+            "NONDEFAULTRULES 1 ;\n- CTS_NDR_0 + LAYER met5 WIDTH 1600 SPACING 3600 ;\n"
+            "END NONDEFAULTRULES\nNETS 1 ;\n"
         )
         routed.write_text(prefix + "- n + ROUTED met4 ( 0 0 ) ( 0 1000 ) ;\nEND NETS\nEND DESIGN\n")
         self.assertEqual(embedded_routing_limit("met5", routed), "met4")
@@ -97,6 +98,36 @@ class DfframPluginTest(unittest.TestCase):
             routed.write_text(prefix + f"- n + ROUTED met4 ( 0 0 ) {geometry} ;\nEND NETS\nEND DESIGN\n")
             with self.assertRaisesRegex(ValueError, "reserves met5"):
                 embedded_routing_limit("met5", routed)
+
+    def test_declared_met4_does_not_override_available_routing_evidence(self):
+        routed = self.final / "def/RAM32.def"
+        routed.parent.mkdir()
+        routed.write_text("NETS 1 ;\n- n + ROUTED met5 ( 0 0 ) ( 0 1000 ) ;\nEND NETS\nEND DESIGN\n")
+        with self.assertRaisesRegex(ValueError, "reserves met5"):
+            child_design(self.run_dir)
+        routed.write_text("TRACKS X 0 DO 3 STEP 10 LAYER met5 ;\nNETS 0 ;\nEND NETS\nEND DESIGN\n")
+        self.assertEqual(child_design(self.run_dir)["max_route_layer"], "met4")
+
+    def test_loaded_sky130_database_must_also_reserve_met5(self):
+        ctx = SimpleNamespace(
+            design=SimpleNamespace(top="RAM32", is_core=False), dir=self.run_dir,
+            session=Mock(), pdk=SimpleNamespace(name="sky130A"), metrics={},
+        )
+        ctx.session.value.return_value = "1024 32 32 0 250 100"
+
+        def snapshot(command):
+            self.assertTrue(command.startswith("write_def "))
+            path = Path(command.split(" ", 1)[1].strip('{}"'))
+            path.write_text(geometry + "\nNETS 0 ;\nEND NETS\nEND DESIGN\n")
+
+        ctx.session.run.side_effect = snapshot
+        for geometry in ("+ LAYER met5", "+ ROUTED met5", "+ ROUTED met4 ( 0 0 ) M4M5_PR"):
+            with self.assertRaisesRegex(ValueError, "reserves met5"):
+                dffram_density(ctx)
+        ctx.session.value.assert_not_called()
+        geometry = "TRACKS X 0 DO 3 STEP 10 LAYER met5 ;"
+        dffram_density(ctx)
+        self.assertEqual(ctx.metrics["dffram_storage_bits"], 1024)
 
     def test_separate_routed_views_use_the_actual_macro_and_constraints(self):
         self.state.unlink()
@@ -257,7 +288,7 @@ class DfframPluginTest(unittest.TestCase):
 
     def test_density_checks_physical_capacity(self):
         ctx = SimpleNamespace(
-            design=SimpleNamespace(top="RAM32"), session=Mock(), metrics={}
+            design=SimpleNamespace(top="RAM32"), pdk=SimpleNamespace(name="ihp-sg13g2"), session=Mock(), metrics={}
         )
         ctx.session.value.return_value = "1024 32 32 0 250 100"
         dffram_density(ctx)

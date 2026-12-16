@@ -121,8 +121,10 @@ sipath run dual.yaml runs/dual-child
 
 The top is `RAM256_1RW1R`. Both outputs are registered. For 512 bytes
 use `128x32`. Banked embedded builds reserve met5 for the parent by
-setting the signal routing ceiling to met4. If an older build allowed met5,
-the importer checks the routed DEF. An unused met5 track grid is accepted.
+setting the signal routing ceiling to met4. The importer checks any supplied routed DEF even
+when the producer declares met4. A met5 build needs a complete DEF. The
+density step also checks a fresh DEF from the loaded SKY130 database before
+extraction. An unused met5 track grid is accepted.
 Met5 wires, shapes or vias require a new embedded route.
 [DFFRAM dual-port PPA and gate verification](https://github.com/AUCOHL/DFFRAM/blob/main/benchmarks/orram/1rw1r.md)
 
