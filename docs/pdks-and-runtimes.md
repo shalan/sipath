@@ -313,7 +313,8 @@ only the rest run.
 **A step that runs again to the same result keeps what followed it** (#220).
 A step whose recorded parent ran again in the resume is reused when:
 
-- the new attempt is of the same step as the old one;
+- the new attempt is of the same step with the same parameters, including
+  policy values that a later step can read through `ctx.parent.params`;
 - it wrote byte-identical files: compared by path in its directory, with the
   attempt id in a file name not counted, and the old attempt's files intact;
 - its outputs, metrics and capabilities are the same, excluding only the

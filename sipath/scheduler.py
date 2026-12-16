@@ -295,7 +295,7 @@ def _result_view(v, a: "Attempt", *, metrics=False):
 def same_result(old: "Attempt | None", new: "Attempt | None") -> bool:
     """Whether a later step sees the same thing after ``new`` as after ``old``, up the chain (#220): the same
     attempt, or one of the same step that wrote byte-identical files (by path in its directory; ``old``'s still
-    as it wrote them), the same outputs and metrics (run measures aside, ``_result_view``) and capabilities,
+    as it wrote them), the same parameters, outputs, nonvolatile metrics and capabilities,
     after parents that are the same in this sense."""
     if old is new:
         return True
@@ -307,6 +307,10 @@ def same_result(old: "Attempt | None", new: "Attempt | None") -> bool:
     def view(a, key):
         return _result_view(getattr(a, key), a, metrics=key == "metrics")
 
+    # ctx.parent.params is public, including on ancestors. Equal files and
+    # metrics do not imply that a consumer saw the same thresholds or policy.
+    if not _same(old.params, new.params):
+        return False
     if files(old) != files(new) or old.capabilities != new.capabilities or any(
             not _same(view(old, k), view(new, k))
             for k in ("outputs", "metrics", "checkpoint")):
