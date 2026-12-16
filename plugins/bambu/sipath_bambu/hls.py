@@ -79,7 +79,7 @@ def generate(ctx):
     d = ctx.design
     if len(d.clock_ports) != 1:
         raise ValueError("Bambu HLS needs one clock port for the generated module")
-    period_ps = clock_period_ps(d.sdc)
+    period_ps = clock_period_ps(d.sdc, d.clock_ports[0])
     if period_ps is None or period_ps <= 0:
         raise ValueError("Bambu HLS needs a positive numeric create_clock period in the implementation SDC")
     if not re.fullmatch(r'[A-Za-z_]\w*', d.top):

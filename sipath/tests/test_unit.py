@@ -10246,6 +10246,22 @@ class FrontEnd(unittest.TestCase):
             die = Design("t", "top", None, sdc, "die", rtl=["t.v"])
             self.assertIsNone(synth.abc_boundary(p, die, lib))  # a die's ports are pads
 
+    def test_clock_period_uses_the_whole_numeric_token(self):
+        from pathlib import Path
+        from sipath.synth import clock_period_ps
+        with tempfile.TemporaryDirectory() as td:
+            sdc = Path(td, "clk.sdc")
+            for literal, expected in (("1.25e1", 12500), ("+.5E+1", 5000), ("10e-1", 1000),
+                                      ("1.25ns", None), ("2*3", None), ("1e", None),
+                                      ("1.0.0", None), ("1e999", None), ("-1", None)):
+                for arg in (literal, "$p"):
+                    sdc.write_text(f"set p {literal} ;# ns\ncreate_clock -period {arg} [get_ports clk]\n")
+                    self.assertEqual(clock_period_ps(sdc), expected, (literal, arg))
+            sdc.write_text("create_clock -name virtual -period 2\ncreate_clock -period 1.25e1 [get_ports clk]\n")
+            self.assertEqual(clock_period_ps(sdc, "clk"), 12500)
+            sdc.write_text(sdc.read_text() + "create_clock -period 3 [get_ports clk]\n")
+            self.assertIsNone(clock_period_ps(sdc, "clk"))
+
     def test_clock_period_from_tcl_variables(self):
         from sipath import synth
         with tempfile.TemporaryDirectory() as td:
