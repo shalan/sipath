@@ -600,7 +600,8 @@ for all, `box` for those in a box).
   `checks`), the branches are ranked at `decide_at` and then run on to
   `verify_at` one at a time, best first; the first whose checks on its layout
   all pass (every check since the layout last changed) wins, and the run
-  continues from it. `finalists` caps how many are verified. The decision in
+  continues from it. Required plugin checks on that layout must also pass.
+  A missing evidence file makes that candidate inconclusive. `finalists` caps how many are verified. The decision in
   `graph.json` lists each branch with its rank score and its outcome
   (`passed`, `failed` with what failed, or `unverified`: not reached), and
   `spent` (the attempt seconds and wall time verifying took). A finalist that

@@ -5740,6 +5740,33 @@ class BoundedSearch(unittest.TestCase):
                 self.assertEqual(v["execution"], "completed")
                 self.assertNotIn("setup", [c for c, x in v["checks"].items() if x["status"] == "failed"])
 
+    def test_verified_search_honors_required_plugin_results(self):
+        from sipath import designfile
+        from sipath.scheduler import StepFailed
+        for limit in (1, 2):
+            with self.subTest(finalists=limit), tempfile.TemporaryDirectory() as td:
+                f = self.flow(td)
+                items = self.verified_items(failing=(), verify_at="signoff", finalists=limit)
+                name, ref, original, options = items[2]
+
+                def audit(ctx):
+                    original(ctx)
+                    best = ctx.parent.parent.params.get("d", 0) == 0
+                    ctx.outputs["checks"] = {"scan": {"status": "failed" if best else "passed"},
+                                              "info": {"status": "failed", "required": False}}
+
+                items[2] = name, ref, audit, options
+                if limit == 1:
+                    with self.assertRaisesRegex(StepFailed, "no finalist passed"):
+                        designfile.run_items(f, items)
+                    self.assertFalse(f.decisions[-1]["complete"])
+                else:
+                    designfile.run_items(f, items)
+                    self.assertEqual(f.decisions[-1]["winner"], "signoff@place.2.0")
+                candidate = f.decisions[-1]["candidates"][0]
+                self.assertEqual(candidate["outcome"], "failed")
+                self.assertIn("scan", candidate["detail"])
+
     def test_a_verified_search_with_no_passing_finalist_fails_and_says_so(self):
         from sipath import designfile, verdict
         from sipath.scheduler import StepFailed

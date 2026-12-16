@@ -207,8 +207,14 @@ def layout_verdict(attempt) -> dict:
     DRC-only pass after a full signoff keeps that signoff's failed setup (#104); a check one report required
     stays required: a later report that runs it as informational does not replace its result. {"pass", "failures",
     "attempts", "by_check": the attempt whose result stands for each check}; pass is False without any report. ValueError when a report is not intact."""
-    reports, a = [], attempt
+    reports, step_results, a = [], [], attempt
     while a is not None:
+        # Include the checks on the attempt that produced this layout. Stop
+        # before checks on a previous layout, which would now be stale.
+        if (a.outputs or {}).get("checks") is not None:
+            current = {}
+            _step_checks({"id": a.id, "step": a.step, "outputs": a.outputs}, current)
+            step_results.append(current)
         s = signoff_evidence(a.outputs or {}, a.metrics or {})
         if s is not None:
             reports.append((a.id, s))
@@ -223,8 +229,16 @@ def layout_verdict(attempt) -> dict:
                 continue
             checks[c] = (c in s["required"], failed.get(c), aid)
     failures = [f for required, f, _ in checks.values() if required and f]
+    producers = {c: x[2] for c, x in checks.items()}
+    for results in reversed(step_results):
+        for name, result in results.items():
+            status = result["status"]
+            key = f"{result['attempt']}:{name}"
+            producers[key] = result["attempt"]
+            if status == "inconclusive" or (result["required"] and status != "passed"):
+                failures.append(f"{key}: {status} {result['detail']}".rstrip())
     return {"pass": bool(reports) and not failures, "failures": failures,
-            "attempts": [aid for aid, _ in reversed(reports)], "by_check": {c: x[2] for c, x in checks.items()}}
+            "attempts": [aid for aid, _ in reversed(reports)], "by_check": producers}
 
 
 def views_evidence(outputs) -> None:
