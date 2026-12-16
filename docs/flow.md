@@ -439,7 +439,9 @@ again for their sections.
   attempt cost 12 minutes, and the retry 4.5.
 - `fill`: OpenROAD `density_fill` with the PDK's fill rules, up to the
   design's top routing layer (an embedded macro leaves the layers above to its
-  parent), streamed to the PDK's fill datatypes. Where the PDK gives
+  parent). An explicit `fill.layers` list for an embedded macro must also
+  respect `max_route_layer`. Top-level designs can fill the full stack.
+  Fill is streamed to the PDK's fill datatypes. Where the PDK gives
   `signoff.feol_fill_deck` (IHP), it also asks for transistor-layer fill, which
   signoff adds to the GDS (`feol: false` turns it off).
 - Each attempt writes timing (per corner), clock skew, power and congestion

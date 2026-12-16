@@ -308,7 +308,8 @@ STEP_PARAMS: dict[str, list[Param]] = {
     ],
     "fill": [
         Param("layers", "list[str]", None, "layers to fill (default: every layer in the fill rules for a "
-              "top-level design, else those up to the design's top routing layer)"),
+              "top-level design, else those up to the design's top routing layer). An embedded macro cannot "
+              "fill above max_route_layer"),
         Param("area", "list[float]", None, "fill only inside [x0, y0, x1, y1] (default: the PDK's "
               "signoff.fill_area: die, each layer its rules' space_to_outline from the edge, or core)", unit="um"),
         Param("feol", "bool", True, "also the transistor layers' fill (IHP: Activ, GatPoly) where the PDK gives "

@@ -3978,7 +3978,7 @@ class HardenedViewsAndFill(unittest.TestCase):
             json.dump({"layers": {"M1": lay(0.45), "M2": lay(0.45), "TM1": lay(3.05)}}, f)
         so = {"fill_rules": rules, **({"fill_area": fill_area} if fill_area else {})}
         s = FakeSession(self.tmp, responses={"getDbUnitsPerMicron": "1000", "getDieArea": "0 0 100000 80000",
-                                             "getFills": "M1 5 TM1 2"})
+                                             "getFills": "M1 5 TM1 2" if is_core else "M1 5"})
         ctx = types.SimpleNamespace(session=s, params=params or {}, outputs={}, metrics={},
                                     pdk=types.SimpleNamespace(name="p", signoff=so, layers=["M1", "M2", "TM1"]),
                                     design=types.SimpleNamespace(is_core=is_core, max_route_layer="M2"),
@@ -3991,6 +3991,18 @@ class HardenedViewsAndFill(unittest.TestCase):
             with open(path) as f:
                 used.append(sorted(json.load(f)["layers"]))
         return calls, used, s, ctx
+
+    def test_embedded_fill_respects_the_parent_stack(self):
+        from sipath.steps import finish
+        with unittest.mock.patch.object(finish.finish_ops, "density_fill") as fill:
+            with self.assertRaisesRegex(ValueError, "TM1.*above M2"):
+                self._fill(None, False, {"layers": ["M1", "TM1"]})
+            fill.assert_not_called()
+        self.assertEqual(self._fill(None, False, {"layers": ["M2"]})[1], [["M2"]])
+        self.assertEqual(self._fill(None, True, {"layers": ["TM1"]})[1], [["TM1"]])
+        with unittest.mock.patch.object(finish.finish_ops, "fill_counts", return_value=["TM1", "1"]):
+            with self.assertRaisesRegex(ValueError, "reserved for the parent"):
+                self._fill(None, False)
 
     def test_fill_area_die_per_outline_and_core_default(self):
         # die: one density_fill per space_to_outline, each inset from the die; a top level fills every layer
@@ -7021,7 +7033,7 @@ class ResumeIntegrity(unittest.TestCase):
                 while a is not None and key not in a.outputs:
                     a = a.parent
                 return a.outputs[key]
-            ctx = types.SimpleNamespace(design=types.SimpleNamespace(top="blk"), session=None, params={},
+            ctx = types.SimpleNamespace(design=types.SimpleNamespace(top="blk", is_core=True), session=None, params={},
                                         parent=drc, path=lambda n: str(out / n), dir=str(out), metrics={},
                                         outputs={}, ancestor_output=ancestor_output,
                                         pdk=types.SimpleNamespace(analysis_corners=lambda: [
