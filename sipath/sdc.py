@@ -159,8 +159,11 @@ def dependencies(*roots, allow_missing_roots=False, reasons: dict | None = None)
     return sorted(files), sorted(opaque)
 
 
+_SCALAR = re.compile(r"\$\{?(\w+)\}?")
+
+
 def _subst(text: str, env: dict[str, str]) -> str:
-    return re.sub(r"\$\{?(\w+)\}?", lambda m: env.get(m.group(1), m.group(0)), text)
+    return _SCALAR.sub(lambda m: env.get(m.group(1), m.group(0)), text)
 
 
 def _split_tcl(text: str, *, words=False) -> list[str]:
@@ -206,26 +209,34 @@ def clock_commands(text: str) -> list[str]:
     return _split_tcl(text)
 
 
-def _clock_bodies(command, env):
-    """Visit script arguments only. Conditions, list data and other braced words are not scripts."""
-    words = _split_tcl(command, words=True)
-    if words[0] == "foreach":
-        if len(words) < 4 or not words[-1].startswith("{"):
-            return
-        body = words[-1][1:-1]
-        # Resolve simple literal lists. For computed collections still find
-        # literal clocks in the body, without guessing the iteration values.
-        if len(words) == 4 and re.fullmatch(r"\w+", words[1]) and re.fullmatch(r"\{[-.\w\s]*\}", words[2]):
-            for value in words[2][1:-1].split():
-                yield body, {**env, words[1]: value}
-        else:
-            local = env.copy()
-            for varlist in words[1:-1:2]:
-                for var in varlist.strip("{}").split():
-                    local.pop(var, None)
-            yield body, local
-        return
+def _clock_values(text, env):
+    """Substitute simple bindings in one word, retaining distinct alternatives in source order."""
+    if "$" not in text:
+        return (text,)
+    names = {key for key in _SCALAR.findall(text) if key in env}
+    fixed = {key: env[key][0] for key in names if len(env[key]) == 1}
+    varying = names - fixed.keys()
+    if len(varying) != 1:
+        # Combining two varying names could invent ports from mutually exclusive branches.
+        return (_subst(text, fixed),)
+    key = varying.pop()
+    return tuple(_subst(text, {**fixed, key: value}) for value in env[key])
 
+
+def clock_targets(line, env, *, bare=False):
+    """Expand each target separately. A single create_clock can name several possible ports."""
+    words = _split_tcl(line, words=True)
+    for i, word in enumerate(words):
+        for value in _clock_values(word, env):
+            targets = _PORTS.findall(value)
+            if bare and not targets and i == len(words) - 1:
+                targets = [value]
+            for target in targets:
+                yield from target.strip('{}"').split()
+
+
+def _if_bodies(words):
+    """Yield only scripts, including the unchanged path when there is no else."""
     # if expression ?then? body ?elseif expression ?then? body ...? ?else? ?body?
     i = 0
     while i < len(words) and words[i] in ("if", "elseif"):
@@ -233,43 +244,75 @@ def _clock_bodies(command, env):
         if i < len(words) and words[i] == "then":
             i += 1
         if i >= len(words) or not words[i].startswith("{"):
+            yield ""  # unsupported body: keep walking the enclosing script
             return
-        yield words[i][1:-1], env.copy()
+        yield words[i][1:-1]
         i += 1
     if i < len(words) and words[i] == "else":
         i += 1
     if i == len(words) - 1 and words[i].startswith("{"):
-        yield words[i][1:-1], env.copy()
+        yield words[i][1:-1]
+    else:
+        yield ""
+
+
+def _clock_branches(branches, env, first_only):
+    """Join the bindings of just the paths that reach the next command."""
+    exits = []
+    for body, local in branches:
+        if not (yield from clock_definitions(body, local, first_only=first_only)):
+            exits.append(local)
+    if not exits:
+        return True
+    # A missing binding contributes no literal (e.g. a guarded default).
+    # An explicit dynamic assignment remains an unresolved alternative.
+    for name in set().union(*exits):
+        env[name] = tuple(dict.fromkeys(value for local in exits for value in local.get(name, ())))
+    return False
 
 
 def clock_definitions(text, env=None, *, first_only=False):
     """Visit create_clock commands with their bindings, including possible alternatives.
 
     For ABC, consider the first clock in each branch before choosing a period.
-    For port discovery, keep all clocks. No conditions or substitutions are executed.
+    For port discovery, keep all clocks. Bindings hold ordered tuples of possible
+    values, so unrelated branches do not multiply the number of environments.
+    Return True when every path has reached its first clock. Never execute Tcl.
     """
     if env is None:
         env = {}
     for line in clock_commands(text):
         if binding := _SET.fullmatch(line):
-            env[binding[1]] = _subst(binding[2], env).strip()
+            env[binding[1]] = _clock_values(binding[2], env)
         elif re.match(r"^create_clock\s", line):
             yield line, env.copy()
             if first_only:
-                return
+                return True
         elif re.match(r"^(?:if|foreach)\s", line):
-            changed = set()
-            found = False
-            for body, local in _clock_bodies(line, env):
-                for definition in clock_definitions(body, local, first_only=first_only):
-                    found = True
-                    yield definition
-                changed.update(k for k in env if env[k] != local.get(k))
-            if first_only and found:
-                return
-            # A conditional assignment can make an earlier value uncertain.
-            for key in changed:
-                env.pop(key)
+            words = _split_tcl(line, words=True)
+            if words[0] == "if":
+                branches = ((body, env.copy()) for body in _if_bodies(words))
+            else:
+                if len(words) < 4 or not words[-1].startswith("{"):
+                    continue
+                body = words[-1][1:-1]
+                if len(words) == 4 and re.fullmatch(r"\w+", words[1]) and re.fullmatch(r"\{[-.\w\s]*\}", words[2]):
+                    # Literal iterations run in sequence, in the caller's scope.
+                    for value in words[2][1:-1].split():
+                        env[words[1]] = (value,)
+                        if (yield from clock_definitions(body, env, first_only=first_only)):
+                            return True
+                    continue
+                # A computed collection might be empty. Its elements are unknown.
+                local = env.copy()
+                for varlist in words[1:-1:2]:
+                    for var in varlist.strip("{}").split():
+                        local[var] = ("$" + var,)
+                branches = [(body, local), ("", env.copy())]
+
+            if (yield from _clock_branches(branches, env, first_only)):
+                return True
+    return False
 
 
 def clock_ports(path: str) -> list[str]:
@@ -278,8 +321,7 @@ def clock_ports(path: str) -> list[str]:
     with open(path, errors="replace") as f:
         definitions = clock_definitions(f.read())
     for line, env in definitions:
-        for p in _PORTS.findall(_subst(line, env)):
-            for name in p.strip("{}\"").split():
-                if not name.startswith("$") and name not in out:
-                    out.append(name)
+        for name in clock_targets(line, env):
+            if "$" not in name and name not in out:
+                out.append(name)
     return out

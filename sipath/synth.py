@@ -189,31 +189,31 @@ def clock_period_ps(sdc: str, port: str | None = None) -> float | None:
     Leave full Tcl evaluation to STA.
     """
     import math
-    from .sdc import _PORTS, _subst, clock_definitions
-    periods = []
+    from .sdc import clock_definitions, clock_targets
+    period = None
     with open(sdc) as f:
         definitions = clock_definitions(f.read(), first_only=port is None)
     for line, env in definitions:
         if port is not None:
-            expanded = _subst(line, env)
-            targets = [name for p in _PORTS.findall(expanded) for name in p.strip('{}"').split()]
-            if port not in targets and (targets or expanded.split()[-1].strip('{}"') != port):
+            if port not in clock_targets(line, env, bare=True):
                 continue
+            if period is not None:
+                return None  # a second definition of the same port
         match = re.search(r"(?:^|\s)-period\s+(\S+)", line)
         if not match:
             return None
-        value = match[1]
-        if re.fullmatch(r"\$(?:\w+|\{\w+\})", value):
-            value = env.get(value[1:].strip("{}"), "")
-        if not re.fullmatch(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?", value):
-            return None
-        ps = float(value) * 1000
-        if not math.isfinite(ps) or ps <= 0:
-            return None
-        periods.append(ps)
-    if port is None and len(set(periods)) == 1:
-        return periods[0]
-    return periods[0] if len(periods) == 1 else None
+        token = match[1]
+        values = (token,)
+        if re.fullmatch(r"\$(?:\w+|\{\w+\})", token):
+            values = env.get(token[1:].strip("{}"), values)
+        for value in values:
+            if not re.fullmatch(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?", value):
+                return None
+            ps = float(value) * 1000
+            if not math.isfinite(ps) or ps <= 0 or (period is not None and ps != period):
+                return None
+            period = ps
+    return period
 
 
 def lint_script(pdk, d, fe: str = "yosys") -> str:
