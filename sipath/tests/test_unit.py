@@ -11444,6 +11444,28 @@ class FlowComparison(unittest.TestCase):
             self.assertEqual(json.load(open(os.path.join(base, "sipath.4", "record.json")))["flow_result"]["wall_s"],
                              333.0)
 
+    def test_scorecard_separates_layout_pass_and_producer_status(self):
+        from pathlib import Path
+        import contextlib
+        import io
+        import flow_compare as fc
+        with tempfile.TemporaryDirectory() as td:
+            folder = Path(td, "gcd8", "default", "sipath.0")
+            folder.mkdir(parents=True)
+            record = {"workload": "gcd8", "config": "default", "flow": "sipath", "budget": {"cpus": 2},
+                      "pass": True, "judge": {}, "flow_result": {"wall_s": 1, "exit": 3,
+                      "equivalence": {"result": "inconclusive (timeout)"}}}
+            (folder / "record.json").write_text(json.dumps(record))
+            text = fc.summary(td)
+            self.assertIn("layout passed", text)
+            self.assertIn("producer exit | producer equivalence", text)
+            self.assertIn("| 3 | inconclusive (timeout) |", text)
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output), unittest.mock.patch.object(fc, "common_sdc", return_value="x"):
+                rc = fc.main(["gcd8", "--out", td, "--judge-only", "--flows", "sipath"])
+            self.assertEqual(rc, 1)
+            self.assertIn("Historical scorecard", output.getvalue())
+
     def test_the_scorecard_counts_violations_as_the_verdict_does(self):
         import flow_compare as fc
         m = {"drv_slew": 491, "drv_cap": 0, "drv_fanout": 0}  # the extraction step's count

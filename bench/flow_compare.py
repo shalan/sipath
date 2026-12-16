@@ -38,7 +38,8 @@ netlist; the flow's wall time and exit status (a timeout or a missing layout
 is a failed run); and the judge's verdict with DRC, both LVS results,
 antennas, worst setup and hold over the corners, DRV counts, cell area,
 routed wirelength and the vectorless power estimate. ``bench/flow_compare.py
---summary`` prints the scorecard from the records.
+--summary`` separates the layout pass count from producer exits and proof
+scope. The two producer columns list all repeats in the same order.
 """
 from __future__ import annotations
 
@@ -559,14 +560,16 @@ def _pdk_release():
 # ------------------------------------------------------------------- scorecard
 def summary(out: str, workload: str | None = None) -> str:
     import statistics
+    from bench.tables import _equivalence
     recs = []
     for p in sorted(glob.glob(os.path.join(out, workload or "*", "*", "*", "record.json"))):
         with open(p) as f:
             recs.append(json.load(f))
-    rows = ["| workload | config | flow | runs | passed | median wall (s) | wall spread (s) | core-h (median) | "
+    rows = ["| workload | config | flow | runs | layout passed | median wall (s) | wall spread (s) | core-h (median) | "
             "DRC | LVS KLayout / Netgen | antenna | setup WNS tt / ss / ff (ns) | flow's own setup WNS tt / ss / ff | "
-            "worst hold (ns) | DRV slew/cap/fanout | cell area (µm²) | wirelength (µm) | power (mW, vectorless) |",
-            "|" + "---|" * 18]
+            "worst hold (ns) | DRV slew/cap/fanout | cell area (µm²) | wirelength (µm) | power (mW, vectorless) | "
+            "producer exit | producer equivalence |",
+            "|" + "---|" * 20]
     groups: dict = {}
     for r in recs:
         groups.setdefault((r["workload"], r["config"], r["flow"]), []).append(r)
@@ -585,6 +588,9 @@ def summary(out: str, workload: str | None = None) -> str:
         drv = "/".join(f(last.get(k), "{}") for k in ("drv_slew", "drv_cap", "drv_fanout"))
         lvs = f"{f(last.get('lvs_klayout'), '{}')} / {f(last.get('lvs_netgen'), '{}')}"
         power = last.get("power_total_w")
+        producers = [r["flow_result"] for r in sorted(rs, key=lambda r: r.get("repeat", 0))]
+        exits = ", ".join("timeout" if p.get("timed_out") else f(p.get("exit"), "{}") for p in producers)
+        proofs = ", ".join(_equivalence(p) for p in producers)
 
         def tsf(by):
             return " / ".join(f((by or {}).get(p), "{:+.2f}") for p in ("tt", "ss", "ff"))
@@ -595,7 +601,8 @@ def summary(out: str, workload: str | None = None) -> str:
                     f"{f(statistics.median(hours) if hours else None, '{:.2f}')} | {f(last.get('drc'), '{}')} | "
                     f"{lvs} | {f(last.get('antenna'), '{}')} | {tsf(last.get('setup_wns_by_process'))} | {own_setup} | "
                     f"{f(last.get('hold_whs_ns'), '{:+.3f}')} | {drv} | {f(last.get('cell_area_um2'))} | "
-                    f"{f(last.get('wirelength_um'))} | {f(power * 1e3 if power is not None else None, '{:.3f}')} |")
+                    f"{f(last.get('wirelength_um'))} | {f(power * 1e3 if power is not None else None, '{:.3f}')} | "
+                    f"{exits} | {proofs} |")
     return "\n".join(rows)
 
 
@@ -650,6 +657,8 @@ def main(argv) -> int:
         recs = [one(w, f, cfg, n, out, budget, plat, True) for f, n in todo]
     else:
         recs = [one(w, f, cfg, None, out, budget, plat, False) for _ in range(repeat) for f in flows]
+    if judge_only and any(r.get("artifact_integrity", {}).get("changed") for r in recs):
+        print("Historical scorecard from saved records. Refused replays retain their previous judgments.")
     print(summary(out, w["name"]))
     return 0 if all(r["pass"] for r in recs) else 1
 
