@@ -23,7 +23,8 @@ and returns:
 
 A later signoff can recheck the same rule. Step checks with the same name
 keep all results from the most recent layout on which that check ran.
-A required result stays stale until a required rerun on a newer layout.
+A required result, signoff's or a step's, stays stale until a required rerun
+on a newer layout. An informational rerun is listed as ``<step>:<name>``.
 
 Any step, a plugin's included, adds checks of its own by recording
 ``ctx.outputs["checks"] = {name: {"status", "required", "detail", "evidence"}}``
@@ -302,12 +303,18 @@ def views_evidence(outputs) -> None:
         raise ValueError(f"views in {views.get('dir')} differ from what the step wrote: {bad[:8]}")
 
 
-def _signoff(a: dict, checks: dict, notes: list, changed=lambda earlier, later: True):
+def _signoff(a: dict, checks: dict, notes: list, changed=lambda earlier, later: True,
+             informational: dict | None = None):
+    """Add a signoff report's results to ``checks``. An informational result never replaces a required one: on the
+    same layout the required result stands, and after a change it stays, stale, with the new result in
+    ``informational`` ({check: (step, result)}) until the check runs again (#310)."""
+    informational = {} if informational is None else informational
     s = signoff_evidence(a.get("outputs") or {}, a.get("metrics") or {})
     if s is None:
         return None
     required = set(s.get("required") or [])
     failed = signoff_failures(s)
+    optional_failed = []
     for c in s.get("checks") or []:
         v = s.get("timing" if c in TIMING else c)
         v = v if isinstance(v, dict) else {}
@@ -321,12 +328,21 @@ def _signoff(a: dict, checks: dict, notes: list, changed=lambda earlier, later: 
             if w:  # the margin of a clean check: the worst ratio against its limit
                 detail = (f"0 violations; worst ratio {w['ratio']:g} of its limit ({w['value']:g} / {w['limit']:g}, "
                           f"{w['kind']}, {w['layer']}, net {w['net']})")
+        result = {"status": st, "required": c in required, "attempt": a["id"], "detail": detail[:300]}
         prev = checks.get(c)
-        if c not in required and prev and prev["required"] and not changed(prev["attempt"], a["id"]):
-            notes.append(f"{c}: {a['id']} ran it as informational ({st}); {prev['attempt']}'s required result "
-                         "on the same layout stands")
-            continue
-        checks[c] = {"status": st, "required": c in required, "attempt": a["id"], "detail": detail[:300]}
+        if c not in required and prev and prev["required"]:
+            if not changed(prev["attempt"], a["id"]):
+                notes.append(f"{c}: {a['id']} ran it as informational ({st}); {prev['attempt']}'s required result "
+                             "on the same layout stands")
+                continue
+            notes.append(f"{c}: {a['id']} ran it as informational ({st}) after the design changed; "
+                         f"{prev['attempt']} required it, so it must run again as required")
+            informational[c] = (a.get("step"), result)
+        else:
+            checks[c] = result
+            informational.pop(c, None)  # this result is newer
+        if st == "failed" and c not in required:
+            optional_failed.append(c)
     if (a.get("params") or {}).get("fail_on_violation") is False and not s.get("pass"):
         notes.append(f"{a['id']}: failed checks did not fail the step (fail_on_violation: false)")
     lvs = s.get("lvs") or {}
@@ -348,9 +364,7 @@ def _signoff(a: dict, checks: dict, notes: list, changed=lambda earlier, later: 
     dens = s.get("density") or {}
     if str(dens.get("scope", "")).startswith("embedded"):
         notes.append("density: informational for an embedded macro (judged in its parent)")
-    for c in sorted(set(s.get("checks") or []) - required):
-        if checks.get(c, {}).get("status") == "failed":
-            notes.append(f"{c}: failed but not required")
+    notes += [f"{c}: failed but not required" for c in sorted(optional_failed)]
     return s
 
 
@@ -445,6 +459,7 @@ def _modifies(a: dict) -> bool:
 def verify(g: dict) -> dict:
     chain, execution, notes = _chain(g)
     checks, omitted = {}, []
+    informational = {}  # signoff results beside a stale required one
     signoffs = []
     step_checks = set()  # names of the checks steps recorded themselves (#219)
     rtl = False
@@ -471,7 +486,7 @@ def verify(g: dict) -> dict:
             rtl = True
             _equivalence(a, checks, notes, omitted)
         try:
-            s = _signoff(a, checks, notes, changed)
+            s = _signoff(a, checks, notes, changed, informational)
         except ValueError as exc:
             checks[f"signoff evidence ({a['id']})"] = dict(status="inconclusive", required=True,
                                                             attempt=a["id"], detail=str(exc))
@@ -482,6 +497,13 @@ def verify(g: dict) -> dict:
         _precheck(a, checks)
         if (a.get("outputs") or {}).get("drv_passes_stopped"):  # driver repair stopped short of the core (#134)
             notes.append(f"{a['step']}: no further driver-repair pass: {a['outputs']['drv_passes_stopped']}")
+    for c, (step, result) in informational.items():
+        key = base = f"{step}:{c}"
+        n = 1
+        while key in checks:  # a plugin's signoff check may have this very name
+            n += 1
+            key = f"{base} ({n})"
+        checks[key] = result
     # Reserve core names first. Keep every producer on the latest layout
     # checked for this name, even if one of them is only advisory.
     for i, a in enumerate(chain):
