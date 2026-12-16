@@ -703,6 +703,59 @@ class NativeTools(unittest.TestCase):
         self.assertFalse(os.readlink(link).startswith("/"))  # absolute link kept inside root
         self.assertEqual(_read_text(link), "2")
 
+    def test_exhausted_layer_retries_report_transport_and_keep_partial_bytes(self):
+        import io
+        from pathlib import Path
+        from urllib.error import HTTPError
+        from unittest.mock import patch
+        from sipath import nativetools as nt
+        layer = {"digest": "sha256:abcd", "size": 100}
+        error = HTTPError("mock", 400, "Bad Request", {}, None)
+        for received in (0, 3):
+            with tempfile.TemporaryDirectory() as td, patch.object(nt, "_token", return_value=None), \
+                    patch.object(nt, "_get", side_effect=[error, error] if not received else [io.BytesIO(b"abc"), error]), \
+                    patch.object(nt, "_sha256") as digest, patch("time.sleep") as sleep:
+                path = str(Path(td, "layer"))
+                with self.assertRaisesRegex(RuntimeError, f"abcd.*2 attempts.*{received} bytes.*400") as caught:
+                    nt._download("host", "repo", layer, path, lambda s: None, tries=2)
+                self.assertIs(caught.exception.__cause__, error)
+                digest.assert_not_called()
+                sleep.assert_called_once()
+                self.assertFalse(os.path.exists(path))
+                self.assertEqual(os.path.exists(path + ".part"), bool(received))
+                if received:
+                    self.assertEqual(Path(path + ".part").read_bytes(), b"abc")
+        with tempfile.TemporaryDirectory() as td, patch.object(nt, "_token", return_value=None), \
+                patch.object(nt, "_get", return_value=io.BytesIO(b"a")), patch("time.sleep") as sleep:
+            with self.assertRaisesRegex(RuntimeError, "short response"):
+                nt._download("host", "repo", layer, str(Path(td, "layer")), lambda s: None, tries=1)
+            sleep.assert_not_called()
+
+    def test_complete_partial_layer_is_checked_without_contacting_the_registry(self):
+        import hashlib
+        from pathlib import Path
+        from unittest.mock import patch
+        from sipath import nativetools as nt
+        blob = b"x" * 1000
+        layer = {"digest": "sha256:" + hashlib.sha256(blob).hexdigest(), "size": len(blob)}
+        for data in (blob, b"y" * len(blob), blob + b"extra"):
+            with self.subTest(size=len(data), valid=data == blob), tempfile.TemporaryDirectory() as td, \
+                    patch.object(nt, "_token") as token, patch.object(nt, "_get") as get, patch("time.sleep") as sleep:
+                path, part = Path(td, "layer"), Path(td, "layer.part")
+                part.write_bytes(data)
+                get.side_effect = AssertionError("unexpected request past the end of the layer")
+                if data == blob:
+                    self.assertEqual(nt._download("h", "r", layer, str(path), self.fail), str(path))
+                    self.assertEqual(path.read_bytes(), blob)
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "does not match its digest"):
+                        nt._download("h", "r", layer, str(path), self.fail)
+                    self.assertFalse(path.exists())
+                self.assertFalse(part.exists())
+                token.assert_not_called()
+                get.assert_not_called()
+                sleep.assert_not_called()
+
     def test_a_cut_download_resumes_and_is_checked(self):
         import hashlib
         import http.client
