@@ -316,8 +316,9 @@ A step whose recorded parent ran again in the resume is reused when:
 - the new attempt is of the same step as the old one;
 - it wrote byte-identical files: compared by path in its directory, with the
   attempt id in a file name not counted, and the old attempt's files intact;
-- its outputs, metrics and capabilities are the same, leaving out what
-  measures the run (memory, threads, seconds);
+- its outputs, metrics and capabilities are the same, excluding only the
+  top-level run metrics `mem_peak_mb`, `openroad_threads` and `seconds`.
+  A plugin output such as `clock.period_s` always participates in comparison;
 - the steps before it are the same in this sense;
 - the step itself is unchanged: its fingerprint, computed on the old parent,
   matches the recorded one, so its own code, variants and score count.
