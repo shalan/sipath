@@ -731,6 +731,31 @@ class NativeTools(unittest.TestCase):
                 nt._download("host", "repo", layer, str(Path(td, "layer")), lambda s: None, tries=1)
             sleep.assert_not_called()
 
+    def test_complete_partial_layer_is_checked_without_contacting_the_registry(self):
+        import hashlib
+        from pathlib import Path
+        from unittest.mock import patch
+        from sipath import nativetools as nt
+        blob = b"x" * 1000
+        layer = {"digest": "sha256:" + hashlib.sha256(blob).hexdigest(), "size": len(blob)}
+        for data in (blob, b"y" * len(blob), blob + b"extra"):
+            with self.subTest(size=len(data), valid=data == blob), tempfile.TemporaryDirectory() as td, \
+                    patch.object(nt, "_token") as token, patch.object(nt, "_get") as get, patch("time.sleep") as sleep:
+                path, part = Path(td, "layer"), Path(td, "layer.part")
+                part.write_bytes(data)
+                get.side_effect = AssertionError("unexpected request past the end of the layer")
+                if data == blob:
+                    self.assertEqual(nt._download("h", "r", layer, str(path), self.fail), str(path))
+                    self.assertEqual(path.read_bytes(), blob)
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "does not match its digest"):
+                        nt._download("h", "r", layer, str(path), self.fail)
+                    self.assertFalse(path.exists())
+                self.assertFalse(part.exists())
+                token.assert_not_called()
+                get.assert_not_called()
+                sleep.assert_not_called()
+
     def test_a_cut_download_resumes_and_is_checked(self):
         import hashlib
         import http.client

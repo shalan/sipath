@@ -90,7 +90,13 @@ def _download(host, repo, layer, path, log, tries: int = 8) -> str:
     part = path + ".part"
     last_error = None
     for attempt in range(1, tries + 1):
-        start = os.path.getsize(part) if os.path.isfile(part) else 0
+        start = 0
+        if os.path.isfile(part):
+            start = os.path.getsize(part)
+            # An interrupted install may have written the final byte before
+            # verifying or renaming the file. A range starting at EOF gets 416.
+            if "size" in layer and start >= layer["size"]:
+                break  # use the same digest check as a newly downloaded layer
         try:
             token = _token(host, repo)  # registry tokens expire within minutes: one per try
             with _get(f"https://{host}/v2/{repo}/blobs/{layer['digest']}", token, start=start) as r:
