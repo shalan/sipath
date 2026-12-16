@@ -212,11 +212,22 @@ def signoff_evidence(outputs, metrics):
         if report["pass"] == bool(failed_required):
             raise ValueError(f"pass: {str(report['pass']).lower()} contradicts the failed required checks "
                              f"{failed_required or 'listed (none)'}")
+        # Older reports may only list a check by name. Validate every
+        # recorded plugin payload, even if its plugin is no longer installed.
+        for name in set(report["checks"]) - set(SIGNOFF_CHECKS) - set(SIGNOFF_OPTIONAL):
+            if name in report:
+                validate_check_result(name, report[name])
         if "signoff_pass" in metrics and report["pass"] != metrics["signoff_pass"]:
             raise ValueError("signoff verdict differs from the recorded attempt")
     except (OSError, TypeError, ValueError) as exc:
         raise ValueError(f"signoff evidence {path!r}: {exc}") from exc
     return report
+
+
+def validate_check_result(name, result):
+    """Apply the same callback contract at production and evidence replay."""
+    if not isinstance(result, dict) or type(result.get("pass")) is not bool:
+        raise ValueError(f"signoff check {name} expected a dict with a Boolean 'pass', got {result!r}")
 
 
 def layout_source(attempt):
