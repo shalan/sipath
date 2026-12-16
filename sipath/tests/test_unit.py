@@ -5002,6 +5002,37 @@ class Verdict(unittest.TestCase):
             self.assertEqual(v["checks"]["equivalence"]["status"], "skipped")
             self.assertEqual(v["verification"], "omitted")  # equivalence skipped: not everything was checked
 
+    def test_a_regenerated_report_rechecks_selected_artifacts(self):
+        from pathlib import Path
+        from sipath import report, fingerprint
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            gds = root / "top.gds"
+            gds.write_bytes(b"original")
+            g = self.chain(td, {"result": "equivalent for 10 cycles from reset"}, self.signoff(td, "physical"))
+            g["verification"] = {"verification": "passed"}
+            a = g["attempts"][-1]
+            a["outputs"]["gds"] = str(gds)
+            a["artifacts"] = {str(gds): fingerprint.file_hash(str(gds))}
+            graph = root / "graph.json"
+            _write_json(graph, g)
+            saved = graph.read_bytes()
+            self.assertEqual(report.collect(td)["verification"]["verification"], "passed")
+            for data in (b"replaced", None):
+                if data:
+                    gds.write_bytes(data)
+                else:
+                    gds.unlink()
+                report.write(td)
+                self.assertEqual(report.metrics2(g)["flow__verification__status"], "inconclusive")
+                for file in ("report.md", "report.html", "metrics.json", "metrics.csv"):
+                    text = (root / file).read_text()
+                    self.assertIn("signoff.0", text)
+                    self.assertIn("top.gds", text)
+                self.assertIn("Recorded signoff", (root / "report.md").read_text())
+                self.assertIn("Recorded verification was passed", (root / "report.md").read_text())
+                self.assertEqual(graph.read_bytes(), saved)
+
     def test_report_command_rechecks_saved_equivalence_and_preserves_graph(self):
         import csv
         import subprocess
