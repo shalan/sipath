@@ -230,7 +230,8 @@ def _same(a, b) -> bool:
 
 def artifact_digests(a: "Attempt") -> dict:
     """{file: content hash} of what attempt ``a`` wrote: its checkpoint and every output value naming a file in its
-    own directory (a GDS, SPEF, netlist, report), logs aside. Inputs and other attempts' files are not its own."""
+    own directory. Incidental logs are excluded. A checkpoint or explicitly cited check file is evidence
+    regardless of its suffix or location."""
     from .fingerprint import file_hash
     root = os.path.abspath(a.dir) + os.sep
     found = set()
@@ -247,7 +248,15 @@ def artifact_digests(a: "Attempt") -> dict:
             for x in v:
                 walk(x)
     walk(a.outputs)
-    walk(a.checkpoint)
+    # Explicit evidence is part of the result even when the tool calls it a log.
+    if a.checkpoint:
+        found.add(os.path.abspath(a.checkpoint))
+    checks = a.outputs.get("checks")
+    for result in checks.values() if isinstance(checks, dict) else ():
+        ev = result.get("evidence") if isinstance(result, dict) else None
+        for path in ev if isinstance(ev, list) else [ev]:
+            if isinstance(path, str) and path:
+                found.add(os.path.abspath(path))
     return {f: file_hash(f) for f in sorted(found)}
 
 
