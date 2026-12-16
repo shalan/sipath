@@ -40,6 +40,7 @@ import os
 
 from .params import SIGNOFF_CHECKS, SIGNOFF_OPTIONAL, SIGNOFF_REQUIRED
 
+CLOCK_MODEL = "sampled clock transitions"
 TIMING = ("setup", "hold", "drv", "annotation", "unconstrained")
 
 
@@ -105,14 +106,19 @@ def _equivalence(a: dict, checks: dict, notes: list, omitted: list):
     r = str(eq.get("result", ""))
     clocks = eq.get("clocks") or {}
     domains = clocks.get("domains")
+    multi = isinstance(domains, list) and len(domains) > 1
     if ((r.startswith("equivalent") or r.startswith("inconclusive")) and
             ((eq.get("clock_gates_as_enables") and not isinstance(domains, list)) or
-             (isinstance(domains, list) and len(domains) > 1 and
-              clocks.get("model") != "clocks tick independently"))):
+             (multi and clocks.get("model") != CLOCK_MODEL))):
         detail = ("independent clock edges were not modeled" if domains else
                   "clock-gate lowering has no recorded clock-domain check")
         checks["equivalence"] = {"status": "inconclusive", "required": True, "attempt": a["id"],
                                  "detail": f"{detail} (synthesize again)"}
+    elif multi and r.startswith("equivalent for ") and (
+            type(eq.get("depth")) is not int or eq["depth"] < 1 or eq.get("samples") != 2 * eq["depth"]):
+        # Earlier bounded runs used one sample per depth unit and overstated coverage as cycles.
+        checks["equivalence"] = {"status": "inconclusive", "required": True, "attempt": a["id"],
+                                 "detail": "multi-clock sample bound unverified (synthesize again)"}
     elif r.startswith("equivalent by register correspondence") and (eq.get("base") or {}).get("result") != "equal":
         # recorded before the base check from reset existed (#124): the induction step alone is no proof
         checks["equivalence"] = {"status": "inconclusive", "required": True, "attempt": a["id"],

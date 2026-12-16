@@ -68,18 +68,20 @@ at the slow corner with the Liberty wire-load model).
    - **several clocks**: with more than one clock domain (two clocks, or
      both edges of one), stepping every flop at once would prove the netlist
      only for clocks that always tick together, so a register moved across
-     a clock crossing would pass. Each flop instead loads only in the steps
-     where its clock is at its edge's level (high for a rising edge, low for
-     a falling one) and holds its value otherwise. The clocks are inputs,
-     free in every step, so every proof below covers every order of the
-     clocks' edges. Enables and synchronous resets act only in a step that
-     ticks; asynchronous resets act at once; latches stay transparent by
-     level. The result's `clocks` records `model: clocks tick independently`.
-     A result recorded without it, from before this model, stays
-     inconclusive. In the bounded check a clock may tick in fewer of the
-     `equiv_depth` steps, and the search grows faster with depth than with
-     one clock, so a design that induction does not prove may time out
-     there instead.
+     a clock crossing would pass. Yosys `clk2fflogic` compares successive
+     samples of each clock on both sides. A held level causes no edge,
+     including when the same pin is also used as data or both polarities
+     are used. Asynchronous controls and transparent latches are lowered
+     with the same sampled model. The result records
+     `model: sampled clock transitions`. Older multi-clock proofs need
+     to be rerun because their clock model could miss a legal trace.
+     For a bounded check, SiPath uses `2 * equiv_depth` samples because
+     successive active edges require an intervening opposite level.
+     The default depth of 10 gives 20 samples, including the initial
+     sample. The number of active edges depends on reset and each clock's
+     waveform. A clock can stay idle for the whole trace. The output records
+     the configured `depth` and the SAT bound in `samples`. Earlier bounded
+     multi-clock results that lack this bound require a rerun.
    - **macros**: a design with hard macros (or `rtl_blackboxes`) is checked
      at their boundary ([#14](https://github.com/shalan/sipath/issues/14)).
      SiPath retains each opaque instance through elaboration, including one
@@ -155,9 +157,10 @@ at the slow corner with the Liberty wire-load model).
      step.
    - **bounded**, when pairs stay unproven, neither the base nor the
      induction over undefined values holds, or they time out (or first, with `equiv: bounded`, then induction on its
-     timeout): a miter, equal outputs for every input sequence for
-     `equiv_depth` (10) samples within `equiv_timeout` (600 s). A depth of
-     one checks the initial sample. A configured reset is asserted at that sample.
+     timeout): a miter checks equal outputs for every input sequence within
+     `equiv_timeout` (600 s). For a single clock domain, `equiv_depth`
+     counts cycles (default 10). For several domains the bound is twice
+     that many samples. A configured reset is asserted at the first step.
      The RTL's registers start undefined, so outputs that depend on a register
      it never set are don't-cares; the netlist's start at any defined value,
      as hardware powers up (`flops` in the output counts both). Both used to
@@ -192,7 +195,8 @@ at the slow corner with the Liberty wire-load model).
    |---|---|---|
    | `equivalent by register correspondence (N signal pairs, induction from reset)` | every pair proven, and equal after reset (`bounded` in the output when `equiv: bounded` timed out first) | succeeds |
    | `equivalent by induction from reset (N signal pairs, induction length K; undefined RTL values as don't-cares)` | every pair proven, the base does not hold, and the induction over undefined values does (`undef_induction` in the output) | succeeds |
-   | `equivalent for N cycles from reset` | bounded: no difference within N cycles (`induction` in the output: what induction left, or its base and the induction over undefined values that did not hold) | succeeds |
+   | `equivalent for N cycles from reset` | bounded, single domain: no difference within N cycles (`induction` in the output: what induction left, or its base and the induction over undefined values that did not hold) | succeeds |
+   | `equivalent for N samples from reset` | bounded, multiple domains: no difference within N samples across all clock waveforms | succeeds |
    | `mismatch` | bounded: a counterexample (in the error, and `equiv.log`) | fails |
    | `inconclusive (induction: N of M signal pairs unproven; bounded: timeout)` | `auto`: neither decided (`induction.unproven` lists the pairs) | succeeds (`equiv_on_timeout: fail`: fails) |
    | `inconclusive (all N signal pairs inductive, but not all equal after reset)` | `induct` alone, or `bounded` timed out first: the step holds, its base does not (`base` in the output) | succeeds (`equiv_on_timeout: fail`: fails) |

@@ -162,9 +162,10 @@ STEP_PARAMS: dict[str, list[Param]] = {
         Param("equiv", "str", "auto", "check the netlist against the RTL: auto (registers paired by name, "
               "every pair proven by induction and equal after reset, or by induction over undefined values when not: "
               "no depth bound; pairs left unproven, neither holding, or a timeout: bounded), "
-              "bounded (equal outputs for equiv_depth cycles from reset, every input sequence; on a timeout, "
+              "bounded (equal outputs within the equiv_depth bound from reset, every input sequence; on a timeout, "
               "induction), induct (induction only) or off", choices=("auto", "bounded", "induct", "off")),
-        Param("equiv_depth", "int", 10, "cycles from reset the equivalence covers", min=1),
+        Param("equiv_depth", "int", 10, "bounded equivalence from reset: one cycle per unit for a single clock "
+              "domain, two samples per unit for multiple domains", min=1),
         Param("equiv_undef_steps", "int", 3, "longest induction over undefined values, in cycles, when the base "
               "from reset does not hold (the RTL's never-set registers undefined, the netlist's in any state)",
               min=1),
