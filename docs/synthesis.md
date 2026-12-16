@@ -68,18 +68,16 @@ at the slow corner with the Liberty wire-load model).
    - **several clocks**: with more than one clock domain (two clocks, or
      both edges of one), stepping every flop at once would prove the netlist
      only for clocks that always tick together, so a register moved across
-     a clock crossing would pass. Each flop instead loads only in the steps
-     where its clock is at its edge's level (high for a rising edge, low for
-     a falling one) and holds its value otherwise. The clocks are inputs,
-     free in every step, so every proof below covers every order of the
-     clocks' edges. Enables and synchronous resets act only in a step that
-     ticks; asynchronous resets act at once; latches stay transparent by
-     level. The result's `clocks` records `model: clocks tick independently`.
-     A result recorded without it, from before this model, stays
-     inconclusive. In the bounded check a clock may tick in fewer of the
-     `equiv_depth` steps, and the search grows faster with depth than with
-     one clock, so a design that induction does not prove may time out
-     there instead.
+     a clock crossing would pass. Yosys `clk2fflogic` compares successive
+     samples of each clock on both sides. A held level causes no edge,
+     including when the same pin is also used as data or both polarities
+     are used. Asynchronous controls and transparent latches are lowered
+     with the same sampled model. The result records
+     `model: sampled clock transitions`. Older multi-clock proofs need
+     to be rerun because their clock model could miss a legal trace.
+     In a bounded proof, the depth counts samples. A clock can have fewer
+     active edges than samples, and the extra clock history can increase
+     solver time.
    - **macros**: a design with hard macros (or `rtl_blackboxes`) is checked
      at their boundary ([#14](https://github.com/shalan/sipath/issues/14)).
      SiPath retains each opaque instance through elaboration, including one

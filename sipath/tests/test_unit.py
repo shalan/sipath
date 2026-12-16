@@ -2491,29 +2491,17 @@ class RtlEquivalence(unittest.TestCase):
         self.assertEqual(checks["equivalence"]["status"], "passed")
 
     def test_clock_ticks_only_with_several_domains(self):
-        """CLOCK_MODEL: every bit-level flop type left after dffunmap and simplemap maps to its enable variant
-        with its own clock as the enable; the lines join each side only when a ticks map is given."""
-        import re
         from sipath import synth
-        m = synth.clock_ticks_map()
-        rules = dict(re.findall(r'techmap_celltype = "(\S+)".*?\\(\S+) _TECHMAP_REPLACE_', m, re.S))
-        self.assertEqual(len(rules), 22)  # DFF 2, DFF with reset 8, DFFSR 8, ALDFF 4
-        self.assertEqual(rules["$_DFF_N_"], "$_DFFE_NN_")  # enabled while the clock is low
-        self.assertEqual(rules["$_DFF_PN0_"], "$_DFFE_PN0P_")
-        self.assertEqual(rules["$_DFFSR_NPN_"], "$_DFFSRE_NPNN_")
-        self.assertEqual(m.count(".E(C)"), 22)
-        self.assertEqual(synth.clock_tick_lines(None), [])
-        lines = synth.clock_tick_lines("/w/ticks.v")
-        self.assertEqual(lines[0], "dffunmap")
-        self.assertIn("techmap -map /w/ticks.v", lines[2])
-        self.assertTrue(lines[-1].startswith("select -assert-none"))
+        self.assertEqual(synth.clock_tick_lines(False), [])
+        self.assertEqual(synth.clock_tick_lines(True), ["clk2fflogic"])
 
     def test_recorded_clock_assumptions(self):
         from sipath import verdict
         result = {"result": "equivalent for 10 cycles from reset", "clock_gates_as_enables": {"gates": 1}}
         for evidence, status in (({}, "inconclusive"), ({"domains": ["a rise", "b rise"]}, "inconclusive"),
                                  ({"domains": ["clk rise"]}, "passed"),
-                                 ({"domains": ["a rise", "b rise"], "model": "clocks tick independently"}, "passed"),
+                                 ({"domains": ["a rise", "b rise"], "model": "clocks tick independently"}, "inconclusive"),
+                                 ({"domains": ["a rise", "b rise"], "model": verdict.CLOCK_MODEL}, "passed"),
                                  ({"domains": ["a rise", "b rise"], "model": "something else"}, "inconclusive")):
             checks = {}
             verdict._equivalence({"id": "synth.0", "outputs": {"equiv": dict(result, clocks=evidence)}},

@@ -40,6 +40,7 @@ import os
 
 from .params import SIGNOFF_CHECKS, SIGNOFF_OPTIONAL, SIGNOFF_REQUIRED
 
+CLOCK_MODEL = "sampled clock transitions"
 TIMING = ("setup", "hold", "drv", "annotation", "unconstrained")
 
 
@@ -108,7 +109,7 @@ def _equivalence(a: dict, checks: dict, notes: list, omitted: list):
     if ((r.startswith("equivalent") or r.startswith("inconclusive")) and
             ((eq.get("clock_gates_as_enables") and not isinstance(domains, list)) or
              (isinstance(domains, list) and len(domains) > 1 and
-              clocks.get("model") != "clocks tick independently"))):
+              clocks.get("model") != CLOCK_MODEL))):
         detail = ("independent clock edges were not modeled" if domains else
                   "clock-gate lowering has no recorded clock-domain check")
         checks["equivalence"] = {"status": "inconclusive", "required": True, "attempt": a["id"],

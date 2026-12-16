@@ -475,13 +475,32 @@ class LiveEquivalence(unittest.TestCase):
         netlist only for clocks that always tick together. Each flop now loads only in the steps its clock
         ticks, the clocks free in every step, so a full proof covers every order of their edges."""
         res = self.check("cdc", self.CDC % ("cdc", "", "a_out"), {})
-        self.assertTrue(res["result"].startswith("equivalent by register correspondence"), res["result"])
-        self.assertEqual(res["clocks"]["model"], "clocks tick independently")
+        self.assertTrue(res["result"].startswith("equivalent by "), res["result"])
+        self.assertEqual(res["clocks"]["model"], "sampled clock transitions")
         self.assertEqual(res["clocks"]["domains"], ["clk_a rise", "clk_b rise"])
         res = self.check("cdcl", self.CDC % ("cdcl", "sky130_fd_sc_hd__dlxtn_1 l_reg (.GATE_N(clk_a), .D(a_out), "
                                                        ".Q(l));", "l"), {})  # through a latch open on clk_a low
         self.assertTrue(res["result"].startswith("equivalent"), res["result"])
-        self.assertEqual(res["clocks"]["model"], "clocks tick independently")
+        self.assertEqual(res["clocks"]["model"], "sampled clock transitions")
+
+    def test_an_idle_clock_does_not_tick_when_another_clock_rises(self):
+        """#257: hold a high through reset and pulse b. The RTL alarm rises in both cases."""
+        for mixed in (False, True):
+            top = "mixed_edges" if mixed else "clock_data"
+            header = (f"module {top}(a, b, rst_n, p, q, alarm);\n  input a;\n  input b;\n"
+                      "  input rst_n;\n  output p;\n  output q;\n  output alarm;\n")
+            rtl = (header + "  reg p, q;\n  always @(posedge a or negedge rst_n) if (!rst_n) p <= 0; else p <= 1;\n"
+                   "  always @(posedge b or negedge rst_n) if (!rst_n) q <= 0; else q <= " + ("1" if mixed else "a") + ";\n")
+            if mixed:
+                rtl += "  reg n; always @(negedge a or negedge rst_n) if (!rst_n) n <= 0; else n <= 1;\n"
+            self.RTL = {top: rtl + "  assign alarm = q & ~p" + (" & ~n" if mixed else "") + ";\nendmodule\n"}
+            gate = (header + "  wire hi;\n  sky130_fd_sc_hd__conb_1 tie (.HI(hi), .LO(alarm));\n"
+                    "  sky130_fd_sc_hd__dfrtp_1 fp (.CLK(a), .D(hi), .RESET_B(rst_n), .Q(p));\n"
+                    "  sky130_fd_sc_hd__dfrtp_1 fq (.CLK(b), .D(" + ("hi" if mixed else "a") +
+                    "), .RESET_B(rst_n), .Q(q));\nendmodule\n")
+            for mode in ("auto", "bounded"):
+                with self.subTest(top=top, mode=mode), self.assertRaisesRegex(RuntimeError, "differs from the RTL"):
+                    self.check(top, gate, {"equiv": mode})
 
     def test_a_register_moved_across_a_clock_crossing_is_found(self):
         """b takes din through a register of its own clock instead of a: equal whenever both clocks tick
