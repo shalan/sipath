@@ -38,7 +38,7 @@ from __future__ import annotations
 import json
 import os
 
-from .params import SIGNOFF_CHECKS, SIGNOFF_OPTIONAL, SIGNOFF_REQUIRED
+from .params import SIGNOFF_CHECKS, SIGNOFF_OPTIONAL, SIGNOFF_REQUIRED, reserved_signoff_name
 
 CLOCK_MODEL = "sampled clock transitions"
 TIMING = ("setup", "hold", "drv", "annotation", "unconstrained")
@@ -179,6 +179,9 @@ def signoff_evidence(outputs, metrics):
             items = report.get(key)
             if not isinstance(items, list) or not all(isinstance(item, str) for item in items):
                 raise ValueError(f"invalid signoff field {key}")
+        reserved = [c for c in report["checks"] if not c.strip() or reserved_signoff_name(c)]
+        if reserved:
+            raise ValueError(f"reserved signoff check names {reserved}, rerun with distinct names")
         if not set(report["required"]).issubset(report["checks"]):
             raise ValueError("required checks missing from signoff")
         # signoff writes pass = no required check among the failures: a report saying otherwise was changed

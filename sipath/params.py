@@ -95,6 +95,14 @@ SIGNOFF_REQUIRED = ("drc", "density", "lvs", "antenna", "setup", "hold", "drv", 
 # opt-in (need the Magic image, config magic_image): a second DRC engine and the stream-out XOR
 SIGNOFF_OPTIONAL = ("magic_drc", "xor", "lvs_full", "lvs_netgen")
 
+# Plugins share the top-level signoff report with these fields. Core verdict
+# identities must also remain unambiguous when reading reports without plugins.
+def reserved_signoff_name(name: str) -> bool:
+    return (name in {"equivalence", "precheck", "signoff", "timing", "checks", "required", "pass",
+                     "failures", "failure_ids", "seconds", "gds", "feol_fill", "corners_squared", "end_jogs_dropped"}
+            or name.startswith(("precheck:", "signoff evidence")))
+
+
 _ITERS = "detailed-router iterations"
 _FAIL = "fail the attempt when setup or hold is not met after the step"
 

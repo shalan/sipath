@@ -18,7 +18,7 @@ A plugin is a Python module that registers what it adds when imported::
     @registry.score
     def area_then_wns(m): ...
 
-    @registry.check("xor")
+    @registry.check("local_xor")
     def xor(ctx, summary):
         return {"pass": True}
 
@@ -226,6 +226,8 @@ def _refresh_signoff_params():
 def register_check(name: str, fn: Callable, required: bool = False, replace: bool = False):
     """A signoff check run after the built-in ones (by default with them all;
     ``required``: its failure fails signoff unless ``require`` says otherwise)."""
+    if not isinstance(name, str) or not name.strip() or _params.reserved_signoff_name(name):
+        raise RegistryError(f"invalid or reserved signoff check name {name!r}")
     if (name in CHECKS or name in _params.SIGNOFF_CHECKS + _params.SIGNOFF_OPTIONAL) and not replace:
         raise RegistryError(f"signoff check {name!r} is already registered")
     fn.required = bool(required)
