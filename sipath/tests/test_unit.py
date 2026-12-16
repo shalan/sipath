@@ -11135,6 +11135,43 @@ class FlowComparison(unittest.TestCase):
                          {"drv_slew": 494, "drv_cap": 0, "drv_fanout": 0})
         self.assertEqual(fc.signoff_drv({}, m), m)
 
+    def test_replay_preserves_producer_digests_and_prior_judgment(self):
+        import flow_compare as fc
+        from pathlib import Path
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as td:
+            run = Path(td, "gcd8", "default", "sipath.0")
+            run.mkdir(parents=True)
+            files = {key: str(run / key) for key in ("gds", "odb", "netlist")}
+            for path in files.values():
+                Path(path).write_bytes(b"original")
+            digests = {k: fc.sha256(p) for k, p in files.items()}
+            record = run / "record.json"
+            old = {"pass": True, "inputs": {"sdc_sha256": "before"}}
+            _write_json(record, {"flow_result": {**files, "exit": 0, "wall_s": 1},
+                                 "outputs": digests, "pass": True, "judge": old})
+            saved = record.read_bytes()
+            sdc = Path(td, "new.sdc")
+            sdc.write_text("create_clock -period 5 clk")
+            def replay():
+                return fc.one({"name": "gcd8", "sdc": str(sdc)}, "sipath", "default", 0, td, {}, "linux/amd64", True)
+            with patch.object(fc, "judge", return_value={"pass": True}) as judge:
+                for key, path in files.items():
+                    Path(path).write_bytes(b"tampered")
+                    result = replay()
+                    self.assertFalse(result["pass"])
+                    self.assertIn(key, result["judge"]["reason"])
+                    self.assertEqual(record.read_bytes(), saved)
+                    Path(path).write_bytes(b"original")
+                judge.assert_not_called()
+                new = replay()
+                judge.assert_called_once()
+                self.assertTrue(new["pass"])
+                self.assertEqual(new["outputs"], digests)
+                self.assertEqual(new["judge_history"], [old])
+                self.assertEqual(new["judge"]["provenance"]["sdc_sha256"], fc.sha256(sdc))
+                self.assertNotEqual(Path(judge.call_args.args[2]), run)
+
     def test_a_workload_sets_the_clock_period_of_the_sdc_it_reuses(self):
         import flow_compare as fc
         source = "set clk_period 3.6 ;# ns\ncreate_clock -period $clk_period"
