@@ -4827,6 +4827,39 @@ class Verdict(unittest.TestCase):
             self.assertEqual(v["checks"]["scan"]["status"], "failed")
             self.assertEqual(len(v["checks"]), 3)
 
+    def test_step_checks_can_be_repeated_after_an_eco(self):
+        """#272: recheck only the named results on the new layout, keeping same-layout producers apart."""
+        from sipath import verdict
+        passed = {"status": "passed"}
+        with tempfile.TemporaryDirectory() as td:
+            g = self.chain(td, {"result": "equivalent for 10 cycles from reset"}, self.signoff(td, "ok"))
+
+            def append(step, kind="step", **outputs):
+                parent = g["attempts"][-1]["id"]
+                g["attempts"].append({"id": step + ".0", "step": step, "kind": kind, "parent": parent,
+                                      "params": {}, "outputs": outputs})
+                g["steps"][step] = {"selected": step + ".0", "parent": parent}
+
+            append("scan_check", check_only="scan", checks={"scan": passed})
+            self.assertEqual(verdict.verify(g)["verification"], "passed")
+            append("repair", kind="eco")
+            append("signoff_eco", check_only="signoff", signoff=self.signoff(td, "updated"))
+            self.assertEqual(verdict.verify(g)["checks"]["scan"]["status"], "stale")
+            append("scan_eco", check_only="scan", checks={"scan": passed})
+            v = verdict.verify(g)
+            self.assertEqual((v["verification"], v["omitted"]), ("passed", []))
+            self.assertEqual(v["checks"]["scan"]["attempt"], "scan_eco.0")
+            # A second producer on this layout must still count. A later layout refreshes
+            # both old scan results, but leaves an unrelated check stale until it too reruns.
+            append("audit", check_only="scan", checks={"scan": {"status": "failed"}, "other": passed})
+            self.assertEqual(verdict.verify(g)["verification"], "failed")
+            append("repair_again", kind="eco", checks={"scan": passed})
+            append("final_signoff", check_only="signoff", signoff=self.signoff(td, "final"))
+            v = verdict.verify(g)
+            self.assertEqual(v["checks"]["scan"]["attempt"], "repair_again.0")
+            self.assertEqual([n for n, c in v["checks"].items() if c["status"] == "stale"], ["other"])
+            self.assertEqual(v["verification"], "omitted")
+
     def test_a_step_records_its_own_checks(self):
         """#219: a step's outputs["checks"] join the verdict: a required failure fails it (and the exit status),
         a passed result without its evidence file is inconclusive, a skipped required one is omitted, an optional
