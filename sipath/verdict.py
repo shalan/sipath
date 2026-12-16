@@ -21,8 +21,8 @@ and returns:
   endpoints, density judged at the parent level, a timeout accepted, a
   failure that did not fail its step).
 
-A later attempt in the chain overrides an earlier one's result for the same
-check (a quick signoff, then the full one).
+A later signoff can recheck the same rule. Independently produced step
+checks keep distinct identities even if their display names coincide.
 
 Any step, a plugin's included, adds checks of its own by recording
 ``ctx.outputs["checks"] = {name: {"status", "required", "detail", "evidence"}}``
@@ -318,17 +318,27 @@ def _own_check(name: str) -> bool:
 
 def _step_checks(a: dict, checks: dict) -> list[str]:
     """The checks a step recorded in ``outputs["checks"]`` (#219); returns their names in the verdict."""
+    def available(name):
+        # Resolve plugin collisions against *all* recorded signoff keys, even
+        # if the original checker is no longer installed when reading a report.
+        key = f"{a.get('step')}:{name}" if _own_check(name) or name in checks else name
+        base, n = key, 1
+        while key in checks:
+            n += 1
+            key = f"{base} ({n})"
+        return key
+
     rec = (a.get("outputs") or {}).get("checks")
     if rec is None:
         return []
     if not isinstance(rec, dict):
-        key = f"checks ({a['id']})"
+        key = available(f"checks ({a['id']})")
         checks[key] = {"status": "inconclusive", "required": True, "attempt": a["id"],
                        "detail": "outputs[\"checks\"] is not a mapping of check names to results"}
         return [key]
     names = []
     for name, v in rec.items():
-        key = f"{a.get('step')}:{name}" if _own_check(str(name)) else str(name)
+        key = available(str(name))
         names.append(key)
         if (not isinstance(v, dict) or v.get("status") not in STEP_CHECK_STATUSES
                 or not isinstance(v.get("required", True), bool)):
@@ -390,9 +400,12 @@ def verify(g: dict) -> dict:
             if s is not None:
                 signoffs.append(s)
         _precheck(a, checks)
-        step_checks.update(_step_checks(a, checks))
         if (a.get("outputs") or {}).get("drv_passes_stopped"):  # driver repair stopped short of the core (#134)
             notes.append(f"{a['step']}: no further driver-repair pass: {a['outputs']['drv_passes_stopped']}")
+    # Reserve the signoff, precheck and equivalence names before merging
+    # independent step results. An advisory producer cannot erase a failure.
+    for a in chain:
+        step_checks.update(_step_checks(a, checks))
     # a check holds for the design it saw: one followed by a change (an ECO, a re-route) is stale, not passed
     changed = [(position[a["id"]], a["id"]) for a in chain if _modifies(a)]
     for name, c in checks.items():

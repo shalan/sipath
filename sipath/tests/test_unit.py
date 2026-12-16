@@ -4807,6 +4807,26 @@ class Verdict(unittest.TestCase):
         g["steps"][step] = {"selected": f"{step}.0", "parent": "signoff.0"}
         return g
 
+    def test_duplicate_step_checks_preserve_each_producer(self):
+        from sipath import verdict
+        failure = {"status": "failed", "required": True}
+        advisory = {"status": "passed", "required": False}
+        with tempfile.TemporaryDirectory() as td:
+            for first, last in ((failure, advisory), (advisory, failure), (failure, {"status": "passed"})):
+                g = self.chain(td, {"result": "equivalent for 10 cycles from reset"}, self.signoff(td, "ok"))
+                g["attempts"][-1]["outputs"]["checks"] = {"scan": first}
+                v = verdict.verify(self.step_check(g, {"scan": last}))
+                self.assertEqual(verdict.exit_code(v), 1)
+                self.assertEqual(v["checks"]["scan"]["attempt"], "signoff.0")
+                self.assertEqual(v["checks"]["dft_replay:scan"]["attempt"], "dft_replay.0")
+            # A signoff extension need not be registered in the reporting process.
+            report = self.signoff(td, "bad", ["scan: failed"], checks=["scan"])
+            g = self.chain(td, None, report)
+            v = verdict.verify(self.step_check(g, {"scan": advisory, "dft_replay:scan": advisory}))
+            self.assertEqual(verdict.exit_code(v), 1)
+            self.assertEqual(v["checks"]["scan"]["status"], "failed")
+            self.assertEqual(len(v["checks"]), 3)
+
     def test_a_step_records_its_own_checks(self):
         """#219: a step's outputs["checks"] join the verdict: a required failure fails it (and the exit status),
         a passed result without its evidence file is inconclusive, a skipped required one is omitted, an optional

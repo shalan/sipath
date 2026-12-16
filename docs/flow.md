@@ -70,7 +70,10 @@ inconclusive or skipped; required defaults to true. Such a check counts as
 signoff's do: a required one that failed fails the verification and the exit
 status, a later change to the design makes it stale, and a passed one whose
 evidence file is missing is inconclusive. A name sipath uses for its own
-checks (`drc`, `equivalence`, ...) is kept apart as `<step>:<name>`. A plugin
+checks (`drc`, `equivalence`, ...) is kept apart as `<step>:<name>`.
+Separate steps that publish the same check name retain separate results.
+The later name is qualified with its step, so an advisory pass cannot
+replace a required failure. A plugin
 adds a part to the run report after its Steps table with
 `@registry.report_section("Title")`: the function gets what the report is
 made from (`run["chain"]`, the result's attempts, first step first;
