@@ -5862,6 +5862,45 @@ class BoundedSearch(unittest.TestCase):
                 self.assertEqual(candidate["outcome"], "failed")
                 self.assertIn("scan", candidate["detail"])
 
+    def test_verified_search_continues_after_damaged_step_evidence(self):
+        from pathlib import Path
+        from sipath import designfile, verdict
+        for damage in ("changed", "missing", None):
+            with self.subTest(damage=damage), tempfile.TemporaryDirectory() as td:
+                f = self.flow(td)
+                items = self.verified_items(failing=(), verify_at="signoff")
+                name, ref, route, options = items[1]
+
+                def with_evidence(ctx):
+                    route(ctx)
+                    path = ctx.path("scan.log")
+                    Path(path).write_text("PASS")
+                    ctx.outputs["checks"] = {"scan": {"status": "passed", "evidence": path}}
+
+                items[1] = name, ref, with_evidence, options
+                name, ref, signoff, options = items[2]
+
+                def audit(ctx):
+                    signoff(ctx)
+                    if damage and ctx.parent.parent.params.get("d", 0) == 0:
+                        path = Path(ctx.parent.outputs["checks"]["scan"]["evidence"])
+                        if damage == "missing":
+                            path.unlink()
+                        else:
+                            path.write_text("FAIL")
+
+                items[2] = name, ref, audit, options
+                designfile.run_items(f, items)
+                decision = f.decisions[-1]
+                first = decision["candidates"][0]
+                self.assertEqual(first["outcome"], "failed" if damage else "passed")
+                if damage:
+                    self.assertIn("evidence " + damage, first["detail"])
+                self.assertEqual(decision["winner"], "signoff@place.2.0" if damage else "signoff@place.0.0")
+                self.assertEqual(f.verification()["checks"]["scan"]["status"], "passed")
+                self.assertTrue(verdict.layout_verdict(f.head)["pass"])
+                f.close()
+
     def test_a_verified_search_with_no_passing_finalist_fails_and_says_so(self):
         from sipath import designfile, verdict
         from sipath.scheduler import StepFailed

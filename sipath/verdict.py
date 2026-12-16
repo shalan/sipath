@@ -219,7 +219,10 @@ def layout_verdict(attempt) -> dict:
         # before checks on a previous layout, which would now be stale.
         if (a.outputs or {}).get("checks") is not None:
             current = {}
-            _step_checks({"id": a.id, "step": a.step, "outputs": a.outputs}, current)
+            # Preserve the producer's recorded digests. Search and views
+            # must validate evidence exactly as the final graph verifier does.
+            _step_checks({"id": a.id, "step": a.step, "outputs": a.outputs,
+                          "artifacts": getattr(a, "artifacts", None)}, current)
             step_results.append(current)
         s = signoff_evidence(a.outputs or {}, a.metrics or {})
         if s is not None:
