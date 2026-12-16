@@ -4887,8 +4887,8 @@ class Verdict(unittest.TestCase):
     def test_an_informational_rerun_does_not_hide_a_required_failure(self):
         """#104: full signoff fails setup (required); a later timing check on the same layout runs setup as
         informational. The required failure stands (it became advisory, and harden published); after a step that
-        changed the layout the later result is the one that counts. A named check step (fn: timing) records
-        check_only and is no layout change."""
+        changed the layout it is stale, and the informational result is listed beside it (#310). A named check step
+        (fn: timing) records check_only and is no layout change."""
         from sipath import verdict
         with tempfile.TemporaryDirectory() as td:
             g = self.chain(td, {"result": "equivalent for 10 cycles from reset", "depth": 10},
@@ -4911,8 +4911,58 @@ class Verdict(unittest.TestCase):
             g["attempts"].insert(3, {"id": "eco.0", "step": "eco", "kind": "eco", "parent": "signoff.0",
                                      "params": {}, "outputs": {}})
             g["attempts"][-1]["parent"] = "eco.0"
-            v = verdict.verify(g)  # the layout changed: the informational rerun is what was checked on it
-            self.assertEqual(v["checks"]["setup"]["attempt"], "timing_audit.0")
+            v = verdict.verify(g)  # the layout changed: setup must run again as required
+            self.assertEqual((v["checks"]["setup"]["status"], v["checks"]["setup"]["attempt"]), ("stale", "signoff.0"))
+            self.assertEqual(v["checks"]["timing_audit:setup"]["attempt"], "timing_audit.0")
+
+    def test_informational_signoff_after_eco_cannot_replace_a_required_result(self):
+        """#310: the required result stays stale until the check runs again as required, for sipath's signoff checks
+        and a plugin's; informational results beside it never outlive a newer result."""
+        from sipath import verdict
+        std = list(verdict.SIGNOFF_REQUIRED)
+        with tempfile.TemporaryDirectory() as td:
+            def case(check, before, *later):
+                """Signoff requiring ``check``, then each of ``later``: "eco" or (required, passes)."""
+                names = std + [c for c in [check] if c not in std]
+
+                def report(n, required, ok):
+                    return self.signoff(td, f"r{n}", checks=names, failures=[] if ok else [f"{check}: bad"],
+                                        required=[c for c in names if required or c != check],
+                                        **{"pass": ok or not required, **({} if check in std else
+                                                                          {check: {"pass": ok}})})
+                g = self.chain(td, {"result": "equivalent for 10 cycles from reset"}, report(0, True, before))
+                for n, x in enumerate(later, 1):
+                    step, prev = f"s{n}", g["attempts"][-1]["id"]
+                    g["attempts"].append({"id": f"{step}.0", "step": step, "kind": "eco" if x == "eco" else "step",
+                                          "parent": prev, "params": {}, "outputs": {} if x == "eco" else
+                                          {"signoff": report(n, *x), "check_only": "signoff"}})
+                    g["steps"][step] = {"selected": f"{step}.0", "parent": prev}
+                return verdict.verify(g)
+
+            for check in ("setup", "grid"):
+                for before in (True, False):
+                    for ok in (True, False):
+                        with self.subTest(check=check, before=before, ok=ok):
+                            v = case(check, before, "eco", (False, ok))
+                            self.assertEqual(v["verification"], "omitted")
+                            self.assertEqual((v["checks"][check]["status"], v["checks"][check]["required"]),
+                                             ("stale", True))
+                            beside = v["checks"][f"s2:{check}"]
+                            self.assertEqual((beside["status"], beside["required"]),
+                                             ("passed" if ok else "failed", False))
+                            self.assertEqual(f"{check}: failed but not required" in v["notes"], not ok)
+                for later, want, attempt in (
+                        (["eco", (False, False), (True, True)], "passed", "s3.0"),
+                        (["eco", (False, True), (True, False)], "failed", "s3.0"),
+                        (["eco", (True, False), (False, True)], "failed", "s2.0"),
+                        (["eco", (False, True), "eco", (True, True)], "passed", "s4.0")):
+                    with self.subTest(check=check, later=later):
+                        v = case(check, True, *later)
+                        self.assertEqual((v["verification"], v["checks"][check]["attempt"]), (want, attempt))
+                        self.assertFalse([c for c in v["checks"] if c.endswith(f":{check}")])
+                        self.assertEqual(v["omitted"], [])
+                v = case(check, True, "eco", (False, True), "eco", (False, False))
+                self.assertEqual([c for c in v["checks"] if c.endswith(f":{check}")], [f"s4:{check}"])
 
     def test_signoff_cannot_replace_core_verdict_or_metadata(self):
         from sipath import registry, verdict

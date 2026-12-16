@@ -209,7 +209,9 @@ counts), into MCP's `run_step` result, and as the CLI's last line.
 - **A check holds for the design it saw.** A check followed on the chain by a
   step that changes the design (an ECO, a re-route, fill) is `stale`, not
   passed, with what changed it; the run's verification is then `omitted` until
-  the check runs again. The RTL-to-netlist equivalence of synthesis is kept:
+  the check runs again. A required check must run again as required: an
+  informational rerun is listed beside it as `<step>:<check>` and leaves it
+  stale. The RTL-to-netlist equivalence of synthesis is kept:
   later netlist changes check their own (ECOs and post-route repair).
 - **What limits the checks that ran**, listed as notes: black boxes LVS
   checked at their pins only, abstract macros whose insides DRC did not see,
