@@ -239,7 +239,7 @@ def layout_source(attempt):
     while a is not None:
         if (a.outputs or {}).get("gds"):
             return a, passed
-        if _modifies({"step": a.step, "kind": a.kind, "outputs": a.outputs}):
+        if _modifies(vars(a)):
             passed.append(a.id)
         a = a.parent
     return None, passed
@@ -265,7 +265,7 @@ def layout_verdict(attempt) -> dict:
         s = signoff_evidence(a.outputs or {}, a.metrics or {})
         if s is not None:
             reports.append((a.id, s))
-        elif _modifies({"step": a.step, "kind": a.kind, "outputs": a.outputs}):
+        elif _modifies(vars(a)):
             break
         a = a.parent
     checks = {}
@@ -445,13 +445,15 @@ NON_MODIFYING = {"signoff", "views", "precheck", "ppa", "integrate"}
 
 def _modifies(a: dict) -> bool:
     """Whether an attempt may have changed the layout. A check step records ``check_only`` (signoff and the
-    check steps, under any name: ``- step: timing_audit`` with ``fn: timing``, #104); otherwise by step name, and
-    any other step counts as a change."""
+    check steps, under any name). New graphs record the executed operation's effect.
+    Only legacy graphs fall back to display names."""
     from .params import CHECK_STEPS
     if a.get("kind") == "eco":
         return True
     if (a.get("outputs") or {}).get("check_only"):
         return False
+    if a.get("modifies_layout") is not None:
+        return a["modifies_layout"]
     step = a.get("step", "").split("@")[0]
     return a.get("kind") != "tool" and step not in NON_MODIFYING | set(CHECK_STEPS)
 

@@ -95,6 +95,11 @@ STEPS.update({
 STEPS.update({name: check_step(name) for name in params.CHECK_STEPS})  # `- step: drc`, `- step: lvs`, ...
 
 
+# A flow can give any operation any display name. Mark the implementation.
+for _name in ("signoff", "views", "precheck", "ppa", "integrate", *params.CHECK_STEPS):
+    STEPS[_name].layout_read_only = True
+
+
 def _signoff_needs(checks):
     """Routing always; extracted parasitics when timing is among the checks (they read every corner's SPEF)."""
     timing = {"setup", "hold", "drv", "annotation", "unconstrained"}

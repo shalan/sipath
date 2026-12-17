@@ -309,7 +309,7 @@ def same_result(old: "Attempt | None", new: "Attempt | None") -> bool:
 
     # ctx.parent.params is public, including on ancestors. Equal files and
     # metrics do not imply that a consumer saw the same thresholds or policy.
-    if not _same(old.params, new.params):
+    if old.modifies_layout != new.modifies_layout or not _same(old.params, new.params):
         return False
     if files(old) != files(new) or old.capabilities != new.capabilities or any(
             not _same(view(old, k), view(new, k))
@@ -360,6 +360,7 @@ class Attempt:
     # {file: content hash} of what it wrote (its checkpoint, every output naming a file in its directory): a resume
     # reuses it only while each is unchanged (#104); None: not recorded (an old graph, or it did not finish)
     artifacts: dict | None = None
+    modifies_layout: bool | None = None  # None only for graphs without operation metadata
     retry: dict | None = field(default=None, repr=False)  # params a RetryWith asked for (not recorded)
     retry_why: str | None = field(default=None, repr=False)  # its reason, handed to the retry
 
@@ -377,6 +378,7 @@ class Attempt:
             "retry_reason": self.retry_reason, "adapted_from": self.adapted_from, "adapt_reason": self.adapt_reason,
             "input_digest": self.input_digest, "fingerprint": self.fingerprint, **({"stale_reason": self.stale_reason} if self.stale_reason else {}),
             "capabilities": self.capabilities, **({"forked_from": self.forked_from} if self.forked_from else {}),
+            "modifies_layout": self.modifies_layout,
             "threads": self.threads, **({"artifacts": self.artifacts} if self.artifacts is not None else {}),
         }
 
@@ -603,7 +605,7 @@ class Flow:
             a = Attempt(id=j["id"], step=j["step"], index=j["index"], params=j["params"],
                         parent=by_id.get(j["parent"]) if j["parent"] else None,
                         dir=j.get("dir") or os.path.join(self.workdir, j["step"], str(j["index"])),
-                        kind=j.get("kind", "step"),
+                        kind=j.get("kind", "step"), modifies_layout=j.get("modifies_layout"),
                         status=j["status"], checkpoint=j.get("checkpoint"), metrics=j.get("metrics") or {},
                         outputs=j.get("outputs") or {}, error=j.get("error"),
                         score=tuple(j["score"]) if isinstance(j.get("score"), list) else j.get("score"),
@@ -1316,7 +1318,7 @@ class Flow:
                         status="selected", checkpoint=x.checkpoint, metrics=dict(x.metrics), outputs=dict(x.outputs),
                         score=x.score, seconds=x.seconds, started_at=x.started_at, finished_at=x.finished_at,
                         process=x.process, timing=x.timing, resumed=True, fingerprint=x.fingerprint,
-                        input_digest=x.input_digest,
+                        input_digest=x.input_digest, modifies_layout=x.modifies_layout,
                         capabilities=x.capabilities, forked_from=f"{self.workdir}:{x.id}", threads=x.threads,
                         retry_of=x.retry_of, retry_reason=x.retry_reason, adapted_from=x.adapted_from,
                         adapt_reason=x.adapt_reason, artifacts=x.artifacts)
@@ -1407,6 +1409,7 @@ class Flow:
             n += 1
             d = os.path.join(self.workdir, step, f"{k}_r{n}")
         a = Attempt(id=f"{step}.{k}", step=step, index=k, params=dict(params), parent=parent, dir=d, kind=kind,
+                    modifies_layout=not getattr(fn, "layout_read_only", False),
                     capabilities=self._capabilities(fn, parent))
         with self._lock:
             self.attempts.append(a)
