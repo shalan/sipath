@@ -211,6 +211,8 @@ def _equivalence(flow_result: dict) -> str:
     result = eq.get("result") or ""
     if result.startswith("inconclusive"):
         return "inconclusive (timeout)" if "timeout" in result else "inconclusive"
+    if eq.get("status") in ("failed", "inconclusive") and result.startswith("equivalent"):
+        return eq["status"]
     bounded = re.match(r"equivalent for (\d+) (cycle|sample)s?\b", result)
     if bounded:
         count, unit = int(bounded[1]), bounded[2]
