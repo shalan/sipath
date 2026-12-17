@@ -8994,6 +8994,34 @@ class BenchmarkIntegrity(unittest.TestCase):
 class PlanParity(unittest.TestCase):
     """The plan resolves parameters as execution does: inherited threads and step aliases."""
 
+    def test_plan_rejects_invalid_search_and_embedded_fill(self):
+        from pathlib import Path
+        from sipath import designfile
+        example = Path(__file__).resolve().parents[1] / "examples" / "gcd8.yaml"
+        for case in ("layers", "defaults", "verify"):
+            d, spec = designfile.load(str(example))
+            d.is_core, d.max_route_layer = False, "met4"
+            by_name = {item["step"]: item for item in spec}
+            if case == "verify":
+                by_name["place"].update(keep=2, decide_at="route_digital", verify_at="extract")
+                expected = "needs a check step"
+            else:
+                by_name["fill"].update(step="metal", fn="fill")
+                if case == "layers":
+                    by_name["fill"]["variants"] = [{}, {"layers": ["met5"]}]
+                else:
+                    d.step_defaults = {"fill": {"layers": ["met5"]}}
+                expected = "above met4"
+            pdk = sky130hd("/p")
+            with self.subTest(case=case), unittest.mock.patch.object(designfile, "load_pdk", return_value=pdk):
+                problems = designfile.plan(d, flow_steps=spec)["problems"]
+                self.assertIn(expected, str(problems))
+                self.assertEqual(problems, designfile.flow_problems(d, spec, pdk))
+            if case == "layers":
+                with unittest.mock.patch.object(designfile, "load_pdk", side_effect=OSError("offline")):
+                    p = designfile.plan(d, flow_steps=spec)
+                    self.assertIn("unchecked", str(p["notes"]))
+
     def test_plan_and_execution_agree(self):
         import yaml
         from sipath import designfile
