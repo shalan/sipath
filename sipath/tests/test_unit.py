@@ -6406,6 +6406,22 @@ class BoundedSearch(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, msg):
                     designfile.run_items(self.flow(td), self.verified_items(**opts))
 
+    def test_keep_intervals_include_the_decision_and_verification_steps(self):
+        from sipath import designfile
+        def items(inner, verify):
+            names = ("place", "early", "rank", "refine", "audit", "next", "end")
+            opts = {name: {} for name in names}
+            opts["place"].update(keep=2, decide_at="rank", verify_at=verify)
+            opts[inner].update(keep=2, decide_at="end")
+            return [(n, "signoff" if n == "audit" else n, None, opts[n]) for n in names]
+        for verify, occupied, free in ((None, ("early", "rank"), "refine"),
+                                       ("audit", ("early", "rank", "refine", "audit"), "next")):
+            for inner in occupied:
+                with self.subTest(inner=inner, verify=verify), self.assertRaisesRegex(
+                        ValueError, "another keep at " + inner + " overlaps"):
+                    designfile.check_search(items(inner, verify))
+            designfile.check_search(items(free, verify))
+
     def test_a_failed_branch_drops_out_and_bad_settings_are_refused(self):
         from sipath import designfile
         with tempfile.TemporaryDirectory() as td:
