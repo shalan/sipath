@@ -612,8 +612,14 @@ for all, `box` for those in a box).
   `decide_at`: `signoff`, a check, or a named profile of signoff with its own
   `checks`), the branches are ranked at `decide_at` and then run on to
   `verify_at` one at a time, best first; the first whose checks on its layout
-  all pass (every check since the layout last changed) wins, and the run
-  continues from it. Required plugin checks on that layout must also pass.
+  all pass wins. A layout change expires earlier results. A scoped search
+  may leave a stale check for a later signoff step that requires it in every
+  variant. For example, DRC and LVS can select the winner before a full
+  signoff reruns timing. A step-provided check can wait for a repeat of
+  its producer with the same effective parameters. Current failures still
+  disqualify a candidate. Macro views and final verification always judge
+  the checks that actually ran. A required check stays stale until it runs
+  again as required.
   A missing evidence file makes that candidate inconclusive. `finalists` caps how many are verified. The decision in
   `graph.json` lists each branch with its rank score and its outcome
   (`passed`, `failed` with what failed, or `unverified`: not reached), and

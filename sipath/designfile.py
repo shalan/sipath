@@ -529,7 +529,40 @@ def _branch_step(flow, name, ref, fn, item, suffix, parent, score, failed):
     return br.selected
 
 
-def verify_branches(flow, tail, branches, ranked_at, score, verify_at, finalists, failed, checked_seconds=0.0):
+def _scheduled_reruns(flow, items, end):
+    """Which stale obligations can wait for steps after verify_at (#316).
+
+    A signoff profile promises only the checks required in every variant.
+    A plugin step names its checks at runtime, so only count an explicit
+    repeat of the same producer with the same effective parameters.
+    """
+    from . import params
+    required, repeats = set(), []
+    producers = {name: fn for name, _, fn, _ in items[:end]}
+    for name, ref, fn, item in items[end:]:
+        variants = item.get("variants") or [{}]
+        if ref == "signoff" or ref in params.CHECK_STEPS:
+            profiles = []
+            for variant in variants:
+                resolved = params.resolve(ref, variant, flow.pdk, flow.design)
+                checks = params.CHECK_STEPS.get(ref, resolved.get("checks", ()))
+                profiles.append(set(checks) & set(resolved["require"]))
+            required.update(set.intersection(*profiles))
+        else:
+            repeats.append((fn, [flow._resolve(fn, name, v) for v in variants]))
+
+    def scheduled(check, source, step_check):
+        if not step_check:
+            return check in required and "signoff" in source.outputs
+        name = source.step.split("@", 1)[0]
+        producer = producers.get(name)
+        return any(fn is producer and all(v == flow._resolve(fn, name, source.params) for v in variants)
+                   for fn, variants in repeats)
+    return scheduled
+
+
+def verify_branches(flow, tail, branches, ranked_at, score, verify_at, finalists, failed, checked_seconds=0.0,
+                    scheduled=None):
     """#107: the branches, ranked at ``ranked_at`` by ``score``, run the ``tail`` steps (after ``ranked_at``, through
     the check step ``verify_at``) one at a time, best first; the first whose checks on its layout all pass wins
     (verdict.layout_verdict). At most ``finalists`` are verified; each is recorded passed, failed or unverified,
@@ -573,7 +606,7 @@ def verify_branches(flow, tail, branches, ranked_at, score, verify_at, finalists
             outcomes[cand.id] = {"outcome": "failed", "detail": failed[-1]["reason"]}
             continue
         try:
-            v = verdict.layout_verdict(p)
+            v = verdict.layout_verdict(p, scheduled=scheduled)
         except ValueError as exc:
             outcomes[cand.id] = {"outcome": "failed", "checked_by": p.id, "detail": str(exc)[:200]}
             continue
@@ -645,11 +678,13 @@ def run_items(flow, items, cfg=None):
         if name == decide[0]:
             how = decide[1] or score or getattr(fn, "default_score", None) or "auto"
             if decide[2]:
-                tail = items[i + 1:names.index(decide[2]) + 1]
+                end = names.index(decide[2]) + 1
+                tail = items[i + 1:end]
                 # verify_at at decide_at: the checks just ran on every branch, and their cost is the verification's
                 checked = 0.0 if tail else sum(a.seconds or 0 for a in flow.attempts
                                                if a.id not in before and not a.resumed)
-                parent = verify_branches(flow, tail, branches, name, how, decide[2], decide[3], failed, checked)
+                parent = verify_branches(flow, tail, branches, name, how, decide[2], decide[3], failed, checked,
+                                         scheduled=_scheduled_reruns(flow, items, end))
                 skip_through = decide[2] if tail else None
             else:
                 parent = flow.decide(name, [a for _, a in branches], how, failed=failed)
