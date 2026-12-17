@@ -4760,6 +4760,24 @@ class SdcClocks(unittest.TestCase):
             self.assertIsNone(synth.clock_period_ps(path))
             self.assertEqual(synth.clock_period_ps(path, "b"), 10000)
 
+    def test_create_clock_accepts_only_unambiguous_option_prefixes(self):
+        from pathlib import Path
+        from sipath import sdc, synth
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td, "abbreviated.sdc")
+            for opts in ("-name c -per 5 -wave {0 2.5}", "-a -n c -p 5 -w {0 2.5} -com {port -period 9}"):
+                with self.subTest(opts=opts):
+                    path.write_text(f"create_clock {opts} [get_ports core_clk]")
+                    self.assertEqual(sdc.clock_ports(path), ["core_clk"])
+                    self.assertEqual(synth.clock_period_ps(path, "core_clk"), 5000)
+                    self.assertEqual(synth.clock_period_ps(path), 5000)
+            path.write_text("create_clock -per 40 -na core_clk")
+            self.assertIsNone(synth.clock_period_ps(path, "core_clk"))
+            for option in ("-domain", "-", "-periodic"):
+                path.write_text(f"create_clock -per 5 {option} c [get_ports core_clk]")
+                self.assertEqual(sdc.clock_ports(path), [])
+                self.assertIsNone(synth.clock_period_ps(path))
+
     def test_forms_variables_and_virtual_clocks(self):
         from sipath import sdc
         with tempfile.TemporaryDirectory() as td:

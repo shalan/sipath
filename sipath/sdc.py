@@ -227,21 +227,25 @@ def clock_arguments(line):
     """Return the top-level period operand and source words. An empty source list is virtual."""
     words = iter(_split_tcl(line, words=True)[1:])
     period, sources = None, []
+    options = ("-add", "-name", "-period", "-waveform", "-comment")
     for word in words:
-        if word == "-add":
-            continue
-        if word in ("-name", "-period", "-waveform", "-comment"):
-            operand = next(words, None)
-            if operand is None:
-                return None, []
-            if word == "-period":
-                if period is not None:
-                    return None, []
-                period = operand
-        elif word.startswith("-"):
-            return None, []  # unknown option arity, cannot identify the target
-        else:
+        if not word.startswith("-"):
             sources.append(word)
+            continue
+        # OpenSTA accepts unique option prefixes, including -per and -wave.
+        matches = [option for option in options if option.startswith(word)]
+        if len(matches) != 1:
+            return None, []  # unknown or ambiguous option arity
+        option = matches[0]
+        if option == "-add":
+            continue
+        operand = next(words, None)
+        if operand is None:
+            return None, []
+        if option == "-period":
+            if period is not None:
+                return None, []
+            period = operand
     return period, sources
 
 
