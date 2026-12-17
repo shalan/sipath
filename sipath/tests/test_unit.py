@@ -8015,6 +8015,11 @@ class LayoutSource(unittest.TestCase):
             self.assertEqual(flow.verification()["verification"], "passed")
             self.assertFalse(audit.to_json()["modifies_layout"])
             self.assertEqual(verdict.layout_source(audit), (signed, []))
+            # A later OpenROAD step (e.g. views) must still load the signed database.
+            scripts = []
+            flow.checkpoints.load(types.SimpleNamespace(run=scripts.append), flow.pdk, flow.design, audit)
+            self.assertIn(f"read_db {signed.checkpoint}", "\n".join(scripts))
+            self.assertNotIn("read_verilog", "\n".join(scripts))
 
     def test_alias_uses_operation_for_layout_freshness(self):
         from sipath import steps, verdict

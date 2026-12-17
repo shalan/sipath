@@ -696,7 +696,9 @@ for all, `box` for those in a box).
   the layout (fill, an ECO) or when that GDS is not the file signoff judged
   (changed since). The executed function determines whether the layout may
   change, even under an alias such as `{step: ppa, fn: fill}`. External
-  `tool=True` steps preserve layout freshness. A custom OpenROAD step is
+  `tool=True` steps preserve layout freshness. An external check that passes
+  through `ctx.parent.checkpoint` lets the next OpenROAD step reload the same
+  database. A custom OpenROAD step is
   treated as a writer unless it declares `layout_read_only = True` on its
   function or records `check_only` in its outputs. The views step records
   each file's content digest and the child's

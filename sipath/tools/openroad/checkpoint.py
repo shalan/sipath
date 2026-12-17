@@ -51,6 +51,11 @@ class OpenRoadCheckpoints:
 
     def load(self, session, pdk, design, parent):
         """The design's inputs (no parent), a tool step's output as the netlist, or the parent's database."""
+        # An external check may pass through its input unchanged. Use the producer's
+        # checkpoint type, even through several checks or a resumed attempt.
+        while (parent is not None and parent.kind == "tool" and parent.parent is not None
+               and parent.checkpoint == parent.parent.checkpoint):
+            parent = parent.parent
         if parent is None and getattr(design, "layout", None):  # another flow's routed database
             session.run(tcl.load_layout(pdk, design))
         elif parent is None:
