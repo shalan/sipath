@@ -5364,6 +5364,30 @@ class Verdict(unittest.TestCase):
                                                         "params": {}, "outputs": {}, "status": st}])
                 self.assertEqual(verdict.verify(g2)["execution"], want)
 
+    def test_layout_preserves_required_obligations_across_edits(self):
+        from sipath import verdict
+        with tempfile.TemporaryDirectory() as td:
+            def attempt(name, parent=None, **outputs):
+                return types.SimpleNamespace(id=name + ".0", step=name, kind="step",
+                                             outputs=outputs, metrics={}, parent=parent)
+            for plugin in (False, True):
+                def check(tag, required, parent):
+                    if plugin:
+                        return attempt(tag, parent, check_only=tag, signoff=self.signoff(
+                            td, tag, checks=["scan", "drc"], required=["scan"] if required else ["drc"]))
+                    return attempt(tag, parent, check_only=tag,
+                                   checks={"scan": {"status": "passed", "required": required}})
+                first = check("first", True, None)
+                edit = attempt("fill", first)
+                report = attempt("signoff", edit, signoff=self.signoff(td, "layout"))
+                for candidate in (report, check("advisory", False, report)):
+                    result = verdict.layout_verdict(candidate)
+                    self.assertFalse(result["pass"])
+                    self.assertIn("scan", str(result["failures"]))
+                self.assertTrue(verdict.layout_verdict(check("required", True, report))["pass"])
+                edit.parent = None
+                self.assertTrue(verdict.layout_verdict(report)["pass"])
+
     def test_signoff_failure_uses_the_full_check_id(self):
         from sipath import verdict
         with tempfile.TemporaryDirectory() as td:

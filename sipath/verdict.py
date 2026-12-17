@@ -284,6 +284,11 @@ def layout_verdict(attempt) -> dict:
             producers[key] = result["attempt"]
             if status == "inconclusive" or (result["required"] and status != "passed"):
                 failures.append(f"{key}: {status} {result['detail']}".rstrip())
+    # A change expires results, not obligations. Keep the layout-specific
+    # producers above (e.g. the current LVS reference), but consult the same
+    # check history as graph verification for obligations from older layouts.
+    if a is not None and a.parent is not None:
+        failures.extend(_outstanding_before(attempt, a.parent))
     return {"pass": bool(reports) and not failures, "failures": failures,
             "attempts": [aid for aid, _ in reversed(reports)], "by_check": producers}
 
@@ -458,6 +463,28 @@ def _modifies(a: dict) -> bool:
 
 def verify(g: dict) -> dict:
     chain, execution, notes = _chain(g)
+    return _verify_chain(chain, execution, notes)
+
+
+def _outstanding_before(head, older):
+    """Stale required checks matter even for a scoped search or an intermediate view."""
+    while older is not None:
+        outputs = older.outputs or {}
+        if "checks" in outputs or "signoff" in outputs or "signoff_pass" in (older.metrics or {}):
+            break
+        older = older.parent
+    if older is None:
+        return []
+    chain = []
+    while head is not None:
+        chain.append(vars(head))
+        head = head.parent
+    result = _verify_chain(chain[::-1], "completed", [])
+    return [f"{name}: {c['status']} {c['detail']}" for name, c in result["checks"].items()
+            if c["required"] and (c["status"] == "stale" or name.startswith("signoff evidence ("))]
+
+
+def _verify_chain(chain, execution, notes):
     checks, omitted = {}, []
     informational = {}  # signoff results beside a stale required one
     signoffs = []

@@ -607,7 +607,9 @@ for all, `box` for those in a box).
   `decide_at`: `signoff`, a check, or a named profile of signoff with its own
   `checks`), the branches are ranked at `decide_at` and then run on to
   `verify_at` one at a time, best first; the first whose checks on its layout
-  all pass (every check since the layout last changed) wins, and the run
+  all pass wins. A layout change expires earlier results. A check previously
+  required must run again as required before search or macro views can
+  report a pass. Once a candidate qualifies, the run
   continues from it. Required plugin checks on that layout must also pass.
   A missing evidence file makes that candidate inconclusive. `finalists` caps how many are verified. The decision in
   `graph.json` lists each branch with its rank score and its outcome
