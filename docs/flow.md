@@ -622,6 +622,9 @@ for all, `box` for those in a box).
   ranking: each is recorded by its own verdict (one that passed after a
   better-ranked one is `passed`, not chosen), their attempt seconds are
   `spent`, and `finalists`, which could not cap anything there, is refused.
+  A branch missing its value score is ineligible even if all measured
+  branches fail verification. The decision records its missing score and
+  any check already run. Selector scores do not need a numeric value.
   A value score that no branch has at `decide_at` (`min_power` where power
   is not measured) fails the search before anything is verified, instead of
   ranking on nothing (the decision is recorded incomplete, with the reason). `--plan` counts the steps
