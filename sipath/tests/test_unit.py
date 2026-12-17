@@ -7990,6 +7990,32 @@ class DrvScope(unittest.TestCase):
 
 
 class LayoutSource(unittest.TestCase):
+    def test_registered_tool_after_signoff_preserves_layout(self):
+        """A SiFT-style ATPG tool passes the signed-off checkpoint through."""
+        from unittest.mock import patch
+        from sipath import params, registry, verdict
+
+        def signoff(ctx):
+            ctx.outputs.update(check_only="signoff", gds=ctx.path("chip.gds"),
+                               signoff=Verdict().signoff(ctx.dir, "full"))
+            ctx.metrics.update(wns=0.0, signoff_pass=True)
+
+        with tempfile.TemporaryDirectory() as td, patch.dict(registry.STEPS), \
+                patch.dict(params.STEP_PARAMS), patch.dict(params.DECLARED):
+            @registry.step("post_atpg", tool=True, score="setup_wns")
+            def atpg(ctx):
+                ctx.outputs["checkpoint"] = ctx.parent.checkpoint
+                ctx.metrics["wns"] = 0.0
+
+            flow = BoundedSearch().flow(td)
+            self.addCleanup(flow.close)
+            signed = flow.step("signoff", signoff).selected
+            audit = flow.step("post_atpg", registry.STEPS["post_atpg"], parent=signed).selected
+            self.assertEqual(audit.kind, "tool")
+            self.assertEqual(flow.verification()["verification"], "passed")
+            self.assertFalse(audit.to_json()["modifies_layout"])
+            self.assertEqual(verdict.layout_source(audit), (signed, []))
+
     def test_alias_uses_operation_for_layout_freshness(self):
         from sipath import steps, verdict
         with tempfile.TemporaryDirectory() as td:

@@ -1409,7 +1409,7 @@ class Flow:
             n += 1
             d = os.path.join(self.workdir, step, f"{k}_r{n}")
         a = Attempt(id=f"{step}.{k}", step=step, index=k, params=dict(params), parent=parent, dir=d, kind=kind,
-                    modifies_layout=not getattr(fn, "layout_read_only", False),
+                    modifies_layout=kind != "tool" and not getattr(fn, "layout_read_only", False),
                     capabilities=self._capabilities(fn, parent))
         with self._lock:
             self.attempts.append(a)
