@@ -78,6 +78,15 @@ class Macro:
     # sipath.registry) instead of the generic strap, with these options (sipath.powerconnect.SupplyRequest)
     supply_adapter: str | None = None
     supply_adapter_options: dict = field(default_factory=dict)
+    view_digests: dict = field(default_factory=dict, repr=False)  # inherited, including the manifest
+
+    def verify_views(self):
+        from .fingerprint import file_hash
+        for path, expected in self.view_digests.items():
+            actual = file_hash(path)
+            if not expected or actual != expected:
+                raise ValueError(f"macro {self.inst}: export digest mismatch for {path}: "
+                                 f"expected {expected or 'unrecorded'}, got {actual or 'missing'}")
 
 
 @dataclass
@@ -259,6 +268,7 @@ class Design:
             files.append(self.floorplan_def)
         for m in self.macros:
             files.append(m.lef)
+            files.extend(m.view_digests)
             if isinstance(m.lib, dict):
                 files += list(m.lib.values())
             elif m.lib:
@@ -294,6 +304,7 @@ class Design:
         the container); they are checked by the session before any read."""
         problems = []
         for m in self.macros:
+            m.verify_views()
             if m.lvs not in (None, "blackbox"):
                 problems.append(f"macro {m.inst}: lvs must be 'blackbox' or absent, not {m.lvs!r}")
         if self.mode not in ("macro", "die"):
