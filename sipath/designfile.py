@@ -389,12 +389,22 @@ def run(path_or_design, workdir: str, runner=None, overrides: dict | None = None
     if problems:  # before any step runs
         from .scheduler import MissingPrerequisite
         raise MissingPrerequisite("the flow cannot run as listed:\n  " + "\n  ".join(problems))
-    from .steps.finish import check_fill_layers, fill
-    for name, _, fn, item in items:
-        if fn is fill:
-            for variant in item.get("variants") or [{}]:
-                check_fill_layers(d, flow.pdk, flow._resolve(fn, name, variant).get("layers"))
+    _check_fill(d, flow.pdk, items, flow._resolve)
     return run_items(flow, items, cfg)
+
+
+def _check_fill(d, pdk, items, resolve):
+    """Apply the embedded routing ceiling to each effective variant, including aliases."""
+    from .steps.finish import check_fill_layers, fill
+    notes = []
+    for name, _, fn, item in items:
+        if fn is fill and not d.is_core:
+            if pdk is None:
+                notes.append(f"{name}: embedded fill layer limit unchecked (PDK unavailable)")
+                continue
+            for variant in item.get("variants") or [{}]:
+                check_fill_layers(d, pdk, resolve(fn, name, variant).get("layers"))
+    return notes
 
 
 def repair_changed_nothing(outputs: dict) -> bool:
@@ -705,6 +715,8 @@ def plan(path_or_design, workdir: str | None = None, config=None, flow_steps=Non
     missing = [f for f in dict.fromkeys(d.input_files()) if f and not os.path.isfile(f)]
     try:
         items = resolve_steps(spec)
+        check_search(items)
+        notes = _check_fill(d, pdk, items, resolve)
     except ValueError as e:
         return {"design": d.name, "steps": [], "attempts": 0, "notes": [],
                 "budget": {k: getattr(cfg, k) for k in ("threads", "parallel_cap", "budget_s", "step_budget_s",
@@ -759,7 +771,6 @@ def plan(path_or_design, workdir: str | None = None, config=None, flow_steps=Non
     problems += [f"input file missing: {f}" for f in missing]
     budget = {k: getattr(cfg, k) for k in ("threads", "parallel_cap", "budget_s", "step_budget_s", "max_attempts",
                                            "memory_gb")}
-    notes = []
     if cfg.max_attempts and total > cfg.max_attempts:
         notes.append(f"{total} attempts planned, max_attempts {cfg.max_attempts}: the last ones will not start")
     secs = sum(r.get("recorded_seconds", 0) for r in rows)
@@ -792,11 +803,27 @@ def plan_text(p: dict) -> str:
     return "\n".join(out)
 
 
-def flow_problems(d: Design, spec) -> list[str]:
-    """What keeps a flow list from running on design ``d`` (steps whose chain lacks what they need)."""
-    root = d.root_capabilities()
-    return chain_problems(root, [(name, fn, item.get("variants")) for name, _, fn, item in resolve_steps(spec)],
-                          design=d)
+def flow_problems(d: Design, spec, pdk=None) -> list[str]:
+    """Admission checks for the resolved flow, including search and fill constraints."""
+    from .scheduler import resolve_step_params
+    if pdk is None:
+        try:
+            pdk = load_pdk(d.pdk) if isinstance(d.pdk, str) else d.pdk
+        except (ValueError, OSError):
+            pass  # a runner-only PDK may not be available for offline validation
+    if pdk is not None:
+        d.resolve(pdk)
+
+    def resolve(fn, name, variant):
+        return resolve_step_params(fn, name, variant, pdk, d)
+    try:
+        items = resolve_steps(spec)
+        check_search(items)
+        _check_fill(d, pdk, items, resolve)
+    except ValueError as exc:
+        return [str(exc)]
+    return chain_problems(d.root_capabilities(), [(n, f, i.get("variants")) for n, _, f, i in items],
+                          resolve=resolve, design=d)
 
 
 def snapshot(flow, run, which: str = "selected") -> list[str]:

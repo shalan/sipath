@@ -130,7 +130,7 @@ def validate() -> int:
             continue
         designfile.resolve_srams(d, pdk)  # as a run does: sram: names the PDK's macro views
         d.validate(pdk, runner_prefixes=prefixes)
-        problems = designfile.flow_problems(d, spec if spec else designfile.default_flow(d, pdk))
+        problems = designfile.flow_problems(d, spec if spec else designfile.default_flow(d, pdk), pdk)
         if problems:
             raise SystemExit(f"{os.path.basename(path)}: " + "; ".join(problems))
         print(f"inputs ok: {d.name} ({d.mode}, {pdk.name}, corners {pdk.corner_source}) {len(d.input_files())} files, "
