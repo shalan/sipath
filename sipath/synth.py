@@ -184,42 +184,36 @@ def dont_use(pdk, d) -> list[str]:
 
 def clock_period_ps(sdc: str, port: str | None = None) -> float | None:
     """Read a whole numeric create_clock period in ns, with simple Tcl bindings.
-    Without a port use the first clock. A requested port must have exactly one definition.
+    Without a port use the first clock if possible branches agree on its period.
+    A requested port must have exactly one definition.
     Leave full Tcl evaluation to STA.
     """
     import math
-    from .sdc import _PORTS, _SET, _statements, _subst
-    env, periods = {}, []
+    from .sdc import clock_definitions, clock_targets
+    period = None
     with open(sdc) as f:
-        lines = _statements(f.read())
-    for _, raw in lines:
-        line = re.sub(r";\s*(?:#.*)?$", "", raw).strip()
-        binding = _SET.fullmatch(line)
-        if binding:
-            env[binding[1]] = _subst(binding[2], env)
-            continue
-        if not re.match(r"^create_clock\s", line):
-            continue
+        definitions = clock_definitions(f.read(), first_only=port is None)
+    for line, env in definitions:
         if port is not None:
-            expanded = _subst(line, env)
-            targets = [name for p in _PORTS.findall(expanded) for name in p.strip('{}"').split()]
-            if port not in targets and (targets or expanded.split()[-1].strip('{}"') != port):
+            if port not in clock_targets(line, env, bare=True):
                 continue
+            if period is not None:
+                return None  # a second definition of the same port
         match = re.search(r"(?:^|\s)-period\s+(\S+)", line)
         if not match:
             return None
-        value = match[1]
-        if re.fullmatch(r"\$(?:\w+|\{\w+\})", value):
-            value = env.get(value[1:].strip("{}"), "")
-        if not re.fullmatch(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?", value):
-            return None
-        ps = float(value) * 1000
-        if not math.isfinite(ps) or ps <= 0:
-            return None
-        periods.append(ps)
-        if port is None:
-            return ps
-    return periods[0] if len(periods) == 1 else None
+        token = match[1]
+        values = (token,)
+        if re.fullmatch(r"\$(?:\w+|\{\w+\})", token):
+            values = env.get(token[1:].strip("{}"), values)
+        for value in values:
+            if not re.fullmatch(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?", value):
+                return None
+            ps = float(value) * 1000
+            if not math.isfinite(ps) or ps <= 0 or (period is not None and ps != period):
+                return None
+            period = ps
+    return period
 
 
 def lint_script(pdk, d, fe: str = "yosys") -> str:

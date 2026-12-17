@@ -4647,6 +4647,119 @@ class SdcDependencies(unittest.TestCase):
 class SdcClocks(unittest.TestCase):
     """Clock ports from the SDC when a design file does not name them (sipath.sdc)."""
 
+    def test_clocks_in_if_and_foreach_bodies_reach_the_design_and_synthesis(self):
+        from pathlib import Path
+        from sipath import designfile, sdc, synth
+        base = {"name": "t", "top": "t", "mode": "macro", "netlist": "t.v", "sdc": "t.sdc", "pdk": "sky130A"}
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td, "t.sdc")
+            for block in ("if {1} {\n  create_clock -name c -period 5 [get_ports wb_clk_i]\n}",
+                          "foreach x {1} {\n  create_clock -period 5 [get_ports wb_clk_i]\n}",
+                          "foreach pin [get_ports {a b}] {create_clock -period 5 [get_ports wb_clk_i]}",
+                          "foreach port {wb_clk_i} {if {1} {set t 5; create_clock -period $t [get_ports $port]}}"):
+                with self.subTest(block=block):
+                    path.write_text(block)
+                    self.assertEqual(sdc.clock_ports(path), ["wb_clk_i"])
+                    self.assertEqual(designfile.design_from_dict(base, td).clock_ports, ["wb_clk_i"])
+                    self.assertEqual(synth.clock_period_ps(path), 5000)
+                    self.assertEqual(synth.clock_period_ps(path, "wb_clk_i"), 5000)
+                    path.write_text("create_clock -period 12 [get_ports sys]; " + block)
+                    self.assertEqual(sdc.clock_ports(path), ["sys", "wb_clk_i"])
+                    self.assertEqual(synth.clock_period_ps(path), 12000)
+                    self.assertEqual(synth.clock_period_ps(path, "wb_clk_i"), 5000)
+
+    def test_clock_branches_do_not_execute_data_or_share_local_assignments(self):
+        from pathlib import Path
+        from sipath import sdc, synth
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td, "branches.sdc")
+            path.write_text("set p 5; set data {create_clock -period 1 [get_ports ignored]}\n"
+                            "if {[info exists fast]} then {set p 3; create_clock -period $p [get_ports core]} "
+                            "elseif {$other} {create_clock -period $p [get_ports aux]} "
+                            "else {create_clock -period $p [get_ports core]}\n"
+                            "foreach pin {a b} {create_clock -period 7 [get_ports $pin]}\n")
+            self.assertEqual(sdc.clock_ports(path), ["core", "aux", "a", "b"])
+            self.assertIsNone(synth.clock_period_ps(path))  # ABC must not take an arbitrary branch's period
+            self.assertIsNone(synth.clock_period_ps(path, "core"))
+            self.assertEqual(synth.clock_period_ps(path, "aux"), 5000)
+            self.assertEqual(synth.clock_period_ps(path, "b"), 7000)
+            path.write_text("set p 5; if {$fast} {set p 3}; create_clock -period $p [get_ports sys]")
+            self.assertEqual(sdc.clock_ports(path), ["sys"])
+            self.assertIsNone(synth.clock_period_ps(path, "sys"))
+
+    def test_clock_port_set_in_a_branch_reaches_the_design(self):
+        from pathlib import Path
+        from sipath import designfile, sdc, synth
+        base = {"name": "t", "top": "t", "mode": "macro", "netlist": "t.v", "sdc": "t.sdc", "pdk": "sky130A"}
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td, "t.sdc")
+            for block, port in (
+                ("if {[info exists ::env(CLOCK_PORT)]} {\n  set pin $::env(CLOCK_PORT)\n"
+                 "} else {\n  set pin wb_clk_i\n}", "wb_clk_i"),
+                ("if {![info exists pin]} {\n  set pin wb_clk_i\n}", "wb_clk_i"),
+                ("if {$mode} {set pin ck} else {set pin ck}", "ck"),
+                ("foreach name {sys wb_clk_i} {set pin $name}", "wb_clk_i"),
+            ):
+                with self.subTest(block=block):
+                    path.write_text(block + "\ncreate_clock -period 25 [get_ports $pin]\n")
+                    self.assertEqual(sdc.clock_ports(path), [port])
+                    self.assertEqual(designfile.design_from_dict(base, td).clock_ports, [port])
+                    self.assertEqual(synth.clock_period_ps(path, port), 25000)
+
+    def test_clock_port_alternatives_survive_until_reassigned(self):
+        from pathlib import Path
+        from sipath import sdc, synth
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td, "branches.sdc")
+            # DFFRAM selects a port collection, then creates just one clock.
+            path.write_text("set pins [get_ports stale]\n"
+                            "if {$a} {set pins [get_ports CLK]} "
+                            "elseif {$b} {set pins [get_ports {clk0 clk1}]} "
+                            "else {set pins [get_ports clk]}\n"
+                            "set targets $pins; create_clock -period 5 $targets\n")
+            self.assertEqual(sdc.clock_ports(path), ["clk"])  # one clock: CTS stops on a port the netlist lacks
+            for port in ("CLK", "clk0", "clk1", "clk"):
+                self.assertEqual(synth.clock_period_ps(path, port), 5000)
+            path.write_text("set pin a; if {$mode} {set pin b}; set pins [get_ports $pin]\n"
+                            "set pin c; create_clock -period 5 $pins; create_clock -period 7 [get_ports $pin]")
+            self.assertEqual(sdc.clock_ports(path), ["b", "c"])
+            self.assertEqual(synth.clock_period_ps(path, "c"), 7000)
+            path.write_text("if {$mode} {set bank A; set bit 0} else {set bank B; set bit 1}\n"
+                            "create_clock -period 5 [get_ports ${bank}${bit}]")
+            self.assertTrue(set(sdc.clock_ports(path)) <= {"A0", "B1"})  # never invent A1 or B0
+            for block, port in (
+                    ("set pin clk; if {$gl} {set pin clk_gl}", "clk_gl"),
+                    ("set pin clk; if {$gl} {set pin clk_gl} else {}", "clk_gl"),
+                    ("set pin a; if {$x} {set pin b} else {set pin a}", "a"),
+                    ("if {$x} {set pin wb} else {set pin $::env(PIN)}", "wb"),  # resolved when Tcl runs: not a name
+                    ("set pin clk; if {$x} {if {$y} {set pin deep}}", "deep"),
+                    ("set pin clk; foreach p $list {set pin last}", "last")):
+                with self.subTest(block=block):
+                    path.write_text(block + "\ncreate_clock -period 5 [get_ports $pin]\n")
+                    self.assertEqual(sdc.clock_ports(path), [port])
+
+    def test_clock_period_after_a_block_requires_agreement(self):
+        from pathlib import Path
+        from sipath import synth
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td, "period.sdc")
+            for block, expected in (
+                ("if {![info exists p]} { set p 25 }", 25000),
+                ("if {$a} {set p 25} else {set p 25.0}", 25000),
+                ("if {$a} {set p 25} else {set p 15}", None),
+                ("set p 25; if {$a} {set p $::env(PERIOD_NS)}", None),
+                ("set p 25; if {$a} {set p 15}; set p 10", 10000),
+            ):
+                with self.subTest(block=block):
+                    path.write_text(block + "\ncreate_clock -period $p [get_ports clk]\n")
+                    self.assertEqual(synth.clock_period_ps(path), expected)
+                    self.assertEqual(synth.clock_period_ps(path, "clk"), expected)
+            # The first clock depends on whether the conditional ran.
+            path.write_text("set p 10; if {$mode} {create_clock -period 5 [get_ports a]}\n"
+                            "create_clock -period $p [get_ports b]")
+            self.assertIsNone(synth.clock_period_ps(path))
+            self.assertEqual(synth.clock_period_ps(path, "b"), 10000)
+
     def test_forms_variables_and_virtual_clocks(self):
         from sipath import sdc
         with tempfile.TemporaryDirectory() as td:
@@ -10681,6 +10794,27 @@ class FrontEnd(unittest.TestCase):
             self.assertEqual(clock_period_ps(sdc, "clk"), 12500)
             sdc.write_text(sdc.read_text() + "create_clock -period 3 [get_ports clk]\n")
             self.assertIsNone(clock_period_ps(sdc, "clk"))
+
+    def test_clock_commands_keep_ports_and_periods_together(self):
+        from pathlib import Path
+        from sipath.sdc import clock_commands, clock_ports
+        from sipath.synth import clock_period_ps
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td, "multiple.sdc")
+            for sep in ("; ", "\n", ";\\\n  "):
+                path.write_text(sep.join(["set p 5", "create_clock -name io_virtual -period 40",
+                                          "create_clock -name core -period $p [get_ports clk]"])
+                                + "; # ignore ; create_clock -period 2 [get_ports other]\n")
+                self.assertEqual(clock_ports(path), ["clk"])
+                self.assertEqual(clock_period_ps(path, "clk"), 5000)
+                self.assertEqual(clock_period_ps(path), 40000)
+            for atom in ('"a;b"', "{a;b}", "[list {a;b}]", r"a\;b", '"[list "a;b"]"'):
+                line = "set label " + atom
+                self.assertEqual(clock_commands(line + "; set p 5"), [line, "set p 5"])
+            path.write_text("create_clock -period 5 [get_ports clk]; create_clock -period 4 [get_ports clk]")
+            self.assertIsNone(clock_period_ps(path, "clk"))
+            path.write_text("create_clock -period 5 [get_ports clk]; set label {unterminated")
+            self.assertIsNone(clock_period_ps(path, "clk"))
 
     def test_clock_period_from_tcl_variables(self):
         from sipath import synth
