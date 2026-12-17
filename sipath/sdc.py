@@ -223,17 +223,46 @@ def _clock_values(text, env):
     return tuple(_subst(text, {**fixed, key: value}) for value in env[key])
 
 
+def clock_arguments(line):
+    """Return the top-level period operand and source words. An empty source list is virtual."""
+    words = iter(_split_tcl(line, words=True)[1:])
+    period, sources = None, []
+    options = ("-add", "-name", "-period", "-waveform", "-comment")
+    for word in words:
+        if not word.startswith("-"):
+            sources.append(word)
+            continue
+        # OpenSTA accepts unique option prefixes, including -per and -wave.
+        matches = [option for option in options if option.startswith(word)]
+        if len(matches) != 1:
+            return None, []  # unknown or ambiguous option arity
+        option = matches[0]
+        if option == "-add":
+            continue
+        operand = next(words, None)
+        if operand is None:
+            return None, []
+        if option == "-period":
+            if period is not None:
+                return None, []
+            period = operand
+    return period, sources
+
+
 def clock_targets(line, env, *, bare=False, last=False):
+    yield from source_ports(clock_arguments(line)[1], env, bare=bare, last=last)
+
+
+def source_ports(words, env, *, bare=False, last=False):
     """Expand each target separately. A single create_clock can name several possible ports; ``last`` takes the
     alternative assigned last in the file that has no unresolved variable."""
-    words = _split_tcl(line, words=True)
-    for i, word in enumerate(words):
+    for word in words:
         values = _clock_values(word, env)
         if last:
             values = [value for value in values if "$" not in value][-1:]
         for value in values:
             targets = _PORTS.findall(value)
-            if bare and not targets and i == len(words) - 1:
+            if bare and not targets and not value.startswith("["):
                 targets = [value]
             for target in targets:
                 yield from target.strip('{}"').split()
