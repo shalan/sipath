@@ -260,20 +260,24 @@ def _if_bodies(words):
         yield ""
 
 
-def _clock_branches(branches, env, first_only):
+def _clock_branches(branches, env, first_only, order):
     """Join the bindings of just the paths that reach the next command."""
     exits = []
     for body, local in branches:
-        if not (yield from clock_definitions(body, local, first_only=first_only)):
-            # a path that assigns nothing keeps the values from before the block: they come first
-            exits.insert(len(exits) if body.strip() else 0, local)
+        if not (yield from _walk_clocks(body, local, first_only, order)):
+            exits.append(local)
     if not exits:
         return True
     # A missing binding contributes no literal (e.g. a guarded default).
     # An explicit dynamic assignment remains an unresolved alternative.
     for name in set().union(*exits):
-        values = [value for local in exits for value in local.get(name, ())]
-        env[name] = tuple(dict.fromkeys(reversed(values)))[::-1]  # each once, where it was assigned last
+        # A branch can assign other variables while inheriting this one. Keep
+        # each value at its last actual assignment, including a repeated literal.
+        latest = {}
+        for local in exits:
+            for value, index in local.get(name, {}).items():
+                latest[value] = max(index, latest.get(value, -1))
+        env[name] = dict(sorted(latest.items(), key=lambda pair: pair[1]))
     return False
 
 
@@ -285,13 +289,27 @@ def clock_definitions(text, env=None, *, first_only=False):
     values, so unrelated branches do not multiply the number of environments.
     Return True when every path has reached its first clock. Never execute Tcl.
     """
-    if env is None:
-        env = {}
+    from itertools import count
+    order = count()
+    bindings = {k: {v: next(order) for v in values} for k, values in (env or {}).items()}
+    done = yield from _walk_clocks(text, bindings, first_only, order)
+    if env is not None:
+        env.update(_values(bindings))
+    return done
+
+
+def _values(bindings):
+    return {name: tuple(values) for name, values in bindings.items()}
+
+
+def _walk_clocks(text, env, first_only, order):
+    """Keep assignment positions private to the walk. Branches share immutable-by-convention bindings."""
     for line in clock_commands(text):
         if binding := _SET.fullmatch(line):
-            env[binding[1]] = _clock_values(binding[2], env)
+            values = _clock_values(binding[2], _values(env)) if "$" in binding[2] else (binding[2],)
+            env[binding[1]] = {value: next(order) for value in values}
         elif re.match(r"^create_clock\s", line):
-            yield line, env.copy()
+            yield line, _values(env)
             if first_only:
                 return True
         elif re.match(r"^(?:if|foreach)\s", line):
@@ -305,18 +323,18 @@ def clock_definitions(text, env=None, *, first_only=False):
                 if len(words) == 4 and re.fullmatch(r"\w+", words[1]) and re.fullmatch(r"\{[-.\w\s]*\}", words[2]):
                     # Literal iterations run in sequence, in the caller's scope.
                     for value in words[2][1:-1].split():
-                        env[words[1]] = (value,)
-                        if (yield from clock_definitions(body, env, first_only=first_only)):
+                        env[words[1]] = {value: next(order)}
+                        if (yield from _walk_clocks(body, env, first_only, order)):
                             return True
                     continue
                 # A computed collection might be empty. Its elements are unknown.
                 local = env.copy()
                 for varlist in words[1:-1:2]:
                     for var in varlist.strip("{}").split():
-                        local[var] = ("$" + var,)
+                        local[var] = {"$" + var: next(order)}
                 branches = [(body, local), ("", env.copy())]
 
-            if (yield from _clock_branches(branches, env, first_only)):
+            if (yield from _clock_branches(branches, env, first_only, order)):
                 return True
     return False
 

@@ -4730,6 +4730,10 @@ class SdcClocks(unittest.TestCase):
             for block, port in (
                     ("set pin clk; if {$gl} {set pin clk_gl}", "clk_gl"),
                     ("set pin clk; if {$gl} {set pin clk_gl} else {}", "clk_gl"),
+                    ("set pin absent; if {1} {set pin clk} else {set mode unused}", "clk"),
+                    ("set pin absent; if {$x} {set pin clk} else {if {$y} {set mode 1}}", "clk"),
+                    ("set pin a; if {$x} {set pin b} else {if {$y} {set pin c} else {set mode 1}}", "c"),
+                    ("set pin a; if {$x} {set pin b} else {if {$y} {set pin a}}", "a"),
                     ("set pin a; if {$x} {set pin b} else {set pin a}", "a"),
                     ("if {$x} {set pin wb} else {set pin $::env(PIN)}", "wb"),  # resolved when Tcl runs: not a name
                     ("set pin clk; if {$x} {if {$y} {set pin deep}}", "deep"),
