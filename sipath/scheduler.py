@@ -251,6 +251,10 @@ def artifact_digests(a: "Attempt") -> dict:
     # Explicit evidence is part of the result even when the tool calls it a log.
     if a.checkpoint:
         found.add(os.path.abspath(a.checkpoint))
+    # An extractor may also write shared files outside its attempt directory.
+    corners = a.outputs.get("spef_corners")
+    if isinstance(corners, dict):
+        found.update(os.path.abspath(f) for f in corners.values() if isinstance(f, str) and f)
     checks = a.outputs.get("checks")
     for result in checks.values() if isinstance(checks, dict) else ():
         ev = result.get("evidence") if isinstance(result, dict) else None
