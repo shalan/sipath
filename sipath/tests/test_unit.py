@@ -6277,6 +6277,38 @@ class BoundedSearch(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "finalists caps the branches checked after decide_at"):
                 designfile.run_items(self.flow(td), items)
 
+    def test_unmeasured_verified_candidates_cannot_win(self):
+        from sipath import designfile
+        from sipath.scheduler import StepFailed
+        for rank_at in ("route", "signoff"):
+            for fails in (True, False):
+                with self.subTest(rank_at=rank_at, fails=fails), tempfile.TemporaryDirectory() as td:
+                    f = self.flow(td)
+                    self.addCleanup(f.close)
+                    items = self.verified_items(failing=(0,) if fails else (), raise_on_fail=False,
+                                                verify_at="signoff")
+                    items[0][3].update(decide_score="min_power", decide_at=rank_at)
+                    idx = 1 if rank_at == "route" else 2
+                    name, ref, original, opts = items[idx]
+                    def measure(ctx):
+                        original(ctx)
+                        placed = ctx.parent if rank_at == "route" else ctx.parent.parent
+                        if not placed.params.get("d"):
+                            ctx.metrics["power_total_w"] = 0.001
+                    items[idx] = name, ref, measure, opts
+                    if fails:
+                        with self.assertRaisesRegex(StepFailed, "no finalist with a measured min_power"):
+                            designfile.run_items(f, items)
+                    else:
+                        designfile.run_items(f, items)
+                    decision = f.decisions[-1]
+                    self.assertEqual(decision["complete"], not fails)
+                    self.assertEqual(decision["winner"], None if fails else "signoff@place.0.0")
+                    for c in decision["candidates"][1:]:
+                        self.assertIsNone(c["score"])
+                        self.assertIn("ineligible", c["detail"])
+                        self.assertEqual(c["outcome"], "unverified" if idx == 1 else "passed")
+
     def test_an_objective_not_measured_where_it_ranks_declares_no_winner(self):
         """#107 review: min_power at route, where nothing measures power: no winner is declared on null scores, and
         the run's execution is failed (the decision is recorded incomplete, with why)."""
