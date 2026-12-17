@@ -6210,6 +6210,82 @@ class BoundedSearch(unittest.TestCase):
                 self.assertEqual(candidate["outcome"], "failed")
                 self.assertIn("scan", candidate["detail"])
 
+    def test_scoped_search_can_finish_required_checks_after_verify_at(self):
+        """An early check can be renewed by full signoff or the same check step under another alias."""
+        from sipath import designfile, verdict
+        from sipath.scheduler import StepFailed
+
+        def report(ctx):
+            checks = ctx.params.get("checks", ["setup", "drc", "lvs"])
+            required = [c for c in checks if c in ctx.params.get("require", checks)]
+            path = Verdict().signoff(ctx.dir, "profile", checks=checks, required=required)
+            ctx.outputs.update(check_only="signoff", signoff=path)
+            ctx.metrics.update(wns=0.0, signoff_pass=True)
+
+        def scan(ctx):
+            ctx.outputs.update(check_only="scan", checks={"scan": {"status": "passed",
+                                                                    "required": ctx.params.get("required", True)}})
+            ctx.metrics["wns"] = 0.0
+
+        def step(name, ref, fn, **params):
+            return name, ref, fn, {"step": name, "variants": [params], "score": "setup_wns"}
+
+        timing = step("early", "timing", report, checks=["setup"])
+        edit = step("fill", "fill", demo.fake_step(delay=0))
+        profile = step("audit", "signoff", report, checks=["drc", "lvs"])
+        full = step("full", "signoff", report)
+        before = step("before", "scan", scan)
+        after = step("after", "scan", scan)
+        mixed = step("mixed", "signoff", report)
+        mixed[3]["variants"].append({"checks": ["drc", "lvs"]})
+        for case, first, at, rest, ok in (
+                ("profile then full", timing, profile, [full], True),
+                ("scan rerun", before, full, [after], True),
+                ("already current", timing, full, [], True),
+                ("missing setup", timing, profile, [], False),
+                ("one variant omits setup", timing, profile, [mixed], False),
+                ("advisory setup", timing, profile, [step("later", "signoff", report, require=["drc"])], False),
+                ("missing scan", before, full, [], False),
+                ("advisory scan", before, full, [step("after", "scan", scan, required=False)], False)):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as td:
+                f = self.flow(td)
+                self.addCleanup(f.close)
+                items = self.items(keep=2, decide_at="route", verify_at=at[0])[:2] + [first, edit, at, *rest]
+                if not ok:
+                    with self.assertRaisesRegex(StepFailed, "no finalist passed"):
+                        designfile.run_items(f, items)
+                    self.assertIsNone(f.decisions[-1]["winner"])
+                    continue
+                designfile.run_items(f, items)
+                self.assertEqual(f.decisions[-1]["winner"], at[0] + "@place.0.0")
+                self.assertTrue(verdict.layout_verdict(f.head)["pass"])
+                self.assertFalse(any(c["status"] == "stale" and c["required"]
+                                     for c in f.verification()["checks"].values()))
+                if rest:
+                    self.assertFalse(verdict.layout_verdict(f.head.parent)["pass"])
+
+    def test_deferred_step_check_must_really_run_as_required(self):
+        from sipath import designfile, verdict
+
+        def scan(ctx):
+            required = ctx.parent.step.startswith("route")
+            ctx.outputs.update(check_only="scan", checks={"scan": {"status": "passed", "required": required}})
+            ctx.metrics["wns"] = 0.0
+
+        with tempfile.TemporaryDirectory() as td:
+            f = self.flow(td)
+            self.addCleanup(f.close)
+            items = self.verified_items(failing=(), verify_at="signoff")
+            def audit(ctx):
+                ctx.outputs.update(check_only="signoff", signoff=Verdict().signoff(ctx.dir, "full"))
+                ctx.metrics.update(wns=0.0, signoff_pass=True)
+            steps = [("before", "scan", scan, {}), ("fill", "fill", demo.fake_step(delay=0), {}),
+                     ("signoff", "signoff", audit, {}), ("after", "scan", scan, {})]
+            designfile.run_items(f, items[:2] + steps)
+            self.assertTrue(f.decisions[-1]["complete"])
+            self.assertEqual(f.verification()["checks"]["scan"]["status"], "stale")
+            self.assertFalse(verdict.layout_verdict(f.head)["pass"])
+
     def test_verified_search_continues_after_damaged_step_evidence(self):
         from pathlib import Path
         from sipath import designfile, verdict

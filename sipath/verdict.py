@@ -245,11 +245,13 @@ def layout_source(attempt):
     return None, passed
 
 
-def layout_verdict(attempt) -> dict:
+def layout_verdict(attempt, *, scheduled=None) -> dict:
     """The signoff verdict of the layout ``attempt`` is on, from every signoff report in its chain since that
     layout last changed: a later report's result for a check replaces an earlier one's (as ``verify``), so a
     DRC-only pass after a full signoff keeps that signoff's failed setup (#104); a check one report required
-    stays required: a later report that runs it as informational does not replace its result. {"pass", "failures",
+    stays required: a later report that runs it as informational does not replace its result.
+    Only a search may supply scheduled(check, source, step_check) to defer stale obligations.
+    {"pass", "failures",
     "attempts", "by_check": the attempt whose result stands for each check}; pass is False without any report. ValueError when a report is not intact."""
     reports, step_results, a = [], [], attempt
     while a is not None:
@@ -288,7 +290,7 @@ def layout_verdict(attempt) -> dict:
     # producers above (e.g. the current LVS reference), but consult the same
     # check history as graph verification for obligations from older layouts.
     if a is not None and a.parent is not None:
-        failures.extend(_outstanding_before(attempt, a.parent))
+        failures.extend(_outstanding_before(attempt, a.parent, scheduled))
     return {"pass": bool(reports) and not failures, "failures": failures,
             "attempts": [aid for aid, _ in reversed(reports)], "by_check": producers}
 
@@ -466,8 +468,8 @@ def verify(g: dict) -> dict:
     return _verify_chain(chain, execution, notes)
 
 
-def _outstanding_before(head, older):
-    """Stale required checks matter even for a scoped search or an intermediate view."""
+def _outstanding_before(head, older, scheduled):
+    """Only search can defer a stale obligation. Views and final verification remain strict."""
     while older is not None:
         outputs = older.outputs or {}
         if "checks" in outputs or "signoff" in outputs or "signoff_pass" in (older.metrics or {}):
@@ -475,20 +477,32 @@ def _outstanding_before(head, older):
         older = older.parent
     if older is None:
         return []
-    chain = []
+    attempts = {}
     while head is not None:
-        chain.append(vars(head))
+        attempts[head.id] = head
         head = head.parent
-    result = _verify_chain(chain[::-1], "completed", [])
-    return [f"{name}: {c['status']} {c['detail']}" for name, c in result["checks"].items()
-            if c["required"] and (c["status"] == "stale" or name.startswith("signoff evidence ("))]
+    step_checks = set()
+    chain = [vars(a) for a in reversed(attempts.values())]
+    result = _verify_chain(chain, "completed", [], step_checks)
+    failures = []
+    for name, c in result["checks"].items():
+        if not c["required"]:
+            continue
+        if c["status"] == "stale":
+            if scheduled and scheduled(name, attempts[c["attempt"]], name in step_checks):
+                continue
+        elif not name.startswith("signoff evidence ("):
+            continue
+        failures.append(f"{name}: {c['status']} {c['detail']}")
+    return failures
 
 
-def _verify_chain(chain, execution, notes):
+def _verify_chain(chain, execution, notes, step_checks=None):
     checks, omitted = {}, []
     informational = {}  # signoff results beside a stale required one
     signoffs = []
-    step_checks = set()  # names of the checks steps recorded themselves (#219)
+    if step_checks is None:
+        step_checks = set()  # names of the checks steps recorded themselves (#219)
     rtl = False
     position = {a["id"]: i for i, a in enumerate(chain)}
 
