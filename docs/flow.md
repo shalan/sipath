@@ -587,7 +587,9 @@ for all, `box` for those in a box).
   attempts get status `kept`. At `decide_at` the branches' attempts are
   compared by that step's score (or `decide_score`), the decision is recorded
   in `graph.json` (`decisions`, with the branches that failed before it), the
-  winner becomes the run's head and the run continues from it. A branch that
+  winner becomes the run's head and the run continues from it. Start a new
+  `keep` search only after the earlier `verify_at` step, or after `decide_at`
+  when there is no verification tail. A branch that
   fails ends there; the others go on. A cancel or a run budget is not a lost
   branch: the run stops, no comparison is recorded, and `--resume` finishes
   the search (a resumed comparison reuses its recorded decision when the

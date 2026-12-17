@@ -620,13 +620,17 @@ def check_search(items) -> None:
             if not at or at not in names[i + 1:]:
                 raise ValueError(f"step {name}: keep {k} needs decide_at naming a later step of the flow "
                                  f"({', '.join(names[i + 1:]) or 'none after it'})")
-            if any(int(x.get("keep") or 1) > 1 for _, _, _, x in items[i + 1:names.index(at)]):
-                raise ValueError(f"step {name}: another keep before its decide_at {at}")
             v = item.get("verify_at")
             if v is not None and (v not in names[names.index(at):] or
                                   not (items[names.index(v)][1] == "signoff" or items[names.index(v)][1] in CHECK_STEPS)):
                 raise ValueError(f"step {name}: verify_at {v!r} needs a check step (signoff or a check) at or after "
                                  f"decide_at {at}")
+            # The branch executor consumes the decision step and the entire
+            # verification tail. It cannot open another search inside either.
+            end = v or at
+            for other, _, _, options in items[i + 1:names.index(end) + 1]:
+                if int(options.get("keep") or 1) > 1:
+                    raise ValueError(f"step {name}: another keep at {other} overlaps its search through {end}")
             if item.get("finalists") is not None and (v is None or int(item["finalists"]) < 1):
                 raise ValueError(f"step {name}: finalists needs verify_at and must be >= 1")
             if item.get("finalists") is not None and v == at:  # #107
