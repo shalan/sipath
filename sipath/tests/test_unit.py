@@ -6195,15 +6195,17 @@ class BoundedSearch(unittest.TestCase):
                               "failures": ["setup: -0.3 ns"] if bad else []})
             if bad and raise_on_fail:
                 raise RuntimeError("signoff failed: setup")
-            ctx.outputs["signoff"] = rpt
+            ctx.outputs.update(signoff=rpt, check_only="signoff")
             ctx.metrics.update(wns=0.0, signoff_pass=not bad, cell_area_um2=100.0 + a.params.get("d", 0))
             if self.signoff_sleep:
                 import time
                 time.sleep(self.signoff_sleep)
         from sipath import demo
         place, route, _ = self.items(keep=2, decide_at="route", **opts)
+        views = demo.fake_step()
+        views.layout_read_only = True
         return [place, route, ("signoff", "signoff", signoff, {"step": "signoff"}),
-                ("views", "views", demo.fake_step(), {"step": "views"})]
+                ("views", "views", views, {"step": "views"})]
 
     def test_a_verified_search_takes_the_best_finalist_that_passes(self):
         """#107: the branch with the best routed score fails signoff; the next one passes and the run continues
@@ -7622,7 +7624,9 @@ class ResumeIntegrity(unittest.TestCase):
             with self.subTest(damaged=damaged), tempfile.TemporaryDirectory() as td:
                 f = self.flow(td)
                 producer = f.step("timing_review", check).selected
-                f.step("views", demo.fake_step(), parent=producer)
+                views = demo.fake_step()
+                views.layout_read_only = True
+                f.step("views", views, parent=producer)
                 path = Path(producer.outputs["signoff"])
                 if damaged is None:
                     path.unlink()
@@ -7633,7 +7637,7 @@ class ResumeIntegrity(unittest.TestCase):
                 self.assertIsNone(f.head)
                 fresh = f.step("timing_review", check).selected
                 self.assertNotEqual(fresh.id, producer.id)
-                self.assertFalse(f.step("views", demo.fake_step(), parent=fresh).resumed)
+                self.assertFalse(f.step("views", views, parent=fresh).resumed)
                 self.assertEqual(verdict.exit_code(f.verification()), 1)
 
     def test_an_imported_steps_code_is_in_its_fingerprint(self):
@@ -8104,6 +8108,52 @@ class DrvScope(unittest.TestCase):
 
 
 class LayoutSource(unittest.TestCase):
+    def test_registered_tool_after_signoff_preserves_layout(self):
+        """A SiFT-style ATPG tool passes the signed-off checkpoint through."""
+        from unittest.mock import patch
+        from sipath import params, registry, verdict
+
+        def signoff(ctx):
+            ctx.outputs.update(check_only="signoff", gds=ctx.path("chip.gds"),
+                               signoff=Verdict().signoff(ctx.dir, "full"))
+            ctx.metrics.update(wns=0.0, signoff_pass=True)
+
+        with tempfile.TemporaryDirectory() as td, patch.dict(registry.STEPS), \
+                patch.dict(params.STEP_PARAMS), patch.dict(params.DECLARED):
+            @registry.step("post_atpg", tool=True, score="setup_wns")
+            def atpg(ctx):
+                ctx.outputs["checkpoint"] = ctx.parent.checkpoint
+                ctx.metrics["wns"] = 0.0
+
+            flow = BoundedSearch().flow(td)
+            self.addCleanup(flow.close)
+            signed = flow.step("signoff", signoff).selected
+            audit = flow.step("post_atpg", registry.STEPS["post_atpg"], parent=signed).selected
+            self.assertEqual(audit.kind, "tool")
+            self.assertEqual(flow.verification()["verification"], "passed")
+            self.assertFalse(audit.to_json()["modifies_layout"])
+            self.assertEqual(verdict.layout_source(audit), (signed, []))
+            # A later OpenROAD step (e.g. views) must still load the signed database.
+            scripts = []
+            flow.checkpoints.load(types.SimpleNamespace(run=scripts.append), flow.pdk, flow.design, audit)
+            self.assertIn(f"read_db {signed.checkpoint}", "\n".join(scripts))
+            self.assertNotIn("read_verilog", "\n".join(scripts))
+
+    def test_alias_uses_operation_for_layout_freshness(self):
+        from sipath import steps, verdict
+        with tempfile.TemporaryDirectory() as td:
+            flow = BoundedSearch().flow(td)
+            source = flow._new_attempt("signoff", 0, {}, None, fn=steps.signoff)
+            source.outputs["gds"] = "before.gds"
+            for alias in ("ppa", "views", "timing", "signoff", "late_fill", "fill"):
+                a = flow._new_attempt(alias, 1, {}, source, fn=steps.fill)
+                self.assertTrue(verdict._modifies(a.to_json()))
+                self.assertEqual(verdict.layout_source(a), (source, [a.id]))
+            audit = flow._new_attempt("summary", 0, {}, source, fn=steps.ppa)
+            self.assertFalse(verdict._modifies(audit.to_json()))
+            self.assertEqual(verdict.layout_source(audit), (source, []))
+            flow.close()
+
     def test_the_gds_of_this_layout_skips_checks_and_reports_layout_changes(self):
         """#94/#99: the attempt that wrote this layout's GDS, past checks that write none (gds: null), and the
         steps on the way that may have changed the layout."""
