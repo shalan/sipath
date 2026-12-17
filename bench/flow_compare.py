@@ -252,6 +252,12 @@ def run_sipath(w: dict, cfg: str, d: str, budget: dict, plat: str) -> dict:
             method = eq.get("method") or ("bounded" if "depth" in eq else None)
             proof = {"attempt": sy["id"], "method": method, "result": eq["result"],
                      "reset": eq.get("reset", (eq.get("base") or {}).get("reset"))}
+            # Keep the evidence the table needs to validate a multi-clock
+            # bound. The layout judge cannot establish the producer's proof.
+            proof.update({k: eq[k] for k in ("clocks", "depth", "samples") if k in eq})
+            check = ((verdict or {}).get("checks") or {}).get("equivalence") or {}
+            if check.get("attempt") == sy["id"] and check.get("status"):
+                proof["status"] = check["status"]
         for a in chain:
             out = a.get("outputs") or {}
             if out.get("gds") and out.get("signoff"):

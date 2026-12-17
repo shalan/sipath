@@ -11622,6 +11622,40 @@ class FlowComparison(unittest.TestCase):
                     self.assertEqual(proof["method"], None if workload == "gcd8" else
                                      ("bounded" if cfg == "tuned" else "induction"))
 
+    def test_benchmark_preserves_proof_scope_from_graph_to_table(self):
+        from pathlib import Path
+        from unittest.mock import patch
+        import flow_compare as fc
+        from bench.tables import _equivalence
+        from sipath import verdict
+        for unit, count, samples, wanted in (("cycles", 10, 10, "inconclusive"),
+                                             ("samples", 20, None, "inconclusive"),
+                                             ("samples", 20, 20, "bounded (20 samples)")):
+            with self.subTest(unit=unit, samples=samples), tempfile.TemporaryDirectory() as td:
+                eq = dict(result=f"equivalent for {count} {unit} from reset", method="bounded", depth=10,
+                          clocks={"model": verdict.CLOCK_MODEL, "domains": ["core", "bus"]})
+                if samples is not None:
+                    eq["samples"] = samples
+                fixture = Verdict()
+                graph = fixture.chain(td, eq, fixture.signoff(td, "physical"))
+                graph["verification"] = verdict.verify(graph)
+                root = Path(td, "run")
+                root.mkdir()
+                _write_json(root / "graph.json", graph)
+                with patch.object(fc.subprocess, "Popen") as proc, patch.object(fc, "tools_image", return_value="img"):
+                    proc.return_value.wait.return_value = verdict.exit_code(graph["verification"])
+                    out = fc.run_sipath(fc.load_workload("gcd8"), "default", td,
+                                        {"cpus": 1, "memory": "2g", "timeout": 10}, "linux/amd64")
+                self.assertEqual(out["exit"], 0 if samples == 20 else 3)
+                proof = out["equivalence"]
+                self.assertEqual(proof["clocks"], eq["clocks"])
+                self.assertEqual(proof["depth"], 10)
+                self.assertEqual(proof.get("samples"), samples)
+                self.assertEqual(_equivalence(out), wanted)
+                # A legacy record with no structured verdict still has the bound.
+                proof.pop("status")
+                self.assertEqual(_equivalence(out), _equivalence({"equivalence": eq}))
+
     def test_median_core_hours_uses_each_runs_budget(self):
         from pathlib import Path
         import flow_compare as fc
