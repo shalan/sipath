@@ -16,6 +16,7 @@ fingerprint, so a change anywhere upstream reaches every step after it.
 from __future__ import annotations
 
 import dataclasses
+import functools
 import hashlib
 import json
 import os
@@ -267,7 +268,42 @@ def step(run_digest: str, step_name: str, variants, score, parent_fp: str | None
                    "parent": parent_fp, "defaults": defaults, **({"code": code} if code else {})})
 
 
+def _bound(value):
+    """Type-aware identity for plain partial arguments. Avoid opaque reprs."""
+    if value is None or type(value) in (str, bool, int, float):
+        return value
+    if type(value) in (list, tuple):
+        return [type(value).__name__, [_bound(v) for v in value]]
+    if type(value) is dict:
+        # Iteration order is observable, including through **kwargs.
+        return ["dict", [[_bound(k), _bound(v)] for k, v in value.items()]]
+    raise TypeError("opaque partial argument")
+
+
 def step_code(fn) -> str | None:
+    """Follow wrapped checker implementations and partial bindings (#313)."""
+    try:
+        return _callable_code(fn)
+    except (TypeError, RecursionError):
+        # Opaque bindings or circular wrappers cannot safely match a saved result.
+        return "unverifiable:" + os.urandom(16).hex()
+
+
+def _callable_code(fn) -> str | None:
+    if isinstance(fn, functools.partial):
+        return digest({"partial": _callable_code(fn.func), "args": _bound(fn.args),
+                       "kwargs": _bound(fn.keywords)})
+    if hasattr(fn, "__wrapped__"):
+        # functools.wraps copies the target module and name onto the wrapper.
+        code = getattr(fn, "__code__", None)
+        if code is None:
+            raise TypeError("opaque wrapper")
+        return digest({"wrapped": _callable_code(fn.__wrapped__), "wrapper": _function_code(fn),
+                       "source": file_hash(code.co_filename), "line": code.co_firstlineno})
+    return _function_code(fn)
+
+
+def _function_code(fn) -> str | None:
     """Which function a step runs, and its source: ``module:qualified_name`` (two functions of one module are two
     steps), and for a function from outside sipath (a plugin's, a design file's ``module:function``) the hash of
     its module's file, which holds the function and what it calls there. sipath's own steps: the name alone (the

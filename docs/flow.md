@@ -65,7 +65,10 @@ the `__init__` and its imports.
 
 Signoff fingerprints the enabled plugin check functions and their package
 helpers, including installed plugins. Changing a checker reruns signoff
-and its consumers while keeping the unaffected layout steps.
+and its consumers while keeping the unaffected layout steps. For a
+`functools.partial` checker, the target and its bound scalar, list, tuple
+or dictionary arguments contribute to the fingerprint. Opaque bindings
+prevent reuse.
 
 A step adds its own results to the run's verdict (#219) with
 `ctx.outputs["checks"] = {"dft": {"status": "passed", "required": True,
