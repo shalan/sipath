@@ -118,6 +118,8 @@ Netgen LVS, for the same source commit and child digest on each platform.
   To repeat locally, install the plugin and its prerequisites, then run
   `SIPATH_PLUGIN_LIVE=1 python -I scripts/plugin_live.py bambu` (or `fabulous`).
   Set `SIPATH_PLUGIN_KEEP` to an existing directory to preserve the work.
+  Its `nightly-alert` job (scheduled runs only) keeps one open issue, "Nightly
+  plugin run failing", in the same way as `live`'s below.
 - **`live`** runs nightly and on demand (a dispatch may name classes; each runs
   in its own group's job): the configured image (the qualified SiPath tools
   image, which carries Magic and cf-precheck) and the locked open_pdks
