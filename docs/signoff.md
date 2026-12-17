@@ -136,7 +136,9 @@ check can also run as a step of its own.
   reported a mismatch when one input of one cell was rewired in the netlist.
 
 Extracted timing requires a readable SPEF mapping for every signoff corner. Corners may
-share a file. The timing record names each file in `spef_corners` and gives each corner's
+share a file. Before launching STA, SiPath verifies each distinct SPEF against the
+extraction attempt. A changed or unrecorded file requires fresh extraction.
+The timing record lists `spef_corners` and `spef_digests` and gives each corner's
 annotation counts or pin lists and report path in `annotation_by_corner`. The top-level
 unannotated pin lists combine the corners.
 

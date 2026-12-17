@@ -903,6 +903,26 @@ def _signoff_spefs(corners, spefs):
     return {corner: spefs[corner] for corner in corners}
 
 
+def _spef_digests(parent, spefs):
+    """Bind fresh STA to the nearest extraction, even in an interactive Flow (#317)."""
+    from .fingerprint import file_hash
+    while parent is not None and "spef_corners" not in parent.outputs:
+        parent = parent.parent
+    if parent is None or not parent.artifacts:
+        raise SignoffError("no recorded extraction artifacts for STA: rerun extraction")
+    verified = {}
+    for corner, path in spefs.items():
+        full = os.path.abspath(path)
+        if parent.outputs["spef_corners"].get(corner) != path:
+            raise SignoffError(f"{corner}: SPEF mapping differs from {parent.id}: rerun extraction")
+        if full not in verified:
+            expected = parent.artifacts.get(full)
+            if not expected or file_hash(full) != expected:
+                raise SignoffError(f"{corner}: SPEF {path} changed or unrecorded since {parent.id}: rerun extraction")
+            verified[full] = expected
+    return {c: verified[os.path.abspath(path)] for c, path in spefs.items()}
+
+
 def timing(ctx, verilog: str, spef_corners: dict | None) -> dict:
     """Independent STA: a fresh OpenROAD process with only the final netlist,
     Liberty, SDC and SPEF files."""
@@ -917,6 +937,8 @@ def timing(ctx, verilog: str, spef_corners: dict | None) -> dict:
     # None is an explicitly parasitic-free clock probe. The signoff step always supplies a map.
     spefs = {} if spef_corners is None else _signoff_spefs(corners, spef_corners)
     res = {"corners": {}, "expected_corners": corners, "spef_corners": spefs}
+    if spefs:
+        res["spef_digests"] = _spef_digests(ctx.parent, spefs)
     from .tools.openroad.ops.report import clock_source_ports, evaluated_clocks
     from .fingerprint import file_hash
     timeout = getattr(ctx.session, "timeout", 3600)

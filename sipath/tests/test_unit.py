@@ -8092,6 +8092,32 @@ class DensityWithoutDeck(unittest.TestCase):
 
 
 class SignoffSpefCoverage(unittest.TestCase):
+    def test_sta_checks_the_nearest_extraction_before_reading(self):
+        from pathlib import Path
+        from sipath.scheduler import artifact_digests
+        from sipath.signoff import _spef_digests, SignoffError
+        from sipath.fingerprint import file_hash
+        with tempfile.TemporaryDirectory() as td:
+            shared = Path(td, "shared.spef")
+            shared.write_text("max")
+            mapping = dict.fromkeys(("tt_max", "ss_max"), str(shared))
+            extract = types.SimpleNamespace(id="extract.0", parent=None, checkpoint=None,
+                dir=str(Path(td, "attempt")), outputs={"spef_corners": mapping})
+            extract.artifacts = artifact_digests(extract)
+            intermediate = types.SimpleNamespace(outputs={}, parent=extract)
+            with unittest.mock.patch("sipath.fingerprint.file_hash", wraps=file_hash) as digest:
+                hashes = _spef_digests(intermediate, mapping)
+                self.assertEqual(digest.call_count, 1)
+                self.assertEqual(hashes["tt_max"], hashes["ss_max"])
+            shared.write_text("min")
+            with self.assertRaisesRegex(SignoffError, "changed.*extract.0"):
+                _spef_digests(intermediate, mapping)
+            extract.artifacts = artifact_digests(extract)
+            self.assertNotEqual(hashes, _spef_digests(intermediate, mapping))
+            extract.artifacts = {}
+            with self.assertRaisesRegex(SignoffError, "rerun extraction"):
+                _spef_digests(intermediate, mapping)
+
     def test_shared_view_and_missing_corner(self):
         from sipath.signoff import _signoff_spefs, SignoffError
         with tempfile.NamedTemporaryFile() as view:
