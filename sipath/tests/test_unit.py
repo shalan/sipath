@@ -3133,6 +3133,35 @@ class Plugins(unittest.TestCase):
                 rules.write_text("def check(ctx, summary): return {'pass': False}\n")
                 self.assertNotEqual(after, identities()[0])
 
+    def test_partial_checker_tracks_target_and_bound_values(self):
+        import functools
+        import importlib
+        from pathlib import Path
+        from sipath import fingerprint, registry, steps
+        with tempfile.TemporaryDirectory() as td:
+            pkg = Path(td, "check313")
+            pkg.mkdir()
+            (pkg / "__init__.py").write_text("from .rules import margin\n")
+            rules = pkg / "rules.py"
+            rules.write_text("def margin(ctx, summary, threshold): return {'pass': 15 >= threshold}\n")
+            sys.path.insert(0, td)
+            self.addCleanup(sys.path.remove, td)
+            self.addCleanup(lambda: [sys.modules.pop(m) for m in list(sys.modules) if m.startswith("check313")])
+            check = importlib.import_module("check313").margin
+            def identity(limit):
+                fn = functools.partial(check, threshold=limit)
+                with unittest.mock.patch.dict(registry.CHECKS, margin=registry.SignoffCheck(fn, True)):
+                    return Flow._step_code(steps.signoff, "audit", [{"checks": ["margin"]}])
+            before = identity(10)
+            self.assertEqual(before, identity(10))
+            self.assertNotEqual(before, identity(20))
+            self.assertNotEqual(identity(object()), identity(object()))
+            wrapped = functools.wraps(check)(lambda *args: check(*args))
+            old_wrapper = fingerprint.step_code(wrapped)
+            rules.write_text("def margin(ctx, summary, threshold): return {'pass': 5 >= threshold}\n")
+            self.assertNotEqual(before, identity(10))
+            self.assertNotEqual(old_wrapper, fingerprint.step_code(wrapped))
+
     def test_an_edited_helper_module_changes_the_code_identity(self):
         """#104: a supply adapter (or plugin step) importing a helper module of its own: an edit to the helper
         changes the code identity (it drew other wiring and resume reused the old connections). Only the user's
