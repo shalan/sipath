@@ -3735,6 +3735,43 @@ endmodule""")
 
 
 class MacroPublication(unittest.TestCase):
+    def test_parent_verifies_published_models_and_descriptor(self):
+        from pathlib import Path
+        from sipath import designfile, fingerprint
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            entry = dict(lef="b.lef", gds="b.gds", cdl="b.cdl",
+                         lib={"ss_max": "slow.lib", "ff_min": "fast.lib", "ss": "slow.lib"})
+            for name in ("b.lef", "b.gds", "b.cdl", "slow.lib", "fast.lib"):
+                (root / name).write_text(name)
+            _write_json(root / "macro.yaml", {"macros": [entry]})
+            hashes = {p.name: fingerprint.file_hash(str(p)) for p in root.iterdir()}
+            manifest = root / "sipath-export.json"
+            _write_json(manifest, {"digests": hashes})
+            def load(**overrides):
+                return designfile.design_from_dict(dict(name="p", top="p", mode="macro", sdc="s.sdc",
+                    pdk="sky130A", netlist="n.v", macros=[dict(inst=n, views=td, **overrides) for n in ("u0", "u1")]), td)
+            d = load()
+            self.assertIn(str(manifest), d.input_files())
+            self.assertEqual(len(d.macros), 2)
+            for name in ("slow.lib", "b.gds", "b.cdl", "macro.yaml"):
+                path = root / name
+                original = path.read_bytes()
+                if name == "b.cdl":
+                    path.unlink()
+                else:
+                    path.write_bytes(original + b" " if name == "macro.yaml" else b"fast.lib")
+                with self.assertRaisesRegex(ValueError, "macro u0: export digest mismatch.*" + name):
+                    load()
+                with self.assertRaisesRegex(ValueError, "digest mismatch"):
+                    d.validate()
+                if name == "slow.lib":
+                    self.assertEqual(load(lib="own.lib").macros[0].lib, str(root / "own.lib"))
+                path.write_bytes(original)
+            _write_json(manifest, {"digests": {}})
+            with self.assertRaisesRegex(ValueError, "unrecorded"):
+                load()
+
     def test_replacing_an_export_preserves_the_last_complete_bundle_on_error(self):
         from pathlib import Path
         from sipath import macro_export

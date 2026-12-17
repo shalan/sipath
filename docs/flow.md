@@ -714,6 +714,10 @@ for all, `box` for those in a box).
   every file matches its digest, and the signoff attempt's own files are the
   ones it judged. A resume makes views whose files changed again. An export carries the child's `signoff.json` and, in
   `sipath-export.json`, the signoff attempt, the file list and the digests;
+  a parent checks the descriptor and inherited LEF, GDS, CDL and timing
+  models against that manifest at import and validation. Explicit parent
+  overrides are independent inputs. External and intermediate directories
+  without a manifest retain their existing behavior. On publication,
   the complete directory replaces the previous export in one exchange (Linux
   and macOS filesystems that support it), and files of the user's own in it
   are kept.

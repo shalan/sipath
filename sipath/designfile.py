@@ -75,6 +75,30 @@ def _strap(s):
     return s if isinstance(s, Strap) else Strap(**s)
 
 
+def _published_views(vdir, entry, overrides):
+    """Bind just the fields inherited from a SiPath publication to its manifest (#315)."""
+    from .fingerprint import file_hash
+    manifest = os.path.join(vdir, "sipath-export.json")
+    if not os.path.lexists(manifest):
+        return {}  # intermediate views and external macro directories
+    record = read_file(manifest)
+    hashes = record.get("digests") if isinstance(record, dict) else None
+    if not isinstance(hashes, dict):
+        raise ValueError(f"{manifest}: missing export digests")
+    files = {"macro.yaml"}
+    for key in ("lef", "gds", "cdl", "lib"):
+        value = entry.get(key)
+        if overrides.get(key) is None and value is not None:
+            files.update(value.values() if isinstance(value, dict) else [value])
+    expected = {manifest: file_hash(manifest)}
+    for name in sorted(files):
+        # publish() stores flat, relative names, including process aliases.
+        if not name or os.path.basename(name) != name or name in (".", ".."):
+            raise ValueError(f"{manifest}: invalid published view name {name!r}")
+        expected[os.path.join(vdir, name)] = hashes.get(name)
+    return expected
+
+
 def hardened_entry(vdir: str) -> dict:
     """The macro entry of a views directory (its macro.yaml, paths relative to it)."""
     path = os.path.join(vdir, "macro.yaml")
@@ -124,6 +148,7 @@ def design_from_dict(data: dict, base: str) -> Design:
         if m.get("views"):  # a hardened macro: what the entry leaves out comes from its macro.yaml
             vdir = _path(base, m.pop("views"))
             got = hardened_entry(vdir)
+            m["view_digests"] = _published_views(vdir, got, m)
             child = got.get("signoff")  # the child's own verdict, in views SiPath made (#101)
             if isinstance(child, dict) and child.get("pass") is False:
                 what = (f"macro {m.get('inst')}: its views ({vdir}) come from a signoff that failed "
@@ -155,7 +180,9 @@ def design_from_dict(data: dict, base: str) -> Design:
                 raise ValueError(f"macro {m.get('inst')}: {e}") from e
         elif m.get("supply_adapter_options"):
             raise ValueError(f"macro {m.get('inst')}: supply_adapter_options without a supply_adapter")
-        macros.append(Macro(**m))
+        macro = Macro(**m)
+        macro.verify_views()
+        macros.append(macro)
     kw["macros"] = macros
     kw["groups"] = [Group(**{**g, "box": tuple(g["box"]) if g.get("box") else None}) for g in data.get("groups", [])]
     kw["datapaths"] = [Datapath(**{**dp, "origin": tuple(dp["origin"])}) for dp in data.get("datapaths", [])]
