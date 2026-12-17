@@ -189,20 +189,19 @@ def clock_period_ps(sdc: str, port: str | None = None) -> float | None:
     Leave full Tcl evaluation to STA.
     """
     import math
-    from .sdc import clock_definitions, clock_targets
+    from .sdc import clock_arguments, clock_definitions, source_ports
     period = None
     with open(sdc) as f:
         definitions = clock_definitions(f.read(), first_only=port is None)
     for line, env in definitions:
+        token, sources = clock_arguments(line)
         if port is not None:
-            if port not in clock_targets(line, env, bare=True):
+            if port not in source_ports(sources, env, bare=True):
                 continue
             if period is not None:
                 return None  # a second definition of the same port
-        match = re.search(r"(?:^|\s)-period\s+(\S+)", line)
-        if not match:
+        if token is None:
             return None
-        token = match[1]
         values = (token,)
         if re.fullmatch(r"\$(?:\w+|\{\w+\})", token):
             values = env.get(token[1:].strip("{}"), values)

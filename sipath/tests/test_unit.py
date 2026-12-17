@@ -10816,6 +10816,26 @@ class FrontEnd(unittest.TestCase):
             path.write_text("create_clock -period 5 [get_ports clk]; set label {unterminated")
             self.assertIsNone(clock_period_ps(path, "clk"))
 
+    def test_virtual_names_and_option_values_are_not_sources(self):
+        from pathlib import Path
+        from sipath import sdc, synth
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td, "clocks.sdc")
+            real = "create_clock -name actual -period 5 [get_ports clk]"
+            for virtual in ("-period 40 -name clk", "-name clk -period 40",
+                            "-period 40 -waveform {0 20} -comment {[get_ports clk]}"):
+                line = "create_clock " + virtual
+                path.write_text(line)
+                self.assertEqual(sdc.clock_ports(path), [])
+                self.assertIsNone(synth.clock_period_ps(path, "clk"))
+                path.write_text(line + "; " + real)
+                self.assertEqual(synth.clock_period_ps(path), 40000)
+                self.assertEqual(synth.clock_period_ps(path, "clk"), 5000)
+            for name in ("{bus -period 1 example}", '"bus -period 1 example"'):
+                path.write_text(f"create_clock -add -name {name} -period 5 clk")
+                self.assertEqual(synth.clock_period_ps(path, "clk"), 5000)
+                self.assertEqual(synth.clock_period_ps(path), 5000)
+
     def test_clock_period_from_tcl_variables(self):
         from sipath import synth
         with tempfile.TemporaryDirectory() as td:
