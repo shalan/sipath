@@ -161,6 +161,22 @@ class LiveTestLauncher(unittest.TestCase):
         groups = yaml.safe_load(workflow.read_text())["jobs"]["live"]["strategy"]["matrix"]["include"]
         self.assertCountEqual([name for group in groups for name in group["classes"].split()], live_classes())
 
+    def test_manual_live_class_selection_uses_only_exact_catalog_entries(self):
+        from sipath.tests.run_live import select_group
+        groups = [{"group": "openframe", "classes": "LiveOpenFrame LiveOpenFrameUart"},
+                  {"group": "blocks", "classes": "LiveRtl"}]
+        available = ["LiveOpenFrame", "LiveOpenFrameUart", "LiveRtl", "NoOwner"]
+        request = "  LiveRtl  LiveOpenFrameUart LiveRtl "
+        self.assertEqual(select_group(request, "blocks", groups, available), ["LiveRtl"])
+        self.assertEqual(select_group(request, "openframe", groups, available), ["LiveOpenFrameUart"])
+        self.assertEqual(select_group("LiveRtl", "openframe", groups, available), [])
+        for bad in (" ", "openframe", "uart", "search", "LiveRtl uart", "*", "NoOwner", "Missing"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                select_group(bad, "openframe", groups, available)
+        groups[0]["classes"] += " LiveRtl"
+        with self.assertRaises(ValueError):
+            select_group("LiveRtl", "blocks", groups, available)
+
     def test_subprocess_discovers_tests_on_this_python_and_counts_skips(self):
         from sipath.tests.run_live import run_class
         # An empty PATH keeps this real discovery/skip check independent of installed EDA tools.

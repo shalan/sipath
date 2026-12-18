@@ -35,6 +35,23 @@ def live_classes() -> list[str]:
                   if isinstance(c, type) and issubclass(c, unittest.TestCase) and c.__module__ == test_live.__name__)
 
 
+def select_group(request: str, group: str, matrix: list[dict], available: list[str]) -> list[str]:
+    """Resolve every explicit dispatch name exactly once before any group can skip."""
+    names = list(dict.fromkeys(request.split()))
+    if not names:
+        raise ValueError("classes contains only whitespace")
+    if sum(row["group"] == group for row in matrix) != 1:
+        raise ValueError(f"unknown or duplicate live group {group!r}")
+    owners = {}
+    for row in matrix:
+        for name in row["classes"].split():
+            owners.setdefault(name, []).append(row["group"])
+    invalid = [n for n in names if n not in available or len(owners.get(n, [])) != 1]
+    if invalid:
+        raise ValueError(f"unknown or ambiguously assigned live classes: {', '.join(invalid)}")
+    return [n for n in names if owners[n][0] == group]
+
+
 def run_class(name: str, env: dict) -> dict:
     t0 = time.time()
     timing = ["--durations", "0"] if sys.version_info >= (3, 12) else []
@@ -55,6 +72,17 @@ def run_class(name: str, env: dict) -> dict:
 
 
 def main(argv) -> int:
+    if argv[:1] == ["--select-group"]:
+        from pathlib import Path
+        import yaml
+        workflow = yaml.safe_load(Path(".github/workflows/live.yml").read_text())
+        matrix = workflow["jobs"]["live"]["strategy"]["matrix"]["include"]
+        try:
+            print(" ".join(select_group(os.environ.get("CLASSES", ""), argv[1], matrix, live_classes())))
+        except (ValueError, IndexError) as exc:
+            print(f"invalid live dispatch: {exc}", file=sys.stderr)
+            return 1
+        return 0
     jobs, keep, names, allow_skips, it = 4, None, [], False, iter(argv)
     for a in it:
         if a == "-j":

@@ -132,7 +132,9 @@ Netgen LVS, for the same source commit and child digest on each platform.
     image it first builds the legacy split Magic and precheck images. Dispatch input
     `openframe_extra` selects `none` (default), `uart` (`LiveOpenFrameUart`)
     or `search` (`LiveRouteSearchOpenFrame`).
-    Explicit `classes` overrides this choice; for example, select only
+    Explicit `classes` overrides this choice. Use exact, space-separated
+    test class names. Duplicate requests run once. Whitespace-only requests,
+    unknown names and ambiguous group assignments fail dispatch. Select
     `LiveOpenFrameUart` to run that class alone. OpenFrame classes always run
     serially (`-j 1`) to avoid concurrent full wrappers on the 4-core runner.
     Other groups retain `-j 2`; the job timeout remains 240 minutes;

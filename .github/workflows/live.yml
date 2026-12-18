@@ -125,15 +125,13 @@ jobs:
               search) run="$run LiveRouteSearchOpenFrame" ;;
             esac
           fi
-          if [ -n "$CLASSES" ]; then  # the requested classes, each in its own group's job (unlisted ones: blocks)
-            run=""
-            for c in $CLASSES; do
-              case " $GROUP_CLASSES " in *" $c "*) run="$run $c" ;; esac
-              if [ "$GROUP" = blocks ] && ! grep -qw -- "$c" .github/workflows/live.yml; then run="$run $c"; fi
-            done
+          if [ -n "$CLASSES" ]; then
+            # Validate the entire request, even on jobs that have no assigned class.
+            run="$(python3 -m sipath.tests.run_live --select-group "$GROUP")" || exit 1
             [ -n "$run" ] || { echo "no requested class belongs to this group"; exit 0; }
           fi
-          python -m sipath.tests.run_live -j "$jobs" $run
+          read -r -a selected <<< "$run"
+          python -m sipath.tests.run_live -j "$jobs" "${selected[@]}"
 
       - name: Keep the logs of a run that did not pass
         if: ${{ !success() }}
