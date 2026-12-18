@@ -257,6 +257,11 @@ tool itself, pinned, and reads its results.
   check fails the step unless `fail_on_violation: false`; `skip` and
   `magic_drc` pass through to the tool.
 
+The result must identify a supported suite version, supply a Boolean
+`passed` field and report a known status for every mandatory check in that
+version. Only explicit skips and disabled optional Magic DRC may be absent.
+The check inventory must be reviewed when cf-precheck is upgraded.
+
 A skipped precheck keeps the last measured result and its producer.
 Clearing a failure requires a passing rerun. With no earlier measurement,
 a check listed in `skip` can skip without making verification incomplete.
