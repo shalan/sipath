@@ -574,7 +574,8 @@ def verify_branches(flow, tail, branches, ranked_at, score, verify_at, finalists
     winner is declared, rather than ranking on nothing."""
     from . import scores as score_mod, verdict
     import time
-    ranked = flow.rank([a for _, a in branches], score)
+    declined = {}
+    ranked = flow.rank([a for _, a in branches], score, declined=declined)
     selector = getattr(score_mod.get(score), "selector", False)
     if not selector and all(v is None for v, _ in ranked):
         why = (f"no branch has a {score} score at {ranked_at}: the objective is not measured there; rank at a "
@@ -585,9 +586,13 @@ def verify_branches(flow, tail, branches, ranked_at, score, verify_at, finalists
     suffix = {id(a): s for s, a in branches}
     outcomes, winner, spent, t0 = {}, None, float(checked_seconds or 0.0), time.time()
     for n, (value, cand) in enumerate(ranked):
-        unmeasured = not selector and value is None
-        if unmeasured and tail:
-            outcomes[cand.id] = {"outcome": "unverified", "detail": f"ineligible: no {score} score at {ranked_at}"}
+        ineligible = None
+        if cand.id in declined:
+            ineligible = f"ineligible: {score} declined at {ranked_at} ({declined[cand.id]})"
+        elif not selector and value is None:
+            ineligible = f"ineligible: no {score} score at {ranked_at}"
+        if ineligible and tail:
+            outcomes[cand.id] = {"outcome": "unverified", "detail": ineligible}
             continue
         if tail and (winner is not None or (finalists and n >= finalists)):
             outcomes[cand.id] = {"outcome": "unverified",
@@ -610,11 +615,9 @@ def verify_branches(flow, tail, branches, ranked_at, score, verify_at, finalists
         except ValueError as exc:
             outcomes[cand.id] = {"outcome": "failed", "checked_by": p.id, "detail": str(exc)[:200]}
             continue
-        if v["pass"] and unmeasured:
-            # When ranking at verify_at the check already ran. Preserve its
-            # actual result without allowing an unscored attempt to win.
-            outcomes[cand.id] = {"outcome": "passed", "checked_by": p.id,
-                                 "detail": f"ineligible: no {score} score at {ranked_at}"}
+        if v["pass"] and ineligible:
+            # At verify_at the check already ran. Preserve its outcome without promoting the branch.
+            outcomes[cand.id] = {"outcome": "passed", "checked_by": p.id, "detail": ineligible}
         elif v["pass"] and winner is None:
             outcomes[cand.id] = {"outcome": "passed", "checked_by": p.id}
             winner = p
@@ -624,6 +627,8 @@ def verify_branches(flow, tail, branches, ranked_at, score, verify_at, finalists
             outcomes[cand.id] = {"outcome": "failed", "checked_by": p.id,
                                  "detail": "; ".join(v["failures"])[:200] or "no signoff report"}
     reason = None
+    if winner is None and declined:
+        reason = f"no branch accepted by {score} at {ranked_at} passed its checks"
     if winner is None and not selector and any(v is None for v, _ in ranked):
         reason = f"no finalist with a measured {score} score at {ranked_at} passed its checks"
     return flow.record_verified(verify_at, ranked_at, score, ranked, outcomes, winner, failed,

@@ -1218,15 +1218,19 @@ class Flow:
         log.info("decide at %s by %s: %s", at, score, best.id)
         return best
 
-    def rank(self, candidates: list["Attempt"], score: str) -> list[tuple]:
+    def rank(self, candidates: list["Attempt"], score: str, *, declined=None) -> list[tuple]:
         """[(value, attempt)], best first: a value score orders by value (attempts without one last, in their
-        order); a selector score (synth_select) is applied again to what remains, as ``keep`` ranks."""
+        order); a selector score (synth_select) is applied again to what remains, as ``keep`` ranks.
+        A selector's unranked remainder is included for reporting. When supplied, ``declined`` maps
+        those attempt ids to the selector's explanation."""
         fn = score_mod.get(score)
         if getattr(fn, "selector", False):
             out, rest = [], list(candidates)
             while rest:
-                nxt, _ = fn(rest)
+                nxt, why = fn(rest)
                 if nxt is None:
+                    if declined is not None:
+                        declined.update((a.id, why) for a in rest)
                     break
                 out.append((None, nxt))
                 rest.remove(nxt)
