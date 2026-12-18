@@ -120,6 +120,8 @@ core_utilization: 0.4
 `examples/gcd8.yaml` is the same design with its flow spelled out, at 0.35
 utilization, a 6 µm core margin and `is_core: false`. Field notes:
 - **Clock ports.** SiPath reads simple SDC bindings without executing Tcl.
+  For a scalar prefix in `[get_ports ${p}_clk]`, the forms `set p core`,
+  `set p {core}` and `set p "core"` all select `core_clk`.
   If branches assign different ports to the variable a `create_clock` uses,
   it takes the last literal one. When an SDC covers several netlists, set
   `clock_ports` to the ports present in this design (for example,

@@ -4942,6 +4942,24 @@ class SdcClocks(unittest.TestCase):
             self.assertEqual(sdc.clock_ports(path), ["sys"])
             self.assertIsNone(synth.clock_period_ps(path, "sys"))
 
+    def test_grouped_scalar_bindings_are_values_when_building_clock_names(self):
+        from pathlib import Path
+        from sipath import designfile, sdc, synth
+        base = dict(name="c", top="c", mode="macro", netlist="c.v", sdc="c.sdc", pdk="sky130A")
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td, "c.sdc")
+            for prefix in ("core", "{core}", '"core"', '"$root"'):
+                with self.subTest(prefix=prefix):
+                    path.write_text("set root {core}\nset p " + prefix +
+                                    '\nset suffix "_clk"\ncreate_clock -period 10 [get_ports ${p}$suffix]\n')
+                    self.assertEqual(sdc.clock_ports(path), ["core_clk"])
+                    self.assertEqual(designfile.design_from_dict(base, td).clock_ports, ["core_clk"])
+                    self.assertEqual(synth.clock_period_ps(path, "core_clk"), 10000)
+            path.write_text('set root core; set p {$root}; create_clock -period 10 [get_ports ${p}_clk]\n')
+            self.assertNotIn("core_clk", sdc.clock_ports(path))
+            path.write_text('set ports {core_clk aux_clk}; create_clock -period 10 [get_ports $ports]\n')
+            self.assertEqual(sdc.clock_ports(path), ["core_clk", "aux_clk"])
+
     def test_clock_port_set_in_a_branch_reaches_the_design(self):
         from pathlib import Path
         from sipath import designfile, sdc, synth
