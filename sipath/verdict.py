@@ -397,8 +397,13 @@ def _precheck(a: dict, checks: dict, notes: list):
         required = st != "skipped" or name not in requested_skips
         checks[key] = {"status": st, "required": required, "attempt": a["id"],
                        "detail": str((v or {}).get("reason") or "")[:300]}
-    if res.get("error"):  # no results, or the tool's verdict disagreeing with its checks
-        checks["precheck"] = {"status": "failed", "required": True, "attempt": a["id"], "detail": res["error"]}
+    error = res.get("error")
+    if not error and "version" in res:  # also check versioned reports saved by earlier producers
+        from .params import precheck_inventory_error
+        error = precheck_inventory_error(res["version"], res.get("checks") or {},
+                                         skip=options.get("skip") or (), magic_drc=options.get("magic_drc", False))
+    if error:
+        checks["precheck"] = {"status": "failed", "required": True, "attempt": a["id"], "detail": error}
 
 
 STEP_CHECK_STATUSES = ("passed", "failed", "inconclusive", "skipped")

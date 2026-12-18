@@ -437,7 +437,7 @@ def precheck(ctx):
                          ctx.path("precheck.log"), image=image, env={"PDK_ROOT": os.path.dirname(os.path.realpath(tree))})
     except signoff.SignoffError as e:  # a failing check exits non-zero: its results are still read below
         ctx.outputs["precheck_exit"] = str(e).splitlines()[0]
-    res = pc.results(project)
+    res = pc.results(project, **options)
     res["options"] = options
     ctx.outputs["precheck"] = res
     if res.get("file"):

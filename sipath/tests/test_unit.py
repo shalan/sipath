@@ -588,8 +588,34 @@ class Precheck(unittest.TestCase):
         self.assertEqual(cmd, ["cf-precheck", "-i", "/p", "-p", "/pdk/sky130A", "-c", "/g", "-o", "/o",
                                "--magic-drc", "--skip-checks", "lvs"])
 
+    def test_inventory_types_and_effective_exclusions(self):
+        from sipath import params, precheck as pc
+        with tempfile.TemporaryDirectory() as td:
+            os.mkdir(os.path.join(td, ".cf"))
+            path = os.path.join(td, ".cf", "project.json")
+            checks = {n: {"status": "pass"} for n in params.PRECHECK_INVENTORIES["1.3.7"] - {"magic_drc"}}
+
+            def write(passed=True, version="1.3.7"):
+                _write_json(path, {"precheck": {"version": version, "passed": passed, "checks": checks}})
+
+            write()
+            self.assertTrue(pc.results(td)["pass"])
+            self.assertIn("magic_drc", pc.results(td, magic_drc=True)["error"])
+            for value in ("false", 1, None):
+                write(value)
+                self.assertFalse(pc.results(td)["pass"])
+            write(version="unknown")
+            self.assertFalse(pc.results(td)["pass"])
+            checks["lvs"] = {"status": "unknown"}
+            write()
+            self.assertFalse(pc.results(td)["pass"])
+            del checks["lvs"]
+            write()
+            self.assertIn("lvs", pc.results(td)["error"])
+            self.assertTrue(pc.results(td, skip=["lvs"])["pass"])
+
     def test_results_never_an_empty_pass(self):
-        from sipath import precheck as pc
+        from sipath import params, precheck as pc
         d = tempfile.mkdtemp()
         self.assertFalse(pc.results(d)["pass"])  # no file
         os.makedirs(os.path.join(d, ".cf"))
@@ -600,11 +626,13 @@ class Precheck(unittest.TestCase):
                 json.dump({"other": 1, "precheck": blob}, f)
         write({"version": "1.3.7", "passed": True, "checks": {}})
         self.assertFalse(pc.results(d)["pass"])  # no checks
-        write({"version": "1.3.7", "passed": True, "checks": {"xor": {"status": "pass"}, "lvs": {"status": "pass"},
-                                                              "magic_drc": {"status": "skip"}}})
+        checks = {n: {"status": "pass"} for n in params.PRECHECK_INVENTORIES["1.3.7"]}
+        checks["magic_drc"] = {"status": "skip"}
+        write({"version": "1.3.7", "passed": True, "checks": checks})
         r = pc.results(d)
         self.assertTrue(r["pass"])
-        self.assertEqual((r["passed"], r["skipped"], r["version"]), (["lvs", "xor"], ["magic_drc"], "1.3.7"))
+        self.assertEqual(r["passed"], sorted(set(checks) - {"magic_drc"}))
+        self.assertEqual((r["skipped"], r["version"]), (["magic_drc"], "1.3.7"))
         write({"version": "1.3.7", "passed": False, "checks": {"xor": {"status": "pass"},
                                                                "lvs": {"status": "fail", "details": "mismatch"}}})
         r = pc.results(d)
@@ -5293,6 +5321,10 @@ class Verdict(unittest.TestCase):
             magic = v["checks"]["precheck:magic_drc"]
             self.assertEqual((magic["status"], magic["required"]), ("skipped", False))
             self.assertTrue(v["checks"]["precheck:lvs"]["required"])
+
+            lvs = report["checks"].pop("lvs")
+            self.assertEqual(verdict.verify(g)["verification"], "failed")
+            report["checks"]["lvs"] = lvs
 
             # The reason string is identical even when the run explicitly requested Magic DRC.
             a["params"] = {"magic_drc": True}

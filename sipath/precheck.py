@@ -23,6 +23,8 @@ import json
 import os
 import shutil
 
+from .params import precheck_inventory_error
+
 
 def export_project(project: str, wrapper: str, gds: str, netlist: str) -> dict:
     """The project directory cf-precheck reads, from the run's files: returns
@@ -67,25 +69,37 @@ def command(project: str, pdk_tree: str, golden: str, out: str, skip: list[str] 
     return cmd
 
 
-def results(project: str) -> dict:
-    """cf-precheck's results from ``<project>/.cf/project.json`` (its
-    ``precheck`` entry): {version, checks: {name: {status, details?, reason?}},
-    failed, passed, skipped, pass}. A missing file or entry, or the tool's own
-    ``passed`` disagreeing with its checks, is a failed precheck, never an
-    empty pass."""
+def results(project: str, *, skip=(), magic_drc=False) -> dict:
+    """Validate the project result, including the suite expected for this invocation."""
     path = os.path.join(project, ".cf", "project.json")
+
+    def invalid(message):
+        return {"pass": False, "error": message, "checks": {}}
+
     if not os.path.isfile(path):
-        return {"pass": False, "error": f"cf-precheck wrote no results ({path})", "checks": {}}
-    with open(path) as f:
-        blob = (json.load(f) or {}).get("precheck") or {}
-    checks = blob.get("checks") or {}
-    if not checks:
-        return {"pass": False, "error": f"no check results in {path}", "checks": {}}
-    by = {s: sorted(n for n, c in checks.items() if c.get("status") == s) for s in ("fail", "pass", "skip")}
+        return invalid(f"cf-precheck wrote no results ({path})")
+    try:
+        with open(path) as f:
+            data = json.load(f)
+    except (OSError, ValueError) as exc:
+        return invalid(f"unreadable cf-precheck results in {path}: {exc}")
+    blob = data.get("precheck") if isinstance(data, dict) else None
+    if not isinstance(blob, dict) or type(blob.get("passed")) is not bool:
+        return invalid(f"missing or non-Boolean cf-precheck passed field in {path}")
+    checks = blob.get("checks")
+    if not isinstance(checks, dict) or not checks:
+        return invalid(f"no check results in {path}")
+    by = {"pass": [], "fail": [], "skip": []}
+    for name, check in sorted(checks.items()):
+        status = check.get("status") if isinstance(check, dict) else None
+        if not isinstance(status, str) or status not in by:
+            return invalid(f"invalid cf-precheck status for {name}: {status!r}")
+        by[status].append(name)
+    error = precheck_inventory_error(blob.get("version"), checks, skip=skip, magic_drc=magic_drc)
+    if blob["passed"] != (not by["fail"]):
+        error = "cf-precheck's overall result disagrees with its checks"
     out = {"version": blob.get("version"), "pdk": blob.get("pdk"), "checks": checks, "failed": by["fail"],
-           "passed": by["pass"], "skipped": by["skip"], "pass": not by["fail"] and bool(blob.get("passed")),
-           "file": path}
-    if bool(blob.get("passed")) != (not by["fail"]):
-        out["error"] = "cf-precheck's overall result disagrees with its checks"
-        out["pass"] = False
+           "passed": by["pass"], "skipped": by["skip"], "pass": blob["passed"] and not error, "file": path}
+    if error:
+        out["error"] = error
     return out
