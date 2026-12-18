@@ -257,6 +257,14 @@ tool itself, pinned, and reads its results.
   check fails the step unless `fail_on_violation: false`; `skip` and
   `magic_drc` pass through to the tool.
 
+A skipped precheck keeps the last measured result and its producer.
+Clearing a failure requires a passing rerun. With no earlier measurement,
+a check listed in `skip` can skip without making verification incomplete.
+The same applies to optional Magic DRC unless `magic_drc: true` was set.
+An unexpected skip remains an omission until the check runs. The precheck result records
+the effective `skip` and `magic_drc` settings in `options`, including
+defaults inherited from the design or PDK.
+
 On the OpenFrame example (gcd on the east-edge pads, signed off without
 KLayout LVS under Rosetta) all 12 checks pass: top cell, XOR against the
 golden wrapper, KLayout FEOL, BEOL, off-grid, density, pin labels and zero

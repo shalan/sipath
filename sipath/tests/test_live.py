@@ -2208,6 +2208,14 @@ class LiveOpenFrame(unittest.TestCase):
         pc = f.steps["precheck"].selected.outputs["precheck"]
         self.assertTrue(pc["pass"], pc.get("failed"))
         self.assertIn("lvs", pc["passed"])
+        # This profile omits KLayout LVS in signoff. The default precheck must add no omissions.
+        v = f.verification()
+        self.assertEqual(v["execution"], "completed")
+        self.assertEqual(v["checks"]["precheck:lvs"]["status"], "passed")
+        magic = v["checks"]["precheck:magic_drc"]
+        self.assertEqual((magic["status"], magic["required"]), ("skipped", False))
+        self.assertIn((v["verification"], v["omitted"]),
+                      [("passed", []), ("omitted", ["lvs (not among the signoff checks)"])])
         if evidence:
             self.assertNotIn("precheck_exit", f.steps["precheck"].selected.outputs)
             _write_json(evidence, {"image": image, "pass": pc["pass"], "passed": pc["passed"],
