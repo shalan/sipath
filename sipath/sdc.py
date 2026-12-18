@@ -335,7 +335,8 @@ def _walk_clocks(text, env, first_only, order):
     """Keep assignment positions private to the walk. Branches share immutable-by-convention bindings."""
     for line in clock_commands(text):
         if binding := _SET.fullmatch(line):
-            values = _clock_values(binding[2], _values(env)) if "$" in binding[2] else (binding[2],)
+            raw = binding[2]
+            values = _clock_values(raw, _values(env)) if "$" in raw and not raw.startswith("{") else (raw,)
             env[binding[1]] = {value: next(order) for value in values}
         elif re.match(r"^create_clock\s", line):
             yield line, _values(env)
