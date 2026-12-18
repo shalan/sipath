@@ -5795,7 +5795,9 @@ class Doctor(unittest.TestCase):
         from sipath import toolchain
         from sipath.tools import doctor
         from sipath.tools.openroad import session
-        lock = dict(toolchain.lock(), pdks=pdks or {})
+        lock = toolchain.lock()
+        if pdks is not None:
+            lock["pdks"] = pdks
         buf = io.StringIO()
         from types import SimpleNamespace
         from sipath import pdk as pdk_mod
@@ -5837,8 +5839,8 @@ class Doctor(unittest.TestCase):
             target = "linux/" + arch
             digest = "sha256:" + digit * 64
             child = "example/tools@" + digest
-            entry["qualified"][arch] = dict(qualified=True, suite="full", platform=target, digest=digest,
-                                            image=child, openframe_precheck=dict(image=child, passed=["lvs"], **{"pass": True}))
+            entry["qualified"][arch].update(platform=target, digest=digest, image=child, runtime_image=child)
+            entry["qualified"][arch]["openframe_precheck"]["image"] = child
         with mock.patch.object(toolchain, "lock", return_value=data), mock.patch.object(checker, "lock", return_value=data):
             for arch in entry["qualified"]:
                 target = "linux/" + arch
@@ -11916,10 +11918,52 @@ class SynthesisWorkerBudget(unittest.TestCase):
 
 
 class ReleaseQualification(unittest.TestCase):
+    def test_producer_release_and_runtime_agree_on_qualification(self):
+        from copy import deepcopy
+        from sipath import toolchain as tc
+        entry = tc.lock()["images"]["sipath"]
+        for arch, original in entry["qualified"].items():
+            target = "linux/" + arch
+            self.assertIs(tc.qualified_record(entry, target), original)
+            self.assertTrue(tc.qualification_evidence(original, original["image"], entry["tools"]))
+            for mutate in (lambda r: r["classes"].pop("LiveMcuDie"),
+                           lambda r: r["classes"]["LiveRtl"].update(ok=False),
+                           lambda r: r["classes"]["LiveOpenFrame"].update(skipped=1),
+                           lambda r: r["classes"]["LiveSoftMacro"].update(tests=0),
+                           lambda r: r["tool_mismatches"].update(yosys="wrong"),
+                           lambda r: r.update(runtime_image="another"),
+                           lambda r: r["tools"].update(yosys="wrong"),
+                           lambda r: r["pdks"]["sky130A"].update(match=False),
+                           lambda r: r["pdks"].pop("sky130A"),
+                           lambda r: r["executables"].pop("openroad"),
+                           lambda r: r["openframe_precheck"].update(passed="lvs")):
+                changed = deepcopy(entry)
+                record = changed["qualified"][arch]
+                mutate(record)
+                self.assertFalse(tc.qualification_evidence(record, original["image"], entry["tools"]))
+                self.assertIsNone(tc.qualified_record(changed, target))
+                self.assertFalse(tc.full_qualification(record, original["image"], target, entry["tools"],
+                                                       original["source_commit"]))
+            new = deepcopy(original)
+            new["record_version"] = 2
+            new["pdks"].pop("ihp-sg13g2", None)
+            self.assertFalse(tc.qualification_evidence(new, new["image"], entry["tools"]))
+            ihp = tc.lock()["pdks"]["ihp-sg13g2"]["version"]
+            new["pdks"]["ihp-sg13g2"] = dict(version=ihp, locked=ihp, match=True, missing_libraries=[])
+            self.assertTrue(tc.qualification_evidence(new, new["image"], entry["tools"]))
+            new["source_commit"] = "f" * 40
+            self.assertTrue(tc.full_qualification(new, new["image"], target, entry["tools"], "f" * 40))
+            other = deepcopy(entry)
+            other["qualified"][arch] = new
+            self.assertIsNone(tc.qualified_record(other, target))  # mixed source revisions
+            new.pop("record_version")
+            self.assertFalse(tc.qualification_evidence(new, new["image"], entry["tools"]))
+
     def test_promotion_requires_matching_full_native_evidence(self):
         from pathlib import Path
         from sipath.tools.image_release import release_refs
-        repo, rev = "ghcr.io/example/tools", "f" * 40
+        from sipath.toolchain import lock
+        repo, rev = "ghcr.io/example/tools", lock()["images"]["sipath"]["qualified"]["amd64"]["source_commit"]
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             refs = []
@@ -11928,10 +11972,9 @@ class ReleaseQualification(unittest.TestCase):
                 ref = repo + "@" + digest
                 refs.append(ref)
                 (root / f"ref-{arch}.txt").write_text(ref + "\n")
-                record = {"arch": arch, "platform": "linux/" + arch, "source_commit": rev, "image": ref,
-                          "digest": digest, "suite": "full", "qualified": True,
-                          "classes": {"LiveOpenFrame": {"tests": 1, "skipped": 0, "ok": True}},
-                          "openframe_precheck": {"image": ref, "pass": True, "passed": ["lvs"]}}
+                record = lock()["images"]["sipath"]["qualified"][arch]
+                record.update(image=ref, digest=digest, source_commit=rev, runtime_image=ref)
+                record["openframe_precheck"]["image"] = ref
                 report = root / f"qualification-{arch}.json"
                 report.write_text(json.dumps(record))
             self.assertEqual(release_refs(root, repo, rev), refs)

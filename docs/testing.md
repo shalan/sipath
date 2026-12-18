@@ -96,6 +96,14 @@ executables from the candidate. They ignore host tool overrides and freeze local
 tags to their image ID before testing. The JSON records the executable paths and
 installed PDK revisions alongside the version checks.
 
+The producer, release job and runtime validate the same suite membership,
+class results, executable paths, locked versions, PDK evidence and runtime
+image. Full records also require native platform evidence and a successful
+OpenFrame precheck including LVS. Promotion checks the source commit against
+the build. A later checkout can consume a previously qualified release.
+Version 2 records include every locked PDK variant. Only the original
+qualification revision may use the earlier schema with both SKY130 variants.
+
 A passing record goes into `images.sipath.qualified.<arch>`.
 
 ## CI (GitHub Actions)

@@ -38,17 +38,100 @@ def host_platform() -> str:
     return "linux/" + {"aarch64": "arm64", "x86_64": "amd64"}.get(arch, arch)
 
 
+# the classes each suite runs: quick covers RTL to signoff, ECOs, hardened views and a parent built from
+# them, Magic, the second PDK and the UART macro; full adds the high-speed library, a die with pads and
+# macros, the OpenFrame harness with precheck and chip assembly, and the router edge cases
+SUITES = {
+    "quick": ["OpenRoad", "LiveRtl", "LiveSoftMacro", "LiveHardenedParent", "LiveMagic", "LiveIhp", "LiveUart",
+              "LiveClkmix"],
+}
+SUITES["full"] = SUITES["quick"] + ["LiveHs", "LiveMcuDie", "LiveOpenFrame", "LiveDanglingNets", "MacroPdnNames"]
+
+
+def precheck_passed(record, image):
+    result = record.get("openframe_precheck")
+    if not isinstance(result, dict):
+        return False
+    passed, skipped = result.get("passed"), result.get("skipped")
+    return (result.get("image") == image and result.get("pass") is True
+            and isinstance(passed, list) and "lvs" in passed
+            and isinstance(skipped, list) and "lvs" not in skipped and not result.get("failed"))
+
+
+def qualification_evidence(record, runtime, tools):
+    """Check the component results independently of the producer's qualified flag."""
+    version = record.get("record_version", 1)
+    suite = record.get("suite")
+    classes, pdks, paths = (record.get(k) for k in ("classes", "pdks", "executables"))
+    if (type(version) is not int or version not in (1, 2) or not isinstance(suite, str) or suite not in SUITES
+            or not all(isinstance(x, dict) and x for x in (classes, pdks, paths, tools))
+            or record.get("runtime_image") != runtime or record.get("tools") != tools
+            or record.get("tool_mismatches") != {} or not set(SUITES[suite]).issubset(classes)
+            or not all(isinstance(paths.get(k), str) and paths[k] for k in [*tools, "iverilog", "verilator"])):
+        return False
+    for name, result in classes.items():
+        if not isinstance(result, dict) or result.get("ok") is not True:
+            return False
+        tests, skips = result.get("tests"), result.get("skipped")
+        if type(tests) is not int or type(skips) is not int or not 0 <= skips < tests:
+            return False
+        if name == "LiveOpenFrame" and skips:
+            return False
+    if suite == "full" and (not precheck_passed(record, runtime)
+                            or record["openframe_precheck"].get("version") != tools.get("cf-precheck")):
+        return False
+    # The original records predate IHP provenance. New producers record every locked variant.
+    data = lock()
+    versions = {v: family["version"] for family in data["pdks"].values() for v in family["variants"]}
+    required = set(versions)
+    if version == 1:
+        legacy = data.get("qualification_v1", {})
+        if not legacy or record.get("source_commit") != legacy.get("source_commit"):
+            return False
+        required = set(legacy["variants"])
+    if not required or not required.issubset(pdks):
+        return False
+    for name, info in pdks.items():
+        if not isinstance(info, dict) or info.get("match") is not True or info.get("missing_libraries") != []:
+            return False
+        got, wanted = info.get("version"), versions.get(name)
+        if (not wanted or info.get("locked") != wanted or not isinstance(got, str)
+                or not re.fullmatch(r"[0-9a-f]{7,40}", got) or not wanted.startswith(got)):
+            return False
+    return True
+
+
+def full_qualification(record, image, platform_name, tools, revision=None):
+    """Promotion also pins the source revision. The runtime can consume an earlier release."""
+    if not isinstance(record, dict) or not isinstance(image, str) or not re.fullmatch(r".+@sha256:[0-9a-f]{64}", image):
+        return False
+    arch = platform_name.removeprefix("linux/")
+    host = str(record.get("host", "")).split()
+    native = {"amd64": ("x86_64", "amd64"), "arm64": ("aarch64", "arm64")}
+    source = record.get("source_commit")
+    return bool(record.get("qualified") is True and record.get("suite") == "full"
+                and record.get("image") == image and record.get("digest") == image.split("@")[-1]
+                and record.get("platform") == platform_name and record.get("arch") == arch
+                and host and host[-1].lower() in native.get(arch, ())
+                and isinstance(source, str) and re.fullmatch(r"[0-9a-f]{40}", source)
+                and source != "0" * 40 and (revision is None or source == revision)
+                and qualification_evidence(record, image, tools))
+
+
 def qualified_record(entry: dict, target: str) -> dict | None:
     """Published child manifest and full qualification evidence for this platform."""
     index = entry.get("ref") or ""
-    record = (entry.get("qualified") or {}).get(target.removeprefix("linux/")) or {}
-    child = record.get("image") or ""
-    digest = record.get("digest") or ""
-    precheck = record.get("openframe_precheck") or {}
-    if (target in entry.get("platforms", []) and re.fullmatch(r".+@sha256:[0-9a-f]{64}", index)
-            and re.fullmatch(r"sha256:[0-9a-f]{64}", digest) and child == index.split("@")[0] + "@" + digest
-            and record.get("platform") == target and record.get("qualified") is True and record.get("suite") == "full"
-            and precheck.get("pass") is True and precheck.get("image") == child and "lvs" in precheck.get("passed", [])):
+    records = entry.get("qualified")
+    if not isinstance(records, dict):
+        return None
+    record = records.get(target.removeprefix("linux/"))
+    child = record.get("image") if isinstance(record, dict) else None
+    if (target in entry.get("platforms", []) and isinstance(index, str)
+            and re.fullmatch(r".+@sha256:[0-9a-f]{64}", index) and isinstance(child, str)
+            and child.split("@")[0] == index.split("@")[0]
+            and full_qualification(record, child, target, entry.get("tools"))
+            and all(isinstance(r, dict) and r.get("source_commit") == record["source_commit"]
+                    for r in records.values())):
         return record
     return None
 
