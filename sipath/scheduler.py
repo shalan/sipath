@@ -762,6 +762,7 @@ class Flow:
         run = self.steps.get(name)
         if run is None or not run.resumed:
             return None
+        self.verify_active_inputs(parent)
         pid = parent.id if parent else None
         same_call = _same(run.variants, variants) and run.score_name == score and run.parent == pid
         if run.reused or run.fingerprint is None:  # handed out already, or a graph without fingerprints
@@ -1338,6 +1339,27 @@ class Flow:
                 raise StepFailed(f"export digest mismatch for {path}: expected {expected}, "
                                  f"got {actual or 'missing'}; reload the design and start a new run")
 
+    def verify_active_inputs(self, attempt=None, *, publishing=False):
+        """Check this flow's producers. Publication must also verify any external ancestors."""
+        self.verify_imports()
+        try:
+            current = self._current_inputs()
+        except (OSError, ValueError) as exc:
+            raise StepFailed(f"cannot verify active run inputs: {exc}") from exc
+        expected = self.inputs["digest"]
+        if current["digest"] != expected:
+            changes = "; ".join(fp_mod.changes(self.inputs, current)) or "input digest changed"
+            raise StepFailed(f"active run inputs changed: {changes}; reload the design and resume")
+        # A new Flow may explore another run's checkpoint under a different SDC.
+        # Attempt names are local to each run, so compare object identities.
+        local = {id(a) for a in self.attempts}
+        while attempt is not None and (publishing or id(attempt) in local):
+            if attempt.input_digest != expected:
+                raise StepFailed(f"{attempt.id}: inputs changed or could not be verified during execution; "
+                                 "reload the design and resume")
+            attempt = attempt.parent
+        return expected
+
     def _current_inputs(self):
         return fp_mod.inputs(self.design, self.pdk, self.config, self.provenance,
                              allow_missing_sdc=self._allow_missing_sdc)
@@ -1419,7 +1441,7 @@ class Flow:
         setup or hold slack drops by more than ``max_slack_loss`` ns against the
         parent (None disables the check)."""
         self._check_owner()
-        self.verify_imports()
+        self.verify_active_inputs(parent)
         score = score or "drc_then_slack"
         params = {"ops": ops, "max_patch_nets": max_patch_nets}
         if fn is None:
@@ -1535,10 +1557,9 @@ class Flow:
                 raise RuntimeError(f"{a.id}: attempt directory {a.dir} is not empty; it is never reused")
             os.makedirs(a.dir, exist_ok=True)
             a.started_at = time.time()
-            a.input_digest = self._measured_input_digest()
             log.info("attempt %s: start %s", a.id, a.params)
             self._notify("start", a)
-            self.verify_imports()
+            a.input_digest = self.verify_active_inputs(a.parent)
             if a.kind == "tool":
                 self._run_tool_attempt(a, fn, t0, mark)
                 return
@@ -1636,7 +1657,7 @@ class Flow:
             self._notify("end", a)
             if a.status == "ok":
                 try:
-                    self.verify_imports()
+                    self.verify_active_inputs(a)
                 except StepFailed as exc:
                     a.status, a.error, a.input_digest = "failed", str(exc), None
                     log.warning("attempt %s: %s", a.id, exc)
@@ -1706,6 +1727,8 @@ class Flow:
                 a.score = score_mod.finite_score(score_fn(a.metrics))
             ok = [a for a in ok if a.score is not None]
             best = max(ok, key=lambda a: a.score) if ok else None
+        if best is not None:
+            self.verify_active_inputs(best)
         for a in attempts:
             if a.status == "ok":
                 a.status = "selected" if a is best else "rejected"

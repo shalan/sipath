@@ -5229,7 +5229,8 @@ class Prerequisites(unittest.TestCase):
         return Flow(d, sky130hd("/p"), td, demo.fake_factory(), validate_inputs=False)
 
     def parent(self, f, caps, step="physical"):
-        a = Attempt(f"{step}.0", step, 0, {}, None, f.workdir, status="selected", capabilities=sorted(caps))
+        a = Attempt(f"{step}.0", step, 0, {}, None, f.workdir, status="selected", capabilities=sorted(caps),
+                    input_digest=f.inputs["digest"])
         f.attempts.append(a)
         return a
 
@@ -6380,24 +6381,97 @@ class Fork(unittest.TestCase):
                     f.step("third", fn, parent=parent, score="setup_wns")
                 self.assertEqual(len(f.attempts), 2)
 
-    def test_attempt_records_the_inputs_present_when_it_runs(self):
+    def test_active_inputs_at_admission_execution_and_publication(self):
         from pathlib import Path
+        from sipath.scheduler import StepFailed
+        for when in ("between", "start", "during", "end"):
+            with self.subTest(when=when), tempfile.TemporaryDirectory() as td:
+                sdc = Path(td, "top.sdc")
+                original = "create_clock -period 10 clk\n"
+                changed = "create_clock -period 1 clk\n"
+                sdc.write_text(original)
+                flow = Flow(Design("fake", "fake", "x.v", str(sdc), "macro", floorplan_def="x.def"),
+                            sky130hd("/p"), str(Path(td, "run")), demo.fake_factory(), validate_inputs=False)
+                self.addCleanup(flow.close)
+                first = flow.step("first", demo.fake_step(), score="setup_wns").selected
+                if when == "between":
+                    sdc.write_text(changed)
+
+                def progress(event, attempt):
+                    if when == event:
+                        sdc.write_text(changed)
+                    if when == "during" and event == "end":
+                        sdc.write_text(original)
+
+                def work(ctx):
+                    if when == "during":
+                        sdc.write_text(changed)
+
+                flow.progress = progress
+                with self.assertRaisesRegex(StepFailed, "inputs changed"):
+                    flow.step("second", work, parent=first, score="setup_wns")
+                self.assertEqual(flow.attempts[-1].status, "failed")
+                sdc.write_text(original)
+                flow.verify_active_inputs(first)
+                # The files on disk alone cannot certify an earlier producer.
+                with self.assertRaisesRegex(StepFailed, "inputs changed"):
+                    flow.verify_active_inputs(flow.attempts[-1])
+                flow.close()
+
+    def test_external_checkpoint_can_be_explored_but_mixed_inputs_cannot_be_published(self):
+        from pathlib import Path
+        from sipath.scheduler import StepFailed
         with tempfile.TemporaryDirectory() as td:
-            sdc = Path(td, "top.sdc")
-            sdc.write_text("create_clock -period 10 clk\n")
-            flow = Flow(Design("fake", "fake", "x.v", str(sdc), "macro", floorplan_def="x.def"),
-                        sky130hd("/p"), str(Path(td, "run")), demo.fake_factory(), validate_inputs=False)
-            sdc.write_text("create_clock -period 1 clk\n")
-            measured = flow.step("place", demo.fake_step(), score="setup_wns").selected
-            self.assertNotEqual(measured.input_digest, flow.inputs["digest"])
-            sdc.write_text("create_clock -period 10 clk\n")
-            with self.assertRaisesRegex(ValueError, "rerun the producing steps"):
-                flow.fork(measured.id, str(Path(td, "restored")))
-            flow.close()
-            reopened = Flow(flow.design, flow.pdk, str(Path(td, "run")), demo.fake_factory(),
-                            validate_inputs=False, resume=True)
-            self.assertEqual(reopened.attempts[0].status, "stale")
-            reopened.close()
+            def run(name, period):
+                sdc = Path(td, name + ".sdc")
+                sdc.write_text(f"create_clock -period {period} clk\n")
+                design = Design("fake", "fake", "x.v", str(sdc), "macro", floorplan_def="x.def")
+                flow = Flow(design, sky130hd("/p"), str(Path(td, name)), demo.fake_factory(), validate_inputs=False)
+                self.addCleanup(flow.close)
+                return flow
+
+            original, tight = run("original", 10), run("tight", 6.5)
+            source = original.step("analog", demo.fake_step()).selected
+            self.assertNotEqual(original.inputs["digest"], tight.inputs["digest"])
+            routed = tight.step("digital", demo.fake_step(), parent=source).selected
+            repaired = tight.step("repair", demo.fake_step(), parent=routed).selected
+            tight.verify_active_inputs(repaired)
+            original.verify_active_inputs(source, publishing=True)
+            with self.assertRaisesRegex(StepFailed, "analog.0: inputs changed"):
+                tight.verify_active_inputs(repaired, publishing=True)
+            # An external parent must not excuse a changed local producer or SDC.
+            routed.input_digest = None
+            with self.assertRaisesRegex(StepFailed, "digital.0: inputs changed"):
+                tight.verify_active_inputs(repaired)
+            routed.input_digest = tight.inputs["digest"]
+            Path(tight.design.sdc).write_text("create_clock -period 2 clk\n")
+            with self.assertRaisesRegex(StepFailed, "active run inputs changed"):
+                tight.verify_active_inputs(repaired)
+
+    def test_verified_head_also_requires_an_intact_ancestry(self):
+        from sipath.scheduler import StepFailed
+        with tempfile.TemporaryDirectory() as td:
+            f = Flow(Design("fake", "fake", "x.v", "x.sdc", "macro", floorplan_def="x.def"),
+                     sky130hd("/p"), td, demo.fake_factory(), validate_inputs=False)
+            self.addCleanup(f.close)
+            first = f.step("first", demo.fake_step()).selected
+            last = f.step("last", demo.fake_step(), parent=first).selected
+            f.verify_active_inputs(last)
+            first.input_digest = "different"
+            with self.assertRaisesRegex(StepFailed, "first.0: inputs changed"):
+                f.verify_active_inputs(last)
+
+    def test_unmeasurable_attempt_cannot_be_selected(self):
+        from sipath.scheduler import StepFailed
+        with tempfile.TemporaryDirectory() as td:
+            flow = Flow(Design("fake", "fake", "x.v", "x.sdc", "macro", floorplan_def="x.def"),
+                        sky130hd("/p"), os.path.join(td, "run"), demo.fake_factory(), validate_inputs=False)
+            self.addCleanup(flow.close)
+            with unittest.mock.patch.object(flow, "_measured_input_digest", return_value=None):
+                with self.assertRaisesRegex(StepFailed, "could not be verified"):
+                    flow.step("place", demo.fake_step(), score="setup_wns")
+            self.assertIsNone(flow.head)
+            self.assertEqual(flow.attempts[-1].status, "failed")
 
     def test_fork_refuses_files_changed_since_they_were_written(self):
         """#104: an attempt in the chain whose files differ from what it wrote (an edited SPEF, a truncated GDS)
@@ -9862,8 +9936,11 @@ class PlanParity(unittest.TestCase):
             p = designfile.plan(path, config=Config(threads=6))
             row = next(r for r in p["steps"] if r["step"] == "spread")
             self.assertEqual((row["at_once"], row["threads_each"]), (1, 4))  # as admission will: 4 inherited of 6
-            f = RunHead.flow(self, os.path.join(td, "run"), threads=6)
-            f.design.step_defaults = {"place": {"threads": 4}}
+            design = Design("fake", "fake", "x.v", "x.sdc", "macro", floorplan_def="x.def",
+                            step_defaults={"place": {"threads": 4}})
+            f = Flow(design, sky130hd("/p"), os.path.join(td, "run"), demo.fake_factory(),
+                     config=Config(threads=6), validate_inputs=False)
+            self.addCleanup(f.close)
 
             def place(ctx):
                 ctx.metrics["wns"] = 1.0
