@@ -510,8 +510,12 @@ def _branch_step(flow, name, ref, fn, item, suffix, parent, score, failed):
     bname = f"{name}@{suffix}" if suffix else name
     attempted_steps = {bname}
     try:
+        if item.get("adapt") and not score:
+            score = "hotspots_then_wns"
         br = flow.step(bname, fn, parent=parent, variants=item.get("variants"), score=score,
                        parallel=item.get("parallel", 1))
+        if item.get("adapt"):
+            br = adapt(flow, bname, ref, fn, item["adapt"], item.get("parallel", 1))
         if ref == "route_repair":
             br = drv_passes(flow, bname, fn, br, attempted_steps)
     except (StepCancelled, BudgetExceeded):

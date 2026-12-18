@@ -6205,6 +6205,37 @@ class BoundedSearch(unittest.TestCase):
         return Flow(Design("fake", "fake", "x.v", "x.sdc", "macro", floorplan_def="x.def"), sky130hd("/p"), td,
                     demo.fake_factory(), validate_inputs=False)
 
+    def test_adaptive_rounds_on_retained_branches_and_verification_tail_resume(self):
+        from sipath import designfile, registry
+        seen = []
+
+        def propose(flow, selected, options):
+            seen.append(selected.id)
+            return [({"density": 0.60}, "alternate placement")]
+
+        def refine(ctx):
+            ctx.metrics.update(wns=1.0, grt_overflow=0,
+                               heatmap_placement_hot_share=0.1 if ctx.params.get("density") else 0.5)
+
+        with tempfile.TemporaryDirectory() as td, unittest.mock.patch.dict(registry.ADAPTERS, place=propose):
+            items = self.verified_items(verify_at="signoff", failing=())
+            for name, pos in (("refine", 1), ("finalize", 3)):
+                items.insert(pos, (name, "place", refine, {"step": name, "adapt": {"rounds": 1}}))
+            for resume in (False, True):
+                f = Flow(Design("fake", "fake", "x.v", "x.sdc", "macro", floorplan_def="x.def"),
+                         sky130hd("/p"), td, demo.fake_factory(), validate_inputs=False, resume=resume)
+                try:
+                    designfile.run_items(f, items)
+                    self.assertEqual(len(seen), 4)  # three retained placements and the first finalist
+                    for step in ("refine", "refine@place.0", "refine@place.2", "finalize@place.0"):
+                        run = f.steps[step]
+                        self.assertEqual(len(run.rounds), 1)
+                        self.assertEqual(run.selected.params, {"density": 0.60})
+                        self.assertEqual(run.selected.adapted_from, step + ".0")
+                    self.assertEqual(f.decisions[-1]["winner"], "signoff@place.0.0")
+                finally:
+                    f.close()
+
     def test_the_baseline_can_win_downstream(self):
         from sipath import designfile
         with tempfile.TemporaryDirectory() as td:
