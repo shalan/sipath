@@ -522,6 +522,9 @@ for all, `box` for those in a box).
   step's attempts. With `adapt` and no `score`, the step ranks by
   `hotspots_then_wns`: global-route overflow, then the summed share of hot
   bins in the placement, RUDY and routing heatmaps, then setup slack.
+- In a bounded search, each retained branch runs its own adaptive rounds.
+  A step between `decide_at` and `verify_at` adapts only on finalists
+  that reach it. The branch keeps its own proposals and selection on resume.
 - The rounds stop after N, when nothing is hot, when the adapter proposes
   nothing new, or when no proposal scores better than the selection. Each
   new attempt records `adapted_from` and `adapt_reason`; the step records its
