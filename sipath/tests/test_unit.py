@@ -6649,6 +6649,38 @@ class BoundedSearch(unittest.TestCase):
                         self.assertIn("ineligible", c["detail"])
                         self.assertEqual(c["outcome"], "unverified" if idx == 1 else "passed")
 
+    def test_nonfinite_value_scores_are_missing_in_search_and_json(self):
+        import json
+        from sipath import designfile, scores
+        from sipath.scheduler import StepFailed
+        for bad in (float("nan"), float("inf"), float("-inf")):
+            self.assertIsNone(scores.finite_score((1, bad)))
+            self.assertIsNone(scores.finite_score([bad, 2]))
+            for mixed in (False, True):
+                with self.subTest(value=bad, mixed=mixed), tempfile.TemporaryDirectory() as td:
+                    flow = self.flow(td)
+                    self.addCleanup(flow.close)
+                    items = self.verified_items(failing=(0, 2) if mixed else (), raise_on_fail=False,
+                                                verify_at="signoff")
+                    items[0][3]["decide_score"] = "min_power"
+
+                    def measure(ctx):
+                        self.route(ctx)
+                        valid = mixed and ctx.parent.params.get("d") != 3
+                        ctx.metrics.update(power_total_w=0.0 if valid else bad, samples=[bad])
+
+                    items[1] = "route", "route", measure, items[1][3]
+                    with self.assertRaises(StepFailed):
+                        designfile.run_items(flow, items)
+                    decision = flow.decisions[-1]
+                    self.assertIsNone(decision["winner"])
+                    invalid = [c for c in decision["candidates"] if c["score"] is None]
+                    self.assertEqual(len(invalid), 1 if mixed else 3)
+                    self.assertTrue(all("ineligible" in c["detail"] for c in invalid))
+                    if mixed:
+                        self.assertEqual(decision["candidates"][0]["score"], 0)
+                    json.dumps(flow.graph(), allow_nan=False)
+
     def test_an_objective_not_measured_where_it_ranks_declares_no_winner(self):
         """#107 review: min_power at route, where nothing measures power: no winner is declared on null scores, and
         the run's execution is failed (the decision is recorded incomplete, with why)."""

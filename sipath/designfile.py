@@ -581,7 +581,8 @@ def verify_branches(flow, tail, branches, ranked_at, score, verify_at, finalists
         why = (f"no branch has a {score} score at {ranked_at}: the objective is not measured there; rank at a "
                "step that measures it (decide_at) or choose another decide_score")
         return flow.record_verified(verify_at, ranked_at, score, ranked,
-                                    {a.id: {"outcome": "unverified", "detail": f"no {score} score"} for _, a in ranked},
+                                    {a.id: {"outcome": "unverified", "detail": f"ineligible: no finite {score} score"}
+                                     for _, a in ranked},
                                     None, failed, {"attempt_seconds": 0.0, "wall_seconds": 0.0}, reason=why)
     suffix = {id(a): s for s, a in branches}
     outcomes, winner, spent, t0 = {}, None, float(checked_seconds or 0.0), time.time()
