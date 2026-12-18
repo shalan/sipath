@@ -1439,7 +1439,7 @@ def run(ctx) -> dict:
         t = time.time()
         res = fn(ctx, summary)
         from .verdict import validate_check_result
-        validate_check_result(name, res)
+        validate_check_result(name, res, required=name in required)
         summary[name] = res
         timings[name] = round(time.time() - t, 1)
         if not res["pass"]:

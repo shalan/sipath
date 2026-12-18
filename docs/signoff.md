@@ -231,6 +231,12 @@ A completed attempt that recorded signoff needs its readable `signoff.json` to v
 If the report is lost or damaged, the verdict is inconclusive. Resume reruns the check
 and its descendants and keeps the previous attempts in the graph.
 
+A required plugin check must return a Boolean `pass` and cannot claim
+success while reporting `skipped`. SiPath rejects that combination during
+execution and when reading a saved report. A required measurement that is
+unavailable should return `pass: false` with a reason. An advisory plugin
+may report a skip. Built-in applicability rules remain separate.
+
 ## Tapeout precheck
 
 The `precheck` step runs ChipFoundry's own tapeout precheck,

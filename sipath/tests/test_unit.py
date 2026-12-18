@@ -5299,6 +5299,26 @@ class Verdict(unittest.TestCase):
             self.assertEqual((v["checks"]["setup"]["status"], v["checks"]["setup"]["attempt"]), ("stale", "signoff.0"))
             self.assertEqual(v["checks"]["timing_audit:setup"]["attempt"], "timing_audit.0")
 
+    def test_required_plugin_skip_is_invalid_live_and_on_replay(self):
+        from sipath import verdict
+        skipped = {"pass": True, "skipped": "no measurement"}
+        with self.assertRaisesRegex(ValueError, "required signoff check probe"):
+            verdict.validate_check_result("probe", skipped, required=True)
+        verdict.validate_check_result("probe", skipped)
+        with tempfile.TemporaryDirectory() as td:
+            checks = [*verdict.SIGNOFF_REQUIRED, "probe"]
+            path = self.signoff(td, "audit", checks=checks, required=checks, probe=skipped)
+            graph = self.chain(td, {"result": "equivalent for 10 cycles from reset", "depth": 10}, path)
+            self.assertEqual(verdict.verify(graph)["verification"], "inconclusive")
+            with self.assertRaisesRegex(ValueError, "cannot pass when skipped"):
+                verdict.signoff_evidence({"signoff": path}, {"signoff_pass": True})
+            # Optional plugins and the built-in harness applicability rule are distinct.
+            self.signoff(td, "audit", checks=checks, required=verdict.SIGNOFF_REQUIRED,
+                         probe=skipped, harness={"pass": True, "skipped": "no harness"})
+            result = verdict.verify(graph)
+            self.assertEqual(result["verification"], "passed")
+            self.assertEqual(result["checks"]["probe"]["status"], "skipped")
+
     def test_informational_signoff_after_eco_cannot_replace_a_required_result(self):
         """#310: the required result stays stale until the check runs again as required, for sipath's signoff checks
         and a plugin's; informational results beside it never outlive a newer result."""
