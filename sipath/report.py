@@ -239,6 +239,8 @@ def markdown(workdir: str, r: dict) -> str:
             else:
                 res = "-"
             mark = "required" if c in s.get("required", []) else "reported"
+            if v.get("applicable") is False:
+                mark = "not applicable"
             out.append(f"| {c} ({mark}) | {res} |")
         for f in s.get("failures", []):
             out.append(f"\n- {f[:400]}")

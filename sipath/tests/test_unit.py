@@ -5477,6 +5477,76 @@ class Verdict(unittest.TestCase):
             self.assertEqual((v["checks"]["setup"]["status"], v["checks"]["setup"]["attempt"]), ("stale", "signoff.0"))
             self.assertEqual(v["checks"]["timing_audit:setup"]["attempt"], "timing_audit.0")
 
+    def test_required_plugin_skip_is_invalid_live_and_on_replay(self):
+        from sipath import verdict
+        skipped = {"pass": True, "skipped": "no measurement"}
+        with self.assertRaisesRegex(ValueError, "required signoff check probe"):
+            verdict.validate_check_result("probe", skipped, required=True)
+        verdict.validate_check_result("probe", skipped)
+        with tempfile.TemporaryDirectory() as td:
+            checks = [*verdict.SIGNOFF_REQUIRED, "probe"]
+            path = self.signoff(td, "audit", checks=checks, required=checks, probe=skipped)
+            graph = self.chain(td, {"result": "equivalent for 10 cycles from reset", "depth": 10}, path)
+            self.assertEqual(verdict.verify(graph)["verification"], "inconclusive")
+            with self.assertRaisesRegex(ValueError, "cannot pass when skipped"):
+                verdict.signoff_evidence({"signoff": path}, {"signoff_pass": True})
+            # Optional plugins and the built-in harness applicability rule are distinct.
+            self.signoff(td, "audit", checks=checks, required=verdict.SIGNOFF_REQUIRED,
+                         probe=skipped, harness={"pass": True, "skipped": "no harness"})
+            result = verdict.verify(graph)
+            self.assertEqual(result["verification"], "passed")
+            self.assertEqual(result["checks"]["probe"]["status"], "skipped")
+
+    def test_non_applicable_plugin_is_skipped_and_cannot_clear_required_evidence(self):
+        from sipath import verdict
+        names = [*verdict.SIGNOFF_REQUIRED, "grid"]
+        absent = {"pass": True, "applicable": False, "skipped": "standalone design"}
+        with tempfile.TemporaryDirectory() as td:
+            path = self.signoff(td, "absent", checks=names, required=names, grid=absent)
+            g = self.chain(td, {"result": "equivalent for 10 cycles from reset"}, path)
+            result = verdict.verify(g)
+            self.assertEqual(result["verification"], "passed")
+            self.assertEqual(result["checks"]["grid"], dict(status="skipped", required=False,
+                                                            attempt="signoff.0", detail="standalone design"))
+            # A later non-applicable callback is not a measured rerun.
+            bad = self.signoff(td, "bad", checks=names, required=names, grid={"pass": False},
+                               failures=["grid: wrong origin"])
+            g["attempts"][-1]["outputs"]["signoff"] = bad
+            g["attempts"].append(dict(id="again.0", step="again", parent="signoff.0", kind="step",
+                                      outputs={"check_only": "signoff", "signoff": path}))
+            g["steps"]["again"] = {"selected": "again.0", "parent": "signoff.0"}
+            self.assertEqual(verdict.verify(g)["verification"], "failed")
+            first = types.SimpleNamespace(id="signoff.0", outputs={"signoff": bad}, parent=None, metrics={})
+            last = types.SimpleNamespace(id="again.0", outputs={"signoff": path}, parent=first, metrics={})
+            layout = verdict.layout_verdict(last)
+            self.assertFalse(layout["pass"])
+            self.assertEqual(layout["by_check"]["grid"], "signoff.0")
+            g["attempts"].insert(-1, dict(id="eco.0", step="eco", parent="signoff.0", kind="eco", outputs={}))
+            g["steps"]["eco"] = {"selected": "eco.0", "parent": "signoff.0"}
+            g["steps"]["again"]["parent"] = g["attempts"][-1]["parent"] = "eco.0"
+            g["head"] = "again.0"
+            after = verdict.verify(g)["checks"]
+            self.assertEqual(after["grid"]["status"], "stale")
+            self.assertEqual(after["again:grid"]["status"], "skipped")
+
+    def test_plugin_applicability_is_strict_live_and_on_replay(self):
+        from sipath import verdict
+        with tempfile.TemporaryDirectory() as td:
+            for change in ({"applicable": "false"}, {"applicable": 0}, {"applicable": None},
+                           {"applicable": True}, {"skipped": ""}, {"skipped": "   "}, {"skipped": True},
+                           {"pass": False}):
+                result = {"pass": True, "skipped": "standalone design", "applicable": False, **change}
+                with self.subTest(change=change):
+                    with self.assertRaises(ValueError):
+                        verdict.validate_check_result("grid", result, required=True)
+                    path = self.signoff(td, "bad", checks=["grid"], required=["grid"], grid=result)
+                    with self.assertRaises(ValueError):
+                        verdict.signoff_evidence({"signoff": path}, {})
+            path = self.signoff(td, "conflict", checks=["grid"], required=["grid"], failures=["grid: bad"],
+                                grid={"pass": True, "skipped": "standalone design", "applicable": False})
+            with self.assertRaisesRegex(ValueError, "listed as failed"):
+                verdict.signoff_evidence({"signoff": path}, {})
+
     def test_informational_signoff_after_eco_cannot_replace_a_required_result(self):
         """#310: the required result stays stale until the check runs again as required, for sipath's signoff checks
         and a plugin's; informational results beside it never outlive a newer result."""
