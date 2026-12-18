@@ -89,8 +89,8 @@ of the original GDS, run times and repeat counts.
 
 [Quick start](#quick-start) · [Results](#results) · [Features](#features) ·
 [The reference flow](#the-reference-flow) · [EDA tools](#eda-tools) ·
-[Plugins](#plugins) · [Documentation](#documentation) ·
-[Repository](#repository) · [License](#license)
+[Chip targets and templates](#chip-targets-and-templates) · [Plugins](#plugins) ·
+[Documentation](#documentation) · [Repository](#repository) · [License](#license)
 
 ## Quick start
 
@@ -264,7 +264,7 @@ What SiPath does not do yet is in [known limits](docs/limits.md).
 | **Metrics** | Every attempt's metrics in `graph.json`, with power and peak memory per step; `metrics.json` and `metrics.csv` following METRICS2.1 naming ([flow](docs/flow.md#metrics)) |
 | **Heatmaps** | Placement density, RUDY, routing congestion, pin density, power after place, CTS, routing and extraction, IR drop after extraction (OpenROAD's own maps, taken after the checkpoint is saved); peak, p95, hot share and the hotspots with the instances or nets inside; in the run report and over MCP ([flow](docs/flow.md#heatmaps)) |
 | **Agents** | MCP server: runs, steps, adaptive rounds, ECOs, background jobs with progress, checkpoint queries, heatmaps and pictures ([agents](docs/agents.md)) |
-| **Quality** | Regression limits per design; unit and live tests; CI on GitHub Actions (unit tests on pushes to `main` and on pull requests, live tests nightly) |
+| **Quality** | Regression limits per design; unit and live tests; CI on GitHub Actions: unit tests and the plugins' tests on pushes to `main` and on pull requests; live tests and the Bambu and FABulous physical suites nightly, each opening an issue when it fails |
 
 ## The reference flow
 
@@ -314,18 +314,47 @@ split ORFS, Magic and precheck images it comes with remain the Docker default
 for a platform without a qualified record, and an explicit image override
 always wins.
 
+## Chip targets and templates
+
+A harness is a chip frame that SiPath checks a design against. A template is
+a starter project for one. `sipath templates` lists the templates, and
+`sipath new <dir> --template <name>` writes one.
+
+| target | PDKs | what SiPath checks | template |
+|---|---|---|---|
+| [ChipFoundry OpenFrame](https://github.com/chipfoundry/caravel): 44 GPIOs, 3588 × 5188 µm die | sky130A, sky130B | the wrapper pin by pin, chip assembly in the frame with the seal ring, and ChipFoundry's own precheck (12 of 12 checks) | `openframe` (sky130A); `openframe_sift` with the SiFT plugin |
+| Caravel user area | sky130A, sky130B | the wrapper only (experimental: no chip assembly, and its power stripes are not verified) | none |
+| Full die with a pad ring generated from rules (`mode: die`) | Sky130, IHP SG13G2 | on Sky130, the pad ring and the whole die through signoff (mcu8); on IHP, the ring is generated and closed, and signoff of a full pad-ring die is not shown yet ([known limits](docs/limits.md)) | none |
+| Soft or hard macro (`mode: macro`) | Sky130, IHP SG13G2 | the block through signoff; `sipath harden` exports its views | none: start from an [example](sipath/examples) |
+
+The OpenFrame files are ChipFoundry's at a pinned commit, with their
+checksums ([sources](sipath/harnesses/sources/SOURCES.txt)).
+
 ## Plugins
 
 Plugins add steps, scores, signoff checks, harnesses, templates and macro
-supply adapters; a design file names them, and their checks join the run's
-verdict and report.
+supply adapters. Their steps run in the flow like the built-in ones, and
+their checks join the run's verdict and report.
 
-| plugin | what it adds |
-|---|---|
-| [SiFT](https://github.com/shalan/sift-dft) (own repository) | design for test: scan chains, ATPG with fault grading and compaction, transition faults with on-chip clock control, scan compression, boundary scan with a TAP, and pattern replay on the routed netlist, with three signoff checks |
-| [Bambu HLS](plugins/bambu/README.md) | C to silicon: compiles a C function (a CRC-8 accelerator in the example) and feeds its Verilog into the reference flow |
-| [FABulous](plugins/fabulous/README.md) | eFPGA: hardens two tile types and assembles a four-tile SKY130 fabric, checking the configuration chain and each tile's placement |
-| [DFFRAM](plugins/dffram/README.md) | Build or import SKY130 HD and IHP SG13G2 1RW and 1RW1R RAMs. Four [pregenerated SG13G2 macros](plugins/dffram/README.md#ihp-sg13g2) cover 128 × 32 and 256 × 32 with three timing corners. All four passed detailed routing in test parents. |
+An installed plugin loads by itself. A design file can also load a plugin
+module with `plugins: [module]`. `sipath plugins` lists the loaded plugins
+and what each one registers.
+
+```bash
+python3 -m pip install -e . -e plugins/bambu
+python3 -m sipath plugins
+```
+
+| plugin | where it plugs in | what it adds |
+|---|---|---|
+| [SiFT](https://github.com/shalan/sift-dft) (own repository) | steps after synthesis, floorplan and placement; ATPG and pattern replay after signoff | design for test: scan chains, ATPG with fault grading and compaction, transition faults with on-chip clock control, scan compression, boundary scan with a TAP, and pattern replay on the routed netlist, with three signoff checks |
+| [Bambu HLS](plugins/bambu/README.md) | before synthesis: it generates the RTL | C to silicon: compiles a C function (a CRC-8 accelerator in the example) and feeds its Verilog into the reference flow |
+| [FABulous](plugins/fabulous/README.md) | its own command: each tile type hardened once as a macro, then the fabric as their parent, with a required signoff check | eFPGA: hardens two tile types and assembles a four-tile SKY130 fabric, checking the configuration chain and each tile's placement |
+| [DFFRAM](plugins/dffram/README.md) | a RAM built or imported as a child design, used by a parent as a hard macro | Build or import SKY130 HD and IHP SG13G2 1RW and 1RW1R RAMs. Four [pregenerated SG13G2 macros](plugins/dffram/README.md#ihp-sg13g2) cover 128 × 32 and 256 × 32 with three timing corners. All four passed detailed routing in test parents. |
+
+Bambu, FABulous and DFFRAM run their unit tests on every pull request, and
+the Bambu and FABulous physical suites run nightly. SiFT is tested in its own
+repository against SiPath's main.
 
 The [UART/FIFO example](docs/uart-fifo.md) exercises a single-clock serial
 peripheral, reusable macro export, and OpenFrame echo integration.
