@@ -214,6 +214,16 @@ python3 -m unittest -v sipath.tests.test_route_search.RouteSearchRtl
 - The pad tie-off values follow the gpiov2 mode table; verify them against
   the IO datasheet before a tapeout.
 
+### Input changes during execution
+
+Keep the design inputs fixed while a run is active. SiPath checks the
+admitted input identity at attempt boundaries, selection and hardened
+export. A mismatched or unverifiable producer in the selected chain
+prevents publication even if the original files are restored later.
+After editing inputs, reload the design and resume. For concurrent editing,
+run against a separate immutable checkout. Changes made and undone entirely
+between two observations cannot be detected by boundary checks.
+
 ### Include-file provenance
 
 Resume fingerprints trace literal Verilog `include` directives transitively,
