@@ -8,8 +8,8 @@ process, longest first (mcu8, dominated by its LVS, starts at once), at most
 each process gets ``threads // N`` unless ``SIPATH_THREADS`` is set. ``--keep``
 keeps every run's outputs under DIR (``SIPATH_TEST_KEEP``). Prints each class's
 result and wall time and the slowest tests; exits 1 when any class fails, and
-when a class ran nothing but skips (no OpenROAD, no PDK, no image: a pass that
-tested nothing) unless ``--allow-skips``.
+when a class executes no tests or skips every test unless ``--allow-skips``.
+A missing unittest summary or a failing subprocess always fails the run.
 """
 from __future__ import annotations
 
@@ -41,11 +41,16 @@ def run_class(name: str, env: dict) -> dict:
     p = subprocess.run([sys.executable, "-m", "unittest", "-v", *timing, f"sipath.tests.test_live.{name}"],
                        env=env, capture_output=True, text=True)
     out = p.stdout + p.stderr
-    ran = re.search(r"^Ran (\d+) tests? in", out, re.M)
-    skipped = re.search(r"skipped=(\d+)", out)
+    # unittest writes its summary to stderr. A class skipped in setUpClass
+    # reports zero tests and one skip. Ignore incidental output from tests.
+    ran = re.findall(r"^Ran (\d+) tests? in ", p.stderr, re.M)
+    skipped = re.findall(r"^(?:OK|FAILED) \([^\n]*?skipped=(\d+)", p.stderr, re.M)
+    rc = p.returncode
+    if not rc and not ran:
+        rc, out = 1, out + "\nmissing unittest summary: cannot establish that any tests ran"
     durations = [(float(s), t) for s, t in re.findall(r"^([\d.]+)s\s+(test_\w+)", out, re.M)]
-    return {"class": name, "rc": p.returncode, "seconds": round(time.time() - t0, 1),
-            "tests": int(ran.group(1)) if ran else 0, "skipped": int(skipped.group(1)) if skipped else 0,
+    return {"class": name, "rc": rc, "seconds": round(time.time() - t0, 1),
+            "tests": int(ran[-1]) if ran else 0, "skipped": int(skipped[-1]) if skipped else 0,
             "durations": durations, "output": out}
 
 
@@ -74,8 +79,8 @@ def main(argv) -> int:
     with ThreadPoolExecutor(max_workers=jobs) as ex:  # reported as each class finishes
         for fu in as_completed([ex.submit(run_class, n, env) for n in names]):
             r = fu.result()
-            if r["rc"] == 0 and r["tests"] and r["skipped"] == r["tests"] and not allow_skips:
-                r["rc"], r["output"] = 1, r["output"] + "\nevery test of the class skipped: nothing was tested"
+            if r["rc"] == 0 and r["skipped"] >= r["tests"] and not allow_skips:
+                r["rc"], r["output"] = 1, r["output"] + "\nno tests ran or every test skipped: nothing was tested"
             status = "ok" if r["rc"] == 0 else "FAILED"
             skips = f" ({r['skipped']} skipped)" if r["skipped"] else ""
             print(f"  {r['class']:<16} {status}  {r['tests']:>3} tests{skips}  {r['seconds']:>8.1f} s", flush=True)
