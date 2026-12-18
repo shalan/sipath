@@ -11389,6 +11389,25 @@ class FrontEnd(unittest.TestCase):
             die = Design("t", "top", None, sdc, "die", rtl=["t.v"])
             self.assertIsNone(synth.abc_boundary(p, die, lib))  # a die's ports are pads
 
+    def test_grouped_clock_period_reaches_abc_recipes(self):
+        from pathlib import Path
+        from sipath import recipes, synth
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td, "clock.sdc")
+            for literal in ("10.0", '"10.0"', "{10.0}"):
+                for operand in (literal, "$p", '"$p"'):
+                    path.write_text(f"set p {literal}; create_clock -period {operand} [get_ports clk]")
+                    self.assertEqual(synth.clock_period_ps(path, "clk"), 10000)
+                    target = synth.abc_target_ps("period", synth.clock_period_ps(path))
+                    for name in recipes.names():
+                        if "{D}" in recipes.text(name):
+                            self.assertIn("-D 10000", recipes.materialize(name, target))
+            for operand in ("{$p}", '"10ns"', "{1+2}", "$unknown"):
+                path.write_text(f"set p 10; create_clock -period {operand} clk")
+                with self.assertRaisesRegex(ValueError, "abc_period_ps"):
+                    synth.abc_target_ps("period", synth.clock_period_ps(path))
+            self.assertIsNone(synth.abc_target_ps("none", None))
+
     def test_clock_period_uses_the_whole_numeric_token(self):
         from pathlib import Path
         from sipath.synth import clock_period_ps

@@ -202,10 +202,15 @@ def clock_period_ps(sdc: str, port: str | None = None) -> float | None:
                 return None  # a second definition of the same port
         if token is None:
             return None
+        # Quotes permit scalar substitution. Braces protect the literal contents,
+        # so {$p} must not be interpreted as a reference to p.
+        operand = token[1:-1] if token.startswith('"') and token.endswith('"') else token
         values = (token,)
-        if re.fullmatch(r"\$(?:\w+|\{\w+\})", token):
-            values = env.get(token[1:].strip("{}"), values)
+        if re.fullmatch(r"\$(?:\w+|\{\w+\})", operand):
+            values = env.get(operand[1:].strip("{}"), values)
         for value in values:
+            if (value[:1], value[-1:]) in (("{", "}"), ('"', '"')):
+                value = value[1:-1]
             if not re.fullmatch(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?", value):
                 return None
             ps = float(value) * 1000
@@ -269,6 +274,8 @@ def abc_target_ps(target, period_ps: float | None) -> float | None:
     if target in (None, "", "none"):
         return None
     if target == "period":
+        if period_ps is None:
+            raise ValueError("synth: abc_target=period needs an unambiguous SDC clock period; set abc_period_ps")
         return period_ps
     try:
         v = float(target)
