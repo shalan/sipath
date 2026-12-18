@@ -5085,6 +5085,29 @@ class Verdict(unittest.TestCase):
                  "signoff": {"selected": "signoff.0" if last_selected else None, "parent": "floorplan.0"}}
         return self.graph(td, a, steps)
 
+    def test_skipped_precheck_keeps_last_substantive_result(self):
+        from sipath import verdict
+        for seq, expected, producer in [(("fail", "skip"), "failed", 0), (("skip",), "omitted", 0),
+                                        (("pass", "skip"), "passed", 0), (("fail", "pass"), "passed", 1)]:
+            with self.subTest(seq=seq), tempfile.TemporaryDirectory() as td:
+                g = self.chain(td, {"result": "equivalent for 10 cycles from reset", "depth": 10},
+                               self.signoff(td, "full"))
+                parent = "signoff.0"
+                for i, status in enumerate(seq):
+                    name = f"tapeout{i}"
+                    output = {"precheck": {"checks": {"lvs": {"status": status}}}}
+                    g["attempts"].append(dict(id=name + ".0", step=name, kind="tool", parent=parent, outputs=output))
+                    g["steps"][name] = {"selected": name + ".0", "parent": parent}
+                    parent = name + ".0"
+                g["head"] = parent
+                v = verdict.verify(g)
+                self.assertEqual(v["verification"], expected)
+                self.assertEqual(v["checks"]["precheck:lvs"]["attempt"], f"tapeout{producer}.0")
+                if seq[-1] == "skip" and len(seq) > 1:
+                    self.assertIn("tapeout1.0", " ".join(v["notes"]))
+                if expected == "omitted":
+                    self.assertIn("precheck:lvs", " ".join(v["omitted"]))
+
     def test_an_informational_rerun_does_not_hide_a_required_failure(self):
         """#104: full signoff fails setup (required); a later timing check on the same layout runs setup as
         informational. The required failure stands (it became advisory, and harden published); after a step that

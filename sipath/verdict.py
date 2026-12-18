@@ -375,15 +375,21 @@ def _signoff(a: dict, checks: dict, notes: list, changed=lambda earlier, later: 
     return s
 
 
-def _precheck(a: dict, checks: dict):
+def _precheck(a: dict, checks: dict, notes: list):
     """cf-precheck's own results (sipath.precheck.results): each check pass, fail or skip."""
     res = (a.get("outputs") or {}).get("precheck")
     if not isinstance(res, dict):
         return
     for name, v in (res.get("checks") or {}).items():
         st = {"pass": "passed", "fail": "failed", "skip": "skipped"}.get((v or {}).get("status"), "failed")
-        checks[f"precheck:{name}"] = {"status": st, "required": True, "attempt": a["id"],
-                                      "detail": str((v or {}).get("reason") or "")[:300]}
+        key = f"precheck:{name}"
+        previous = checks.get(key)
+        if st == "skipped" and previous and previous["status"] != "skipped":
+            # Keep the producer too, so an intervening layout edit still makes the result stale.
+            notes.append(f"{key} skipped by {a['id']}; keeping {previous['status']} from {previous['attempt']}")
+            continue
+        checks[key] = {"status": st, "required": True, "attempt": a["id"],
+                       "detail": str((v or {}).get("reason") or "")[:300]}
     if res.get("error"):  # no results, or the tool's verdict disagreeing with its checks
         checks["precheck"] = {"status": "failed", "required": True, "attempt": a["id"], "detail": res["error"]}
 
@@ -537,7 +543,7 @@ def _verify_chain(chain, execution, notes, step_checks=None):
         else:
             if s is not None:
                 signoffs.append(s)
-        _precheck(a, checks)
+        _precheck(a, checks, notes)
         if (a.get("outputs") or {}).get("drv_passes_stopped"):  # driver repair stopped short of the core (#134)
             notes.append(f"{a['step']}: no further driver-repair pass: {a['outputs']['drv_passes_stopped']}")
     for c, (step, result) in informational.items():
@@ -569,7 +575,8 @@ def _verify_chain(chain, execution, notes, step_checks=None):
     if stale:
         omitted.append(f"{', '.join(stale)} (stale: run them again on the changed design)")
     omitted += [f"{n} (skipped" + (f": {checks[n]['detail']}" if checks[n]["detail"] else "") + ")"
-                for n in sorted(step_checks) if checks[n]["status"] == "skipped" and checks[n]["required"]]
+                for n in sorted(checks) if (n in step_checks or n.startswith("precheck:"))
+                and checks[n]["status"] == "skipped" and checks[n]["required"]]
     ran = {c for s in signoffs for c in s.get("checks") or []}
     layout = any(a.get("step") not in ("synth",) and a.get("kind") != "tool" for a in chain)
     if layout:
