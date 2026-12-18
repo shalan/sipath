@@ -417,13 +417,15 @@ def precheck(ctx):
         raise RuntimeError(f"PDK {ctx.pdk.name} names no PDK tree (release.tree) for cf-precheck's -p")
     out = ctx.path("precheck_results")
     signoff._runner(ctx).mount(tree, project, root, out if os.path.isdir(out) else ctx.dir)
+    # The attempt's variant omits options inherited from design or PDK step_defaults.
+    options = {"skip": p.get("skip") or [], "magic_drc": bool(p.get("magic_drc"))}
     try:
-        signoff.run_tool(ctx, pc.command(project, os.path.realpath(tree), root, out, p.get("skip") or [],
-                                         bool(p.get("magic_drc"))),
+        signoff.run_tool(ctx, pc.command(project, os.path.realpath(tree), root, out, **options),
                          ctx.path("precheck.log"), image=image, env={"PDK_ROOT": os.path.dirname(os.path.realpath(tree))})
     except signoff.SignoffError as e:  # a failing check exits non-zero: its results are still read below
         ctx.outputs["precheck_exit"] = str(e).splitlines()[0]
     res = pc.results(project)
+    res["options"] = options
     ctx.outputs["precheck"] = res
     if res.get("file"):
         ctx.outputs["checkpoint"] = res["file"]  # cf-precheck's own results: the step's result file

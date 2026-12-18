@@ -380,15 +380,22 @@ def _precheck(a: dict, checks: dict, notes: list):
     res = (a.get("outputs") or {}).get("precheck")
     if not isinstance(res, dict):
         return
+    # Prefer the options passed to cf-precheck. Older graphs record only the variant.
+    options = res.get("options") or a.get("params") or {}
+    requested_skips = set(options.get("skip") or [])
+    if not options.get("magic_drc"):
+        requested_skips.add("magic_drc")
     for name, v in (res.get("checks") or {}).items():
         st = {"pass": "passed", "fail": "failed", "skip": "skipped"}.get((v or {}).get("status"), "failed")
         key = f"precheck:{name}"
         previous = checks.get(key)
-        if st == "skipped" and previous and previous["status"] != "skipped":
-            # Keep the producer too, so an intervening layout edit still makes the result stale.
+        if st == "skipped" and previous and previous["required"]:
+            # A later opt-out cannot erase a measurement or an earlier unexpected skip.
+            # Keep the producer so a layout edit still makes the result stale.
             notes.append(f"{key} skipped by {a['id']}; keeping {previous['status']} from {previous['attempt']}")
             continue
-        checks[key] = {"status": st, "required": True, "attempt": a["id"],
+        required = st != "skipped" or name not in requested_skips
+        checks[key] = {"status": st, "required": required, "attempt": a["id"],
                        "detail": str((v or {}).get("reason") or "")[:300]}
     if res.get("error"):  # no results, or the tool's verdict disagreeing with its checks
         checks["precheck"] = {"status": "failed", "required": True, "attempt": a["id"], "detail": res["error"]}

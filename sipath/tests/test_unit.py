@@ -5085,24 +5085,71 @@ class Verdict(unittest.TestCase):
                  "signoff": {"selected": "signoff.0" if last_selected else None, "parent": "floorplan.0"}}
         return self.graph(td, a, steps)
 
+    def test_openframe_precheck_distinguishes_optional_and_missing_checks(self):
+        from sipath import precheck, verdict
+        # OpenFrame cf-precheck 1.3.7 project.json, reduced to the check names, statuses and skip reason.
+        passed = ("topcell_check", "xor", "klayout_feol", "klayout_beol", "klayout_offgrid",
+                  "klayout_met_min_ca_density", "klayout_pin_label_purposes_overlapping_drawing",
+                  "klayout_zeroarea", "spike_check", "illegal_cellname_check", "lvs", "oeb")
+        checks = {name: {"status": "pass"} for name in passed}
+        checks["magic_drc"] = {"status": "skip", "reason": "optional (use --magic-drc to include)"}
+        with tempfile.TemporaryDirectory() as td:
+            os.mkdir(os.path.join(td, ".cf"))
+            _write_json(os.path.join(td, ".cf", "project.json"),
+                        {"precheck": {"version": "1.3.7", "passed": True, "checks": checks}})
+            report = precheck.results(td)
+            g = self.chain(td, {"result": "equivalent for 10 cycles from reset", "depth": 10},
+                           self.signoff(td, "full"))
+            a = dict(id="tapeout.0", step="tapeout", kind="tool", parent="signoff.0", params={},
+                     outputs={"precheck": report})
+            g["attempts"].append(a)
+            g["steps"]["tapeout"] = {"selected": a["id"], "parent": a["parent"]}
+            g["head"] = a["id"]
+            v = verdict.verify(g)
+            self.assertEqual((v["verification"], v["omitted"]), ("passed", []))
+            magic = v["checks"]["precheck:magic_drc"]
+            self.assertEqual((magic["status"], magic["required"]), ("skipped", False))
+            self.assertTrue(v["checks"]["precheck:lvs"]["required"])
+
+            # The reason string is identical even when the run explicitly requested Magic DRC.
+            a["params"] = {"magic_drc": True}
+            v = verdict.verify(g)
+            self.assertEqual(v["verification"], "omitted")
+            self.assertIn("precheck:magic_drc", v["omitted"][0])
+
+            # A design or PDK step default can enable Magic DRC without a variant parameter.
+            a["params"] = {}
+            report["options"] = {"magic_drc": True, "skip": []}
+            self.assertEqual(verdict.verify(g)["verification"], "omitted")
+
     def test_skipped_precheck_keeps_last_substantive_result(self):
         from sipath import verdict
-        for seq, expected, producer in [(("fail", "skip"), "failed", 0), (("skip",), "omitted", 0),
-                                        (("pass", "skip"), "passed", 0), (("fail", "pass"), "passed", 1)]:
-            with self.subTest(seq=seq), tempfile.TemporaryDirectory() as td:
+        # Only the last attempt asks for the listed skips.
+        cases = [(("fail", "skip"), [], "failed", 0, True),
+                 (("fail", "skip"), ["lvs"], "failed", 0, True),
+                 (("skip",), [], "omitted", 0, True),
+                 (("skip",), ["lvs"], "passed", 0, False),
+                 (("skip", "skip"), ["lvs"], "omitted", 0, True),
+                 (("pass", "skip"), ["lvs"], "passed", 0, True),
+                 (("fail", "pass"), [], "passed", 1, True)]
+        for seq, skip, expected, producer, required in cases:
+            with self.subTest(seq=seq, skip=skip), tempfile.TemporaryDirectory() as td:
                 g = self.chain(td, {"result": "equivalent for 10 cycles from reset", "depth": 10},
                                self.signoff(td, "full"))
                 parent = "signoff.0"
                 for i, status in enumerate(seq):
                     name = f"tapeout{i}"
                     output = {"precheck": {"checks": {"lvs": {"status": status}}}}
-                    g["attempts"].append(dict(id=name + ".0", step=name, kind="tool", parent=parent, outputs=output))
+                    params = {"skip": skip} if i == len(seq) - 1 else {}
+                    g["attempts"].append(dict(id=name + ".0", step=name, kind="tool", parent=parent,
+                                              params=params, outputs=output))
                     g["steps"][name] = {"selected": name + ".0", "parent": parent}
                     parent = name + ".0"
                 g["head"] = parent
                 v = verdict.verify(g)
                 self.assertEqual(v["verification"], expected)
                 self.assertEqual(v["checks"]["precheck:lvs"]["attempt"], f"tapeout{producer}.0")
+                self.assertEqual(v["checks"]["precheck:lvs"]["required"], required)
                 if seq[-1] == "skip" and len(seq) > 1:
                     self.assertIn("tapeout1.0", " ".join(v["notes"]))
                 if expected == "omitted":
