@@ -5031,6 +5031,17 @@ class Prerequisites(unittest.TestCase):
             self.assertIsNone(b.capabilities)  # unknown after it: later steps are not checked
             f.check_prerequisites("place", registry.builtin_steps()["place"], b)
 
+    def test_only_current_extraction_satisfies_timing(self):
+        from sipath import steps
+        from sipath.scheduler import chain_problems
+        root = {"parasitics", "routed"}
+        sta = ("sta", steps.signoff, [{"checks": ["setup"]}])
+        edit = ("looks_read_only", steps.fill, [{}])
+        read = ("observe", steps.signoff, [{"checks": ["drc"]}])
+        self.assertEqual(chain_problems(root, [read, sta]), [])
+        self.assertIn("parasitics", chain_problems(root, [edit, sta])[0])
+        self.assertEqual(chain_problems(root, [edit, ("again", steps.extract, [{}]), sta]), [])
+
     def test_whole_flows_are_checked_before_they_run(self):
         import glob
         from sipath import designfile
@@ -8324,11 +8335,15 @@ class SignoffSpefCoverage(unittest.TestCase):
             extract = types.SimpleNamespace(id="extract.0", parent=None, checkpoint=None,
                 dir=str(Path(td, "attempt")), outputs={"spef_corners": mapping})
             extract.artifacts = artifact_digests(extract)
-            intermediate = types.SimpleNamespace(outputs={}, parent=extract)
+            intermediate = types.SimpleNamespace(outputs={}, parent=extract, modifies_layout=False)
             with unittest.mock.patch("sipath.fingerprint.file_hash", wraps=file_hash) as digest:
                 hashes = _spef_digests(intermediate, mapping)
                 self.assertEqual(digest.call_count, 1)
                 self.assertEqual(hashes["tt_max"], hashes["ss_max"])
+            intermediate.modifies_layout = True
+            with self.assertRaisesRegex(SignoffError, "rerun extraction"):
+                _spef_digests(intermediate, mapping)
+            intermediate.modifies_layout = False
             shared.write_text("min")
             with self.assertRaisesRegex(SignoffError, "changed.*extract.0"):
                 _spef_digests(intermediate, mapping)

@@ -38,7 +38,12 @@ by `sipath run <file> --plan`, and `sipath validate` for the shipped examples),
 | `integrate` | gds | chip_gds |
 | `precheck` | gds, powered_netlist | |
 | `ppa` | placed | |
-| an ECO | routed | (keeps its parent's) |
+| an ECO | routed | refreshes parasitics if the ECO extracts again |
+
+Run `extract` after the last layout edit, including fill or a custom routing
+step. An edit invalidates earlier parasitics. Read-only checks preserve
+them. Without a current extraction, `ppa` reports a placement estimate and
+timing signoff and `views` require a new extraction.
 
 A plugin declares its own (`@registry.step("name", requires={"placed"},
 provides={"..."})`, or `fn.requires` / `fn.provides` on a step imported by

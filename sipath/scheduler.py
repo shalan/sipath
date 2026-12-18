@@ -206,6 +206,14 @@ def missing_text(name: str, missing, have) -> str:
             f"(it has: {', '.join(sorted(have)) or 'nothing'})")
 
 
+def _retained(have, fn):
+    """An edit breaks the link to the old routing, even when the SPEF files are intact."""
+    kept = set(have)
+    if not (getattr(fn, "layout_read_only", False) or getattr(fn, "tool", False)):
+        kept.discard("parasitics")
+    return kept
+
+
 def chain_problems(root: set, chain, resolve=None, design=None) -> list[str]:
     """Check a whole flow before it runs: ``chain`` is [(name, fn, variants)], each continuing from the one
     before; the problems (a step whose chain lacks what it needs), in order. ``resolve(fn, name, variant)``:
@@ -219,6 +227,7 @@ def chain_problems(root: set, chain, resolve=None, design=None) -> list[str]:
                 miss |= n - have
         if miss:
             out.append(missing_text(name, miss, have))
+        have = _retained(have, fn)
         have |= set(getattr(fn, "provides", ()) or ())
     return out
 
@@ -815,7 +824,7 @@ class Flow:
         have = parent.capabilities if parent is not None else sorted(self.root_capabilities)
         if have is None or fn is None or not (hasattr(fn, "requires") or hasattr(fn, "provides")):
             return None
-        return sorted(set(have) | set(getattr(fn, "provides", ()) or ()))
+        return sorted(_retained(have, fn) | set(getattr(fn, "provides", ()) or ()))
 
     @staticmethod
     def _valid_tip(a):
@@ -1508,6 +1517,12 @@ class Flow:
                         ctx.outputs.setdefault("after_save_errors", []).append(f"{type(e).__name__}: {e}")
                 metrics.update({k: v for k, v in ctx.metrics.items() if k not in metrics})
                 mark("after_save", t1)
+            if a.modifies_layout and a.capabilities is not None:
+                # ECO callbacks can re-extract inline. Never inherit the parent's SPEFs implicitly.
+                caps = set(a.capabilities) - {"parasitics"}
+                if ctx.outputs.get("spef_corners"):
+                    caps.add("parasitics")
+                a.capabilities = sorted(caps)
             a.metrics, a.outputs, a.checkpoint = metrics, ctx.outputs, odb
             a.status = "ok"
             log.info("attempt %s: ok in %.1fs", a.id, time.time() - t0)

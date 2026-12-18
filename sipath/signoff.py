@@ -903,11 +903,22 @@ def _signoff_spefs(corners, spefs):
     return {corner: spefs[corner] for corner in corners}
 
 
+def _current_extraction(parent):
+    """Return only an extraction of this layout, including through read-only steps."""
+    from .verdict import _modifies
+    while parent is not None:
+        if "spef_corners" in (parent.outputs or {}):
+            return parent
+        if _modifies(vars(parent)):
+            break
+        parent = parent.parent
+    return None
+
+
 def _spef_digests(parent, spefs):
     """Bind fresh STA to the nearest extraction, even in an interactive Flow (#317)."""
     from .fingerprint import file_hash
-    while parent is not None and "spef_corners" not in parent.outputs:
-        parent = parent.parent
+    parent = _current_extraction(parent)
     if parent is None or not parent.artifacts:
         raise SignoffError("no recorded extraction artifacts for STA: rerun extraction")
     verified = {}
