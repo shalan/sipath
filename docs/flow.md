@@ -76,7 +76,9 @@ and its consumers while keeping the unaffected layout steps. For a
 or dictionary arguments contribute to the fingerprint. For decorators
 using `functools.wraps`, the wrapper's defining module and its local imports,
 captured values and defaults count alongside the wrapped function.
-Opaque bindings prevent reuse.
+An ordinary checker function also contributes its captured values and
+positional and keyword defaults. Bound methods, callable instances and
+opaque bindings prevent reuse of the affected signoff step.
 
 A step adds its own results to the run's verdict (#219) with
 `ctx.outputs["checks"] = {"dft": {"status": "passed", "required": True,

@@ -742,7 +742,7 @@ class Flow:
             return code
         # The resolved variants already include the effective require policy.
         callbacks = {c: CHECKS[c].fn if isinstance(CHECKS[c], SignoffCheck) else CHECKS[c] for c in names}
-        return fp_mod.digest({"step": code, "checks": {c: fp_mod.step_code(f) for c, f in callbacks.items()}})
+        return fp_mod.digest({"step": code, "checks": {c: fp_mod.step_code(f, checker=True) for c, f in callbacks.items()}})
 
     def _attempt_fp(self, name, params, parent, fn=None) -> str:
         resolved = self._resolve(fn, name, params)
