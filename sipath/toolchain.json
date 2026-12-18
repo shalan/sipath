@@ -1,5 +1,9 @@
 {
  "about": "Tool images and PDK releases SiPath is tested with (P1.6). Config defaults come from here; `python3 -m sipath toolchain --check` compares the configured images and the installed PDK trees against it.",
+ "qualification_v1": {
+  "source_commit": "22d9d3bec3e5cbe0f60aa2c33051ab171dd917ec",
+  "variants": ["sky130A", "sky130B"]
+ },
  "images": {
   "sipath": {
    "ref": "ghcr.io/shalan/sipath-tools@sha256:81cd37026ba19001c208b94fdd30f77e9ce0bfb8a06587b245f653af3b12a8d6",

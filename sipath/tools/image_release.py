@@ -1,13 +1,14 @@
 """Validate native qualification artifacts before publishing a multi-architecture tag."""
 import argparse
 import json
-import re
 from pathlib import Path
 
-
-def precheck_passed(record, image):
-    result = record.get("openframe_precheck") or {}
-    return result.get("image") == image and result.get("pass") is True and "lvs" in result.get("passed", [])
+if __package__:
+    from ..toolchain import full_qualification, lock
+else:  # The publish job runs this file directly, without installing SiPath or its dependencies.
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from toolchain import full_qualification, lock
 
 
 def release_refs(directory, repository, revision):
@@ -16,17 +17,9 @@ def release_refs(directory, repository, revision):
     for arch in ("amd64", "arm64"):
         ref = (directory / f"ref-{arch}.txt").read_text().strip()
         record = json.loads((directory / f"qualification-{arch}.json").read_text())
-        prefix = repository + "@"
-        if not ref.startswith(prefix) or not re.fullmatch(r"sha256:[0-9a-f]{64}", ref[len(prefix):]):
-            raise ValueError(f"{arch}: invalid candidate manifest {ref!r}")
-        if (record.get("image") != ref or record.get("digest") != ref[len(prefix):]
-                or record.get("platform") != "linux/" + arch or record.get("arch") != arch
-                or record.get("source_commit") != revision):
-            raise ValueError(f"{arch}: qualification belongs to another image, platform or source commit")
-        frame = (record.get("classes") or {}).get("LiveOpenFrame") or {}
-        if (record.get("suite") != "full" or record.get("qualified") is not True or frame.get("ok") is not True
-                or frame.get("tests", 0) < 1 or frame.get("skipped") != 0 or not precheck_passed(record, ref)):
-            raise ValueError(f"{arch}: full qualification with a passing OpenFrame cf-precheck and LVS is required")
+        if (ref.split("@")[0] != repository
+                or not full_qualification(record, ref, "linux/" + arch, lock()["images"]["sipath"]["tools"], revision)):
+            raise ValueError(f"{arch}: incomplete or inconsistent native qualification for {ref!r}")
         refs.append(ref)
     if refs[0] == refs[1]:
         raise ValueError("both platforms identify the same child manifest")

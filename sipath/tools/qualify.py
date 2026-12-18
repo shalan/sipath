@@ -28,18 +28,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from .image_release import precheck_passed
-
-from ..toolchain import LOCK, lock, pinned
-
-# the classes each suite runs: quick covers RTL to signoff, ECOs, hardened views and a parent built from
-# them, Magic, the second PDK and the UART macro; full adds the high-speed library, a die with pads and
-# macros, the OpenFrame harness with precheck and chip assembly, and the router edge cases
-SUITES = {
-    "quick": ["OpenRoad", "LiveRtl", "LiveSoftMacro", "LiveHardenedParent", "LiveMagic", "LiveIhp", "LiveUart",
-              "LiveClkmix"],
-}
-SUITES["full"] = SUITES["quick"] + ["LiveHs", "LiveMcuDie", "LiveOpenFrame", "LiveDanglingNets", "MacroPdnNames"]
+from ..toolchain import LOCK, SUITES, lock, pinned, precheck_passed, qualification_evidence
 
 
 def host_arch() -> str:
@@ -91,7 +80,7 @@ def run(ref: str, plat: str, suite: str = "quick", jobs: int = 2, keep: str | No
     from .toolchain import probe
     from ..tests.run_live import EXPECTED, run_class
     want = lock()["images"].get("sipath", {}).get("tools", {})
-    rec = {"image": ref, "digest": _digest(ref), "platform": plat, "arch": plat.split("/")[-1],
+    rec = {"record_version": 2, "image": ref, "digest": _digest(ref), "platform": plat, "arch": plat.split("/")[-1],
            "sipath": _commit(), "suite": suite, "date": datetime.date.today().isoformat(),
            "host": f"{_platform.system()} {_platform.machine()}"}
     # Freeze a local mutable tag to its image ID before probing and testing.
@@ -145,9 +134,7 @@ def run(ref: str, plat: str, suite: str = "quick", jobs: int = 2, keep: str | No
                 tail = r["output"][-4000:]
                 rec["classes"][r["class"]]["tail"] = tail
                 print(tail, flush=True)
-    rec["qualified"] = bool(rec["executables"]) and not rec["tool_mismatches"] and all(
-        status and status["match"] and not status["missing_libraries"] for status in rec["pdks"].values()
-    ) and all(c["ok"] for c in rec["classes"].values())
+    rec["qualified"] = qualification_evidence(rec, image, want)
     return rec
 
 
