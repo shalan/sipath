@@ -4848,6 +4848,27 @@ class SdcClocks(unittest.TestCase):
                 self.assertEqual(sdc.clock_ports(path), [])
                 self.assertIsNone(synth.clock_period_ps(path))
 
+    def test_bare_and_list_clock_targets_are_shared_with_synthesis(self):
+        from pathlib import Path
+        from sipath import designfile, sdc, synth
+        base = dict(name="t", top="t", mode="macro", netlist="t.v", sdc="t.sdc", pdk="sky130A")
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td, "t.sdc")
+            for source in ("core_clk", "$pin", "[get_ports -quiet core_clk]", "[get_ports [list $pin]]",
+                           "[get_ports [list {core_clk}]]", "[list core_clk]"):
+                with self.subTest(source=source):
+                    path.write_text("set pin core_clk; create_clock -name c -period 5 " + source)
+                    self.assertEqual(designfile.design_from_dict(base, td).clock_ports, ["core_clk"])
+                    self.assertEqual(synth.clock_period_ps(path, "core_clk"), 5000)
+            path.write_text("create_clock -period 5 [get_ports [list a b]]")
+            self.assertEqual(sdc.clock_ports(path), ["a", "b"])
+            for source in ("[get_ports [compute_name]]", "[get_pins u/CLK]", "$unknown"):
+                path.write_text("create_clock -period 5 " + source)
+                with self.assertLogs("sipath", "WARNING") as log:
+                    self.assertEqual(sdc.clock_ports(path), [])
+                self.assertIn("clock_ports", str(log.output))
+                self.assertIsNone(synth.clock_period_ps(path, "[compute_name"))
+
     def test_forms_variables_and_virtual_clocks(self):
         from sipath import sdc
         with tempfile.TemporaryDirectory() as td:

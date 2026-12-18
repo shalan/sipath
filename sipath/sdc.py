@@ -1,6 +1,6 @@
 """SDC read without a tool: the clock ports a constraints file defines.
 
-``clock_ports(path)`` returns the ports of its ``create_clock ... [get_ports X]``
+``clock_ports(path)`` returns literal ports and port collections from ``create_clock``
 commands, following simple ``set name value`` variables (ORFS writes
 ``set clk_port_name clk`` ... ``create_clock ... $clk_port``). Virtual clocks
 (no port) are left out. Anything it cannot resolve gives no port, never a guess.
@@ -11,7 +11,6 @@ import os
 import re
 
 _SET = re.compile(r"^\s*set\s+(\w+)\s+(.+?)\s*$")
-_PORTS = re.compile(r"get_ports\s+(?:-\w+\s+)*(\{[^}]*\}|\"[^\"]*\"|[^\]\s]+)")  # options (-quiet) first
 
 
 # Recognize file-independent statements. Unknown Tcl still runs in the tool,
@@ -253,6 +252,31 @@ def clock_targets(line, env, *, bare=False, last=False):
     yield from source_ports(clock_arguments(line)[1], env, bare=bare, last=last)
 
 
+def _literal_ports(value, bare):
+    """Read whole source words. Never treat a fragment of a Tcl command as a pin."""
+    if value.startswith('"') and value.endswith('"'):
+        value = value[1:-1]
+    if value.startswith("[") and value.endswith("]"):
+        words = _split_tcl(value[1:-1], words=True)
+        if not words:
+            return []
+        command, args = words[0].removeprefix("::"), words[1:]
+        if command == "get_ports":
+            while args and args[0] in ("-quiet", "-nocase"):
+                args = args[1:]
+            return _literal_ports(args[0], True) if len(args) == 1 else []
+        if command == "list" and bare:
+            ports = [_literal_ports(arg, True) for arg in args]
+            return [p for group in ports for p in group] if all(ports) else []
+        return []
+    if not bare:
+        return []
+    if value.startswith("{") and value.endswith("}"):
+        value = value[1:-1]
+    names = value.split()
+    return names if all(re.fullmatch(r"[\w.:/][\w.:/-]*(?:\[\d+\])*", n) for n in names) else []
+
+
 def source_ports(words, env, *, bare=False, last=False):
     """Expand each target separately. A single create_clock can name several possible ports; ``last`` takes the
     alternative assigned last in the file that has no unresolved variable."""
@@ -261,11 +285,7 @@ def source_ports(words, env, *, bare=False, last=False):
         if last:
             values = [value for value in values if "$" not in value][-1:]
         for value in values:
-            targets = _PORTS.findall(value)
-            if bare and not targets and not value.startswith("["):
-                targets = [value]
-            for target in targets:
-                yield from target.strip('{}"').split()
+            yield from _literal_ports(value, bare)
 
 
 def _if_bodies(words):
@@ -377,7 +397,13 @@ def clock_ports(path: str) -> list[str]:
     with open(path, errors="replace") as f:
         definitions = clock_definitions(f.read())
     for line, env in definitions:
-        for name in clock_targets(line, env, last=True):
-            if "$" not in name and name not in out:
-                out.append(name)
+        for word in clock_arguments(line)[1]:
+            ports = list(source_ports([word], env, bare=True, last=True))
+            if not ports:
+                import logging
+                logging.getLogger("sipath").warning("cannot infer a clock port from %s; set clock_ports explicitly",
+                                                    word)
+            for name in ports:
+                if name not in out:
+                    out.append(name)
     return out
