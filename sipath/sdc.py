@@ -143,7 +143,7 @@ def dependencies(*roots, allow_missing_roots=False, reasons: dict | None = None)
                 why(path, f"line {n}: {line}")
                 bindings.clear()
                 continue
-            if line.removeprefix("::").startswith(("foreach ", "if ")):
+            if re.match(r"(?:::)?(?:foreach|if)\s", line):
                 straight_line = False  # assignments inside a branch or loop may never run
                 bindings.clear()
             assignment = re.match(r"(?:::)?(?:set|lappend)\s+(\w+)\s+", line)

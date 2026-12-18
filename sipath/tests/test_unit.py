@@ -4660,6 +4660,21 @@ class SdcDependencies(unittest.TestCase):
                     got, opaque = dependencies(p)
                     self.assertEqual((got, bool(opaque)), (want, want_opaque))
 
+    def test_conditional_sources_never_reuse_an_obsolete_binding(self):
+        from pathlib import Path
+        from sipath.sdc import dependencies
+        with tempfile.TemporaryDirectory() as td:
+            top = Path(td, "root.sdc")
+            for sep in (" ", "\t", "\\\n  "):
+                for prefix in ("", "::"):
+                    for body in ("if%s{1} {set policy /active.sdc}",
+                                 "foreach%spolicy {/active.sdc} {\n}"):
+                        with self.subTest(sep=sep, prefix=prefix, body=body):
+                            top.write_text(f"set policy /default.sdc\n{prefix}{body % sep}\nsource $policy\n")
+                            reasons = {}
+                            self.assertEqual(dependencies(str(top), reasons=reasons), ([], [str(top)]))
+                            self.assertIn("source $policy", reasons[str(top)])
+
     def test_an_opaque_script_names_its_statement(self):
         """#161: the first statement whose inputs cannot be read from its text, with its line number (continuation
         lines counted); a resume says it once."""
