@@ -253,10 +253,13 @@ def layout_verdict(attempt, *, scheduled=None) -> dict:
     Only a search may supply scheduled(check, source, step_check) to defer stale obligations.
     {"pass", "failures",
     "attempts", "by_check": the attempt whose result stands for each check}; pass is False without any report. ValueError when a report is not intact."""
+    prechecks = []
     reports, step_results, a = [], [], attempt
     while a is not None:
         # Include the checks on the attempt that produced this layout. Stop
         # before checks on a previous layout, which would now be stale.
+        if "precheck" in (a.outputs or {}):
+            prechecks.append(vars(a))
         if (a.outputs or {}).get("checks") is not None:
             current = {}
             # Preserve the producer's recorded digests. Search and views
@@ -279,6 +282,15 @@ def layout_verdict(attempt, *, scheduled=None) -> dict:
             checks[c] = (c in s["required"], failed.get(c), aid)
     failures = [f for required, f, _ in checks.values() if required and f]
     producers = {c: x[2] for c, x in checks.items()}
+    # Apply the same producer, skip and rerun rules as final verification.
+    # The precheck step may have returned normally despite failed checks.
+    foundry = {}
+    for record in reversed(prechecks):
+        _precheck(record, foundry, [])
+    for name, result in foundry.items():
+        producers[name] = result["attempt"]
+        if result["required"] and result["status"] != "passed":
+            failures.append(f"{name}: {result['status']} {result['detail']}".rstrip())
     for results in reversed(step_results):
         for name, result in results.items():
             status = result["status"]
@@ -487,7 +499,8 @@ def _outstanding_before(head, older, scheduled):
     """Only search can defer a stale obligation. Views and final verification remain strict."""
     while older is not None:
         outputs = older.outputs or {}
-        if "checks" in outputs or "signoff" in outputs or "signoff_pass" in (older.metrics or {}):
+        if ("checks" in outputs or "signoff" in outputs or "precheck" in outputs
+                or "signoff_pass" in (older.metrics or {})):
             break
         older = older.parent
     if older is None:

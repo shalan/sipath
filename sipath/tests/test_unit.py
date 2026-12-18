@@ -6606,6 +6606,48 @@ class BoundedSearch(unittest.TestCase):
                 self.assertEqual(candidate["outcome"], "failed")
                 self.assertIn("scan", candidate["detail"])
 
+    def test_verified_search_checks_foundry_results_before_promotion(self):
+        from sipath import designfile, verdict
+        from sipath.scheduler import StepFailed
+
+        def foundry(ctx):
+            a = ctx.parent
+            while not a.step.startswith("place"):
+                a = a.parent
+            status = "pass" if a.params.get("d") else ctx.params["status"]
+            ctx.outputs["precheck"] = {"pass": status != "fail", "checks": {"lvs": {"status": status}},
+                                       "options": {"skip": ctx.params.get("skip", [])}}
+            ctx.metrics.update(wns=0.0, precheck_pass=status != "fail")
+        foundry.layout_read_only = True
+
+        for mode, limit, winner in (("fail", 2, 2), ("skip", 2, 2), ("optional", 2, 0),
+                                    ("fail", 1, None), ("rerun", 2, 0), ("later_skip", 2, 2)):
+            with self.subTest(mode=mode, limit=limit), tempfile.TemporaryDirectory() as td:
+                items = self.verified_items(failing=(), verify_at="proof", finalists=limit)[:3]
+
+                def check(name, state, skip=False):
+                    params = {"status": state, "skip": ["lvs"] if skip else [], "fail_on_violation": False}
+                    return name, "precheck", foundry, {"step": name, "score": "setup_wns", "variants": [params]}
+
+                items.append(check("pc", "skip" if mode in ("optional", "skip") else "fail", mode == "optional"))
+                if mode in ("rerun", "later_skip"):
+                    items.append(check("again", "pass" if mode == "rerun" else "skip", True))
+                items.append(("proof", "timing", items[2][2], {"step": "proof"}))
+                for resume in (False, True):
+                    flow = Flow(Design("fake", "fake", "x.v", "x.sdc", "macro", floorplan_def="x.def"),
+                                sky130hd("/p"), td, demo.fake_factory(), validate_inputs=False, resume=resume)
+                    self.addCleanup(flow.close)
+                    if winner is None:
+                        with self.assertRaisesRegex(StepFailed, "no finalist passed"):
+                            designfile.run_items(flow, items)
+                    else:
+                        designfile.run_items(flow, items)
+                        self.assertEqual(flow.head.id, f"proof@place.{winner}.0")
+                        self.assertIn("precheck:lvs", verdict.layout_verdict(flow.head)["by_check"])
+                    if winner != 0:
+                        self.assertIn("precheck:lvs", flow.decisions[-1]["candidates"][0]["detail"])
+                    flow.close()
+
     def test_scoped_search_can_finish_required_checks_after_verify_at(self):
         """An early check can be renewed by full signoff or the same check step under another alias."""
         from sipath import designfile, verdict
