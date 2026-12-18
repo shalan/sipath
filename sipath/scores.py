@@ -3,6 +3,27 @@ needs are missing, and such an attempt can never be selected."""
 from __future__ import annotations
 
 
+import math
+
+
+def finite_score(value):
+    """A missing or non-finite component invalidates the entire ordering key."""
+    if isinstance(value, (tuple, list)):
+        return value if value and all(finite_score(v) is not None for v in value) else None
+    if isinstance(value, int):
+        return value
+    return value if isinstance(value, float) and math.isfinite(value) else None
+
+
+def json_metrics(value):
+    """Record unavailable measurements as JSON null, including nested metrics."""
+    if isinstance(value, dict):
+        return {k: json_metrics(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [json_metrics(v) for v in value]
+    return None if isinstance(value, float) and not math.isfinite(value) else value
+
+
 def setup_wns(m):
     """Setup worst negative slack (ns)."""
     return m.get("wns")
@@ -153,7 +174,8 @@ def synth_select(attempts, fallback: str = "best_slack"):
     ``best_slack`` (the default), ``knee`` (the knee of the slack/area front,
     else the best slack) or ``least_area``; ties by recipe rank. Returns (chosen
     attempt, rationale)."""
-    cands = [a for a in attempts if a.metrics.get("synth_area_um2") is not None]
+    cands = [a for a in attempts if finite_score(a.metrics.get("synth_area_um2")) is not None
+             and (a.metrics.get("synth_wns_ns") is None or finite_score(a.metrics["synth_wns_ns"]) is not None)]
     if not cands:
         return None, "no synthesized netlist"
     timed = [a for a in cands if a.metrics.get("synth_wns_ns") is not None]

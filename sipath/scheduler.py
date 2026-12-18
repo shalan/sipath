@@ -372,7 +372,7 @@ class Attempt:
         return {
             "id": self.id, "step": self.step, "kind": self.kind, "index": self.index, "dir": self.dir,
             "params": self.params, "parent": self.parent.id if self.parent else None,
-            "status": self.status, "checkpoint": self.checkpoint, "metrics": self.metrics,
+            "status": self.status, "checkpoint": self.checkpoint, "metrics": score_mod.json_metrics(self.metrics),
             "outputs": self.outputs, "error": self.error,
             "score": self.score if isinstance(self.score, (int, float, type(None))) else list(self.score),
             "seconds": round(self.seconds, 2),
@@ -1153,7 +1153,8 @@ class Flow:
                 ranked.append(nxt)
                 rest.remove(nxt)
         else:
-            ranked = sorted((a for a in done if a.score is not None), key=lambda a: a.score, reverse=True)
+            ranked = sorted((a for a in done if score_mod.finite_score(a.score) is not None),
+                            key=lambda a: a.score, reverse=True)
         chosen = ([run.selected] if run.selected in done else []) + [a for a in ranked if a is not run.selected]
         chosen = chosen[:max(1, int(k))]
         if baseline is not None and baseline in done and baseline not in chosen:
@@ -1201,7 +1202,7 @@ class Flow:
                 raise StepFailed(f"decide at {at}: {score} picked no branch ({why})")
             scored = [(None, a) for a in candidates]
         else:
-            scored = [(fn(a.metrics), a) for a in candidates]
+            scored = [(score_mod.finite_score(fn(a.metrics)), a) for a in candidates]
             ok = [(s, a) for s, a in scored if s is not None]
             if not ok:
                 raise StepFailed(f"decide at {at}: no branch has a {score} score")
@@ -1231,7 +1232,7 @@ class Flow:
                 out.append((None, nxt))
                 rest.remove(nxt)
             return out + [(None, a) for a in rest]
-        scored = [(fn(a.metrics), a) for a in candidates]
+        scored = [(score_mod.finite_score(fn(a.metrics)), a) for a in candidates]
         return (sorted([x for x in scored if x[0] is not None], key=lambda x: x[0], reverse=True) +
                 [x for x in scored if x[0] is None])
 
@@ -1606,7 +1607,7 @@ class Flow:
                 best.outputs["selection"] = why
         else:
             for a in ok:
-                a.score = score_fn(a.metrics)
+                a.score = score_mod.finite_score(score_fn(a.metrics))
             ok = [a for a in ok if a.score is not None]
             best = max(ok, key=lambda a: a.score) if ok else None
         for a in attempts:
