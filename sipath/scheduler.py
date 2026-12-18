@@ -522,6 +522,14 @@ class Flow:
         if validate_inputs:
             design.validate(pdk, runner_prefixes=runner_prefixes)
         # what the results depend on (fingerprint.inputs); a resume compares it with the recorded run's
+        # Keep the admitted child manifest and file identities, even if the directory
+        # (or the in-memory design) is later replaced. Instances often share views.
+        self._imported_views = {}
+        for macro in design.macros:
+            for path, expected in macro.view_digests.items():
+                if self._imported_views.setdefault(path, expected) != expected:
+                    raise ValueError(f"conflicting imported digests for {path}")
+        self.verify_imports()
         self.inputs = self._current_inputs()
         if runner and (self.inputs.get("sourced_sdc") or self.inputs.get("deck_includes")):
             runner.mount(*self.inputs.get("sourced_sdc", []), *self.inputs.get("deck_includes", []))
@@ -1012,6 +1020,7 @@ class Flow:
             gone = next(x for x in _ancestors(parent) if x.status not in ("selected", "kept"))
             raise ValueError(f"{name}: parent {parent.id} continues from {gone.id}, which is {gone.status} now; "
                              "continue from the selected chain")
+        self.verify_imports()
         self.check_prerequisites(name, fn, parent, variants)
         self._start_run_clock()
         rec = self._recorded(name, parent, variants, score, fn)
@@ -1100,6 +1109,7 @@ class Flow:
         A variant equal to an attempt the step already has (a resumed round) is not run again. The round is
         recorded in the step's ``rounds``."""
         self._check_owner()
+        self.verify_imports()
         run = self.steps.get(name)
         if run is None:
             raise ValueError(f"step {name} has not run: nothing to extend")
@@ -1277,6 +1287,14 @@ class Flow:
         log.info("verified search at %s by %s, ranked at %s: %s", at, score, ranked_at, winner.id)
         return winner
 
+    def verify_imports(self):
+        """An active flow may only use the child views admitted at its start."""
+        for path, expected in self._imported_views.items():
+            actual = fp_mod.file_hash(path)
+            if not expected or actual != expected:
+                raise StepFailed(f"export digest mismatch for {path}: expected {expected}, "
+                                 f"got {actual or 'missing'}; reload the design and start a new run")
+
     def _current_inputs(self):
         return fp_mod.inputs(self.design, self.pdk, self.config, self.provenance,
                              allow_missing_sdc=self._allow_missing_sdc)
@@ -1357,6 +1375,7 @@ class Flow:
         setup or hold slack drops by more than ``max_slack_loss`` ns against the
         parent (None disables the check)."""
         self._check_owner()
+        self.verify_imports()
         score = score or "drc_then_slack"
         params = {"ops": ops, "max_patch_nets": max_patch_nets}
         efp = fp_mod.attempt(self.inputs["digest"], name,  # eco's declarations, and what accepts its result
@@ -1474,6 +1493,7 @@ class Flow:
             a.input_digest = self._measured_input_digest()
             log.info("attempt %s: start %s", a.id, a.params)
             self._notify("start", a)
+            self.verify_imports()
             if a.kind == "tool":
                 self._run_tool_attempt(a, fn, t0, mark)
                 return
@@ -1569,6 +1589,12 @@ class Flow:
             a.seconds = time.time() - t0
             a.timing = {"phases": phases, "slowest": _slowest(session)}
             self._notify("end", a)
+            if a.status == "ok":
+                try:
+                    self.verify_imports()
+                except StepFailed as exc:
+                    a.status, a.error, a.input_digest = "failed", str(exc), None
+                    log.warning("attempt %s: %s", a.id, exc)
             self.save_graph()
 
     def _run_tool_attempt(self, a: Attempt, fn: Callable, t0: float, mark):
