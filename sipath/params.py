@@ -95,6 +95,24 @@ SIGNOFF_REQUIRED = ("drc", "density", "lvs", "antenna", "setup", "hold", "drv", 
 # opt-in (need the Magic image, config magic_image): a second DRC engine and the stream-out XOR
 SIGNOFF_OPTIONAL = ("magic_drc", "xor", "lvs_full", "lvs_netgen")
 
+GDS_CHECKS = ("drc", "density", "magic_drc", "xor", "lvs", "lvs_netgen")
+TIMING_CHECKS = ("setup", "hold", "drv", "annotation", "unconstrained")
+
+
+def streams_gds(checks):
+    return any(c in checks for c in GDS_CHECKS)
+
+
+def signoff_jobs(checks):
+    """Potential parallel jobs. All timing checks share one STA process."""
+    jobs = [c for c in GDS_CHECKS if c in checks]
+    if "lvs_full" in checks and "lvs" in checks:
+        jobs.append("lvs_full")
+    if any(c in checks for c in TIMING_CHECKS):
+        jobs.append("sta")
+    return jobs
+
+
 # Plugins share the top-level signoff report with these fields. Core verdict
 # identities must also remain unambiguous when reading reports without plugins.
 def reserved_signoff_name(name: str) -> bool:

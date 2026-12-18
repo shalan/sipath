@@ -764,7 +764,7 @@ def plan(path_or_design, workdir: str | None = None, config=None, flow_steps=Non
     concurrent checks and their share, recorded seconds; the budgets and the prerequisite check."""
     import json
     from .config import Config
-    from .params import CHECK_STEPS, SIGNOFF_CHECKS
+    from .params import CHECK_STEPS, SIGNOFF_CHECKS, signoff_jobs
     if isinstance(path_or_design, Design):
         d, spec, fcfg = path_or_design, list(flow_steps or []), {}
     else:
@@ -843,13 +843,17 @@ def plan(path_or_design, workdir: str | None = None, config=None, flow_steps=Non
             branches, until = min(len(variants), int(item["keep"]) + 1), item.get("decide_at")
             verify = (item["verify_at"], item.get("finalists")) if item.get("verify_at") else None
         if ref == "signoff" or ref in CHECK_STEPS:  # concurrent checks share the attempt's threads
-            checks = list(resolve(fn, name, variants[0] or {}).get("checks") or (CHECK_STEPS.get(ref) or SIGNOFF_CHECKS))
-            jobs = [j for j in ("drc", "density", "magic_drc", "xor", "lvs", "lvs_full") if j in checks]
-            if {"setup", "hold", "drv", "annotation", "unconstrained"} & set(checks):
-                jobs.append("sta")
-            row["concurrent_checks"] = jobs
-            row["threads_per_check"] = max(1, each // max(1, len(jobs)))
-            if "drc" in jobs and groups > 1:
+            profiles = []
+            for variant in variants:
+                resolved = resolve(fn, name, variant or {})
+                jobs = signoff_jobs(CHECK_STEPS.get(ref, resolved.get("checks", SIGNOFF_CHECKS)))
+                threads = int(resolved.get("threads") or each)
+                profiles.append({"concurrent_checks": jobs, "threads_per_check": max(1, threads // max(1, len(jobs)))})
+            row["concurrent_checks"] = list(dict.fromkeys(j for p in profiles for j in p["concurrent_checks"]))
+            row["threads_per_check"] = min(p["threads_per_check"] for p in profiles)
+            if any(p != profiles[0] for p in profiles):
+                row["check_variants"] = profiles
+            if "drc" in row["concurrent_checks"] and groups > 1:
                 row["drc_groups"] = groups
         if name in recorded and recorded[name]["sec"]:
             row["recorded_seconds"] = round(max(recorded[name]["sec"]), 1)
@@ -875,7 +879,11 @@ def plan_text(p: dict) -> str:
     out.append(f"{'step':<16}{'attempts':>9}{'at once':>9}{'threads':>9}{'cores':>7}  notes")
     for r in p["steps"]:
         extra = []
-        if r.get("concurrent_checks"):
+        if r.get("check_variants"):
+            for i, profile in enumerate(r["check_variants"]):
+                jobs = ", ".join(profile["concurrent_checks"]) or "no parallel checks"
+                extra.append(f"variant {i} ({jobs}), {profile['threads_per_check']} threads each")
+        elif r.get("concurrent_checks"):
             extra.append(f"{len(r['concurrent_checks'])} checks at once ({', '.join(r['concurrent_checks'])}), "
                          f"{r['threads_per_check']} threads each" + (f", DRC in {r['drc_groups']} groups"
                                                                     if r.get("drc_groups") else ""))

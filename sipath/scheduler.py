@@ -188,6 +188,18 @@ def resolve_step_params(fn, name: str, params, pdk=None, design=None) -> dict:
         return dict(params or {})
 
 
+def _layout_caps(have, fn, profiles):
+    """A GDS survives read-only steps. A conditional producer must stream in every variant."""
+    caps = set(have)
+    if not (getattr(fn, "layout_read_only", False) or getattr(fn, "tool", False)):
+        if "gds" not in (getattr(fn, "provides", ()) or ()):
+            caps.discard("gds")
+    streams = getattr(fn, "streams_gds", None)
+    if streams and all(streams(p) for p in profiles):
+        caps.add("gds")
+    return caps
+
+
 def needs(fn, params: dict, design=None) -> set | None:
     """What ``fn`` requires of its parent chain for ``params``; None when it declares nothing."""
     req = getattr(fn, "requires", None)
@@ -225,14 +237,16 @@ def chain_problems(root: set, chain, resolve=None, design=None) -> list[str]:
     have, out = set(root), []
     for name, fn, variants in chain:
         miss = set()
-        for v in variants or [{}]:
-            n = needs(fn, resolve(fn, name, v) if resolve else v, design)
+        profiles = [resolve(fn, name, v) if resolve else v for v in variants or [{}]]
+        for profile in profiles:
+            n = needs(fn, profile, design)
             if n is not None:
                 miss |= n - have
         if miss:
             out.append(missing_text(name, miss, have))
         have = _retained(have, fn)
         have |= set(getattr(fn, "provides", ()) or ())
+        have = _layout_caps(have, fn, profiles)
     return out
 
 
@@ -830,10 +844,13 @@ class Flow:
         if miss:
             raise MissingPrerequisite(missing_text(name, miss, have))
 
-    def _capabilities(self, fn, parent) -> list | None:
+    def _capabilities(self, fn, parent, params=None) -> list | None:
         """What the chain has after an attempt of ``fn``; None (unknown, so later steps are not checked) after a
         step that declares nothing (a stand-in, an undeclared plugin) or a parent whose capabilities are unknown."""
         have = parent.capabilities if parent is not None else sorted(self.root_capabilities)
+        if have is not None and fn is not None:
+            profile = self._resolve(fn, declared_name(fn, ""), params) if hasattr(fn, "streams_gds") else {}
+            have = _layout_caps(have, fn, [profile])
         if have is None or fn is None or not (hasattr(fn, "requires") or hasattr(fn, "provides")):
             return None
         return sorted(_retained(have, fn) | set(getattr(fn, "provides", ()) or ()))
@@ -1409,7 +1426,8 @@ class Flow:
         if fn is None:
             fn = registry.eco_runner()
         a = self._new_attempt(name, self._free_index(name, self._base_index(name)), params, parent, kind="eco")
-        a.fingerprint, a.capabilities = efp, parent.capabilities  # an ECO keeps what its parent had
+        a.fingerprint = efp
+        a.capabilities = sorted(set(parent.capabilities) - {"gds"}) if parent.capabilities is not None else None
         self._run_attempt(a, fn)
         if a.status == "cancelled":
             self.save_graph()
@@ -1451,7 +1469,7 @@ class Flow:
             d = os.path.join(self.workdir, step, f"{k}_r{n}")
         a = Attempt(id=f"{step}.{k}", step=step, index=k, params=dict(params), parent=parent, dir=d, kind=kind,
                     modifies_layout=kind != "tool" and not getattr(fn, "layout_read_only", False),
-                    capabilities=self._capabilities(fn, parent))
+                    capabilities=self._capabilities(fn, parent, params))
         with self._lock:
             self.attempts.append(a)
         return a
