@@ -5957,6 +5957,33 @@ class Fork(unittest.TestCase):
                 resumed.fork(selected.id, str(Path(td, "reopened")))
             resumed.close()
 
+    def test_active_run_pins_imported_files_and_manifest(self):
+        from pathlib import Path
+        from sipath.design import Macro
+        from sipath.fingerprint import file_hash
+        from sipath.scheduler import StepFailed
+        for changed in ("ss.lib", "manifest.json"):
+            with self.subTest(changed=changed), tempfile.TemporaryDirectory() as td:
+                model, manifest = Path(td, "ss.lib"), Path(td, "manifest.json")
+                model.write_text("slow")
+                manifest.write_text("original")
+                child = Macro("child", "child.lef", view_digests={str(p): file_hash(p) for p in (model, manifest)})
+                d = Design("fake", "fake", "x.v", "x.sdc", "macro", floorplan_def="x.def", macros=[child])
+                f = Flow(d, sky130hd("/p"), str(Path(td, "run")), demo.fake_factory(), validate_inputs=False)
+                self.addCleanup(f.close)
+                fn = demo.fake_step()
+                parent = f.step("first", fn, score="setup_wns").selected
+                def change(event, attempt):
+                    if event == "end":
+                        Path(td, changed).write_text("replaced")
+                f.progress = change
+                with self.assertRaisesRegex(StepFailed, "export digest mismatch"):
+                    f.step("second", fn, parent=parent, score="setup_wns")
+                self.assertEqual(f.attempts[-1].status, "failed")
+                with self.assertRaisesRegex(StepFailed, "export digest mismatch"):
+                    f.step("third", fn, parent=parent, score="setup_wns")
+                self.assertEqual(len(f.attempts), 2)
+
     def test_attempt_records_the_inputs_present_when_it_runs(self):
         from pathlib import Path
         with tempfile.TemporaryDirectory() as td:
