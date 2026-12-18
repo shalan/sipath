@@ -5042,6 +5042,37 @@ class Prerequisites(unittest.TestCase):
         self.assertIn("parasitics", chain_problems(root, [edit, sta])[0])
         self.assertEqual(chain_problems(root, [edit, ("again", steps.extract, [{}]), sta]), [])
 
+    def test_netlist_tool_invalidates_routing_but_observer_preserves_it(self):
+        from pathlib import Path
+        from sipath import steps
+        from sipath.scheduler import chain_problems
+        from sipath.signoff import _current_extraction
+        caps = {"netlist", "routed", "parasitics", "gds"}
+        problems = chain_problems(caps, [("again", steps.synth, [{}]), ("rc", steps.extract, [{}])])
+        self.assertIn("routed", problems[0])
+
+        def tool(ctx):
+            checkpoint = ctx.path("result")
+            Path(checkpoint).write_text("result")
+            ctx.outputs["checkpoint"] = checkpoint
+            ctx.metrics["wns"] = 1
+
+        tool.tool, tool.requires = True, ()
+        with tempfile.TemporaryDirectory() as td:
+            f = self.flow(td)
+            self.addCleanup(f.close)
+            parent = self.parent(f, caps, "extract")
+            parent.outputs["spef_corners"] = {"ss": "ss.spef"}
+            tool.provides = ()
+            read = f.step("observe", tool, parent=parent, score="setup_wns").selected
+            self.assertIs(_current_extraction(read), parent)
+            self.assertIn("parasitics", read.capabilities)
+            tool.provides = ("netlist",)
+            edit = f.step("replace", tool, parent=read, score="setup_wns").selected
+            self.assertTrue(edit.modifies_layout)
+            self.assertIsNone(_current_extraction(edit))
+            self.assertEqual(edit.capabilities, ["netlist"])
+
     def test_whole_flows_are_checked_before_they_run(self):
         import glob
         from sipath import designfile

@@ -41,8 +41,9 @@ by `sipath run <file> --plan`, and `sipath validate` for the shipped examples),
 | an ECO | routed | refreshes parasitics if the ECO extracts again |
 
 Run `extract` after the last layout edit, including fill or a custom routing
-step. An edit invalidates earlier parasitics. Read-only checks preserve
-them. Without a current extraction, `ppa` reports a placement estimate and
+step. An edit invalidates earlier parasitics. A replacement netlist also
+requires a new physical implementation. Read-only checks preserve parasitics.
+Without a current extraction, `ppa` reports a placement estimate and
 timing signoff and `views` require a new extraction.
 
 A plugin declares its own (`@registry.step("name", requires={"placed"},

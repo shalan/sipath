@@ -209,7 +209,11 @@ def missing_text(name: str, missing, have) -> str:
 def _retained(have, fn):
     """An edit breaks the link to the old routing, even when the SPEF files are intact."""
     kept = set(have)
-    if not (getattr(fn, "layout_read_only", False) or getattr(fn, "tool", False)):
+    if "netlist" in (getattr(fn, "provides", ()) or ()):
+        # Synthesis is an external tool too. The old implementation cannot
+        # be carried over to a replacement gate-level design.
+        kept.difference_update(CAPABILITIES)  # the producer's own capabilities are added afterwards
+    elif not (getattr(fn, "layout_read_only", False) or getattr(fn, "tool", False)):
         kept.discard("parasitics")
     return kept
 
@@ -1581,6 +1585,13 @@ class Flow:
         out = ctx.outputs.get("checkpoint")
         if not out or not os.path.isfile(out) or os.path.getsize(out) == 0:
             raise RuntimeError(f"tool step {a.step} wrote no result (outputs['checkpoint'] = {out!r})")
+        # An external netlist producer also breaks extraction ancestry on
+        # unchecked chains, where there is no capability set to consult.
+        provides = set(getattr(fn, "provides", ()) or ())
+        if "netlist" in provides or ctx.outputs.get("netlist"):
+            a.modifies_layout = True
+            if a.capabilities is not None:
+                a.capabilities = sorted((set(a.capabilities) - CAPABILITIES.keys()) | provides)
         a.metrics, a.outputs, a.checkpoint = dict(ctx.metrics), ctx.outputs, out
         a.status = "ok"
         log.info("attempt %s: ok in %.1fs", a.id, time.time() - t0)
