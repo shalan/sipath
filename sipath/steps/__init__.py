@@ -102,8 +102,8 @@ for _name in ("signoff", "views", "precheck", "ppa", "integrate", *params.CHECK_
 
 def _signoff_needs(checks):
     """Routing always; extracted parasitics when timing is among the checks (they read every corner's SPEF)."""
-    timing = {"setup", "hold", "drv", "annotation", "unconstrained"}
-    return lambda p: {"routed"} | ({"parasitics"} if timing & set(p.get("checks") or checks) else set())
+    timing = set(params.TIMING_CHECKS)
+    return lambda p: {"routed"} | ({"parasitics"} if timing.intersection(p.get("checks", checks)) else set())
 
 
 # what each built-in step needs from its parent chain and what it adds (sipath.scheduler.CAPABILITIES)
@@ -119,19 +119,21 @@ CAPS = {
     "route_repair": (("routed",), ()),
     "fill": (("routed",), ("filled",)),
     "extract": (("routed",), ("parasitics",)),
-    "signoff": (_signoff_needs(params.SIGNOFF_CHECKS), ("signoff", "gds", "powered_netlist")),
+    "signoff": (_signoff_needs(params.SIGNOFF_CHECKS), ("signoff", "powered_netlist")),
     "views": (("signoff", "gds", "parasitics"), ("views",)),
     "integrate": (("gds",), ("chip_gds",)),
     "precheck": (("gds", "powered_netlist"), ()),
     "ppa": (("placed",), ()),
 }
 for _name, _checks in params.CHECK_STEPS.items():  # a check step streams the GDS when one of its checks reads it
-    _gds = bool({"drc", "density", "lvs", "lvs_full", "magic_drc", "xor", "lvs_netgen"} & set(_checks))
+    _gds = params.streams_gds(_checks)
     CAPS[_name] = (_signoff_needs(_checks), ("powered_netlist",) + (("gds",) if _gds else ()))
 for _name, (_req, _prov) in CAPS.items():
     STEPS[_name].requires = _req if callable(_req) else frozenset(_req)
     STEPS[_name].provides = frozenset(_prov)
     STEPS[_name].declared_as = _name
+# Full signoff can also run a timing-only profile. Its GDS is conditional.
+signoff.streams_gds = lambda p: params.streams_gds(p.get("checks", params.SIGNOFF_CHECKS))
 registry.ADAPTERS.setdefault("place", adapt_place)  # adaptive rounds: hotspots -> the next placements
 
 # parameters each step reads from its variant dict; anything else is a mistake

@@ -42,6 +42,7 @@ from .tools.run import run_tool as _run_tool
 from .tools.run import runner as _tool_runner
 
 from .params import SIGNOFF_CHECKS as DEFAULT_CHECKS, SIGNOFF_OPTIONAL, SIGNOFF_REQUIRED  # noqa: E402
+from .params import TIMING_CHECKS, streams_gds
 ALL_CHECKS = DEFAULT_CHECKS + SIGNOFF_OPTIONAL
 DEFAULT_REQUIRED = SIGNOFF_REQUIRED + SIGNOFF_OPTIONAL
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -1247,7 +1248,7 @@ def run(ctx) -> dict:
         summary["end_jogs_dropped"] = jogs[:20]
     timings = {}
     phys = [c for c in ("drc", "lvs") if c in checks]
-    if phys or any(c in checks for c in ("density", "magic_drc", "xor", "lvs_netgen")):  # every check on the GDS streams it
+    if streams_gds(checks):
         t = time.time()
         g = stream_gds(ctx, final_def, ctx.path(f"{d.top}.gds"))
         summary["gds"] = {"file": ctx.path(f"{d.top}.gds"), **{k: g[k] for k in ("cells", "empty", "orphan",
@@ -1335,7 +1336,7 @@ def run(ctx) -> dict:
             failures.append(f"lvs_netgen: the PDK gives no signoff.{', signoff.'.join(missing)}")
         else:
             jobs["lvs_netgen"] = lambda: lvs_netgen(ctx, summary["gds"]["file"], final_pwr_v)
-    tchecks = [c for c in ("setup", "hold", "drv", "annotation", "unconstrained") if c in checks]
+    tchecks = [c for c in TIMING_CHECKS if c in checks]
     if tchecks:
         spefs = ctx.ancestor_output("spef_corners") or {}
         jobs["sta"] = lambda: timing(ctx, final_v, spefs)

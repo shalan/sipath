@@ -5916,6 +5916,40 @@ class Budgets(unittest.TestCase):
             self.assertEqual(f.allocation["b"]["at_once"], 1)
             self.assertIn("3000 MB each in 4 GB", f.allocation["b"]["limited_by"][0])
 
+    def test_signoff_profiles_guarantee_gds_and_plan_jobs_per_variant(self):
+        from pathlib import Path
+        from sipath import designfile, steps
+        from sipath.scheduler import chain_problems
+        import yaml
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(__file__).resolve().parents[1] / "examples"
+            data = yaml.safe_load((src / "gcd8.yaml").read_text())
+            data.update(rtl=[str(src / "rtl/gcd8.v")], sdc=str(src / "rtl/gcd8.sdc"))
+            data["flow"].append({"step": "views"})
+            path = Path(td, "plan.yaml")
+            timing, physical = {"checks": ["setup"]}, {"checks": ["lvs_netgen", "setup"]}
+            for variants, valid in (([timing], False), ([physical, timing], False),
+                                    ([timing, physical], False), ([physical], True), ([{}], True)):
+                data["flow"][-2] = {"step": "audit", "fn": "signoff", "variants": variants}
+                path.write_text(yaml.safe_dump(data))
+                plan = designfile.plan(str(path))
+                self.assertEqual(any("gds" in p for p in plan["problems"]), not valid, plan["problems"])
+                row = plan["steps"][-2]
+                if physical in variants:
+                    self.assertIn("lvs_netgen", row["concurrent_checks"])
+                if len(variants) > 1:
+                    self.assertIn("variant 1", designfile.plan_text(plan))
+                    self.assertEqual(row["check_variants"][variants.index(timing)]["concurrent_checks"], ["sta"])
+            root = {"routed", "parasitics", "gds"}
+            chain = [("audit", steps.signoff, [timing]), ("views", steps.views, [{}])]
+            self.assertEqual(chain_problems(root, chain), [])
+            self.assertIn("gds", chain_problems(root, [("edit", steps.fill, [{}])] + chain)[-1])
+            f, _ = self.make(td, threads=4)
+            parent = types.SimpleNamespace(capabilities=["routed", "parasitics"])
+            self.assertNotIn("gds", f._capabilities(steps.signoff, parent, timing))
+            self.assertIn("gds", f._capabilities(steps.signoff, parent, physical))
+            f.close()
+
     def test_the_plan_shows_the_allocation(self):
         from sipath import designfile
         from sipath.config import Config

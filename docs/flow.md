@@ -32,7 +32,7 @@ by `sipath run <file> --plan`, and `sipath validate` for the shipped examples),
 | `route_repair` | routed | |
 | `fill` | routed | filled |
 | `extract` | routed | parasitics |
-| `signoff` | routed; parasitics when timing is among its checks | signoff, gds, powered_netlist |
+| `signoff` | routed; parasitics when timing is among its checks | signoff, powered_netlist and gds when every variant streams it |
 | check steps (`drc`, `lvs`, `timing`, ...) | as signoff for their checks | powered_netlist; gds for the checks that stream it |
 | `views` | signoff, gds, parasitics | views |
 | `integrate` | gds | chip_gds |
