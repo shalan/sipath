@@ -566,6 +566,47 @@ class Equivalence(unittest.TestCase):
 class Precheck(unittest.TestCase):
     """ChipFoundry's cf-precheck: project export, golden root, command, results."""
 
+    def test_precheck_exit_requires_a_matching_check_failure(self):
+        from sipath import precheck as pc, signoff, verdict
+        from sipath.steps.finish import precheck
+        from unittest.mock import patch
+        ns = types.SimpleNamespace
+        source = ns(outputs={"gds": "x", "verilog_pwr": "y"})
+        for rc, passed in [(1, False), (1, True), (137, True), (137, False), (None, True)]:
+            with self.subTest(rc=rc, passed=passed):
+                error = signoff.SignoffError("interrupted")
+                error.returncode = rc
+                result = {"pass": passed, "failed": [] if passed else ["lvs"]}
+                ctx = ns(design=ns(harness="openframe", harness_options={}), params={"fail_on_violation": False},
+                         parent=source, config=ns(precheck_image="candidate"), pdk=ns(release={"tree": "/pdk"}),
+                         path=lambda n: n, dir=".", outputs={}, metrics={})
+                with patch("sipath.steps.finish._wrapper_source", return_value=source), \
+                        patch.object(pc, "export_project"), patch.object(pc, "golden_root", return_value="golden"), \
+                        patch.object(pc, "results", return_value=result), patch.object(signoff, "_runner"), \
+                        patch.object(signoff, "run_tool", side_effect=error):
+                    if rc == 1 and not passed:
+                        precheck(ctx)
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, "execution failed"):
+                            precheck(ctx)
+                self.assertFalse(ctx.metrics["precheck_pass"])
+                self.assertFalse(ctx.outputs["precheck"]["pass"])
+                self.assertIn("precheck_exit", ctx.outputs)
+        checks = {}
+        verdict._precheck({"id": "pc.0", "outputs": {"precheck_exit": "killed", "precheck": {"pass": True}}},
+                          checks, [])
+        self.assertEqual(checks["precheck"]["status"], "failed")
+
+    def test_tool_error_preserves_exit_code(self):
+        from sipath import signoff
+        from unittest.mock import patch
+        ns = types.SimpleNamespace
+        ctx = ns(runner=ns(tool_command=lambda cwd, args: args), dir=".")
+        with patch("sipath.tools.process.run", return_value=ns(rc=137, timed_out=False, output="killed")):
+            with self.assertRaises(signoff.SignoffError) as caught:
+                signoff.run_tool(ctx, ["cf-precheck"], "tool.log")
+        self.assertEqual(caught.exception.returncode, 137)
+
     def test_export_golden_and_command(self):
         from sipath import harness, precheck as pc
         d = tempfile.mkdtemp()

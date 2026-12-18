@@ -380,6 +380,10 @@ def _precheck(a: dict, checks: dict, notes: list):
     res = (a.get("outputs") or {}).get("precheck")
     if not isinstance(res, dict):
         return
+    if "precheck_exit" in a["outputs"] and res.get("pass"):
+        # Older runs could record a successful report after a failed process.
+        checks["precheck"] = {"status": "failed", "required": True, "attempt": a["id"],
+                              "detail": str(a["outputs"]["precheck_exit"])}
     # Prefer the options passed to cf-precheck. Older graphs record only the variant.
     options = res.get("options") or a.get("params") or {}
     requested_skips = set(options.get("skip") or [])

@@ -270,6 +270,11 @@ An unexpected skip remains an omission until the check runs. The precheck result
 the effective `skip` and `magic_drc` settings in `options`, including
 defaults inherited from the design or PDK.
 
+A nonzero process exit with a passing report, a timeout or an abnormal
+termination fails execution even when `fail_on_violation` is false. Only
+an ordinary violation exit accompanied by a consistent failing check can
+be handled by that option. The attempt retains the tool diagnostics.
+
 On the OpenFrame example (gcd on the east-edge pads, signed off without
 KLayout LVS under Rosetta) all 12 checks pass: top cell, XOR against the
 golden wrapper, KLayout FEOL, BEOL, off-grid, density, pin labels and zero

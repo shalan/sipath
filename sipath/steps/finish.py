@@ -435,7 +435,8 @@ def precheck(ctx):
     try:
         signoff.run_tool(ctx, pc.command(project, os.path.realpath(tree), root, out, **options),
                          ctx.path("precheck.log"), image=image, env={"PDK_ROOT": os.path.dirname(os.path.realpath(tree))})
-    except signoff.SignoffError as e:  # a failing check exits non-zero: its results are still read below
+    except signoff.SignoffError as e:  # keep the report even when the process failed
+        ctx.outputs["precheck_returncode"] = e.returncode
         ctx.outputs["precheck_exit"] = str(e).splitlines()[0]
     res = pc.results(project, **options)
     res["options"] = options
@@ -444,6 +445,17 @@ def precheck(ctx):
         ctx.outputs["checkpoint"] = res["file"]  # cf-precheck's own results: the step's result file
     ctx.metrics["precheck_pass"] = res["pass"]
     ctx.metrics["precheck_failed"] = len(res.get("failed", []))
+    if "precheck_exit" in ctx.outputs:
+        # Only an ordinary violation exit corroborated by a failed check
+        # is governed by fail_on_violation. Tool failure is unconditional.
+        violation = (ctx.outputs["precheck_returncode"] == 1 and not res["pass"]
+                     and res.get("failed") and not res.get("error"))
+        if not violation:
+            ctx.metrics["precheck_pass"] = False
+            res["pass"] = False
+            res["error"] = f"cf-precheck execution failed: {ctx.outputs['precheck_exit']}" + (
+                f" ({res['error']})" if res.get("error") else "")
+            raise RuntimeError(res["error"])
     if not res["pass"] and p.get("fail_on_violation", True):
         raise RuntimeError(f"precheck failed: {res.get('error') or res.get('failed')} ({res.get('file') or project})")
 
