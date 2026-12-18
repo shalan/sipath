@@ -3168,6 +3168,32 @@ class Plugins(unittest.TestCase):
             policy.write_text("LIMIT = 15\n")
             self.assertNotEqual(original, identity())
 
+    def test_plain_checker_identity_includes_captured_policy_and_defaults(self):
+        import functools
+        from sipath import registry, steps
+
+        def gate(limit, default=0, extra=0):
+            def check(ctx, summary, offset=default, *, margin=extra):
+                return {"pass": 12 >= limit + offset + margin}
+            return check
+
+        def identity(fn, enabled=True):
+            with unittest.mock.patch.dict(registry.CHECKS, margin=registry.SignoffCheck(fn, True)):
+                return Flow._step_code(steps.signoff, "audit", [{"checks": ["margin" if enabled else "drc"]}])
+
+        self.assertEqual(identity(gate(10)), identity(gate(10)))
+        for fn in [gate(15), gate(10, 1), gate(10, extra=1)]:
+            self.assertNotEqual(identity(gate(10)), identity(fn))
+            self.assertEqual(identity(gate(10), False), identity(fn, False))
+        self.assertNotEqual(identity(functools.partial(gate(10))), identity(functools.partial(gate(15))))
+
+        class Policy:
+            def check(self, ctx, summary):
+                return {"pass": True}
+
+        for opaque in [gate(object()), Policy().check]:
+            self.assertNotEqual(identity(opaque), identity(opaque))
+
     def test_partial_checker_tracks_target_and_bound_values(self):
         import functools
         import importlib

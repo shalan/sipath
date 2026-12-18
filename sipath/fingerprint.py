@@ -280,19 +280,24 @@ def _bound(value):
     raise TypeError("opaque partial argument")
 
 
-def step_code(fn) -> str | None:
-    """Follow wrapped checker implementations and partial bindings (#313)."""
+def step_code(fn, *, checker=False) -> str | None:
+    """Follow wrappers and partials. Include the effective policy of registered checkers."""
     try:
-        return _callable_code(fn)
+        return _callable_code(fn, checker)
     except (TypeError, ValueError, RecursionError):
         # Opaque bindings or circular wrappers cannot safely match a saved result.
         return "unverifiable:" + os.urandom(16).hex()
 
 
-def _callable_code(fn) -> str | None:
+def _callable_code(fn, checker) -> str | None:
     if isinstance(fn, functools.partial):
-        return digest({"partial": _callable_code(fn.func), "args": _bound(fn.args),
+        return digest({"partial": _callable_code(fn.func, checker), "args": _bound(fn.args),
                        "kwargs": _bound(fn.keywords)})
+    if checker:
+        import inspect
+        if not inspect.isfunction(fn):
+            # A bound method or callable object may depend on arbitrary instance state.
+            raise TypeError("opaque checker instance")
     if hasattr(fn, "__wrapped__"):
         # functools.wraps copies the target module and name onto the wrapper.
         code = getattr(fn, "__code__", None)
@@ -310,12 +315,19 @@ def _callable_code(fn) -> str | None:
             # The decorated function has its own recursive identity below.
             return ["target"] if value is fn.__wrapped__ else ["value", _bound(value)]
 
-        return digest({"wrapped": _callable_code(fn.__wrapped__), "module": module,
+        return digest({"wrapped": _callable_code(fn.__wrapped__, checker), "module": module,
                        "sources": sources, "line": code.co_firstlineno,
                        "closure": [binding(c.cell_contents) for c in fn.__closure__ or ()],
                        "defaults": [binding(v) for v in fn.__defaults__ or ()],
                        "kwdefaults": [(k, binding(v)) for k, v in (fn.__kwdefaults__ or {}).items()]})
-    return _function_code(fn)
+    identity = _function_code(fn)
+    if not checker:
+        return identity
+    # A registration module can supply policy from a different module than
+    # the factory that defines this function. Source identity alone misses it.
+    return digest({"function": identity, "line": fn.__code__.co_firstlineno,
+                   "closure": [_bound(cell.cell_contents) for cell in fn.__closure__ or ()],
+                   "defaults": _bound(fn.__defaults__), "kwdefaults": _bound(fn.__kwdefaults__)})
 
 
 def _function_code(fn) -> str | None:
