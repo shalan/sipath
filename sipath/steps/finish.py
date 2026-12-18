@@ -151,14 +151,16 @@ def views(ctx):
     finish_ops.write_abstract_lef(s, lef, p.get("bloat_occupied_layers", True))
     v, pv = os.path.join(out, f"{top}.v"), os.path.join(out, f"{top}.pwr.v")
     finish_ops.write_netlists(s, v, pv)
-    spefs = ctx.ancestor_output("spef_corners") or {}
-    a = ctx.parent  # the parasitics the timing views come from, as extraction wrote them (#104)
-    while a is not None and "spef_corners" not in (a.outputs or {}):
-        a = a.parent
-    damaged = artifacts_changed(a) if a is not None else None
+    from ..signoff import _current_extraction, _spef_digests
+    a = _current_extraction(ctx.parent)
+    if a is None:
+        raise RuntimeError("views: no extraction for this layout; rerun extraction")
+    spefs = a.outputs["spef_corners"]
+    damaged = artifacts_changed(a)
     if damaged:
         raise RuntimeError(f"views: the extracted parasitics are not the ones extraction wrote ({damaged}): run "
                            "extraction again")
+    _spef_digests(a, spefs)
     names = [c.name for c in ctx.pdk.analysis_corners()]
     corners = list(p.get("corners") or names)
     unknown = sorted(set(corners) - set(names))
@@ -455,9 +457,12 @@ def ppa(ctx):
     """PPA summary (first cut) on the best parasitics the parent left: its
     extracted SPEF when there is one (typical corner), else placement
     estimates. params: margin (suggested period = achievable x (1 + margin))."""
-    spefs = ctx.ancestor_output("spef_corners") or {}
+    from ..signoff import _current_extraction, _spef_digests
+    source = _current_extraction(ctx.parent)
+    spefs = source.outputs["spef_corners"] if source else {}
     typ = ctx.pdk.typical().name
     if spefs.get(typ):
+        _spef_digests(source, {typ: spefs[typ]})
         multi = len(ctx.pdk.analysis_corners()) > 1
         finish_ops.load_extracted_parasitics(ctx.session, spefs[typ], typ if multi else None)
         ppa_summary(ctx, "extracted")

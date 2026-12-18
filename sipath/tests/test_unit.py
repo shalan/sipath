@@ -5046,6 +5046,48 @@ class Prerequisites(unittest.TestCase):
             self.assertIsNone(b.capabilities)  # unknown after it: later steps are not checked
             f.check_prerequisites("place", registry.builtin_steps()["place"], b)
 
+    def test_only_current_extraction_satisfies_timing(self):
+        from sipath import steps
+        from sipath.scheduler import chain_problems
+        root = {"parasitics", "routed"}
+        sta = ("sta", steps.signoff, [{"checks": ["setup"]}])
+        edit = ("looks_read_only", steps.fill, [{}])
+        read = ("observe", steps.signoff, [{"checks": ["drc"]}])
+        self.assertEqual(chain_problems(root, [read, sta]), [])
+        self.assertIn("parasitics", chain_problems(root, [edit, sta])[0])
+        self.assertEqual(chain_problems(root, [edit, ("again", steps.extract, [{}]), sta]), [])
+
+    def test_netlist_tool_invalidates_routing_but_observer_preserves_it(self):
+        from pathlib import Path
+        from sipath import steps
+        from sipath.scheduler import chain_problems
+        from sipath.signoff import _current_extraction
+        caps = {"netlist", "routed", "parasitics", "gds"}
+        problems = chain_problems(caps, [("again", steps.synth, [{}]), ("rc", steps.extract, [{}])])
+        self.assertIn("routed", problems[0])
+
+        def tool(ctx):
+            checkpoint = ctx.path("result")
+            Path(checkpoint).write_text("result")
+            ctx.outputs["checkpoint"] = checkpoint
+            ctx.metrics["wns"] = 1
+
+        tool.tool, tool.requires = True, ()
+        with tempfile.TemporaryDirectory() as td:
+            f = self.flow(td)
+            self.addCleanup(f.close)
+            parent = self.parent(f, caps, "extract")
+            parent.outputs["spef_corners"] = {"ss": "ss.spef"}
+            tool.provides = ()
+            read = f.step("observe", tool, parent=parent, score="setup_wns").selected
+            self.assertIs(_current_extraction(read), parent)
+            self.assertIn("parasitics", read.capabilities)
+            tool.provides = ("netlist",)
+            edit = f.step("replace", tool, parent=read, score="setup_wns").selected
+            self.assertTrue(edit.modifies_layout)
+            self.assertIsNone(_current_extraction(edit))
+            self.assertEqual(edit.capabilities, ["netlist"])
+
     def test_whole_flows_are_checked_before_they_run(self):
         import glob
         from sipath import designfile
@@ -8339,11 +8381,15 @@ class SignoffSpefCoverage(unittest.TestCase):
             extract = types.SimpleNamespace(id="extract.0", parent=None, checkpoint=None,
                 dir=str(Path(td, "attempt")), outputs={"spef_corners": mapping})
             extract.artifacts = artifact_digests(extract)
-            intermediate = types.SimpleNamespace(outputs={}, parent=extract)
+            intermediate = types.SimpleNamespace(outputs={}, parent=extract, modifies_layout=False)
             with unittest.mock.patch("sipath.fingerprint.file_hash", wraps=file_hash) as digest:
                 hashes = _spef_digests(intermediate, mapping)
                 self.assertEqual(digest.call_count, 1)
                 self.assertEqual(hashes["tt_max"], hashes["ss_max"])
+            intermediate.modifies_layout = True
+            with self.assertRaisesRegex(SignoffError, "rerun extraction"):
+                _spef_digests(intermediate, mapping)
+            intermediate.modifies_layout = False
             shared.write_text("min")
             with self.assertRaisesRegex(SignoffError, "changed.*extract.0"):
                 _spef_digests(intermediate, mapping)
