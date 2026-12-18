@@ -696,10 +696,12 @@ class Flow:
                                        resumed=True, rounds=list(s.get("rounds") or []),
                                        fingerprint=s.get("fingerprint"), kept=list(s.get("kept") or []))
         unknown = self.inputs.get("unverified_sdc", [])
+        unknown_rtl = self.inputs.get("unverified_rtl", [])
         unknown_decks = self.inputs.get("unverified_decks", [])
         legacy_sources = self.inputs.get("sourced_sdc") and not (g.get("inputs") or {}).get("sourced_sdc")
-        if unknown or legacy_sources:
-            reason = ("unverified Tcl dependencies in " + _unverified_sdc(self.design, unknown) if unknown
+        if unknown or unknown_rtl or legacy_sources:
+            reason = ("unverified RTL includes in " + ", ".join(unknown_rtl) if unknown_rtl
+                      else "unverified Tcl dependencies in " + _unverified_sdc(self.design, unknown) if unknown
                       else "earlier graph did not fingerprint sourced constraints")
             self.input_changes.append(reason)
             stale = list(dict.fromkeys(a.step for a in self.attempts if a.status != "stale"))
@@ -1355,7 +1357,8 @@ class Flow:
             raise ValueError(f"fork: {damaged[0]}: fork from an attempt before it, or resume this run")
         current = self._current_inputs()
         for source in chain:
-            if source.input_digest != current["digest"] or current.get("unverified_sdc") or current.get("unverified_decks"):
+            if (source.input_digest != current["digest"] or current.get("unverified_rtl")
+                    or current.get("unverified_sdc") or current.get("unverified_decks")):
                 why = "; ".join(fp_mod.changes(self.inputs, current)) or "input identity is different or unverified"
                 raise ValueError(f"fork: {source.id}: {why}; rerun the producing steps before forking")
         if self.runner is not None and hasattr(self.runner, "mount"):

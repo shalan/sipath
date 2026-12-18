@@ -84,7 +84,32 @@ def _include_files(dirs) -> list[str]:
     return sorted(out)
 
 
-def _rtl_include_files(design) -> list[str]:
+# Recognize directives outside strings and comments. Read the filename as
+# one token, independent of any trailing comment or other source on that line.
+_RTL_TOKEN = re.compile(r'//[^\r\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|`include\b', re.S)
+
+
+def _include_names(text):
+    """Literal filenames, or None when the preprocessor must expand the operand."""
+    text = re.sub(r"\\\r?\n", "", text)
+    pending = False
+    end = 0
+    for tok in _RTL_TOKEN.finditer(text):
+        word = tok.group()
+        if pending and text[end:tok.start()].strip():
+            yield None
+            pending = False
+        end = tok.end()
+        if word.startswith("/"):
+            continue
+        if pending:
+            yield word[1:-1] if word.startswith('"') and "\\" not in word and len(word) > 2 else None
+        pending = word == "`include"
+    if pending:
+        yield None
+
+
+def _rtl_include_files(design, *, unresolved=None) -> list[str]:
     """Trace literal includes; conservatively scan roots for dynamic includes.
 
     Hash every matching candidate rather than assume a frontend's search order.
@@ -111,13 +136,13 @@ def _rtl_include_files(design) -> list[str]:
                 text = fh.read()
         except OSError:
             continue  # explicit input validation reports missing source files
-        for directive in re.findall(r"`include\s+([^\r\n]*)", text):
-            literal = re.fullmatch(r'"([^"\n]+)"\s*(?://.*)?', directive.strip())
-            if literal is None:
+        for name in _include_names(text):
+            if name is None:
                 fallback = True
+                if unresolved is not None:
+                    unresolved.add(source)
                 continue
-            candidates = {os.path.abspath(os.path.join(root, literal.group(1)))
-                          for root in [local, *roots]}
+            candidates = {os.path.abspath(os.path.join(root, name)) for root in [local, *roots]}
             dependencies.update(candidates)
             pending.extend(path for path in candidates if os.path.isfile(path))
     if fallback:
@@ -163,7 +188,9 @@ def inputs(design, pdk, config=None, provenance: dict | None = None, *, allow_mi
     # views are pinned by the runner image; file_hash returns None for those.
     so = getattr(pdk, "signoff", None) or {}
     included, opaque_decks = decks.dependencies(*(so.get(k) for k in DECKS), full_lvs=so.get("lvs_full_deck"))
-    files = [f for f in (*design.input_files(), *_rtl_include_files(design), *sourced, *pdk.files(), *included)
+    unresolved = set()
+    headers = _rtl_include_files(design, unresolved=unresolved)
+    files = [f for f in (*design.input_files(), *headers, *sourced, *pdk.files(), *included)
              if f]
     file_hashes = {os.path.abspath(f): file_hash(f) for f in dict.fromkeys(files)}
     prov = {k: v for k, v in (provenance or {}).items() if k not in VOLATILE}
@@ -187,6 +214,8 @@ def inputs(design, pdk, config=None, provenance: dict | None = None, *, allow_mi
     }
     if adapters:
         out["supply_adapters"] = adapters
+    if unresolved:
+        out["unverified_rtl"] = sorted(unresolved)
     if sourced:
         out["sourced_sdc"] = sourced
     if opaque:

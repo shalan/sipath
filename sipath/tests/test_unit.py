@@ -79,6 +79,50 @@ class RtlIncludeDependencies(unittest.TestCase):
             (root / "config.vh").write_text('`define MODE 9\n')
             self.assertNotEqual(snapshot(), before)
 
+    def test_sibling_header_with_comments_and_continuations(self):
+        from pathlib import Path
+        from sipath.fingerprint import _rtl_include_files, file_hash
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "rtl").mkdir()
+            (root / "config").mkdir()
+            source = root / "rtl/dut.v"
+            header = root / "config/mode.vh"
+            nested = root / "config/mask.inc"
+            header.write_text('`include "mask.inc" /* comment */\n')
+            design = types.SimpleNamespace(rtl=[str(source)], rtl_includes=[str(source.parent)])
+            source.write_text('/* `include "unused" */\nstring msg = "`include ignored";\n'
+                              '`include /* mode */ \\\n "../config/mode.vh" /* result format */\n')
+            opaque = set()
+            paths = _rtl_include_files(design, unresolved=opaque)
+            self.assertFalse(opaque)
+            self.assertEqual(set(paths), {str(header), str(nested), str(source.parent / "mask.inc")})
+            nested.write_text("`define MASK 0\n")
+            before = {p: file_hash(p) for p in paths}
+            nested.write_text("`define MASK 255\n")
+            self.assertNotEqual(before, {p: file_hash(p) for p in _rtl_include_files(design)})
+
+    def test_opaque_header_disables_resume_and_fork(self):
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as td:
+            v = Path(td, "src", "top.v")
+            v.parent.mkdir()
+            v.write_text("`include `MY_FILE\n")
+            d = Design("top", "top", "x.v", "x.sdc", "macro", rtl=[str(v)], floorplan_def="x.def")
+            def flow(resume):
+                return Flow(d, sky130hd("/p"), str(Path(td, "run")), demo.fake_factory(),
+                            validate_inputs=False, resume=resume)
+            f = flow(False)
+            self.addCleanup(f.close)
+            self.assertEqual(f.inputs["unverified_rtl"], [str(v)])
+            a = f.step("build", demo.fake_step()).selected
+            with self.assertRaisesRegex(ValueError, "unverified"):
+                f.fork(a.id, str(Path(td, "other")))
+            f.close()
+            g = flow(True)
+            self.addCleanup(g.close)
+            self.assertEqual(g.attempts[0].status, "stale")
+
     def test_dynamic_include_retains_conservative_fallback(self):
         from pathlib import Path
         from sipath.fingerprint import _rtl_include_files
