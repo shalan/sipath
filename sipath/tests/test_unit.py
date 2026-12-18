@@ -3133,6 +3133,41 @@ class Plugins(unittest.TestCase):
                 rules.write_text("def check(ctx, summary): return {'pass': False}\n")
                 self.assertNotEqual(after, identities()[0])
 
+    def test_wraps_tracks_decorator_module_and_captured_policy(self):
+        import importlib
+        from pathlib import Path
+        from sipath.fingerprint import step_code
+        with tempfile.TemporaryDirectory() as td:
+            pkg = Path(td, "check338")
+            pkg.mkdir()
+            (pkg / "__init__.py").write_text("")
+            (pkg / "measure.py").write_text("def margin(): return 12\n")
+            (pkg / "gate.py").write_text(
+                "from functools import wraps\nfrom .policy import LIMIT\n"
+                "def gate(fn, offset, extra):\n"
+                "    @wraps(fn)\n"
+                "    def wrapped(*, add=extra): return fn() >= LIMIT + offset + add\n"
+                "    return wrapped\n")
+            policy = pkg / "policy.py"
+            policy.write_text("LIMIT = 10\n")
+            sys.path.insert(0, td)
+            self.addCleanup(sys.path.remove, td)
+            self.addCleanup(lambda: [sys.modules.pop(m) for m in list(sys.modules) if m.startswith("check338")])
+            gate = importlib.import_module("check338.gate").gate
+            target = importlib.import_module("check338.measure").margin
+
+            def identity(offset=0, extra=0):
+                return step_code(gate(target, offset, extra))
+
+            original = identity()
+            self.assertEqual(original, identity())
+            self.assertNotEqual(original, identity(2))
+            self.assertNotEqual(original, identity(extra=2))
+            opaque = object()
+            self.assertNotEqual(identity(opaque), identity(opaque))
+            policy.write_text("LIMIT = 15\n")
+            self.assertNotEqual(original, identity())
+
     def test_partial_checker_tracks_target_and_bound_values(self):
         import functools
         import importlib

@@ -284,7 +284,7 @@ def step_code(fn) -> str | None:
     """Follow wrapped checker implementations and partial bindings (#313)."""
     try:
         return _callable_code(fn)
-    except (TypeError, RecursionError):
+    except (TypeError, ValueError, RecursionError):
         # Opaque bindings or circular wrappers cannot safely match a saved result.
         return "unverifiable:" + os.urandom(16).hex()
 
@@ -298,8 +298,23 @@ def _callable_code(fn) -> str | None:
         code = getattr(fn, "__code__", None)
         if code is None:
             raise TypeError("opaque wrapper")
-        return digest({"wrapped": _callable_code(fn.__wrapped__), "wrapper": _function_code(fn),
-                       "source": file_hash(code.co_filename), "line": code.co_firstlineno})
+        module = getattr(fn, "__globals__", {}).get("__name__")
+        if not module or not os.path.isfile(code.co_filename):
+            raise TypeError("unknown wrapper origin")
+        files = local_module_files(code.co_filename, module)
+        sources = [(path, file_hash(path)) for path in files]
+        if not sources or any(not h for _, h in sources):
+            raise TypeError("unreadable wrapper source")
+
+        def binding(value):
+            # The decorated function has its own recursive identity below.
+            return ["target"] if value is fn.__wrapped__ else ["value", _bound(value)]
+
+        return digest({"wrapped": _callable_code(fn.__wrapped__), "module": module,
+                       "sources": sources, "line": code.co_firstlineno,
+                       "closure": [binding(c.cell_contents) for c in fn.__closure__ or ()],
+                       "defaults": [binding(v) for v in fn.__defaults__ or ()],
+                       "kwdefaults": [(k, binding(v)) for k, v in (fn.__kwdefaults__ or {}).items()]})
     return _function_code(fn)
 
 
