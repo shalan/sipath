@@ -225,5 +225,7 @@ literal-only dependency graph. Conditional literal includes are conservatively
 tracked even if the current defines disable them.
 
 A dynamic or otherwise unparsed include falls back to scanning all regular files
-under the include roots and visited source directories. Keep those roots narrow;
-the fallback intentionally favors safe invalidation over avoiding extra work.
+under the include roots and visited source directories. A macro can expand
+to a file outside those roots, so SiPath records `unverified_rtl` and
+disables resume reuse and forking until the include can be resolved.
+Literal filenames remain traceable through comments and line continuations.
