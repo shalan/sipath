@@ -19,7 +19,10 @@ module uart_fifo #(parameter integer CLKS_PER_BIT = 16) (
     reg [9:0] tx_shift;
     reg [3:0] tx_bit;
     reg [CW-1:0] tx_count;
-    wire tx_take = !tx_busy && !tx_empty;
+    // Load a queued frame on the edge that completes the full stop bit.
+    // Waiting another cycle here makes a continuous echo slower than RX.
+    wire tx_finishing = tx_busy && tx_bit == 9 && tx_count == 0;
+    wire tx_take = !tx_empty && (!tx_busy || tx_finishing);
     wire access_data = addr == 0;
     assign ready = valid && (!access_data || (write ? !tx_full : !rx_empty));
     wire transfer = valid && ready;

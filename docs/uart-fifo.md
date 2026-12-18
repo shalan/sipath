@@ -72,8 +72,11 @@ disabled. cf-precheck classifies these as `USER_STD_ANALOG` and can report
 missing-analog-connection warnings for GPIO4–43; they have no analog load by
 design. Its structured OEB result must still pass with zero errors.
 
-Echo throughput can be limited by baud mismatch and finite FIFO
-capacity; overrun recovery belongs in a system using the register interface.
+A queued frame starts as the previous stop bit completes. At matched baud,
+continuous 8N1 traffic takes 160 clocks per byte with no extra idle cycle.
+The wrapper test drives 3,000 consecutive frames while independently decoding
+GPIO2 and checking frame spacing. Baud mismatch or sustained backpressure
+can still exhaust the finite FIFOs.
 
 ## Acceptance and tests
 
