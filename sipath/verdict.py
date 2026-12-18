@@ -209,7 +209,8 @@ def signoff_evidence(outputs, metrics):
         if not set(report["required"]).issubset(report["checks"]):
             raise ValueError("required checks missing from signoff")
         # signoff writes pass = no required check among the failures: a report saying otherwise was changed
-        failed_required = sorted(set(signoff_failures(report)) & set(report["required"]))
+        failed = signoff_failures(report)
+        failed_required = sorted(set(failed) & set(report["required"]))
         if report["pass"] == bool(failed_required):
             raise ValueError(f"pass: {str(report['pass']).lower()} contradicts the failed required checks "
                              f"{failed_required or 'listed (none)'}")
@@ -218,6 +219,8 @@ def signoff_evidence(outputs, metrics):
         for name in set(report["checks"]) - set(SIGNOFF_CHECKS) - set(SIGNOFF_OPTIONAL):
             if name in report:
                 validate_check_result(name, report[name], required=name in report["required"])
+                if report[name].get("applicable") is False and name in failed:
+                    raise ValueError(f"non-applicable signoff check {name} listed as failed")
         if "signoff_pass" in metrics and report["pass"] != metrics["signoff_pass"]:
             raise ValueError("signoff verdict differs from the recorded attempt")
     except (OSError, TypeError, ValueError) as exc:
@@ -229,8 +232,21 @@ def validate_check_result(name, result, *, required=False):
     """Apply the same callback contract at production and evidence replay."""
     if not isinstance(result, dict) or type(result.get("pass")) is not bool:
         raise ValueError(f"signoff check {name} expected a dict with a Boolean 'pass', got {result!r}")
-    if required and result["pass"] and result.get("skipped"):
-        raise ValueError(f"required signoff check {name} cannot pass when skipped: {result['skipped']}")
+    applicable = result.get("applicable", True)
+    if type(applicable) is not bool:
+        raise ValueError(f"signoff check {name} expected a Boolean 'applicable'")
+    skipped = result.get("skipped")
+    if not applicable:
+        if not result["pass"] or not isinstance(skipped, str) or not skipped.strip():
+            raise ValueError(f"non-applicable signoff check {name} needs pass=true and a skip reason")
+    elif required and result["pass"] and skipped:
+        raise ValueError(f"required signoff check {name} cannot pass when skipped: {skipped}")
+
+
+def _required_checks(report):
+    """Keep the configured policy in the report. A non-applicable plugin supplied no new proof."""
+    return {c for c in report["required"] if c in SIGNOFF_CHECKS or c in SIGNOFF_OPTIONAL
+            or report.get(c, {}).get("applicable") is not False}
 
 
 def layout_source(attempt):
@@ -275,10 +291,11 @@ def layout_verdict(attempt, *, scheduled=None) -> dict:
     checks = {}
     for aid, s in reversed(reports):  # earliest first: later results win, but an informational one never
         failed = signoff_failures(s)  # replaces a required one (#104)
+        required = _required_checks(s)
         for c in s["checks"]:
-            if c not in s["required"] and checks.get(c, (False,))[0]:
+            if c not in required and checks.get(c, (False,))[0]:
                 continue
-            checks[c] = (c in s["required"], failed.get(c), aid)
+            checks[c] = (c in required, failed.get(c), aid)
     failures = [f for required, f, _ in checks.values() if required and f]
     producers = {c: x[2] for c, x in checks.items()}
     for results in reversed(step_results):
@@ -321,7 +338,7 @@ def _signoff(a: dict, checks: dict, notes: list, changed=lambda earlier, later: 
     s = signoff_evidence(a.get("outputs") or {}, a.get("metrics") or {})
     if s is None:
         return None
-    required = set(s.get("required") or [])
+    required = _required_checks(s)
     failed = signoff_failures(s)
     optional_failed = []
     for c in s.get("checks") or []:

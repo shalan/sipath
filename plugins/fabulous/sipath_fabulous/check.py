@@ -4,8 +4,10 @@ from sipath.datapath import dbu_per_micron
 
 def tile_grid(ctx, summary):
     spec = ctx.design.extensions.get("fabulous")
-    if not spec:
-        return {"pass": True, "skipped": "standalone design"}
+    if spec is None:
+        return {"pass": True, "applicable": False, "skipped": "standalone design"}
+    if not spec.get("grid"):
+        return {"pass": False, "reason": "no expected FABulous tile grid"}
     grid = spec["grid"]
     # Report all block masters, including unexpected copies or a missing expected tile.
     raw = ctx.session.value("""

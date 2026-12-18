@@ -231,11 +231,25 @@ A completed attempt that recorded signoff needs its readable `signoff.json` to v
 If the report is lost or damaged, the verdict is inconclusive. Resume reruns the check
 and its descendants and keeps the previous attempts in the graph.
 
-A required plugin check must return a Boolean `pass` and cannot claim
-success while reporting `skipped`. SiPath rejects that combination during
-execution and when reading a saved report. A required measurement that is
-unavailable should return `pass: false` with a reason. An advisory plugin
-may report a skip. Built-in applicability rules remain separate.
+Plugin checks return a Boolean `pass`. By default a check applies to the
+design. If a required measurement is unavailable, return `pass: false`
+with a reason. A required check cannot both pass and skip a measurement.
+
+An installed plugin can explicitly declare that its check does not apply
+to this design. For example, FABulous returns the following for a design
+without a fabric.
+
+```python
+{"pass": True, "applicable": False, "skipped": "standalone design"}
+```
+
+`applicable` must be a Boolean. When false, the plugin must return a
+successful callback and a nonempty skip reason. The report keeps the
+configured policy. The verdict records the check as skipped and excludes
+it from the required measurements for this design. This cannot clear an
+earlier required failure or satisfy a stale check. SiPath validates the
+same fields on execution and replay. Advisory plugins may report skips
+without declaring applicability. Built-in checks keep their own rules.
 
 ## Tapeout precheck
 

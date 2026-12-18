@@ -35,6 +35,29 @@ class FabricPlugin(unittest.TestCase):
         rtl = "  input [0:0] A,\n  output [1:0] AA,\nassign AA[0] = A[0];\n"
         self.assertEqual(physical_tile_rtl(rtl), "  input A,\n  output [1:0] AA,\nassign AA[0] = A;\n")
 
+    def test_installed_grid_check_allows_standalone_signoff_but_requires_a_real_fabric_grid(self):
+        from sipath import params, signoff, verdict
+        from unittest.mock import patch
+        policy = params.DECLARED["signoff"]
+        self.assertIn("fabulous_grid", policy["checks"].default)
+        self.assertIn("fabulous_grid", policy["require"].default)
+        design = SimpleNamespace(top="gcd8", extensions={}, mode="macro", harness=None, is_core=False)
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(signoff.tcl, "global_connect", return_value=""), \
+                patch.object(signoff, "fix_zero_ext_corners", return_value=[]), \
+                patch.object(signoff, "fix_short_end_jogs", return_value=[]), \
+                patch.object(signoff, "_route_widths", return_value={}):
+            ctx = SimpleNamespace(design=design, session=Mock(), pdk=None, threads=1, metrics={}, outputs={},
+                                  path=lambda name: str(Path(tmp) / name),
+                                  params={"checks": ["fabulous_grid"], "require": policy["require"].default})
+            self.assertTrue(signoff.run(ctx)["pass"])
+            saved = verdict.signoff_evidence(ctx.outputs, ctx.metrics)
+            self.assertEqual(saved["fabulous_grid"], {"pass": True, "applicable": False,
+                                                        "skipped": "standalone design"})
+            design.extensions["fabulous"] = {}
+            with self.assertRaisesRegex(signoff.SignoffError, "no expected FABulous tile grid"):
+                signoff.run(ctx)
+
     def test_signoff_detects_wrong_origin_orientation_master_and_extra_blocks(self):
         design = SimpleNamespace(extensions={"fabulous": {"grid": {"row0": {"master": "Logic", "x": 3, "y": 4}}}})
         ctx = SimpleNamespace(design=design, session=Mock())
