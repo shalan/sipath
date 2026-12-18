@@ -8364,6 +8364,34 @@ class UserSurface(unittest.TestCase):
         self.assertTrue(any("nonexist.v" in x for x in p["problems"]), p["problems"])
         self.assertIn("problem:", designfile.plan_text(p))
 
+    def test_live_setup_skip_and_missing_unittest_summary(self):
+        import io
+        import subprocess
+        from pathlib import Path
+        from unittest import mock
+        from sipath.tests import run_live
+        with tempfile.TemporaryDirectory() as td, mock.patch("sys.stdout", new_callable=io.StringIO):
+            pkg = Path(td, "sipath", "tests")
+            pkg.mkdir(parents=True)
+            (pkg.parent / "__init__.py").touch()
+            (pkg / "__init__.py").touch()
+            (pkg / "test_live.py").write_text(
+                "import unittest\n"
+                "class Fixture(unittest.TestCase):\n"
+                "    @classmethod\n"
+                "    def setUpClass(cls): raise unittest.SkipTest('no PDK')\n"
+                "    def test_one(self): self.fail()\n"
+                "class Control(unittest.TestCase):\n"
+                "    def test_one(self): pass\n")
+            run = subprocess.run
+            with mock.patch.object(run_live.subprocess, "run", side_effect=lambda *a, **kw: run(*a, cwd=td, **kw)):
+                self.assertEqual(run_live.main(["Fixture"]), 1)
+                self.assertEqual(run_live.main(["--allow-skips", "Fixture"]), 0)
+                self.assertEqual(run_live.main(["Control"]), 0)
+            broken = subprocess.CompletedProcess([], 0, "Ran 1 test in 0.001s", "")
+            with mock.patch.object(run_live.subprocess, "run", return_value=broken):
+                self.assertEqual(run_live.main(["--allow-skips", "Fixture"]), 1)
+
     def test_a_live_class_that_only_skipped_is_not_a_pass(self):
         from unittest import mock
         from sipath.tests import run_live
