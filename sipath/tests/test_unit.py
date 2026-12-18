@@ -6368,6 +6368,37 @@ class BoundedSearch(unittest.TestCase):
         return [place, route, ("signoff", "signoff", signoff, {"step": "signoff"}),
                 ("views", "views", views, {"step": "views"})]
 
+    def test_verified_search_never_promotes_a_declined_selector_candidate(self):
+        from sipath import designfile
+        from sipath.scheduler import StepFailed
+        for rank_at in ("route", "signoff"):
+            for eligible in (False, True):
+                with self.subTest(rank_at=rank_at, eligible=eligible), tempfile.TemporaryDirectory() as td:
+                    f = self.flow(td)
+                    self.addCleanup(f.close)
+                    items = self.verified_items(failing=(0,) if eligible else (), raise_on_fail=False,
+                                                verify_at="signoff")
+                    items[0][3].update(decide_score="synth_select", decide_at=rank_at)
+                    idx = 1 if rank_at == "route" else 2
+                    name, ref, original, opts = items[idx]
+
+                    def measure(ctx):
+                        original(ctx)
+                        placed = ctx.parent if idx == 1 else ctx.parent.parent
+                        if eligible and not placed.params.get("d"):
+                            ctx.metrics["synth_area_um2"] = 10
+
+                    items[idx] = name, ref, measure, opts
+                    with self.assertRaisesRegex(StepFailed, "no branch accepted by synth_select"):
+                        designfile.run_items(f, items)
+                    decision = f.decisions[-1]
+                    self.assertIsNone(decision["winner"])
+                    self.assertFalse(decision["complete"])
+                    declined = [c for c in decision["candidates"] if "declined" in c.get("detail", "")]
+                    self.assertEqual(len(declined), 3 - int(eligible))
+                    for candidate in declined:
+                        self.assertEqual(candidate["outcome"], "unverified" if idx == 1 else "passed")
+
     def test_a_verified_search_takes_the_best_finalist_that_passes(self):
         """#107: the branch with the best routed score fails signoff; the next one passes and the run continues
         from it. Each branch is recorded passed, failed or unverified, with what verifying cost; the failure
