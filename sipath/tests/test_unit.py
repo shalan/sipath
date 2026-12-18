@@ -9661,6 +9661,53 @@ class Adaptive(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "nothing to extend"):
                 f2.extend("cts", self.step, [{}])
 
+    def test_changed_adaptation_reuses_only_the_baseline(self):
+        from sipath import designfile, registry
+        def propose(flow, selected, opts):
+            return [({"density": opts["target"]}, "requested")]
+        def replacement(flow, selected, opts):
+            return [({"density": 0.5}, "revised")]
+
+        with tempfile.TemporaryDirectory() as td:
+            cases = [(propose, 0.6, 0.6, [None, 0.6]), (propose, 0.6, 0.6, []),
+                     (propose, 0.65, 0.65, [0.65]), (replacement, 0.65, 0.5, [0.5]),
+                     (replacement, None, None, []), (propose, 0.6, 0.6, [0.6])]
+            for i, (adapter, target, expected, calls) in enumerate(cases):
+                with self.subTest(i=i), unittest.mock.patch.dict(registry.ADAPTERS, place=adapter):
+                    f = Flow(Design("fake", "fake", "x.v", "x.sdc", "macro", floorplan_def="x.def"),
+                             sky130hd("/p"), td, demo.fake_factory(), validate_inputs=False, resume=bool(i))
+                    try:
+                        item = {"step": "place", "score": "setup_wns"}
+                        if target:
+                            item["adapt"] = {"rounds": 1, "target": target}
+                        Adaptive.CALLS.clear()
+                        designfile.run_items(f, [("place", "place", self.step, item)])
+                        self.assertEqual(Adaptive.CALLS, calls)
+                        self.assertEqual(f.head.params.get("density"), expected)
+                        self.assertEqual(len(f.steps["place"].rounds), int(bool(target)))
+                    finally:
+                        f.close()
+
+    def test_adaptive_round_budget_can_grow_and_shrink(self):
+        from sipath import designfile, registry
+
+        def propose(flow, selected, opts):
+            density = round(selected.params.get("density", 0.8) - 0.1, 1)
+            return [({"density": density}, "lower")]
+
+        with tempfile.TemporaryDirectory() as td, unittest.mock.patch.dict(registry.ADAPTERS, place=propose):
+            for i, (limit, calls) in enumerate([(1, [None, 0.7]), (2, [0.6]), (1, [0.7])]):
+                f = Flow(Design("fake", "fake", "x.v", "x.sdc", "macro", floorplan_def="x.def"),
+                         sky130hd("/p"), td, demo.fake_factory(), validate_inputs=False, resume=bool(i))
+                try:
+                    Adaptive.CALLS.clear()
+                    item = {"step": "place", "score": "setup_wns", "adapt": {"rounds": limit}}
+                    designfile.run_items(f, [("place", "place", self.step, item)])
+                    self.assertEqual(Adaptive.CALLS, calls)
+                    self.assertEqual(len(f.steps["place"].rounds), limit)
+                finally:
+                    f.close()
+
     def test_design_file_rounds_stop_with_a_reason(self):
         from sipath import designfile, registry
         calls = []

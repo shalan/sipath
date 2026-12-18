@@ -504,18 +504,40 @@ def drv_passes(flow, name, fn, r, attempted_steps=None):
     return r
 
 
+def _flow_step(flow, name, ref, fn, item, parent, score):
+    """A declarative step has a proposal policy independent of its baseline sweep."""
+    from . import fingerprint, registry
+    options = dict(item.get("adapt") or {})
+    limit = options.pop("rounds", 1)
+    policy = None
+    if item.get("adapt"):
+        propose = registry.adapter(ref)
+        policy = fingerprint.digest({"step": ref, "adapter": fingerprint.step_code(propose),
+                                     "options": {**getattr(propose, "options", {}), **options}})
+        score = score or "hotspots_then_wns"
+    previous = flow.steps.get(name)
+    if previous and previous.resumed and not previous.reused and previous.rounds:
+        done = sum("attempts" in r for r in previous.rounds)
+        if (policy is None or policy != previous.rounds[0].get("policy")
+                or (isinstance(limit, int) and done > limit)):
+            flow.reset_adaptation(name)
+    parallel = item.get("parallel", 1)
+    run = flow.step(name, fn, parent=parent, variants=item.get("variants"), score=score, parallel=parallel)
+    if policy:
+        run = adapt(flow, name, ref, fn, item["adapt"], parallel)
+        if run.rounds and run.rounds[0].get("policy") != policy:
+            run.rounds[0]["policy"] = policy
+            flow.save_graph()
+    return run
+
+
 def _branch_step(flow, name, ref, fn, item, suffix, parent, score, failed):
     """Step ``name`` on one bounded-search branch (``<name>@<suffix>``; the selected branch keeps the plain name).
     Its selection, or None when it failed there (recorded in ``failed``); a cancel or a budget stops the run."""
     bname = f"{name}@{suffix}" if suffix else name
     attempted_steps = {bname}
     try:
-        if item.get("adapt") and not score:
-            score = "hotspots_then_wns"
-        br = flow.step(bname, fn, parent=parent, variants=item.get("variants"), score=score,
-                       parallel=item.get("parallel", 1))
-        if item.get("adapt"):
-            br = adapt(flow, bname, ref, fn, item["adapt"], item.get("parallel", 1))
+        br = _flow_step(flow, bname, ref, fn, item, parent, score)
         if ref == "route_repair":
             br = drv_passes(flow, bname, fn, br, attempted_steps)
     except (StepCancelled, BudgetExceeded):
@@ -658,10 +680,7 @@ def run_items(flow, items, cfg=None):
             continue
         score = item.get("score") or ("hotspots_then_wns" if item.get("adapt") else None)
         if branches is None:
-            r = flow.step(name, fn, parent=parent, variants=item.get("variants"), score=score,
-                          parallel=item.get("parallel", 1))
-            if item.get("adapt"):
-                r = adapt(flow, name, ref, fn, item["adapt"], item.get("parallel", 1))
+            r = _flow_step(flow, name, ref, fn, item, parent, score)
             if ref == "route_repair":
                 r = drv_passes(flow, name, fn, r)
             if snapshots != "off":
@@ -972,7 +991,8 @@ def adapt(flow, name: str, ref: str, fn, cfg: dict, parallel: int = 1, start: in
     run = flow.steps[name]
     while not any("stopped" in x for x in run.rounds[start:]) and len(run.rounds) < rounds:
         props = propose(flow, run.selected, cfg)
-        fresh = [(p, why) for p, why in props if not any(_same(p, a.params) for a in run.attempts)]
+        fresh = [(p, why) for p, why in props if not any(a.status != "stale" and _same(p, a.params)
+                                                        for a in run.attempts)]
         if not fresh:
             run = flow.stop_rounds(name, "nothing hot to answer" if not props else "no new parameters to try")
             break

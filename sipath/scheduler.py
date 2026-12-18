@@ -1118,6 +1118,25 @@ class Flow:
             self.save_graph()
             raise BudgetExceeded(f"step {name}: {run_out[0].error}; --resume continues")
 
+    def reset_adaptation(self, name: str):
+        """Retire superseded proposals. Let step match intact baseline attempts by fingerprint."""
+        self._check_owner()
+        run = self.steps[name]
+        if not run.resumed or run.reused:
+            raise ValueError(f"cannot reset active step {name}")
+        proposed = {aid for r in run.rounds for aid in r.get("attempts", [])}
+        reason = "adaptive policy changed"
+        for a in self.attempts:
+            if a.step != name or a.status == "stale":
+                continue
+            if a.id in proposed or a.adapted_from or a.retry_of:
+                a.status, a.stale_reason = "stale", reason
+            elif a.status in ("selected", "rejected", "kept"):
+                a.status = "ok"
+        del self.steps[name]
+        self.head = self._valid_tip(self.head)
+        self.stale.append({"step": name, "reason": reason})
+
     def extend(self, name: str, fn: Callable, variants: list[dict], origins: list[dict] | None = None,
                parallel: int = 1) -> StepRun:
         """More attempts of a step that already ran (an adaptive round): from the same parent, ranked by the same
