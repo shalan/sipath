@@ -8272,6 +8272,38 @@ class LayoutSource(unittest.TestCase):
             self.assertEqual(verdict.layout_source(audit), (source, []))
             flow.close()
 
+    def test_openframe_consumers_require_one_intact_wrapper_revision(self):
+        from pathlib import Path
+        from sipath.fingerprint import file_hash
+        from sipath.steps.finish import _wrapper_source, integrate, precheck
+        from types import SimpleNamespace as NS
+        with tempfile.TemporaryDirectory() as td:
+            gds, netlist = Path(td, "signed.gds"), Path(td, "powered.v")
+            for path in (gds, netlist):
+                path.write_text("original")
+            signed = NS(id="physical.0", parent=None, outputs=dict(gds=str(gds), verilog_pwr=str(netlist)),
+                        artifacts={str(p): file_hash(str(p)) for p in (gds, netlist)})
+            timing = NS(id="timing.0", parent=signed, modifies_layout=False,
+                        outputs=dict(gds=None, verilog_pwr="later.v"))
+            self.assertIs(_wrapper_source(timing, powered=True), signed)
+            ctx = NS(parent=timing, design=NS(harness="openframe", harness_options={}),
+                     params={}, config=NS(precheck_image="fixture"))
+            patch = NS(id="patch.0", parent=signed, outputs={}, modifies_layout=True)
+            timing.parent = patch
+            for fn in (integrate, precheck):
+                with self.assertRaisesRegex(RuntimeError, "patch.0"):
+                    fn(ctx)
+            timing.parent = signed
+            for path in (gds, netlist):
+                path.write_text("replacement")
+                for fn in (integrate, precheck):
+                    with self.assertRaisesRegex(RuntimeError, "artifacts changed"):
+                        fn(ctx)
+                path.write_text("original")
+            del signed.artifacts[str(netlist)]
+            with self.assertRaisesRegex(RuntimeError, "verilog_pwr"):
+                precheck(ctx)
+
     def test_the_gds_of_this_layout_skips_checks_and_reports_layout_changes(self):
         """#94/#99: the attempt that wrote this layout's GDS, past checks that write none (gds: null), and the
         steps on the way that may have changed the layout."""

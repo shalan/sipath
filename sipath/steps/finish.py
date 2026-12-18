@@ -309,6 +309,25 @@ def corner_models(ctx, corners: list[str], spefs: dict, out: str, top: str, chec
     return libs
 
 
+def _wrapper_source(parent, *, powered=False):
+    """Resolve one intact wrapper revision before staging anything for either tool."""
+    from ..scheduler import artifacts_changed
+    from ..verdict import layout_source
+    source, edits = layout_source(parent)
+    if source is None:
+        raise RuntimeError("no signed-off wrapper GDS; run signoff first")
+    if edits:
+        raise RuntimeError(f"wrapper layout may have changed after {source.id} in {edits}; rerun signoff")
+    damaged = artifacts_changed(source)
+    if damaged:
+        raise RuntimeError(f"wrapper artifacts changed ({damaged}); rerun signoff")
+    for key in (("gds", "verilog_pwr") if powered else ("gds",)):
+        path = source.outputs.get(key)
+        if not path or not source.artifacts.get(os.path.abspath(path)):
+            raise RuntimeError(f"no recorded wrapper {key} from {source.id}; rerun signoff")
+    return source
+
+
 def integrate(ctx):
     """The hardened wrapper in its frame (H2): Magic puts the signed-off
     wrapper GDS (copied unchanged) into the harness's frame layout and writes
@@ -326,11 +345,7 @@ def integrate(ctx):
     f = h.spec.get("frame") or {}
     if not f.get("magic"):
         raise ValueError(f"harness {d.harness} gives no frame layout to integrate into (frame.magic)")
-    from ..verdict import layout_source
-    source = layout_source(ctx.parent)[0]  # the nearest GDS written (a timing-only check writes gds: null)
-    wrapper_gds = source.outputs["gds"] if source else None
-    if not (wrapper_gds and os.path.isfile(wrapper_gds)):
-        raise RuntimeError("integrate needs the signed-off wrapper GDS (run signoff first)")
+    wrapper_gds = _wrapper_source(ctx.parent).outputs["gds"]
     work = ctx.path("frame_work")
     os.makedirs(work, exist_ok=True)
     ctx.outputs["frame_files"] = h.prepare_frame(work)
@@ -402,12 +417,8 @@ def precheck(ctx):
     image = getattr(ctx.config, "precheck_image", "") or toolchain.lock()["images"].get("precheck", {}).get("ref")
     if not image:
         raise RuntimeError("no precheck image: build docker/precheck and set precheck_image")
-    from ..verdict import layout_source
-    source = layout_source(ctx.parent)[0]  # the nearest GDS written (a timing-only check writes gds: null)
-    gds, netlist = (source.outputs["gds"] if source else None), ctx.ancestor_output("verilog_pwr")
-    for what, f in (("wrapper GDS", gds), ("netlist with supply pins", netlist)):
-        if not (f and os.path.isfile(f)):
-            raise RuntimeError(f"precheck needs the signed-off {what} (run signoff first)")
+    source = _wrapper_source(ctx.parent, powered=True)
+    gds, netlist = source.outputs["gds"], source.outputs["verilog_pwr"]
     wrapper = h.spec["wrapper"]
     project = ctx.path("project")
     ctx.outputs["precheck_project"] = pc.export_project(project, wrapper, gds, netlist)
