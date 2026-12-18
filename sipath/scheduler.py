@@ -1422,17 +1422,19 @@ class Flow:
         self.verify_imports()
         score = score or "drc_then_slack"
         params = {"ops": ops, "max_patch_nets": max_patch_nets}
+        if fn is None:
+            fn = registry.eco_runner()
         efp = fp_mod.attempt(self.inputs["digest"], name,  # eco's declarations, and what accepts its result
                              {**self._resolve(None, "eco", params), "_score": score,
                               "_score_code": fp_mod.step_code(score_mod.get(score)), "_max_slack_loss": max_slack_loss},
-                             parent.fingerprint, None)
+                             parent.fingerprint, None, code=fp_mod.eco_runner_code(fn))
         run = self.steps.get(name)
         if run is not None and run.resumed and not run.reused:
-            if _same(run.variants, [params]) and run.parent == parent.id and run.fingerprint in (None, efp):
+            if _same(run.variants, [params]) and run.parent == parent.id and run.fingerprint == efp:
                 run.reused = True
                 self._advance_head(run.selected, name, save=True)
                 return run  # the same ECO, recorded by an earlier run
-            self._make_stale(name, "; ".join(self.input_changes) or "its parent or operations changed")
+            self._make_stale(name, "; ".join(self.input_changes) or "its parent, operations, runner or acceptance policy changed")
         self._forget_unfinished(name)
         if self._name_taken(name):
             raise EcoRefused(f"ECO {name}: a step or attempt with that name exists; its checkpoints would be lost")
@@ -1445,8 +1447,6 @@ class Flow:
         if child:
             raise EcoRefused(f"ECO {name}: parent {parent.id} already continued as {child[0].id}; "
                              "start from the head of the selected chain")
-        if fn is None:
-            fn = registry.eco_runner()
         a = self._new_attempt(name, self._free_index(name, self._base_index(name)), params, parent, kind="eco")
         a.fingerprint = efp
         a.capabilities = sorted(set(parent.capabilities) - {"gds"}) if parent.capabilities is not None else None

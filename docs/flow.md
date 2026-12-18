@@ -582,6 +582,11 @@ for all, `box` for those in a box).
   help.
 
 ## Sweeps and ECOs
+
+An ECO checkpoint can be reused only when the effective runner, its
+captured arguments, parent and acceptance settings still match. This
+applies to both `Flow.eco(fn=...)` and the registered default runner.
+Unverifiable runner bindings force a new ECO attempt.
 - `variants=[...]`, `parallel=N`, `score="<name>"` (default `auto`: setup slack
   when constrained, else wirelength); rejected attempts stay in `graph.json`.
   `fail_on_violation` makes a timing violation fail the attempt.
