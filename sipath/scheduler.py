@@ -1318,8 +1318,8 @@ class Flow:
                 raise StepFailed(f"export digest mismatch for {path}: expected {expected}, "
                                  f"got {actual or 'missing'}; reload the design and start a new run")
 
-    def verify_active_inputs(self, attempt=None):
-        """Check the admitted inputs and the selected producers, even after an edit was reverted."""
+    def verify_active_inputs(self, attempt=None, *, publishing=False):
+        """Check this flow's producers. Publication must also verify any external ancestors."""
         self.verify_imports()
         try:
             current = self._current_inputs()
@@ -1329,7 +1329,10 @@ class Flow:
         if current["digest"] != expected:
             changes = "; ".join(fp_mod.changes(self.inputs, current)) or "input digest changed"
             raise StepFailed(f"active run inputs changed: {changes}; reload the design and resume")
-        while attempt is not None:
+        # A new Flow may explore another run's checkpoint under a different SDC.
+        # Attempt names are local to each run, so compare object identities.
+        local = {id(a) for a in self.attempts}
+        while attempt is not None and (publishing or id(attempt) in local):
             if attempt.input_digest != expected:
                 raise StepFailed(f"{attempt.id}: inputs changed or could not be verified during execution; "
                                  "reload the design and resume")

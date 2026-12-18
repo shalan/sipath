@@ -218,8 +218,11 @@ python3 -m unittest -v sipath.tests.test_route_search.RouteSearchRtl
 
 Keep the design inputs fixed while a run is active. SiPath checks the
 admitted input identity at attempt boundaries, selection and hardened
-export. A mismatched or unverifiable producer in the selected chain
-prevents publication even if the original files are restored later.
+export. A new `Flow` may use a selected checkpoint from another run as an
+explicit parent to explore a different SDC. Execution checks the new flow's
+own producers against its admitted inputs. Hardened export checks the
+entire ancestry, including the external parent. A mismatched or unverifiable
+producer prevents publication even if the original files are restored later.
 After editing inputs, reload the design and resume. For concurrent editing,
 run against a separate immutable checkout. Changes made and undone entirely
 between two observations cannot be detected by boundary checks.

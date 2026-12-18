@@ -1042,7 +1042,7 @@ def harden(path: str, outdir: str, workdir: str | None = None, runner=None, conf
             raise StepFailed(f"cannot export macro with failed signoff in {report}")
         if not whole["pass"]:
             raise StepFailed(f"cannot export macro: signoff of this layout failed: {whole['failures']}")
-        flow.verify_active_inputs(views)
+        flow.verify_active_inputs(views, publishing=True)
         macro_export.publish(views.outputs["views"], outdir, report, signed.id)
     finally:
         flow.close()
