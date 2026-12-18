@@ -351,13 +351,23 @@ def _values(bindings):
     return {name: tuple(values) for name, values in bindings.items()}
 
 
+def _binding_value(word):
+    """Tcl removes grouping from a scalar before subsequent word concatenation."""
+    if word[:1] in ('"', '{') and word[-1:] == ('"' if word[0] == '"' else '}'):
+        # Keep lists grouped for the source parser. Never reinterpret literal
+        # Tcl, substitutions or escapes in a braced word as another command.
+        if re.fullmatch(r"[\w.:/-]*", word[1:-1]):
+            return word[1:-1]
+    return word
+
+
 def _walk_clocks(text, env, first_only, order):
     """Keep assignment positions private to the walk. Branches share immutable-by-convention bindings."""
     for line in clock_commands(text):
         if binding := _SET.fullmatch(line):
             raw = binding[2]
             values = _clock_values(raw, _values(env)) if "$" in raw and not raw.startswith("{") else (raw,)
-            env[binding[1]] = {value: next(order) for value in values}
+            env[binding[1]] = {_binding_value(value): next(order) for value in values}
         elif re.match(r"^create_clock\s", line):
             yield line, _values(env)
             if first_only:
