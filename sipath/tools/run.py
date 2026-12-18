@@ -8,6 +8,8 @@ import os
 class ToolFailed(RuntimeError):
     """A tool exited non-zero, or this context has no runner to start it."""
 
+    returncode: int | None = None  # no process exit code for a timeout or setup error
+
 
 def runner(ctx, error: type = ToolFailed):
     """The runner of a step's tools: the context's, else its OpenROAD session's."""
@@ -48,7 +50,10 @@ def run_tool(ctx, args: list[str], log: str, timeout: float | None = None, image
         raise error(f"{os.path.basename(args[0])} timed out after {timeout:.0f} s and was stopped (log {log})")
     if res.rc != 0:
         tail = "\n".join(res.output.strip().splitlines()[-15:])
-        raise error(f"{os.path.basename(args[0])} exited {res.rc} (log {log}):\n{tail}")
+        failure = error(f"{os.path.basename(args[0])} exited {res.rc} (log {log}):\n{tail}")
+        if isinstance(failure, ToolFailed):
+            failure.returncode = res.rc
+        raise failure
     return res.output
 
 
