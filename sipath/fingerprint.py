@@ -250,6 +250,23 @@ def attempt(run_digest: str, step: str, params: dict, parent_fp: str | None, def
                    **({"code": code} if code else {})})
 
 
+def eco_runner_code(fn) -> str:
+    """Bind ECO reuse to the implementation and the policy captured by its underlying function."""
+    import inspect
+    code = step_code(fn)
+    try:
+        target = fn
+        while isinstance(target, functools.partial) or hasattr(target, "__wrapped__"):
+            target = target.func if isinstance(target, functools.partial) else inspect.unwrap(target)
+        if not inspect.isfunction(target):
+            raise TypeError("opaque ECO runner")
+        return digest({"runner": code, "line": target.__code__.co_firstlineno,
+                       "closure": [_bound(c.cell_contents) for c in target.__closure__ or ()],
+                       "defaults": _bound(target.__defaults__), "kwdefaults": _bound(target.__kwdefaults__)})
+    except (TypeError, ValueError, RecursionError):
+        return "unverifiable:" + os.urandom(16).hex()
+
+
 def supply_adapter_code(design) -> dict:
     """{macro inst: the code of its supply adapter} (step_code: a plugin's or module:function's file hash), for the
     macros that name one: an edited adapter draws other wiring."""

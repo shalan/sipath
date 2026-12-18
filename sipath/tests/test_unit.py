@@ -7711,6 +7711,34 @@ class ResumeIntegrity(unittest.TestCase):
             Path(rerun.selected.checkpoint).write_text("FAIL")
             self.assertFalse(execute(True)[1].resumed)
 
+    def test_eco_identity_includes_explicit_and_registered_runner(self):
+        from sipath import registry
+
+        def runner(limit):
+            def apply(ctx):
+                ctx.metrics["wns"] = limit
+            return apply
+
+        def replacement(ctx):
+            ctx.metrics["wns"] = -0.9
+
+        for explicit in (True, False):
+            with self.subTest(explicit=explicit), tempfile.TemporaryDirectory() as td, \
+                    unittest.mock.patch.dict(registry._DEFAULTS):
+                for i, (fn, reused, wns) in enumerate([(runner(0.4), False, 0.4), (runner(0.4), True, 0.4),
+                                                     (runner(0.1), False, 0.1), (replacement, False, -0.9),
+                                                     (replacement, True, -0.9)]):
+                    f = self.flow(td, resume=bool(i))
+                    try:
+                        parent = f.step("route", demo.fake_step(delay=0)).selected
+                        registry.set_eco_runner(fn)
+                        r = f.eco("patch", parent, [], fn=fn if explicit else None,
+                                  score="setup_wns", max_slack_loss=None)
+                        self.assertEqual((r.resumed, r.selected.metrics["wns"]), (reused, wns))
+                        self.assertEqual(parent.id, "route.0")
+                    finally:
+                        f.close()
+
     def test_a_reused_eco_is_the_result(self):
         with tempfile.TemporaryDirectory() as td:
             f = self.flow(td)
