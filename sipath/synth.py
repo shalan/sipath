@@ -1370,10 +1370,9 @@ def verilator_lint(ctx) -> dict:
         return {"skipped": "no verilator (host, native tool or image)"}
     host = binary[0] != "verilator"
     defs = [f"-D{k}" + (f"={v}" if v not in ("", None) else "") for k, v in d.rtl_defines.items()]
-    # include paths: the design's, then each source's own directory (where Yosys looks for `include files)
-    dirs = list(d.rtl_includes) + [x for x in dict.fromkeys(os.path.dirname(os.path.abspath(f)) for f in [*d.rtl, *d.rtl_blackboxes, *d.rtl_verilog])
-                                   if x not in d.rtl_includes]
-    incs = [f"-I{i}" for i in dirs]
+    # Resolve siblings at each include site. Promoting source directories
+    # to global search roots can shadow a nested header's own siblings.
+    incs = ["--relative-includes", *(f"-I{i}" for i in d.rtl_includes)]
     log, stubs = ctx.path("verilator.log"), ctx.path("verilator_stubs.v")
     std, others = _libs(pdk, d)
     known = _liberty_cells([std, *others])
@@ -1401,6 +1400,17 @@ def verilator_lint(ctx) -> dict:
                 if os.path.isfile(log):
                     with open(log, errors="replace") as fh:
                         out = fh.read()
+        # Verilator can canonicalize a file symlink found via relative
+        # lookup, losing its sibling directory. Looking it up via -I
+        # retains the spelling. Only retry roots with actual symlink includes.
+        if rc and "Cannot find include file" in out:
+            from .fingerprint import _rtl_include_files
+            roots = set()
+            _rtl_include_files(d, link_roots=roots)
+            extra_dirs = [f"-I{i}" for i in sorted(roots) if f"-I{i}" not in incs]
+            if extra_dirs:
+                incs.extend(extra_dirs)
+                continue
         # Verilator writes some characters as __0<hex> (a double underscore: ___05F)
         missing = sorted({re.sub(r"__0([0-9A-Fa-f]{2})", lambda h: chr(int(h.group(1), 16)), n)
                           for n in re.findall(r"(?:Cannot find file containing module|Can't resolve module reference): '([^']+)'", out)})

@@ -125,12 +125,13 @@ def _memory_names(text):
             yield match[1] if match else None
 
 
-def _rtl_include_files(design, *, unresolved=None) -> list[str]:
+def _rtl_include_files(design, *, unresolved=None, link_roots=None) -> list[str]:
     """Trace literal includes; conservatively scan roots for dynamic includes.
 
     Hash every matching candidate rather than assume a frontend's search order.
     Missing candidates are retained so creation of a shadowing header invalidates
     the run too. Unrelated files in an include directory are not dependencies.
+    Optionally collect the directories from which file symlinks were included.
     """
     roots = list(getattr(design, "rtl_includes", ()) or ())
     sources = [*getattr(design, "rtl", ()), *getattr(design, "rtl_verilog", ()),
@@ -168,6 +169,8 @@ def _rtl_include_files(design, *, unresolved=None) -> list[str]:
                 if unresolved is not None:
                     unresolved.add(source)
                 continue
+            if link_roots is not None and not os.path.isabs(name) and os.path.islink(os.path.join(local, name)):
+                link_roots.add(local)
             candidates = {os.path.abspath(os.path.join(root, name)) for root in [local, *roots]}
             dependencies.update(candidates)
             pending.extend(path for path in candidates if os.path.isfile(path))
