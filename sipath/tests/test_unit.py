@@ -7780,6 +7780,28 @@ class RunHeadFollowUp(unittest.TestCase):
             self.assertEqual(calls, [1, 2])
             self.assertEqual(changed, run("fresh", False))
 
+    def test_bound_decision_policy_changes_without_rebuilding_branches(self):
+        from sipath import designfile, registry, scores
+
+        def rank(weight):
+            def scorer(metrics):
+                return weight * metrics["wns"]
+            return scorer
+
+        with tempfile.TemporaryDirectory() as td, unittest.mock.patch.dict(scores.SCORES):
+            for index, (weight, winner) in enumerate([(1, "route@place.0.0"), (1, "route@place.0.0"), (-1, "route.0")]):
+                registry.register_score(rank(weight), "policy396", replace=True)
+                items = self.items()
+                items[0][3]["decide_score"] = "policy396"
+                f = self.flow(td, resume=bool(index))
+                try:
+                    designfile.run_items(f, items)
+                    self.assertEqual(f.decisions[-1]["winner"], winner)
+                    if index:
+                        self.assertTrue(all(a.resumed for a in f.attempts if a.step.startswith("route")))
+                finally:
+                    f.close()
+
     def test_a_changed_decide_score_decides_again(self):
         from sipath import designfile
         with tempfile.TemporaryDirectory() as td:

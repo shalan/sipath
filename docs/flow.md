@@ -588,7 +588,7 @@ captured arguments, parent and acceptance settings still match. This
 applies to both `Flow.eco(fn=...)` and the registered default runner.
 Unverifiable runner bindings force a new ECO attempt.
 - Score identities include captured settings and argument defaults, including
-  for ECOs. A changed policy can rescore an intact, complete sweep from
+  for ECOs and bounded-search decisions. A changed policy can rescore an intact sweep from
   recorded metrics. If the winner changes, downstream steps must follow
   the new selection. A score with opaque bindings cannot certify an old
   selection for reuse.

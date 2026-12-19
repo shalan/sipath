@@ -1238,7 +1238,7 @@ class Flow:
         # finish time (an attempt rebuilt under the same id has another finish time); anything else decides again
         # (over the reused candidates when only the policy changed) and replaces the old decision
         now = sorted((a.id, a.fingerprint, a.finished_at) for a in candidates)
-        score_code = fp_mod.step_code(fn)
+        score_code = fp_mod.step_code(fn, checker=True)
         rec = next((d for d in self.decisions if d["at"] == at and d.get("complete") and d.get("score") == score
                     and d.get("score_code") == score_code
                     and sorted((c["attempt"], c.get("fingerprint"), c.get("finished_at"))
