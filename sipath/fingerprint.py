@@ -141,11 +141,14 @@ def _rtl_include_files(design, *, unresolved=None) -> list[str]:
     fallback = False
     while pending:
         source = os.path.abspath(pending.pop())
-        canonical = os.path.realpath(source)
-        if canonical in seen:
-            continue
-        seen.add(canonical)
+        # A file symlink can give the same header a different sibling
+        # directory for nested includes. Resolve the directory separately
+        # so a directory symlink back to an ancestor still closes a cycle.
         local = os.path.dirname(source)
+        context = (os.path.realpath(source), os.path.realpath(local))
+        if context in seen:
+            continue
+        seen.add(context)
         source_dirs.add(local)
         try:
             with open(source, errors="replace") as fh:
