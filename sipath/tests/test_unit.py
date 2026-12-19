@@ -7365,6 +7365,31 @@ class BoundedSearch(unittest.TestCase):
                 self.assertNotIn("sign", f.steps)
 
 
+class GraphAncestry(unittest.TestCase):
+    def test_invalid_graphs_stop_before_traversal(self):
+        from sipath.scheduler import run_chain
+        def node(name, parent=None):
+            return dict(id=name, parent=parent)
+        for why, rows in [("cycle", [node("a", "a")]),
+                          ("cycle", [node("a", "b"), node("b", "a")]),
+                          ("cycle", [node("a"), node("b", "b")]),
+                          ("duplicate", [node("a"), node("a")]),
+                          ("unknown parent", [node("a", "b")]),
+                          ("unknown run head", [node("b")])]:
+            with self.subTest(why=why, rows=rows), self.assertRaisesRegex(ValueError, why):
+                run_chain(dict(head="a", attempts=rows))
+        rows = [node(str(i), str(i - 1) if i else None) for i in range(1500)]
+        self.assertEqual(run_chain(dict(head="1499", attempts=rows[::-1])), rows)
+
+    def test_refuse_self_parent_before_allocating_a_directory(self):
+        with tempfile.TemporaryDirectory() as td:
+            f = ResumeIntegrity().flow(td)
+            self.addCleanup(f.close)
+            with self.assertRaisesRegex(ValueError, "own parent"):
+                f._new_attempt("route", 0, {}, types.SimpleNamespace(id="route.0"))
+            self.assertEqual(f.attempts, [])
+
+
 class RunHead(unittest.TestCase):
     """Review of 04ee8af, 1 and 2: one authoritative result (the run's head) that every consumer reads through its
     ancestry; global termination is not a lost branch; search state survives a resume."""
