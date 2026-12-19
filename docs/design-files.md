@@ -154,6 +154,28 @@ A plugin can supply the input to synthesis. The reference flow then runs the gen
 
 Plugin authors register an extension namespace, a step that provides `generated_rtl`, and `register_rtl_generator(namespace, step, inputs, tool_identity)`. The `inputs(settings, design_dir)` callback lists the source files that affect the result. The `tool_identity(settings, runner)` callback identifies the tool used for this run. SiPath checks both on resume. The selected attempt publishes an ordered list of Verilog paths in `ctx.outputs["generated_rtl"]` and a checkpoint in its attempt directory. [Bambu registration](../plugins/bambu/sipath_bambu/__init__.py)
 
+## Choose a target
+
+Start with the row that matches the artifact you need. A harness declares
+which PDKs it accepts. A starter generates a specific design file, and
+each example exercises only the steps listed in its flow.
+
+| Target | PDK selection | Starting point | What the example or harness covers |
+|---|---|---|---|
+| SKY130 block | `sky130A` or `sky130B` | [GCD8](../sipath/examples/gcd8.yaml) uses A | RTL through signoff. Both PDKs provide nine timing combinations, with different extraction rules. |
+| IHP block | `ihp-sg13g2` | [Add8](../sipath/examples/ihp_add8.yaml) | Embedded macro from a netlist, three timing corners at nominal interconnect and the IHP signoff decks. |
+| SKY130 die | `sky130A` | [MCU8](examples.md#7-a-full-die-with-a-pad-ring) | Full-die example with 39 pads, hard macros, analog nets and signoff. |
+| IHP pad ring | `ihp-sg13g2` | [Ring example](../sipath/examples/ihp_ring.py) | Floorplanning only. It checks placement and closure of a 16-pad ring. |
+| [OpenFrame](../sipath/harnesses/openframe.yaml) | `sky130A` or `sky130B` | The built-in [openframe starter](../sipath/templates/openframe/design.yaml.in) generates A | Wrapper checks and chip integration. [Recipe 8](examples.md#8-an-openframe-chip-prechecked-with-its-seal-ring) also shows how to request precheck and a seal ring. |
+| [Caravel](../sipath/harnesses/caravel.yaml) | `sky130A` or `sky130B` | Experimental wrapper, no built-in starter | Wrapper conformance only. Matching the power stripes is unverified and chip assembly is unsupported. |
+
+Run `sipath templates` to see the starters in your environment, including
+any installed plugins. For example, `sipath new myproj --template openframe`
+writes the wrapper and a design file. Inspect `pdk:` and `flow:` there
+before running it. The starter runs `integrate` after `signoff` and leaves
+the separate `precheck` step out. Check [runtime requirements](pdks-and-runtimes.md#setup)
+and [known limits](limits.md) before planning a full chip.
+
 ## Examples
 
 Each example is a design file in `sipath/examples/`; an `inputs.generate` hook
