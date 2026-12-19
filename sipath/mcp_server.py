@@ -97,8 +97,8 @@ TOOLS = [
     {"name": "run_step", "description": "Run one step as one or more attempts. Each variant is a params dict "
      "(describe_step lists each step's parameters with types and defaults; values are checked before anything "
      "runs). Attempts run concurrently up to "
-     "`parallel`, each in its own OpenROAD process starting from the `parent` checkpoint (omit only for "
-     "a run's first step: 'synth' for RTL, 'floorplan' for a netlist). The best by `score` is selected; the others are rejected but kept.",
+     "`parallel`. Omit `parent` when the design inputs supply every prerequisite, for example synthesis "
+     "from RTL, floorplanning from a netlist or extraction from a routed layout. The best by `score` is selected.",
      "inputSchema": _obj({"run_id": {"type": "string"}, "step": {"type": "string", "enum": sorted(STEPS)},
                           "parent": {"type": "string", "description": "selected attempt id, e.g. 'place.1'"},
                           "variants": {"type": "array", "items": {"type": "object"}},
@@ -335,8 +335,6 @@ class Server:
         except ValueError as e:
             raise ToolError(str(e)) from e
         p = self._attempt(flow, parent) if parent else None
-        if p is None and step not in ("synth", "floorplan"):  # a run starts at synthesis or at the floorplan
-            raise ToolError("parent is required for every step but a run's first ('synth' or 'floorplan')")
         if p is not None and p.status != "selected":
             raise ToolError(f"parent {p.id} is {p.status}; continue only from a selected attempt")
         from .scheduler import MissingPrerequisite
