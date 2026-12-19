@@ -137,7 +137,7 @@ GIVEN_BY = {"netlist": "synth", "floorplan": "floorplan", "macros_placed": "macr
             "powered_netlist": "signoff", "views": "views", "chip_gds": "integrate"}
 
 
-def _attempt_index(g):
+def _attempt_index(g, *, resume=False):
     """Check each ancestry edge at most once, including branches outside the current head."""
     by_id = {}
     for record in g.get("attempts") or []:
@@ -145,6 +145,12 @@ def _attempt_index(g):
         if key in by_id:
             raise ValueError(f"duplicate attempt ID {key}")
         by_id[key] = record
+    # Before cross-run parents were saved, a continuation named its producer
+    # without including that attempt. Readers can inspect the local suffix.
+    # A missing namespaced parent is always damage, even if it was the only
+    # external record and has disappeared from the graph.
+    legacy = not any("external" in a or a["id"].startswith("@external:")
+                     or (a.get("parent") or "").startswith("@external:") for a in by_id.values())
     done = set()
     for key in by_id:
         path = set()
@@ -154,7 +160,12 @@ def _attempt_index(g):
             path.add(key)
             parent = by_id[key].get("parent")
             if parent and parent not in by_id:
-                raise ValueError(f"attempt {key} names unknown parent {parent}")
+                if not legacy:
+                    raise ValueError(f"attempt {key} names unknown parent {parent}")
+                if resume:
+                    raise MissingPrerequisite(f"cannot resume: attempt {key} names unknown parent {parent}. "
+                                              "Start a new workdir with the source checkpoint.")
+                break
             key = parent
         done.update(path)
     if g.get("head") and g["head"] not in by_id:
@@ -165,7 +176,8 @@ def _attempt_index(g):
 def run_chain(g: dict) -> list[dict]:
     """The run's result as a chain of attempt records (graph.json), first step first, ending at the run's head.
     Every consumer of "the result" (verdict, report, CLI, benchmark export) reads it here. A graph from before
-    heads were recorded: the latest step that selected an attempt, its ancestry."""
+    heads were recorded: the latest step that selected an attempt, its ancestry. A legacy continuation
+    can begin with a missing parent. Keep that edge visible so verification can flag the gap."""
     by_id = _attempt_index(g)
     head = by_id.get(g.get("head")) if g.get("head") else None
     if head is None and "head" not in g:
@@ -648,7 +660,7 @@ class Flow:
             g = json.load(f)
         if g.get("design") != self.design.name:
             raise ValueError(f"{path} is a graph of design {g.get('design')!r}, not {self.design.name!r}")
-        _attempt_index(g)
+        _attempt_index(g, resume=True)
         if self.config.strict_reproducibility and any(
                 a.get("forked_from") for a in g.get("attempts", [])):
             raise ValueError("strict reproducibility cannot resume forked graphs; use a fresh workdir "

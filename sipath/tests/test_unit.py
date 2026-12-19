@@ -7576,12 +7576,53 @@ class GraphAncestry(unittest.TestCase):
                           ("cycle", [node("a", "b"), node("b", "a")]),
                           ("cycle", [node("a"), node("b", "b")]),
                           ("duplicate", [node("a"), node("a")]),
-                          ("unknown parent", [node("a", "b")]),
+                          ("unknown parent", [node("a", "@external:missing")]),
+                          ("unknown parent", [node("a", "b"), dict(node("e"), external=True)]),
+                          ("cycle", [node("a", "missing"), node("c", "d"), node("d", "c")]),
                           ("unknown run head", [node("b")])]:
             with self.subTest(why=why, rows=rows), self.assertRaisesRegex(ValueError, why):
                 run_chain(dict(head="a", attempts=rows))
         rows = [node(str(i), str(i - 1) if i else None) for i in range(1500)]
         self.assertEqual(run_chain(dict(head="1499", attempts=rows[::-1])), rows)
+
+    def test_legacy_continuation_is_readable_but_cannot_resume(self):
+        from pathlib import Path
+        from sipath import report, verdict
+        from sipath.scheduler import MissingPrerequisite, run_chain
+
+        with tempfile.TemporaryDirectory() as td:
+            flow = ResumeIntegrity().flow(td)
+            self.addCleanup(flow.close)
+            fn = demo.fake_step(delay=0)
+            first = flow.step("route_digital", fn).selected
+            last = flow.step("route_repair", fn, parent=first).selected
+            flow.close()
+            path = Path(td, "graph.json")
+            g = _read_json(path)
+            # Legacy graph: only the local steps and a reference to the source run.
+            g["attempts"][0]["parent"] = g["steps"]["route_digital"]["parent"] = "route_analog.0"
+            path.write_text(json.dumps(g))
+            before = path.read_bytes()
+            self.assertEqual([a["id"] for a in run_chain(g)], [first.id, last.id])
+            v = verdict.verify(g)
+            self.assertEqual((v["execution"], v["verification"], verdict.exit_code(v)),
+                             ("completed", "inconclusive", 3))
+            self.assertIn("route_analog.0", verdict.line(v))
+            self.assertIn("route_analog.0", " ".join(v["notes"]))
+            report.write(td)
+            for ext in ("md", "html"):
+                text = Path(td, "report." + ext).read_text()
+                self.assertIn("INCONCLUSIVE", text)
+                self.assertIn("route_analog.0", text)
+            metrics = _read_json(Path(td, "metrics.json"))
+            self.assertEqual(metrics["flow__verification__status"], "inconclusive")
+            self.assertEqual(metrics["flow__verification__inconclusive__count"], 1)
+            with self.assertRaisesRegex(MissingPrerequisite, "route_analog.0.*new workdir"):
+                ResumeIntegrity().flow(td, resume=True)
+            self.assertEqual(path.read_bytes(), before)
+            # An ancestry gap must never hide a known failure on the surviving chain.
+            g["attempts"][-1]["outputs"]["checks"] = {"required_gate": {"status": "failed"}}
+            self.assertEqual(verdict.verify(g)["verification"], "failed")
 
     def test_refuse_self_parent_before_allocating_a_directory(self):
         with tempfile.TemporaryDirectory() as td:

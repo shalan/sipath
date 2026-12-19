@@ -216,6 +216,16 @@ python3 -m unittest -v sipath.tests.test_route_search.RouteSearchRtl
 - The pad tie-off values follow the gpiov2 mode table; verify them against
   the IO datasheet before a tapeout.
 
+### Reading older continuation runs
+
+Older cross-run continuations can name a parent from another work directory
+without recording its ancestry. `sipath report` still shows the recorded
+steps and names the missing ancestor. Verification is `INCONCLUSIVE` unless
+a required check already failed. Start a new work directory with the source
+checkpoint to continue. Resume cannot reconstruct the missing evidence.
+Cycles, duplicate attempt IDs and broken references to recorded external
+ancestry remain errors.
+
 ### Input changes during execution
 
 Keep the design inputs fixed while a run is active. SiPath checks the
