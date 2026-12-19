@@ -191,6 +191,15 @@ harness. Wall times are indicative because the machine was shared.
 
 </details>
 
+### More results
+
+See [SiPath designs run through ORFS](docs/benchmarks.md#sipaths-own-designs-through-orfs),
+the [synthesis sweep on `synth_flow` designs](docs/benchmarks.md#synthesis-bench),
+[MCU8 analog coupling](docs/benchmarks.md#analog-coupling),
+[SRAM8 macro placement](docs/benchmarks.md#macro-placement),
+[OpenFrame precheck results](docs/signoff.md#tapeout-precheck) and
+[GCD8 exploration time](docs/benchmarks.md#exploration-mode).
+
 ## Features
 
 | Goal | Where to start |
@@ -233,6 +242,11 @@ Install a plugin into the same Python environment as SiPath, for example
 Use `sipath plugins` to inspect registrations. When switching revisions,
 check for older installed plugins that may still contribute signoff checks.
 
+[SiPath CI](docs/testing.md#ci-github-actions) runs unit tests for Bambu,
+FABulous and DFFRAM on every PR and physical design tests for Bambu and
+FABulous nightly. [SiFT’s own CI](https://github.com/shalan/sift-dft/blob/main/.github/workflows/unit.yml)
+tests against SiPath’s `main` branch.
+
 ## EDA tools
 
 The qualified [SiPath Docker image](docs/pdks-and-runtimes.md#the-sipath-tools-image)
@@ -269,7 +283,7 @@ Run `python3 -m sipath --help` for the full command list. Use
 |---|---|
 | Start a design | [Introduction](docs/blog/introducing-sipath.md), [notebook](notebooks/sipath_tutorial.ipynb), [17 example flows](docs/examples.md) |
 | Configure the flow | [Design files](docs/design-files.md), [PDKs and runtimes](docs/pdks-and-runtimes.md), [generated parameter reference](docs/reference.md) |
-| Understand or debug a run | [Flow and metrics](docs/flow.md), [signoff](docs/signoff.md), [limits](docs/limits.md), [troubleshooting and workarounds](docs/workarounds.md) |
+| Understand or debug a run | [Troubleshooting](docs/troubleshooting.md), [OpenROAD workarounds](docs/workarounds.md), [flow and metrics](docs/flow.md), [signoff](docs/signoff.md), [limits](docs/limits.md) |
 | Evaluate and extend SiPath | [Benchmarks](docs/benchmarks.md), [testing and CI](docs/testing.md), [modules](docs/modules.md), [agent API](docs/agents.md) |
 
 ## Repository
