@@ -1238,6 +1238,15 @@ def _route_widths(ctx) -> dict:
     return {name: int(w) / dbu for name, w, *_ in ops.tech_db(ctx.session)[0] if int(w) > 0}
 
 
+def _plugin_result(fn, ctx, summary, name, required):
+    """Give the plugin a private view and retain its result at callback return."""
+    from copy import deepcopy
+    from .verdict import validate_check_result
+    result = deepcopy(fn(ctx, deepcopy(summary)))
+    validate_check_result(name, result, required=required)
+    return result
+
+
 def run(ctx) -> dict:
     """All signoff checks on the parent's final database; returns the summary."""
     d, s, p = ctx.design, ctx.session, ctx.params
@@ -1447,9 +1456,7 @@ def run(ctx) -> dict:
         if name not in checks:
             continue
         t = time.time()
-        res = fn(ctx, summary)
-        from .verdict import validate_check_result
-        validate_check_result(name, res, required=name in required)
+        res = _plugin_result(fn, ctx, summary, name, name in required)
         summary[name] = res
         timings[name] = round(time.time() - t, 1)
         if not res["pass"]:

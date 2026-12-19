@@ -235,6 +235,11 @@ A completed attempt that recorded signoff needs its readable `signoff.json` to v
 If the report is lost or damaged, the verdict is inconclusive. Resume reruns the check
 and its descendants and keeps the previous attempts in the graph.
 
+Each plugin receives a private copy of the accumulated results. SiPath
+snapshots its return value immediately, including nested data. On replay,
+the recorded `pass` of each plugin must agree with the failure list.
+Legacy reports containing only the plugin name remain readable.
+
 Plugin checks return a Boolean `pass`. By default a check applies to the
 design. If a required measurement is unavailable, return `pass: false`
 with a reason. A required check cannot both pass and skip a measurement.

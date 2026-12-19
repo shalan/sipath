@@ -221,6 +221,8 @@ def signoff_evidence(outputs, metrics):
                 validate_check_result(name, report[name], required=name in report["required"])
                 if report[name].get("applicable") is False and name in failed:
                     raise ValueError(f"non-applicable signoff check {name} listed as failed")
+                if report[name]["pass"] == (name in failed):
+                    raise ValueError(f"signoff check {name} pass contradicts its failure record")
         if "signoff_pass" in metrics and report["pass"] != metrics["signoff_pass"]:
             raise ValueError("signoff verdict differs from the recorded attempt")
     except (OSError, TypeError, ValueError) as exc:
