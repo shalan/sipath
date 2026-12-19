@@ -132,6 +132,19 @@ def full_qualification(record, image, platform_name, tools, revision=None):
                 and qualification_evidence(record, image, tools))
 
 
+def distinct_children(refs) -> bool:
+    """One platform-specific manifest per architecture, independent of repository spelling."""
+    seen = set()
+    for ref in refs:
+        if not isinstance(ref, str) or not re.fullmatch(r".+@sha256:[0-9a-f]{64}", ref):
+            return False
+        digest = ref.rsplit("@", 1)[1]
+        if digest in seen:
+            return False
+        seen.add(digest)
+    return True
+
+
 def qualified_record(entry: dict, target: str) -> dict | None:
     """Published child manifest and full qualification evidence for this platform."""
     index = entry.get("ref") or ""
@@ -145,7 +158,8 @@ def qualified_record(entry: dict, target: str) -> dict | None:
             and child.split("@")[0] == index.split("@")[0]
             and full_qualification(record, child, target, entry.get("tools"))
             and all(isinstance(r, dict) and r.get("source_commit") == record["source_commit"]
-                    for r in records.values())):
+                    for r in records.values())
+            and distinct_children(r.get("image") for r in records.values())):
         return record
     return None
 

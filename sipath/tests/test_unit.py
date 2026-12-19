@@ -12821,6 +12821,25 @@ class ReleaseQualification(unittest.TestCase):
                             release_refs(root, repo, rev)
                     _write_json(path, record)
 
+    def test_duplicate_child_manifest_rejected_by_runtime_and_promotion(self):
+        from pathlib import Path
+        from sipath import toolchain as tc
+        from sipath.tools.image_release import release_refs
+        entry = tc.lock()["images"]["sipath"]
+        amd, arm = (entry["qualified"][arch] for arch in ("amd64", "arm64"))
+        for key in ("image", "digest", "runtime_image"):
+            arm[key] = amd[key]
+        arm["openframe_precheck"]["image"] = amd["image"]
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            for arch, r in entry["qualified"].items():
+                self.assertTrue(tc.full_qualification(r, r["image"], "linux/" + arch, entry["tools"]))
+                self.assertIsNone(tc.qualified_record(entry, "linux/" + arch))
+                (root / f"ref-{arch}.txt").write_text(r["image"])
+                _write_json(root / f"qualification-{arch}.json", r)
+            with self.assertRaisesRegex(ValueError, "same child manifest"):
+                release_refs(root, entry["ref"].split("@")[0], amd["source_commit"])
+
     def test_producer_release_and_runtime_agree_on_qualification(self):
         from copy import deepcopy
         from sipath import toolchain as tc
