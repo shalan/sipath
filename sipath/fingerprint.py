@@ -350,7 +350,7 @@ def _bound(value):
 
 
 def step_code(fn, *, checker=False) -> str | None:
-    """Follow wrappers and partials. Include the effective policy of registered checkers."""
+    """Follow wrappers and partials. Include effective bindings for registered callbacks when requested."""
     try:
         return _callable_code(fn, checker)
     except (TypeError, ValueError, RecursionError):

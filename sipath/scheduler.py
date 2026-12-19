@@ -733,7 +733,9 @@ class Flow:
     @staticmethod
     def _step_code(fn, name, resolved):
         """Signoff dispatches to check functions outside the built-in step's module (#258)."""
-        code = fp_mod.step_code(fn)
+        # Registration may bind policy from outside the step's source package.
+        # Use the same data-only binding rules as registered signoff checks.
+        code = fp_mod.step_code(fn, checker=bool(getattr(fn, "declared_as", None)))
         if declared_name(fn, name) != "signoff":
             return code
         from .registry import CHECKS, SignoffCheck
