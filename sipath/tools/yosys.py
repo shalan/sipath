@@ -1,13 +1,65 @@
 """The Yosys adapter: synthesis, lint and equivalence scripts (``sipath.synth``)."""
 from __future__ import annotations
 
+import os
+
 from .run import ToolFailed, run_tool
 
 VERSION = ("yosys -V", r"Yosys (\S+)")  # how the locked images are probed (sipath.tools.toolchain)
 
 
+def filename(path: str) -> str:
+    """One filename token in a Yosys .ys file (not shell or Tcl quoting)."""
+    path = os.fspath(path)
+    if any(c in path for c in '"\r\n'):
+        raise ValueError(f"unsupported quote or line break in Yosys filename {path!r}")
+    return f'"{path}"' if any(c.isspace() or c in "#;" for c in path) else path
+
+
+def include_dir(path: str) -> str:
+    """read_verilog does not unquote an attached -I argument."""
+    path = os.fspath(path)
+    if filename(path) == path:
+        return path
+    from ..fingerprint import digest
+    return ".sipath-inc-" + digest(os.path.abspath(path))
+
+
+def _needs_file_list(paths):
+    return any(filename(p) != os.fspath(p) for p in paths)
+
+
+def slang_sources(paths) -> str:
+    # read_slang preserves literal quotes from Yosys. Its command-file
+    # parser understands quoted filenames and preserves compilation order.
+    if _needs_file_list(paths):
+        return "-f .sipath-sources.f"
+    return " ".join(map(os.fspath, paths))
+
+
+def _prepare_inputs(ctx):
+    design = getattr(ctx, "design", None)
+    paths = getattr(design, "rtl", ())
+    if paths and _needs_file_list(paths):
+        with open(os.path.join(ctx.dir, ".sipath-sources.f"), "w") as stream:
+            for path in paths:
+                stream.write(f'"{path}"\n')
+
+    # Keep the include root intact, including relative paths within its
+    # headers. Scripts run in the attempt (or individual ABC recipe) dir.
+    for path in getattr(design, "rtl_includes", ()):
+        path = os.fspath(path)
+        name = include_dir(path)
+        if name != path:
+            link = os.path.join(ctx.dir, name)
+            target = os.path.abspath(path)
+            if not os.path.islink(link) or os.readlink(link) != target:
+                os.symlink(target, link, target_is_directory=True)
+
+
 def script(ctx, path: str, log: str, out: str, timeout: float | None = None, error: type = ToolFailed) -> str:
     """Run a Yosys script quietly; Yosys's own log goes to ``log``, its output to ``out``."""
+    _prepare_inputs(ctx)
     return run_tool(ctx, ["yosys", "-q", "-l", log, "-s", path], out, timeout, error=error)
 
 
