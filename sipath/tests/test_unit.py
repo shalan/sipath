@@ -9125,13 +9125,14 @@ class SourceCorrectness(unittest.TestCase):
         self.assertTrue(d.is_ground("VGND") and not d.is_ground("VPWR"))
 
     def test_limits_do_not_fall_back_to_the_routers_drc(self):
-        from sipath import limits
+        from sipath import limits, fingerprint
         with tempfile.TemporaryDirectory() as td:
             so = os.path.join(td, "signoff.json")
             _write_json(so, {"drc": {"run": False}, "timing": {"corners": {}}, "pass": False})
             _write_json(os.path.join(td, "graph.json"), {"head": "signoff.0", "attempts": [
                 {"id": "signoff.0", "step": "signoff", "parent": None, "status": "selected", "started_at": 1,
-                 "finished_at": 2, "metrics": {"drc": 0}, "outputs": {"signoff": so}}],
+                 "finished_at": 2, "metrics": {"drc": 0}, "outputs": {"signoff": so},
+                 "artifacts": {so: fingerprint.file_hash(so)}}],
                 "steps": {"signoff": {"selected": "signoff.0"}}})
             self.assertIsNone(limits.run_metrics(td, "signoff")["drc"])
 
@@ -12197,6 +12198,7 @@ class Limits(unittest.TestCase):
     """P1.3: a run's results against its regression limits."""
 
     def run_dir(self, td, signoff=True, wns=1.0):
+        from sipath.fingerprint import file_hash
         so = os.path.join(td, "signoff.json")
         _write_json(so, {"pass": True, "drc": {"count": 0}, "lvs": {"match": True},
                          "timing": {"corners": {"tt": {"wns": wns, "whs": 0.2}, "ss": {"wns": wns - 0.5, "whs": 0.3}}}})
@@ -12209,11 +12211,34 @@ class Limits(unittest.TestCase):
         steps = {"place": {"selected": "place.0"}, "route": {"selected": "route.0"}}
         if signoff:
             atts.append({"id": "signoff.0", "step": "signoff", "status": "selected", "started_at": 140.0,
-                         "finished_at": 160.0, "parent": "route.0", "metrics": {}, "outputs": {"signoff": so}})
+                         "finished_at": 160.0, "parent": "route.0", "metrics": {}, "outputs": {"signoff": so},
+                         "artifacts": {so: file_hash(so)}})
             steps["signoff"] = {"selected": "signoff.0"}
         steps["eco"] = {"selected": None}
         _write_json(os.path.join(td, "graph.json"), {"attempts": atts, "steps": steps})
         return td
+
+    def test_signoff_limits_and_suggestions_require_original_report(self):
+        from sipath import limits
+        with tempfile.TemporaryDirectory() as td, tempfile.TemporaryDirectory() as other:
+            self.run_dir(td, wns=3.5)
+            self.run_dir(other, wns=6.0)
+            so = os.path.join(td, "signoff.json")
+            entry = {"min_wns_ns": 4, "signoff_pass": True}
+            self.assertIn("below", limits.check(td, entry)[0])
+            self.assertFalse(limits.check(other, entry))
+            shutil.copyfile(os.path.join(other, "signoff.json"), so)
+            self.assertIn("changed", limits.check(td, entry)[0])
+            with self.assertRaisesRegex(ValueError, "changed"):
+                limits.suggest(td)
+            self.assertEqual(limits.check(td, {"until": "route", "max_drc": 0}), [])
+            os.unlink(so)
+            self.assertIn("cannot read", limits.check(td, entry)[0])
+            graph = os.path.join(td, "graph.json")
+            g = _read_json(graph)
+            g["attempts"][-1].pop("artifacts")
+            _write_json(graph, g)
+            self.assertIn("no recorded digest", limits.check(td, entry)[0])
 
     def test_metrics_and_check(self):
         from sipath import limits
