@@ -2920,6 +2920,16 @@ class LiveCrashBundle(unittest.TestCase):
         self.assertEqual(m['status'], 'complete')
         root = manifest_path.parent
         hashes = {p.name: p.read_bytes() for p in root.iterdir() if p.is_file()}
+        # Replay must read the exact captured input even after the attempt's
+        # temporary load directory is gone and the producer is unavailable.
+        saved = root / m['replay_input']
+        self.assertEqual(saved.read_bytes(), Path(parent.checkpoint).read_bytes())
+        self.assertNotIn('/.load-', (root / 'commands.json').read_text())
+        self.assertFalse(list(Path(a.dir).glob('.load-*')))
+        original = Path(parent.checkpoint)
+        backup = original.with_suffix('.saved')
+        original.rename(backup)
+        self.addCleanup(backup.rename, original)
         # Fresh OpenROAD process executes the saved script, including actual repair.
         replay_dir = os.path.join(wd, 'replay-session')
         with OpenRoadSession(replay_dir, RUNNER, timeout=600) as s:

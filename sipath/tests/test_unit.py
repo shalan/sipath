@@ -6658,9 +6658,13 @@ class Fork(unittest.TestCase):
                 self.assertNotEqual(parent.checkpoint, str(path))
                 self.assertEqual(Path(parent.checkpoint).read_bytes(), b"original")
             with unittest.mock.patch.object(store, "load", side_effect=consume) as load:
-                store.load_verified(None, None, None, check, td)
-                with self.assertRaisesRegex(RuntimeError, "checkpoint changed"):
-                    store.load_verified(None, None, None, check, td)
+                with store.load_verified(None, None, None, check, td) as (snapshot, digest):
+                    self.assertEqual(Path(snapshot).read_bytes(), b"original")
+                    self.assertEqual(file_hash(snapshot), digest)
+                self.assertFalse(Path(snapshot).exists())
+                with self.assertRaisesRegex(RuntimeError, "checkpoint changed"), \
+                        store.load_verified(None, None, None, check, td):
+                    self.fail("a changed producer must never be loaded")
                 self.assertEqual(load.call_count, 1)
             self.assertEqual(list(Path(td).iterdir()), [path])
             self.assertEqual(source.checkpoint, str(path))
@@ -12811,12 +12815,17 @@ class CrashBundles(unittest.TestCase):
                 Path(old).mkdir()
                 original = Path(old) / 'output.txt'
                 original.write_text('original')
-                history = [{'script': 'error expected', 'check': False},
+                saved = Path(old, 'debug', 'input-parent.odb')
+                saved.parent.mkdir()
+                saved.write_text('checkpoint')
+                history = [{'script': f'set f [open {tcl.q(str(saved))} r]; set db [read $f]; close $f', 'check': True},
+                           {'script': 'if {$db ne "checkpoint"} { error WRONG_INPUT }', 'check': True},
+                           {'script': 'error expected', 'check': False},
                            {'script': f'set f [open {tcl.q(str(original))} w]; puts $f replay; close $f', 'check': True},
                            {'script': 'error STOP_HERE', 'check': True},
                            {'script': f'file delete {tcl.q(str(original))}', 'check': True}]
                 script = Path(td) / 'replay.tcl'
-                script.write_text('proc set_thread_count {n} {}\n' + replay_script(history, old, 2))
+                script.write_text('proc set_thread_count {n} {}\n' + replay_script(history, old, 2, input_path=str(saved)))
                 p = subprocess.run(['tclsh', str(script)], capture_output=True, text=True)
                 self.assertNotEqual(p.returncode, 0)
                 self.assertIn('STOP_HERE', p.stderr)
@@ -12856,6 +12865,14 @@ class CrashBundles(unittest.TestCase):
                 if not missing:
                     self.assertIn('before.odb', manifest['files'])
                     self.assertIn('before.guide', manifest['files'])
+                    root = Path(a.outputs['pre_repair_bundle']).parent
+                    saved = root / manifest['replay_input']
+                    self.assertEqual(saved.read_bytes(), Path(parent.checkpoint).read_bytes())
+                    self.assertIn(saved.name, manifest['files'])
+                    journal = (root / 'commands.json').read_text()
+                    self.assertIn(str(saved), journal)
+                    self.assertNotIn('/.load-', journal)
+                    self.assertFalse(list(Path(a.dir).glob('.load-*')))
                     self.assertIn('simulated native crash', a.error)
                 else:
                     self.assertIn('write_sdc produced no nonempty artifact', a.error)
@@ -12863,6 +12880,27 @@ class CrashBundles(unittest.TestCase):
                 self.assertEqual(g['attempts'][-1]['outputs']['pre_repair_bundle'], a.outputs['pre_repair_bundle'])
                 with self.assertRaises(ValueError):
                     f.step('next', demo.fake_step(), parent=a)
+
+    def test_bundle_refuses_a_changed_snapshot(self):
+        from pathlib import Path
+        from sipath.tools.openroad.forensics import pre_repair_bundle
+
+        def corrupt(ctx):
+            snapshot = Path(ctx.loaded_checkpoint[0])
+            snapshot.chmod(0o600)
+            snapshot.write_bytes(b"changed")
+            pre_repair_bundle(ctx, "repair_design")
+
+        with tempfile.TemporaryDirectory() as td:
+            f = ResumeIntegrity().flow(td)
+            self.addCleanup(f.close)
+            parent = f.step("parent", demo.fake_step(delay=0)).selected
+            with self.assertRaisesRegex(StepFailed, "replay input differs"):
+                f.step("crash", corrupt, parent=parent)
+            a = f.attempts[-1]
+            self.assertEqual(_read_json(a.outputs["pre_repair_bundle"])["status"], "incomplete")
+            self.assertFalse(list(Path(a.dir).glob(".load-*")))
+            self.assertIsNone(a.checkpoint)
 
     def test_route_bundle_can_be_disabled(self):
         from sipath.steps.route import route_digital

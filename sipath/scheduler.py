@@ -41,6 +41,7 @@ import time
 import traceback
 import weakref
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Callable
@@ -451,6 +452,8 @@ class Ctx:
     before_save: list = field(default_factory=list)
     # the attempt's other processes (tools): add(p) / discard(p) / cancelled; Flow.cancel kills them (p.kill())
     processes: object = None
+    # Private input and its producer digest, valid during the step (e.g. to capture a replay).
+    loaded_checkpoint: tuple[str, str] | None = None
 
     def path(self, name: str) -> str:
         return os.path.join(self.dir, name)
@@ -1627,18 +1630,19 @@ class Flow:
             a.threads = threads  # what this attempt got: priced from here, not from the step's latest allocation
             started = getattr(getattr(session, "runner", None), "threads", getattr(self.config, "threads", None))
             self.checkpoints.prepare(session, threads, started)
-            load_verified = getattr(self.checkpoints, "load_verified", None)
-            if load_verified and a.parent is not None:
-                load_verified(session, self.pdk, self.design, a.parent, a.dir)
-            else:
-                self.checkpoints.load(session, self.pdk, self.design, a.parent)
-            t1 = mark("load", t1)
-            # the step sees every declared parameter (variant, then design and PDK
-            # step_defaults, then the declared default); the attempt records the variant
-            ctx = Ctx(session, self.design, self.pdk, params, a.dir, a.parent, a, config=self.config,
-                      threads=threads, processes=_Processes(self, a.id))
-            a.outputs = ctx.outputs  # preserve diagnostic artifacts even if the step/process fails
-            fn(ctx)
+            with ExitStack() as inputs:
+                loaded = None
+                load_verified = getattr(self.checkpoints, "load_verified", None)
+                if load_verified and a.parent is not None:
+                    loaded = inputs.enter_context(load_verified(session, self.pdk, self.design, a.parent, a.dir))
+                else:
+                    self.checkpoints.load(session, self.pdk, self.design, a.parent)
+                t1 = mark("load", t1)
+                # The step sees resolved parameters. The attempt records the variant.
+                ctx = Ctx(session, self.design, self.pdk, params, a.dir, a.parent, a, config=self.config,
+                          threads=threads, processes=_Processes(self, a.id), loaded_checkpoint=loaded)
+                a.outputs = ctx.outputs  # preserve diagnostic artifacts even if the step/process fails
+                fn(ctx)
             self._check_budget_stop(a)
             t1 = mark("step", t1)
             metrics = self.checkpoints.metrics(session)

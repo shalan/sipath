@@ -9,6 +9,7 @@ writes the database. Registered as the default store (``registry``).
 from __future__ import annotations
 
 import os
+from contextlib import contextmanager
 
 from . import tcl
 
@@ -58,6 +59,7 @@ class OpenRoadCheckpoints:
             parent = parent.parent
         return parent
 
+    @contextmanager
     def load_verified(self, session, pdk, design, parent, directory):
         """Give OpenROAD a private copy verified after copying, never a mutable producer path."""
         import copy
@@ -78,6 +80,8 @@ class OpenRoadCheckpoints:
             private = copy.copy(producer)
             private.checkpoint = snapshot
             self.load(session, pdk, design, private)
+            # A pre-repair bundle must be able to preserve exactly what OpenROAD read.
+            yield snapshot, expected
 
     def load(self, session, pdk, design, parent):
         """The design's inputs (no parent), a tool step's output as the netlist, or the parent's database."""

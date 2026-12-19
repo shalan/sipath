@@ -370,8 +370,11 @@ again for their sections.
   the router's in-memory state. It does **not** restore a process from the ODB
   and guides, and does not rerun earlier placement/CTS steps. Attempt output
   paths are redirected to a fresh `replay-*` directory beside the script;
-  unchecked Tcl errors keep their original error policy. Inputs and the parent
-  checkpoint must remain available and unchanged. The snapshots are for
+  unchecked Tcl errors keep their original error policy. For a verified
+  checkpoint load, the bundle retains a read-only copy of the exact input
+  under `replay_input` in the manifest. Replay uses that copy even after
+  the producer is gone. Keep other inputs and any parent without a bundled
+  copy available and unchanged. The pre-repair snapshots are for
   inspection; this is a local reproduction aid, not a portable/minimized
   reproducer. Review commands from custom plugins for external side effects
   before replay. Bundles contain design data and local paths and are never
