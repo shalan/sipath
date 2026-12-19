@@ -32,36 +32,40 @@ out there).
 
 ## 1. RTL to a signed-off layout
 
-The smallest design file: RTL, constraints and a target utilization. Without a
-`flow:` list SiPath runs its default chain, synthesis to signoff.
+Run these commands from the repository root. Save this YAML as
+`my_gcd8.yaml` there. SiPath resolves the RTL and SDC relative to that
+file and uses its default flow when the `flow:` list is absent.
 
 ```yaml
 name: gcd8
 top: gcd8
 mode: macro
 pdk: sky130A
-rtl: [rtl/gcd8.v]
-sdc: rtl/gcd8.sdc
+rtl: [sipath/examples/rtl/gcd8.v]
+sdc: sipath/examples/rtl/gcd8.sdc
 core_utilization: 0.4
 ```
 
 ```bash
-python3 -m sipath run my_gcd8.yaml runs/gcd8 --snapshots   # a picture after every step (_pictures/)
-python3 -m sipath render runs/gcd8 all          # or afterwards: runs/gcd8/_pictures/place.0.png, ...
-python3 -m sipath report runs/gcd8
+python3 -m sipath run my_gcd8.yaml runs/my-gcd8 --plan
+python3 -m sipath run my_gcd8.yaml runs/my-gcd8 --snapshots
+python3 -m sipath report runs/my-gcd8
 ```
 
-`sipath render runs/gcd8 place` draws one step (its selected attempt);
-`place.1` names an attempt, a rejected one too. Look at
-`runs/gcd8/report.html` (every step, its attempts and metrics, the signoff
-checks, the pictures in flow order) and `signoff/0/signoff.json` (DRC, LVS,
-antennas, nine-corner timing). `sipath/examples/gcd8.yaml` is this design with
-its flow spelled out (at 0.35 utilization).
+Open `runs/my-gcd8/report.html` for each step's attempts, metrics and
+pictures. `sipath render runs/my-gcd8 place` draws the selected placement
+again. In a fresh run, `runs/my-gcd8/signoff/0/signoff.json` records DRC,
+LVS, antennas and nine-corner timing. After resume, find the selected
+attempt in `graph.json`.
+
+The [shipped GCD8 design](../sipath/examples/gcd8.yaml) spells out its flow,
+uses 0.35 utilization and includes a 6 µm core margin.
 
 ## 2. A first cut at PPA, then the clock
 
-Before a full run, `--explore` runs the design's flow to global routing in
-under a minute and suggests a clock.
+Use `--explore` to estimate PPA and choose a clock from global routing.
+This mode uses the typical corner and skips equivalence, detailed routing,
+extraction and signoff. Its runtime depends on the design and host.
 
 ```bash
 python3 -m sipath run sipath/examples/gcd8.yaml runs/gcd8_explore --explore
@@ -703,10 +707,17 @@ assumed. To measure search overhead, run a copy with only the `{}` placement
 variant and remove `keep`, `decide_at` and `decide_score`; keep all other
 inputs, parameters and final checks identical.
 
-**Validation status.** Functional simulation and plan tests accompany these
-examples. Both live classes passed locally on 2026-10-24 with the toolchain
-locked then (the amd64 ORFS image; not yet rerun on the SiPath tools image),
-including budget/resume and completed-run reuse checks. The macro
+**Reading one run.** On 2026-12-19, the GCD8 macro example at
+[`0dc60ec`](https://github.com/shalan/sipath/commit/0dc60ecb7c6a85e7bdca5987e8278870c8fca1bc)
+used the pinned ARM64 SiPath tools image and three threads. Extracted setup
+slack was +3.854 ns for the baseline, +4.069 ns at density 0.50 and
++4.337 ns at density 0.70. The 0.70 branch won, passed the configured
+signoff checks and exported views. These are the selection scores from
+extraction. The signoff step evaluates the winner separately.
+
+**Validation history.** Functional simulation and plan tests accompany these
+examples. Both live classes passed locally on 2026-10-24 with the then-locked
+AMD64 ORFS image, including budget/resume and completed-run reuse checks. The macro
 passed configured signoff and exported its views; it passed again on
 2026-10-26 with a caller-provided two-thread budget. OpenFrame passed required
 wrapper signoff, cf-precheck (including Netgen LVS and OEB), and chip/seal-ring

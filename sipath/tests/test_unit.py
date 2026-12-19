@@ -6862,9 +6862,7 @@ class Fork(unittest.TestCase):
 
 
 class ExecutableDocs(unittest.TestCase):
-    """B2.4: the documentation's code is checked, not only read: every YAML block validates as a design file or a
-    flow (step names, parameters, prerequisites), every Python block compiles, every `sipath run` command makes a
-    plan, every other `sipath` command exists. (The MCP walkthrough runs in the live suite.)"""
+    """Check YAML, Python syntax and CLI examples. Plan shipped designs and the reader's first recipe."""
 
     ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -6872,8 +6870,8 @@ class ExecutableDocs(unittest.TestCase):
         import glob
         import re
         out = []
-        for f in ["README.md"] + sorted(glob.glob(os.path.join(self.ROOT, "docs", "*.md"))):
-            path = os.path.join(self.ROOT, f) if not os.path.isabs(f) else f
+        guides = sorted(glob.glob(os.path.join(self.ROOT, "docs", "**", "*.md"), recursive=True))
+        for path in [os.path.join(self.ROOT, "README.md"), *guides]:
             with open(path) as fh:
                 text = fh.read()
             for m in re.finditer(r"```" + lang + r"\n(.*?)```", text, re.S):
@@ -6913,6 +6911,35 @@ class ExecutableDocs(unittest.TestCase):
         for f, line, body in found:
             compile(body, f"{f}:{line}", "exec")
 
+    def test_first_recipe_plans_from_checkout_root(self):
+        import shlex
+        import subprocess
+        from pathlib import Path
+        import yaml
+
+        guide = os.path.join("docs", "examples.md")
+        design = next(body for f, _, body in self.blocks("yaml") if f == guide)
+        commands = next(body for f, _, body in self.blocks("bash") if f == guide)
+        plan = shlex.split(commands.splitlines()[0])
+        self.assertEqual(plan, ["python3", "-m", "sipath", "run", "my_gcd8.yaml", "runs/my-gcd8", "--plan"])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rtl = Path("sipath/examples/rtl")
+            (root / rtl).mkdir(parents=True)
+            for name in ("gcd8.v", "gcd8.sdc"):
+                shutil.copyfile(Path(self.ROOT) / rtl / name, root / rtl / name)
+            (root / "my_gcd8.yaml").write_text(design)
+            # Check the reader's input paths even on CI runners without a PDK.
+            data = yaml.safe_load(design)
+            for path in [*data["rtl"], data["sdc"]]:
+                self.assertFalse(Path(path).is_absolute(), path)
+                self.assertTrue((root / path).is_file(), path)
+            r = subprocess.run([sys.executable, *plan[1:]], cwd=root,
+                               env=dict(os.environ, PYTHONPATH=self.ROOT),
+                               capture_output=True, text=True, timeout=120)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("plan for gcd8", r.stdout)
+
     def test_documented_commands_exist_and_run_commands_plan(self):
         import re
         import shlex
@@ -6921,7 +6948,7 @@ class ExecutableDocs(unittest.TestCase):
             main = fh.read()
         known = set(re.findall(r'cmd == "([a-z-]+)"', main)) | {"draw", "render"}
         planned = 0
-        for f, line, body in self.blocks("bash"):
+        for f, line, body in self.blocks("bash") + self.blocks("sh"):
             for ln in body.replace("\\\n", " ").splitlines():
                 ln = ln.split("  #")[0].strip()
                 m = re.search(r"(?:python3 -m sipath|^sipath) ([a-z-]+)(.*)", ln)
