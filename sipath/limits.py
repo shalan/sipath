@@ -58,17 +58,32 @@ def run_metrics(workdir: str, until: str | None = None) -> dict:
            "insts": m.get("insts"), "logic_insts": m.get("logic_insts"),
            "analog_coupling_ff": m.get("analog_coupling_ff"),
            "analog_aggressor_ff": m.get("analog_aggressor_ff"), "runtime_s": round(end - min(a["started_at"] for a in atts), 1) if atts else None}
-    so = (sel[-1].get("outputs") or {}).get("signoff") if until == "signoff" else None
-    if so and os.path.isfile(so):
-        with open(so) as f:
-            s = json.load(f)
+    so = (sel[-1].get("outputs") or {}).get("signoff")
+    if until == "signoff" or so:
+        from .fingerprint import digest
+        if not isinstance(so, str) or not so:
+            return {"error": "no signoff report recorded for the selected attempt"}
+        expected = (sel[-1].get("artifacts") or {}).get(os.path.abspath(so))
+        if not expected:
+            return {"error": f"no recorded digest for signoff report {so}"}
+        try:
+            # Hash the same bytes we parse, even if another run replaces the file.
+            with open(so, encoding="utf-8", newline="") as f:
+                data = f.read()
+            if digest(data) != expected:
+                return {"error": f"signoff report changed since the run: {so}"}
+            s = json.loads(data)
+        except (OSError, ValueError) as exc:
+            return {"error": f"cannot read signoff report {so}: {exc}"}
+        if not isinstance(s, dict) or not isinstance(s.get("pass"), bool):
+            return {"error": f"invalid signoff verdict in {so}"}
         corners = (s.get("timing") or {}).get("corners") or {}
         wns = [c["wns"] for c in corners.values() if c.get("wns") is not None]
         whs = [c["whs"] for c in corners.values() if c.get("whs") is not None]
         out.update(wns_ns=min(wns) if wns else out["wns_ns"], whs_ns=min(whs) if whs else out["whs_ns"],
                    # signoff's DRC when it ran one (no count: not checkable, no value), else the router's
                    drc=s["drc"].get("count") if isinstance(s.get("drc"), dict) else out["drc"], lvs_match=(s.get("lvs") or {}).get("match"),
-                   signoff_pass=bool(s.get("pass")))
+                   signoff_pass=s["pass"])
     return out
 
 
@@ -138,7 +153,11 @@ def main(argv) -> int:
     workdir, design = args[0], args[1]
     path = argv[argv.index("--file") + 1] if "--file" in argv else None
     if "--suggest" in argv:
-        e = suggest(workdir, argv[argv.index("--until") + 1] if "--until" in argv else None)
+        try:
+            e = suggest(workdir, argv[argv.index("--until") + 1] if "--until" in argv else None)
+        except ValueError as exc:
+            print(str(exc))
+            return 1
         print(f"{design}:\n" + "\n".join(f"  {k}: {json.dumps(v)}" for k, v in e.items()))
         return 0
     limits = load(path)

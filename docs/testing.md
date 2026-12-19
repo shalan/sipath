@@ -60,6 +60,11 @@ check their runs against the file. `SIPATH_LIMITS_IGNORE=max_runtime_s`
 (comma-separated keys) skips limits that belong to another machine, such as
 wall time in CI.
 
+Both checking and suggesting limits from signoff require the original
+report and its recorded digest. A missing or replaced report fails the
+command. Regenerate older runs that lack this evidence. A limit ending
+before signoff uses the selected metrics up to that earlier step.
+
 ## CI on this machine
 
 `scripts/ci_local.sh` runs the same checks locally, so a change can be
