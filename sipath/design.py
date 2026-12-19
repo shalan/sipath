@@ -201,6 +201,7 @@ class Design:
     rtl_generator: str | None = None  # registered step which produces Verilog for synthesis
     generator_inputs: list[str] = field(default_factory=list)
     generator_tool: dict = field(default_factory=dict)  # resolved tool identity used in this run
+    rtl_data: list = field(default_factory=list)  # memory initialization and other RTL data files
 
     def resolve(self, pdk) -> "Design":
         """Fill every field left unset from the PDK's defaults (idempotent)."""
@@ -257,7 +258,7 @@ class Design:
 
     def input_files(self) -> list[str]:
         files = [self.sdc, *self.extra_lefs, *self.extra_libs, *self.rtl, *self.rtl_verilog, *self.rtl_blackboxes,
-                 *self.generator_inputs]
+                 *self.generator_inputs, *self.rtl_data]
         if self.layout:
             files.append(self.layout)
         if self.signoff_sdc:

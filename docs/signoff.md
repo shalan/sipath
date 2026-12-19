@@ -14,6 +14,10 @@ check can also run as a step of its own.
   macros and pads. The fill is added to every GDS the checks read, and `xor`
   leaves those layers out, since Magic streams the DEF, which has no such
   fill. The summary's `feol_fill` gives the shapes per layer.
+- **KLayout reports.** Each DRC group and density report must identify
+  the expected top cell and have a single `items` collection inside
+  `report-database`. An empty collection means zero markers. Missing or
+  malformed results stop signoff before any group totals are combined.
 - **DRC.** open_pdks `sky130A_mr.drc`, its rule groups in parallel processes
   (`drc_split`; aes 209 s to 156 s); every marker counts, also by owner (`top`
   or the macro or library whose cell it is in). Metal density with the PDK's
@@ -230,6 +234,11 @@ has been proven since [#135](https://github.com/shalan/sipath/issues/135)).
 A completed attempt that recorded signoff needs its readable `signoff.json` to verify.
 If the report is lost or damaged, the verdict is inconclusive. Resume reruns the check
 and its descendants and keeps the previous attempts in the graph.
+
+Each plugin receives a private copy of the accumulated results. SiPath
+snapshots its return value immediately, including nested data. On replay,
+the recorded `pass` of each plugin must agree with the failure list.
+Legacy reports containing only the plugin name remain readable.
 
 Plugin checks return a Boolean `pass`. By default a check applies to the
 design. If a required measurement is unavailable, return `pass: false`

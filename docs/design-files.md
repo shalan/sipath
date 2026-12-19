@@ -221,7 +221,10 @@ python3 -m unittest -v sipath.tests.test_route_search.RouteSearchRtl
 Keep the design inputs fixed while a run is active. SiPath checks the
 admitted input identity at attempt boundaries, selection and hardened
 export. A new `Flow` may use a selected checkpoint from another run as an
-explicit parent to explore a different SDC. Execution checks the new flow's
+explicit parent to explore a different SDC. The new graph stores a
+namespaced copy of the external ancestry and digests. Files stay in the
+source run, which must remain intact for resume. Imported attempts are
+excluded from local step selection and budgets. Execution checks the new flow's
 own producers against its admitted inputs. Hardened export checks the
 entire ancestry, including the external parent. A mismatched or unverifiable
 producer prevents publication even if the original files are restored later.
@@ -244,3 +247,14 @@ under the include roots and visited source directories. A macro can expand
 to a file outside those roots, so SiPath records `unverified_rtl` and
 disables resume reuse and forking until the include can be resolved.
 Literal filenames remain traceable through comments and line continuations.
+
+### RTL data files
+
+List additional inputs such as ROM images in `rtl_data: [rom/boot.hex]`.
+Paths are relative to the design file and are validated, mounted and hashed.
+This declaration does not rewrite filenames inside Verilog. SiPath also
+tracks literal `$readmemh` and `$readmemb` operands in RTL and nested
+headers. An existing absolute literal allows reuse. For a relative filename,
+the frontend can search its own working directory, so reuse and forking are
+disabled. Missing files and expressions also disable reuse. Use a stable
+absolute literal and declare any additional mount needed by the frontend.
