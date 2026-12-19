@@ -2,10 +2,13 @@
 
 Part of the [SiPath documentation](../README.md#documentation).
 
+New to the flow? [Follow GCD8 from RTL to a routed layout](blog/introducing-sipath.md).
+If you already have a run directory, [read the selected result](#read-a-run).
+
 (`synth`) → `floorplan` → (`macros`) → `physical` → `place` → `cts` →
 `route_analog` → `route_digital` → `route_repair` → (`fill`) → `extract` →
-`signoff` → (`views`, `integrate`). `ppa` ends an exploration run that stops
-before routing; `drc`,
+`signoff` → (`views`, `integrate`). [Exploration](#exploration-mode) reports
+a PPA estimate from global routing and skips detailed routing. `drc`,
 `density`, `lvs`, `lvs_full`, `lvs_netgen`, `antenna`, `timing`, `magic_drc`,
 `xor` and `harness` run single signoff checks.
 
@@ -467,6 +470,57 @@ again for their sections.
   signoff adds to the GDS (`feol: false` turns it off).
 - Each attempt writes timing (per corner), clock skew, power and congestion
   reports.
+
+## Read a run
+
+Open `report.html` in the run directory and start at **Verification**.
+Read the execution status, then the check rows and notes. A check’s
+attempt ID tells you which log or report to open. For example, a ten-cycle
+equivalence pass covers that bound from reset. A negative setup slack
+means the design missed timing at that corner.
+
+| Question | Evidence |
+|---|---|
+| Did the steps finish and what was verified? | Read `flow__execution__status` and `flow__verification__status` in `metrics.json`. [Verdict meanings](signoff.md#the-runs-verdict) |
+| Which timing value am I seeing? | `timing__setup__ws` and `timing__hold__ws` summarize the selected chain. Look at the per-corner report for the limiting path and at the step prefix for an earlier estimate. |
+| Which result produced the layout? | Start at `head` in `graph.json`. Match that ID to an entry in `attempts` and follow `parent` back through the selected branch. Use its signoff attempt’s `outputs.gds` for the block GDS. |
+| Why did one placement win? | In a route search, `decisions` lists the scoring step, candidate attempt IDs, scores and winner. Trace each candidate’s parents back to `place` to find its density. |
+
+### Inspect a selected branch with Python
+
+Run this from the checkout root after the [quick start](../README.md#quick-start).
+Change `run` to inspect another run directory. The scheduler helpers
+follow the same ancestry as the report, even when the final step exports
+views or a resume created more attempts.
+
+```python
+import json
+from pathlib import Path
+
+from sipath.scheduler import in_chain, run_chain
+
+run = Path("runs/gcd8")
+metrics = json.loads((run / "metrics.json").read_text())
+graph = json.loads((run / "graph.json").read_text())
+chain = run_chain(graph)
+print("Execution", metrics["flow__execution__status"])
+print("Verification", metrics["flow__verification__status"])
+print("Selected steps", [attempt["id"] for attempt in chain])
+signoff = in_chain(chain, "signoff")
+gds = signoff.get("outputs", {}).get("gds")
+print("Signoff GDS", gds or "none on this branch")
+```
+
+The [search example](examples.md#17-route-aware-search-an-openframe-wrapper-and-a-reusable-macro)
+can end at `views` with `signoff` further back. It selects using extracted
+slack. The winner’s final signoff slack can differ. An exploration has
+no signoff GDS even when execution completed.
+
+A path identifies an output. Check its verification before using it.
+A later design change can make earlier checks stale. If evidence has
+moved or changed, run `python3 -m sipath report runs/gcd8` with the correct
+directory to refresh the report and metrics. This rechecks the recorded
+evidence without rerunning the tools or rewriting `graph.json`.
 
 ## Metrics
 - Every attempt records its metrics in `graph.json` (timing per corner,
