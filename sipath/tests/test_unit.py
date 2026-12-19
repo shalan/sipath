@@ -9243,6 +9243,26 @@ class WorkdirSafety(unittest.TestCase):
 class McpSafety(unittest.TestCase):
     """Project review, batch 3: the MCP tools validate what they are given and say what they can do."""
 
+    def test_checkpoint_tools_use_each_runs_configured_runner(self):
+        from sipath import mcp_server, viz
+        s = mcp_server.Server()
+        with tempfile.TemporaryDirectory() as td, \
+                unittest.mock.patch.object(mcp_server, "OpenRoadSession") as session, \
+                unittest.mock.patch.object(mcp_server.tcl, "load_checkpoint", return_value="load"), \
+                unittest.mock.patch.object(viz, "draw") as draw, unittest.mock.patch.object(viz, "render") as render:
+            for name in ("one", "two"):
+                a = types.SimpleNamespace(id="place.0", checkpoint=os.path.join(td, name + ".odb"))
+                flow = types.SimpleNamespace(workdir=td, runner=object(), pdk=None, design=None, attempts=[a])
+                s.runs[name] = {"flow": flow}
+            for name in ("one", "two", "one"):
+                runner = s.runs[name]["flow"].runner
+                s.query_checkpoint(name, "place.0", "expr 1")
+                s.draw_checkpoint(name, "place.0")
+                s.render_checkpoint(name, "place.0")
+                self.assertIs(session.call_args.args[1], runner)
+                self.assertIs(draw.call_args.args[2], runner)
+                self.assertIs(render.call_args.args[2], runner)
+
     def test_query_checkpoint_is_not_advertised_as_read_only(self):
         from sipath import mcp_server
         q = next(t for t in mcp_server.TOOLS if t["name"] == "query_checkpoint")
