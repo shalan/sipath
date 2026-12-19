@@ -760,7 +760,7 @@ class Flow:
 
     def _step_fp(self, name, variants, score, parent, fn=None) -> str:
         resolved = [self._resolve(fn, name, v) for v in variants]
-        policy = {"name": score, "code": fp_mod.step_code(score_mod.get(score))}
+        policy = {"name": score, "code": fp_mod.step_code(score_mod.get(score), checker=True)}
         return fp_mod.step(self.inputs["digest"], name, resolved, policy, parent.fingerprint if parent else None,
                            None, self._step_code(fn, name, resolved))
 
@@ -1270,7 +1270,7 @@ class Flow:
         # finish time (an attempt rebuilt under the same id has another finish time); anything else decides again
         # (over the reused candidates when only the policy changed) and replaces the old decision
         now = sorted((a.id, a.fingerprint, a.finished_at) for a in candidates)
-        score_code = fp_mod.step_code(fn)
+        score_code = fp_mod.step_code(fn, checker=True)
         rec = next((d for d in self.decisions if d["at"] == at and d.get("complete") and d.get("score") == score
                     and d.get("score_code") == score_code
                     and sorted((c["attempt"], c.get("fingerprint"), c.get("finished_at"))
@@ -1481,7 +1481,7 @@ class Flow:
             fn = registry.eco_runner()
         efp = fp_mod.attempt(self.inputs["digest"], name,  # eco's declarations, and what accepts its result
                              {**self._resolve(None, "eco", params), "_score": score,
-                              "_score_code": fp_mod.step_code(score_mod.get(score)), "_max_slack_loss": max_slack_loss},
+                              "_score_code": fp_mod.step_code(score_mod.get(score), checker=True), "_max_slack_loss": max_slack_loss},
                              parent.fingerprint, None, code=fp_mod.eco_runner_code(fn))
         run = self.steps.get(name)
         if run is not None and run.resumed and not run.reused:

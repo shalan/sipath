@@ -7962,6 +7962,28 @@ class RunHeadFollowUp(unittest.TestCase):
             self.assertEqual(calls, [1, 2])
             self.assertEqual(changed, run("fresh", False))
 
+    def test_bound_decision_policy_changes_without_rebuilding_branches(self):
+        from sipath import designfile, registry, scores
+
+        def rank(weight):
+            def scorer(metrics):
+                return weight * metrics["wns"]
+            return scorer
+
+        with tempfile.TemporaryDirectory() as td, unittest.mock.patch.dict(scores.SCORES):
+            for index, (weight, winner) in enumerate([(1, "route@place.0.0"), (1, "route@place.0.0"), (-1, "route.0")]):
+                registry.register_score(rank(weight), "policy396", replace=True)
+                items = self.items()
+                items[0][3]["decide_score"] = "policy396"
+                f = self.flow(td, resume=bool(index))
+                try:
+                    designfile.run_items(f, items)
+                    self.assertEqual(f.decisions[-1]["winner"], winner)
+                    if index:
+                        self.assertTrue(all(a.resumed for a in f.attempts if a.step.startswith("route")))
+                finally:
+                    f.close()
+
     def test_a_changed_decide_score_decides_again(self):
         from sipath import designfile
         with tempfile.TemporaryDirectory() as td:
@@ -8297,6 +8319,34 @@ class ResumeIntegrity(unittest.TestCase):
             self.assertEqual((f2.head.id, _read_json(os.path.join(td, "graph.json"))["head"]), ("e1.0", "e1.0"))
             f2.step("sign", demo.fake_step(), parent=e2.selected)
             self.assertEqual((f2.head.id, f2.verification()["head"]), ("sign.0", "sign.0"))
+
+    def test_changed_scorer_rescores_without_rerunning_the_sweep(self):
+        from sipath import scores, registry
+
+        def factory(weight, bias=0):
+            def score(metrics, offset=bias):
+                return weight * metrics["wns"] + offset
+            return score
+
+        def measure(ctx):
+            calls.append(ctx.params["i"])
+            ctx.metrics["wns"] = ctx.params["i"]
+
+        calls = []
+        with tempfile.TemporaryDirectory() as td, unittest.mock.patch.dict(scores.SCORES):
+            for n, (weight, offset, winner) in enumerate([(1, 0, 2), (1, 0, 2), (1, 4, 2), (-1, 0, 1)]):
+                registry.register_score(factory(weight, offset), "weighted", replace=True)
+                f = self.flow(td, resume=bool(n))
+                try:
+                    r = f.step("sweep", measure, variants=[{"i": 1}, {"i": 2}], score="weighted")
+                    self.assertEqual(r.selected.params["i"], winner)
+                    self.assertEqual(r.selected.score, weight * winner + offset)
+                    self.assertEqual(sorted(calls), [1, 2])
+                    child = f.step("child", demo.fake_step(delay=0), parent=r.selected)
+                    self.assertEqual(child.selected.resumed, n in (1, 2))
+                    self.assertIs(f.head.parent, r.selected)
+                finally:
+                    f.close()
 
     def test_a_reselected_step_moves_the_result_and_retires_what_followed(self):
         from sipath.scheduler import run_chain
