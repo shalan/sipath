@@ -819,6 +819,11 @@ class Flow:
             if not same_call:
                 raise ValueError(f"step {name} already ran with other parent/variants/score; use another name "
                                  "or a fresh workdir")
+            # Reconfiguration after returning a selected attempt cannot
+            # silently replace a result that downstream steps may hold.
+            if run.fingerprint is not None and run.fingerprint != self._step_fp(name, variants, score, parent, fn):
+                raise ValueError(f"step {name} already ran with a different implementation, defaults or scoring "
+                                 "policy; use another name or a fresh workdir")
             run.reused = True
             self._advance_head(run.selected, name, save=True)
             return run
