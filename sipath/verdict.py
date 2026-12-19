@@ -102,7 +102,7 @@ def _chain(g: dict) -> tuple[list[dict], str, list[str]]:
 def _equivalence(a: dict, checks: dict, notes: list, omitted: list):
     eq = (a.get("outputs") or {}).get("equiv")
     if eq is None:
-        if (a.get("params") or {}).get("equiv") == "off":
+        if (a.get("outputs") or {}).get("equiv_disabled") or (a.get("params") or {}).get("equiv") == "off":
             omitted.append("equivalence (equiv: off)")
         return
     r = str(eq.get("result", ""))
@@ -603,7 +603,11 @@ def _verify_chain(chain, execution, notes, step_checks=None):
                 # Malformed results are treated as required by _step_checks.
                 if not isinstance(result, dict) or result.get("required") is not False:
                     required_on[name] = last_change
-        if a.get("step") == "synth" or "equiv" in (a.get("outputs") or {}):
+        outputs = a.get("outputs") or {}
+        # Old graphs have no operation field. Recognize their aliased Yosys
+        # attempts by the synthesis artifacts even when equivalence was off.
+        legacy_synth = not a.get("operation") and ("synth_script" in outputs and "synth_log" in outputs)
+        if (a.get("operation") or a.get("step")) == "synth" or legacy_synth or "equiv" in outputs:
             rtl = True
             _equivalence(a, checks, notes, omitted)
         try:
