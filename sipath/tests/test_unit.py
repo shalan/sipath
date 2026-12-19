@@ -8116,6 +8116,34 @@ class ResumeIntegrity(unittest.TestCase):
             f2.step("sign", demo.fake_step(), parent=e2.selected)
             self.assertEqual((f2.head.id, f2.verification()["head"]), ("sign.0", "sign.0"))
 
+    def test_changed_scorer_rescores_without_rerunning_the_sweep(self):
+        from sipath import scores, registry
+
+        def factory(weight, bias=0):
+            def score(metrics, offset=bias):
+                return weight * metrics["wns"] + offset
+            return score
+
+        def measure(ctx):
+            calls.append(ctx.params["i"])
+            ctx.metrics["wns"] = ctx.params["i"]
+
+        calls = []
+        with tempfile.TemporaryDirectory() as td, unittest.mock.patch.dict(scores.SCORES):
+            for n, (weight, offset, winner) in enumerate([(1, 0, 2), (1, 0, 2), (1, 4, 2), (-1, 0, 1)]):
+                registry.register_score(factory(weight, offset), "weighted", replace=True)
+                f = self.flow(td, resume=bool(n))
+                try:
+                    r = f.step("sweep", measure, variants=[{"i": 1}, {"i": 2}], score="weighted")
+                    self.assertEqual(r.selected.params["i"], winner)
+                    self.assertEqual(r.selected.score, weight * winner + offset)
+                    self.assertEqual(sorted(calls), [1, 2])
+                    child = f.step("child", demo.fake_step(delay=0), parent=r.selected)
+                    self.assertEqual(child.selected.resumed, n in (1, 2))
+                    self.assertIs(f.head.parent, r.selected)
+                finally:
+                    f.close()
+
     def test_a_reselected_step_moves_the_result_and_retires_what_followed(self):
         from sipath.scheduler import run_chain
 
