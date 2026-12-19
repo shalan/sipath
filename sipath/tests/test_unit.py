@@ -3297,6 +3297,39 @@ class Plugins(unittest.TestCase):
             policy.write_text("LIMIT = 15\n")
             self.assertNotEqual(original, identity())
 
+    def test_registered_tool_step_rechecks_bound_policy_on_resume(self):
+        from sipath import registry, steps, params
+        def threshold(limit, default=0, extra=0):
+            def gate(ctx, offset=default, *, margin=extra):
+                evidence = ctx.path("measurement.txt")
+                with open(evidence, "w") as stream:
+                    stream.write("12")
+                status = "passed" if 12 >= limit + offset + margin else "failed"
+                ctx.metrics["wns"] = 0.0
+                ctx.outputs.update(checkpoint=evidence, checks={"release_margin": {
+                    "status": status, "required": True, "evidence": [evidence]}})
+            return gate
+
+        def run(fn, resume=True):
+            registry.register_step("gate390", fn, tool=True, requires=(), provides=(), replace=True)
+            f = ResumeIntegrity().flow(td, resume=resume)
+            try:
+                a = f.step("release", fn, score="setup_wns").selected
+                return a.resumed, f.verification()["checks"]["release_margin"]["status"]
+            finally:
+                f.close()
+
+        with tempfile.TemporaryDirectory() as td, unittest.mock.patch.dict(steps.STEPS), \
+                unittest.mock.patch.dict(params.STEP_PARAMS), unittest.mock.patch.dict(params.DECLARED):
+            self.assertEqual(run(threshold(10), False), (False, "passed"))
+            self.assertEqual(run(threshold(10)), (True, "passed"))
+            self.assertEqual(run(threshold(15)), (False, "failed"))
+            self.assertEqual(run(threshold(15, -4)), (False, "passed"))
+            self.assertEqual(run(threshold(15, -4, 2)), (False, "failed"))
+            opaque = threshold(object())
+            registry.register_step("gate390", opaque, tool=True, replace=True)
+            self.assertNotEqual(Flow._step_code(opaque, "release", [{}]), Flow._step_code(opaque, "release", [{}]))
+
     def test_plain_checker_identity_includes_captured_policy_and_defaults(self):
         import functools
         from sipath import registry, steps
