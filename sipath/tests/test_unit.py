@@ -4520,6 +4520,30 @@ Xd VSS VSS VDD VDD X__decap_4
         _, info = reference_cdl(self.TOP.replace("X__decap_4", "X__gone"), [self.LIB], {}, [])
         self.assertEqual(info["missing"], ["X__gone"])
 
+    def test_lyrdb_requires_a_marker_collection_for_each_split_and_the_expected_top(self):
+        from pathlib import Path
+        from sipath import signoff
+        with tempfile.TemporaryDirectory() as td:
+            clean, bad = Path(td, "clean.lyrdb"), Path(td, "other.lyrdb")
+            template = "<report-database><top-cell>chip</top-cell>{}</report-database>"
+            clean.write_text(template.format("<items/>"))
+            self.assertEqual(signoff.parse_lyrdb(clean, top="chip")["count"], 0)
+            for xml in ("<invalid>", "<other><items/></other>", template.format(""),
+                        template.format("<items/><items/>"), template.format("<items><bad/></items>"),
+                        template.format("<items>missing</items>"), "<report-database><items/></report-database>",
+                        template.format("<items/>").replace("chip", "other")):
+                with self.subTest(xml=xml), self.assertRaises(signoff.SignoffError):
+                    bad.write_text(xml)
+                    signoff.parse_lyrdb(bad, top="chip")
+            bad.write_text(template.format(""))
+            ctx = types.SimpleNamespace(params={}, threads=2, design=types.SimpleNamespace(top="chip"))
+            def split(ctx, gds, opts, tag, top):
+                return clean if tag == "_0" else bad
+            with unittest.mock.patch.object(signoff, "_cfg", return_value={"drc_groups": [{}, {}]}), \
+                    unittest.mock.patch.object(signoff, "_drc_run", side_effect=split), \
+                    self.assertRaisesRegex(signoff.SignoffError, "other.lyrdb"):
+                signoff.drc(ctx, "chip.gds")
+
     def test_lyrdb_parse(self):
         from sipath.signoff import parse_lyrdb
         d = tempfile.mkdtemp()
@@ -4539,7 +4563,7 @@ Xd VSS VSS VDD VDD X__decap_4
         p = os.path.join(d, "r.lyrdb")
         item = "<item><category>'{}'</category><cell>{}</cell><values/></item>"
         with open(p, "w") as fh:
-            fh.write("<report-database><items>" + item.format("capm.2b_a", "cap_cell") + item.format("capm.2b_a", "cap_cell")
+            fh.write("<report-database><top-cell>chip</top-cell><items>" + item.format("capm.2b_a", "cap_cell") + item.format("capm.2b_a", "cap_cell")
                      + item.format("nwell.6", "follower_amp$1") + item.format("m3.2", "chip")
                      + item.format("li.1", "pad_cell") + "</items></report-database>")
         ctx = types.SimpleNamespace(design=types.SimpleNamespace(macros=[
