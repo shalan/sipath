@@ -518,9 +518,31 @@ def _modifies(a: dict) -> bool:
     return a.get("kind") != "tool" and step not in NON_MODIFYING | set(CHECK_STEPS)
 
 
-def verify(g: dict) -> dict:
+def verify(g: dict, *, require_digests=False) -> dict:
+    """Recheck recorded artifacts on the result chain. Reports also flag legacy gaps."""
+    from .fingerprint import file_hash
     chain, execution, notes = _chain(g)
-    return _verify_chain(chain, execution, notes)
+    v = _verify_chain(chain, execution, notes)
+    for a in chain:
+        artifacts = a.get("artifacts")
+        if isinstance(artifacts, dict):
+            damaged = [path for path, expected in artifacts.items() if not expected or file_hash(path) != expected]
+            if not damaged:
+                continue
+            detail = "changed or missing: " + ", ".join(os.path.basename(path) for path in damaged[:8])
+        elif require_digests and (a.get("checkpoint") or (a.get("outputs") or {}).get("gds")):
+            detail = "no recorded artifact digests"
+        else:
+            continue
+        v["checks"][f"artifact integrity ({a['id']})"] = {
+            "status": "inconclusive", "required": True, "attempt": a["id"], "detail": detail}
+        v.setdefault("artifact_errors", {})[a["id"]] = detail
+    if v.get("artifact_errors"):
+        recorded = (g.get("verification") or {}).get("verification", "unknown")
+        v["notes"].append(f"Recorded verification was {recorded}. Current files could not be verified.")
+        if v["verification"] != "failed":
+            v["verification"] = "inconclusive"
+    return v
 
 
 def _outstanding_before(head, older, scheduled):

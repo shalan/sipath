@@ -1353,11 +1353,23 @@ class Flow:
         # A new Flow may explore another run's checkpoint under a different SDC.
         # Attempt names are local to each run, so compare object identities.
         local = {id(a) for a in self.attempts}
-        while attempt is not None and (publishing or id(attempt) in local):
-            if attempt.input_digest != expected:
-                raise StepFailed(f"{attempt.id}: inputs changed or could not be verified during execution; "
+        for producer in _ancestors(attempt):
+            if not publishing and id(producer) not in local:
+                break
+            if producer.input_digest != expected:
+                raise StepFailed(f"{producer.id}: inputs changed or could not be verified during execution; "
                                  "reload the design and resume")
-            attempt = attempt.parent
+        # A producer's input identity alone says nothing about the bytes a
+        # later attempt will consume. Check external checkpoints as well.
+        for source in _ancestors(attempt):
+            if publishing:
+                damaged = artifacts_changed(source)
+                if damaged:
+                    raise StepFailed(f"cannot publish: {damaged}")
+            path = source.checkpoint
+            recorded = (source.artifacts or {}).get(os.path.abspath(path)) if path else None
+            if not recorded or fp_mod.file_hash(path) != recorded:
+                raise StepFailed(f"{source.id}: checkpoint changed or unverified: {path}")
         return expected
 
     def _current_inputs(self):
@@ -1582,7 +1594,11 @@ class Flow:
             a.threads = threads  # what this attempt got: priced from here, not from the step's latest allocation
             started = getattr(getattr(session, "runner", None), "threads", getattr(self.config, "threads", None))
             self.checkpoints.prepare(session, threads, started)
-            self.checkpoints.load(session, self.pdk, self.design, a.parent)
+            load_verified = getattr(self.checkpoints, "load_verified", None)
+            if load_verified and a.parent is not None:
+                load_verified(session, self.pdk, self.design, a.parent, a.dir)
+            else:
+                self.checkpoints.load(session, self.pdk, self.design, a.parent)
             t1 = mark("load", t1)
             # the step sees every declared parameter (variant, then design and PDK
             # step_defaults, then the declared default); the attempt records the variant

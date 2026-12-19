@@ -2154,7 +2154,9 @@ class SynthUnits(unittest.TestCase):
             self.assertEqual((a.selected.kind, made), ("tool", []))  # no OpenROAD process for a tool step
             self.assertTrue(a.selected.checkpoint.endswith("fake.synth.v"))
             b = f.step("floorplan", demo.fake_step(), parent=a.selected, score="setup_wns")
-            self.assertIn(f"read_verilog {a.selected.checkpoint}", "\n".join(made[0].scripts))
+            scripts = "\n".join(made[0].scripts)
+            self.assertRegex(scripts, r"read_verilog [^\n]*/\.load-[^/\n]+/fake\.synth\.v")
+            self.assertNotIn(f"read_verilog {a.selected.checkpoint}", scripts)
             self.assertIs(b.selected.parent, a.selected)
 
             def broken(ctx):  # writes nothing: a failed attempt, not an empty netlist
@@ -5229,8 +5231,13 @@ class Prerequisites(unittest.TestCase):
         return Flow(d, sky130hd("/p"), td, demo.fake_factory(), validate_inputs=False)
 
     def parent(self, f, caps, step="physical"):
+        from pathlib import Path
+        from sipath.scheduler import artifact_digests
+        path = Path(f.workdir, f"{step}.odb")
+        path.write_bytes(b"test checkpoint")
         a = Attempt(f"{step}.0", step, 0, {}, None, f.workdir, status="selected", capabilities=sorted(caps),
-                    input_digest=f.inputs["digest"])
+                    input_digest=f.inputs["digest"], checkpoint=str(path))
+        a.artifacts = artifact_digests(a)
         f.attempts.append(a)
         return a
 
@@ -6450,6 +6457,47 @@ class Fork(unittest.TestCase):
                 with self.assertRaisesRegex(StepFailed, "export digest mismatch"):
                     f.step("third", fn, parent=parent, score="setup_wns")
                 self.assertEqual(len(f.attempts), 2)
+
+    def test_changed_checkpoint_blocks_consumption_and_ancestor_export(self):
+        from pathlib import Path
+        from sipath.scheduler import StepFailed
+        with tempfile.TemporaryDirectory() as td:
+            f = Flow(Design("fake", "fake", "x.v", "x.sdc", "macro", floorplan_def="x.def"),
+                     sky130hd("/p"), td, demo.fake_factory(), validate_inputs=False)
+            self.addCleanup(f.close)
+            first = f.step("first", demo.fake_step(delay=0)).selected
+            second = f.step("second", demo.fake_step(delay=0), parent=first).selected
+            f.verify_active_inputs(second, publishing=True)
+            Path(first.checkpoint).write_bytes(b"different database")
+            self.assertEqual(f.verification()["verification"], "inconclusive")
+            self.assertIn(first.id, f.verification()["artifact_errors"])
+            with self.assertRaisesRegex(StepFailed, "first.0: checkpoint changed"):
+                f.step("third", demo.fake_step(delay=0), parent=second)
+            with self.assertRaisesRegex(StepFailed, "first.0: files differ"):
+                f.verify_active_inputs(second, publishing=True)
+
+    def test_loader_reads_verified_snapshot_even_through_a_tool_check(self):
+        from pathlib import Path
+        from sipath.fingerprint import file_hash
+        from sipath.tools.openroad.checkpoint import OpenRoadCheckpoints
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td, "synth.v")
+            path.write_bytes(b"original")
+            source = types.SimpleNamespace(id="synth.0", kind="tool", checkpoint=str(path), parent=None,
+                                           artifacts={str(path): file_hash(path)})
+            check = types.SimpleNamespace(kind="tool", checkpoint=str(path), parent=source)
+            store = OpenRoadCheckpoints()
+            def consume(session, pdk, design, parent):
+                path.write_bytes(b"replacement")
+                self.assertNotEqual(parent.checkpoint, str(path))
+                self.assertEqual(Path(parent.checkpoint).read_bytes(), b"original")
+            with unittest.mock.patch.object(store, "load", side_effect=consume) as load:
+                store.load_verified(None, None, None, check, td)
+                with self.assertRaisesRegex(RuntimeError, "checkpoint changed"):
+                    store.load_verified(None, None, None, check, td)
+                self.assertEqual(load.call_count, 1)
+            self.assertEqual(list(Path(td).iterdir()), [path])
+            self.assertEqual(source.checkpoint, str(path))
 
     def test_active_inputs_at_admission_execution_and_publication(self):
         from pathlib import Path
