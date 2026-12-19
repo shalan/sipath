@@ -69,6 +69,11 @@ pkg.x`) counts as a file without what it imports, so a plugin whose
 of them; a name taken from the package itself (`from pkg import f`) follows
 the `__init__` and its imports.
 
+Registered steps also fingerprint their captured values and positional and
+keyword defaults. This includes tool steps that report checks after signoff.
+Opaque bindings prevent reuse. Put external policy in declared parameters
+or stable, serializable bindings so changes are visible on resume.
+
 Signoff fingerprints the enabled plugin check functions and their package
 helpers, including installed plugins. Changing a checker reruns signoff
 and its consumers while keeping the unaffected layout steps. For a
@@ -532,8 +537,9 @@ for all, `box` for those in a box).
   new attempt records `adapted_from` and `adapt_reason`; the step records its
   `rounds` and why they stopped, so a resume replays them and runs nothing
   again. MCP's `adapt_step` runs more rounds on a step an agent ran.
-- Resume reuses adaptive rounds only for the same adapter implementation
-  and options. Raising the round limit can extend that history. Lowering
+- Resume reuses adaptive rounds only for the same adapter implementation,
+  captured settings, argument defaults and options. Opaque state forces
+  fresh proposals. Raising the round limit can extend that history. Lowering
   it below the executed rounds, changing the policy or removing `adapt`
   retires the old proposals. Matching baseline attempts can still be reused.
 - `place` (the built-in adapter, options `maps` [placement, rudy],
@@ -587,6 +593,11 @@ An ECO checkpoint can be reused only when the effective runner, its
 captured arguments, parent and acceptance settings still match. This
 applies to both `Flow.eco(fn=...)` and the registered default runner.
 Unverifiable runner bindings force a new ECO attempt.
+- Score identities include captured settings and argument defaults, including
+  for ECOs and bounded-search decisions. A changed policy can rescore an intact sweep from
+  recorded metrics. If the winner changes, downstream steps must follow
+  the new selection. A score with opaque bindings cannot certify an old
+  selection for reuse.
 - `variants=[...]`, `parallel=N`, `score="<name>"` (default `auto`: setup slack
   when constrained, else wirelength); rejected attempts stay in `graph.json`.
   `fail_on_violation` makes a timing violation fail the attempt.
@@ -749,7 +760,10 @@ Unverifiable runner bindings force a new ECO attempt.
   also runs after a signoff
   that failed (with `fail_on_violation: false`), with a warning and
   `views_signoff_passed: false`; a parent then refuses those views unless
-  the macro sets `allow_failed_signoff: true`. `harden` makes the views last
+  the macro sets `allow_failed_signoff: true`. Legacy views may omit the
+  signoff record. A supplied record must have a Boolean `pass` and valid
+  details. The override applies only to a well-formed failed result.
+  `harden` makes the views last
   (a flow that goes on after its `views` step has it moved to its end) and
   publishes them only when they are the selected head, the run's
   verdict has no failed or stale required check, their signoff passed

@@ -102,6 +102,62 @@ class RtlIncludeDependencies(unittest.TestCase):
             nested.write_text("`define MASK 255\n")
             self.assertNotEqual(before, {p: file_hash(p) for p in _rtl_include_files(design)})
 
+    def test_memory_initialization_tracks_data_through_headers_and_resume(self):
+        from pathlib import Path
+        from sipath import designfile
+        with tempfile.TemporaryDirectory() as td:
+            v, hdr, rom, aux = [Path(td, name) for name in ("top.v", "mem.vh", "rom.hex", "other.bin")]
+            v.write_text('`include "mem.vh"\n// $readmemh(bogus)\nstring s = "$readmemb(unused)";\n')
+            hdr.write_text(f'initial $readmemh /* init */ ("{rom}", buf, 0, 7);\n')
+            rom.write_text("00\n")
+            aux.write_text("01\n")
+            d = designfile.design_from_dict(dict(name="top", top="top", mode="macro", pdk="sky130A",
+                                                  sdc="top.sdc", rtl=["top.v"], rtl_data=["other.bin"]), td)
+            d.netlist, d.floorplan_def = "x.v", "x.def"  # fake checkpoint loader
+            self.assertIn(str(aux), d.input_files())
+
+            def start(resume):
+                f = Flow(d, sky130hd("/p"), str(Path(td, "run")), demo.fake_factory(),
+                         validate_inputs=False, resume=resume)
+                self.addCleanup(f.close)
+                return f
+
+            f = start(False)
+            self.assertNotIn("unverified_rtl", f.inputs)
+            self.assertIn(str(rom), f.inputs["files"])
+            a = f.step("build", demo.fake_step(delay=0)).selected
+            f.close()
+            same = start(True)
+            self.assertTrue(same.step("build", demo.fake_step(delay=0)).selected.resumed)
+            rom.write_text("ff\n")
+            with self.assertRaisesRegex(ValueError, "rom.hex changed"):
+                same.fork(a.id, str(Path(td, "fork")))
+            same.close()
+            changed = start(True)
+            self.assertFalse(changed.step("build", demo.fake_step(delay=0)).selected.resumed)
+            self.assertNotEqual(f.inputs["digest"], changed.inputs["digest"])
+
+    def test_binary_memory_and_unresolved_first_argument(self):
+        from pathlib import Path
+        from sipath.fingerprint import _rtl_include_files
+        with tempfile.TemporaryDirectory() as td:
+            top, data = Path(td, "top.v"), Path(td, "data.bin")
+            data.write_text("01")
+            d = types.SimpleNamespace(rtl=[str(top)])
+            for arg, opaque in [(f'"{data}"', False), ('"data.bin"', True), ('"missing"', True),
+                                ('FILE', True), ('{"prefix", x}', True), (f'"{data}" + suffix', True)]:
+                top.write_text(f'initial $readmemb({arg}, ram);')
+                unknown = set()
+                files = _rtl_include_files(d, unresolved=unknown)
+                self.assertEqual(bool(unknown), opaque, arg)
+                if not opaque:
+                    self.assertIn(str(data), files)
+            data.unlink()
+            unknown.clear()
+            top.write_text(f'initial $readmemb("{data}", ram);')
+            _rtl_include_files(d, unresolved=unknown)
+            self.assertIn(str(top), unknown)
+
     def test_opaque_header_disables_resume_and_fork(self):
         from pathlib import Path
         with tempfile.TemporaryDirectory() as td:
@@ -1476,7 +1532,7 @@ class Layers(unittest.TestCase):
     flow, and library code imports the moved modules from sipath.tools (not their compatibility aliases)."""
     ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     CORE = {"scheduler", "params", "scores", "registry", "config", "report", "recipes", "toolchain", "fingerprint",
-            "verdict", "convergence"}
+            "verdict", "convergence", "precheck_inventory"}
     MODEL = {"design", "pdk", "netlist", "lef", "heatmap", "sdc", "decks"}
     FLOWS = {"designfile", "mcp_server", "__main__", ""}  # "": the package's __init__ (its public API)
     ALIASES = {"session", "tcl", "tclquote", "nativetools"}  # = sipath.tools.openroad.*, sipath.tools.native
@@ -3299,6 +3355,39 @@ class Plugins(unittest.TestCase):
             policy.write_text("LIMIT = 15\n")
             self.assertNotEqual(original, identity())
 
+    def test_registered_tool_step_rechecks_bound_policy_on_resume(self):
+        from sipath import registry, steps, params
+        def threshold(limit, default=0, extra=0):
+            def gate(ctx, offset=default, *, margin=extra):
+                evidence = ctx.path("measurement.txt")
+                with open(evidence, "w") as stream:
+                    stream.write("12")
+                status = "passed" if 12 >= limit + offset + margin else "failed"
+                ctx.metrics["wns"] = 0.0
+                ctx.outputs.update(checkpoint=evidence, checks={"release_margin": {
+                    "status": status, "required": True, "evidence": [evidence]}})
+            return gate
+
+        def run(fn, resume=True):
+            registry.register_step("gate390", fn, tool=True, requires=(), provides=(), replace=True)
+            f = ResumeIntegrity().flow(td, resume=resume)
+            try:
+                a = f.step("release", fn, score="setup_wns").selected
+                return a.resumed, f.verification()["checks"]["release_margin"]["status"]
+            finally:
+                f.close()
+
+        with tempfile.TemporaryDirectory() as td, unittest.mock.patch.dict(steps.STEPS), \
+                unittest.mock.patch.dict(params.STEP_PARAMS), unittest.mock.patch.dict(params.DECLARED):
+            self.assertEqual(run(threshold(10), False), (False, "passed"))
+            self.assertEqual(run(threshold(10)), (True, "passed"))
+            self.assertEqual(run(threshold(15)), (False, "failed"))
+            self.assertEqual(run(threshold(15, -4)), (False, "passed"))
+            self.assertEqual(run(threshold(15, -4, 2)), (False, "failed"))
+            opaque = threshold(object())
+            registry.register_step("gate390", opaque, tool=True, replace=True)
+            self.assertNotEqual(Flow._step_code(opaque, "release", [{}]), Flow._step_code(opaque, "release", [{}]))
+
     def test_plain_checker_identity_includes_captured_policy_and_defaults(self):
         import functools
         from sipath import registry, steps
@@ -4216,6 +4305,26 @@ class MacroPublication(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "signoff evidence"):
                 verdict.layout_verdict(fixed)
 
+    def test_supplied_child_status_must_be_well_formed_before_any_override(self):
+        from pathlib import Path
+        from sipath import designfile
+        with tempfile.TemporaryDirectory() as td:
+            views = Path(td, "views")
+            views.mkdir()
+            for name in ("blk.lef", "blk.gds"):
+                (views / name).touch()
+            for record in (None, "failed", {}, {"pass": "false"}, {"pass": 0}, {"pass": None},
+                           {"pass": True, "attempt": []}, {"pass": True, "checked_by": "a"},
+                           {"pass": False, "failures": [None]}, {"pass": True, "failures": ["setup"]}):
+                child = dict(lef="blk.lef", gds="blk.gds", signoff=record)
+                _write_json(views / "macro.yaml", {"macros": [child]})
+                for allow in (True, False):
+                    macro = dict(inst="u0", views="views", location=[1, 2], allow_failed_signoff=allow)
+                    parent = dict(name="top", top="top", mode="macro", pdk="sky130A", netlist="n.v",
+                                  sdc="s.sdc", macros=[macro])
+                    with self.subTest(record=record, allow=allow), self.assertRaisesRegex(ValueError, "signoff"):
+                        designfile.design_from_dict(parent, td)
+
     def test_a_parent_refuses_child_views_of_a_failed_signoff_unless_allowed(self):
         """#101: views SiPath made record the child's verdict in macro.yaml; a parent refuses failed ones
         unless the macro says allow_failed_signoff; views without the record (older, or not SiPath's) load."""
@@ -4522,6 +4631,30 @@ Xd VSS VSS VDD VDD X__decap_4
         _, info = reference_cdl(self.TOP.replace("X__decap_4", "X__gone"), [self.LIB], {}, [])
         self.assertEqual(info["missing"], ["X__gone"])
 
+    def test_lyrdb_requires_a_marker_collection_for_each_split_and_the_expected_top(self):
+        from pathlib import Path
+        from sipath import signoff
+        with tempfile.TemporaryDirectory() as td:
+            clean, bad = Path(td, "clean.lyrdb"), Path(td, "other.lyrdb")
+            template = "<report-database><top-cell>chip</top-cell>{}</report-database>"
+            clean.write_text(template.format("<items/>"))
+            self.assertEqual(signoff.parse_lyrdb(clean, top="chip")["count"], 0)
+            for xml in ("<invalid>", "<other><items/></other>", template.format(""),
+                        template.format("<items/><items/>"), template.format("<items><bad/></items>"),
+                        template.format("<items>missing</items>"), "<report-database><items/></report-database>",
+                        template.format("<items/>").replace("chip", "other")):
+                with self.subTest(xml=xml), self.assertRaises(signoff.SignoffError):
+                    bad.write_text(xml)
+                    signoff.parse_lyrdb(bad, top="chip")
+            bad.write_text(template.format(""))
+            ctx = types.SimpleNamespace(params={}, threads=2, design=types.SimpleNamespace(top="chip"))
+            def split(ctx, gds, opts, tag, top):
+                return clean if tag == "_0" else bad
+            with unittest.mock.patch.object(signoff, "_cfg", return_value={"drc_groups": [{}, {}]}), \
+                    unittest.mock.patch.object(signoff, "_drc_run", side_effect=split), \
+                    self.assertRaisesRegex(signoff.SignoffError, "other.lyrdb"):
+                signoff.drc(ctx, "chip.gds")
+
     def test_lyrdb_parse(self):
         from sipath.signoff import parse_lyrdb
         d = tempfile.mkdtemp()
@@ -4541,7 +4674,7 @@ Xd VSS VSS VDD VDD X__decap_4
         p = os.path.join(d, "r.lyrdb")
         item = "<item><category>'{}'</category><cell>{}</cell><values/></item>"
         with open(p, "w") as fh:
-            fh.write("<report-database><items>" + item.format("capm.2b_a", "cap_cell") + item.format("capm.2b_a", "cap_cell")
+            fh.write("<report-database><top-cell>chip</top-cell><items>" + item.format("capm.2b_a", "cap_cell") + item.format("capm.2b_a", "cap_cell")
                      + item.format("nwell.6", "follower_amp$1") + item.format("m3.2", "chip")
                      + item.format("li.1", "pad_cell") + "</items></report-database>")
         ctx = types.SimpleNamespace(design=types.SimpleNamespace(macros=[
@@ -5535,6 +5668,39 @@ class Verdict(unittest.TestCase):
             after = verdict.verify(g)["checks"]
             self.assertEqual(after["grid"]["status"], "stale")
             self.assertEqual(after["again:grid"]["status"], "skipped")
+
+    def test_plugin_results_survive_shared_buffers_and_later_mutation(self):
+        from sipath.signoff import _plugin_result
+        for first in (True, False):
+            summary = {}
+            buffer = {"data": {}}
+
+            def check(passed):
+                def callback(ctx, prior):
+                    if "first" in prior:
+                        prior["first"]["data"].clear()
+                    buffer.update({"pass": passed})
+                    buffer["data"]["limit"] = 10 if passed else 15
+                    return buffer
+                return callback
+
+            summary["first"] = _plugin_result(check(first), None, summary, "first", True)
+            summary["second"] = _plugin_result(check(not first), None, summary, "second", False)
+            self.assertIs(summary["first"]["pass"], first)
+            self.assertIs(summary["second"]["pass"], not first)
+            self.assertEqual(summary["first"]["data"]["limit"], 10 if first else 15)
+
+    def test_plugin_pass_must_agree_with_failure_ids_on_replay(self):
+        from sipath import verdict
+        with tempfile.TemporaryDirectory() as td:
+            for payload_pass in (False, True):
+                failures = ["grid: limit"] if payload_pass else []
+                path = self.signoff(td, "bad", checks=["grid"], required=["grid"], failures=failures,
+                                    failure_ids=["grid"] if failures else [], grid={"pass": payload_pass})
+                with self.assertRaisesRegex(ValueError, "contradicts its failure record"):
+                    verdict.signoff_evidence({"signoff": path}, {})
+            legacy = self.signoff(td, "old", checks=["grid"], required=["grid"])
+            self.assertTrue(verdict.signoff_evidence({"signoff": legacy}, {})["pass"])
 
     def test_plugin_applicability_is_strict_live_and_on_replay(self):
         from sipath import verdict
@@ -6536,6 +6702,41 @@ class Fork(unittest.TestCase):
                     flow.verify_active_inputs(flow.attempts[-1])
                 flow.close()
 
+    def test_external_parent_round_trip_and_changed_source(self):
+        from pathlib import Path
+        from sipath.scheduler import run_chain
+        with tempfile.TemporaryDirectory() as td:
+            def start(folder, resume=False):
+                f = ResumeIntegrity().flow(Path(td, folder), resume=resume)
+                self.addCleanup(f.close)
+                return f
+
+            original = start("source")
+            fn = demo.fake_step(delay=0)
+            first = original.step("place", fn).selected
+            src = original.step("route", fn, parent=first).selected
+            child = start("child")
+            local = child.step("route", fn, parent=src).selected
+            self.assertEqual(local.id, src.id)
+            self.assertNotEqual(local.parent.id, src.id)
+            graph = child.graph()
+            self.assertEqual([a["step"] for a in run_chain(graph)], ["place", "route", "route"])
+            self.assertEqual(len(set(a["id"] for a in graph["attempts"])), 3)
+            self.assertEqual(len(child.attempts), 1)
+            child.close()
+            reopened = start("child", True)
+            kept = reopened.step("route", fn, parent=src).selected
+            self.assertTrue(kept.resumed)
+            self.assertEqual(kept.parent.checkpoint, src.checkpoint)
+            self.assertEqual(kept.parent.input_digest, src.input_digest)
+            repaired = reopened.step("repair", fn, parent=kept).selected
+            self.assertEqual(repaired.parent, kept)
+            self.assertEqual(len(run_chain(reopened.graph())), 4)
+            reopened.close()
+            Path(first.checkpoint).unlink()
+            with self.assertRaisesRegex(ValueError, "invalid external parent.*missing"):
+                start("child", True)
+
     def test_external_checkpoint_can_be_explored_but_mixed_inputs_cannot_be_published(self):
         from pathlib import Path
         from sipath.scheduler import StepFailed
@@ -6825,7 +7026,7 @@ class BoundedSearch(unittest.TestCase):
         seen = []
 
         def propose(flow, selected, options):
-            seen.append(selected.id)
+            flow.proposals_seen.append(selected.id)
             return [({"density": 0.60}, "alternate placement")]
 
         def refine(ctx):
@@ -6840,6 +7041,7 @@ class BoundedSearch(unittest.TestCase):
                 f = Flow(Design("fake", "fake", "x.v", "x.sdc", "macro", floorplan_def="x.def"),
                          sky130hd("/p"), td, demo.fake_factory(), validate_inputs=False, resume=resume)
                 try:
+                    f.proposals_seen = seen  # instrumentation is outside the policy closure
                     designfile.run_items(f, items)
                     self.assertEqual(len(seen), 4)  # three retained placements and the first finalist
                     for step in ("refine", "refine@place.0", "refine@place.2", "finalize@place.0"):
@@ -7828,6 +8030,28 @@ class RunHeadFollowUp(unittest.TestCase):
             self.assertEqual(calls, [1, 2])
             self.assertEqual(changed, run("fresh", False))
 
+    def test_bound_decision_policy_changes_without_rebuilding_branches(self):
+        from sipath import designfile, registry, scores
+
+        def rank(weight):
+            def scorer(metrics):
+                return weight * metrics["wns"]
+            return scorer
+
+        with tempfile.TemporaryDirectory() as td, unittest.mock.patch.dict(scores.SCORES):
+            for index, (weight, winner) in enumerate([(1, "route@place.0.0"), (1, "route@place.0.0"), (-1, "route.0")]):
+                registry.register_score(rank(weight), "policy396", replace=True)
+                items = self.items()
+                items[0][3]["decide_score"] = "policy396"
+                f = self.flow(td, resume=bool(index))
+                try:
+                    designfile.run_items(f, items)
+                    self.assertEqual(f.decisions[-1]["winner"], winner)
+                    if index:
+                        self.assertTrue(all(a.resumed for a in f.attempts if a.step.startswith("route")))
+                finally:
+                    f.close()
+
     def test_a_changed_decide_score_decides_again(self):
         from sipath import designfile
         with tempfile.TemporaryDirectory() as td:
@@ -8163,6 +8387,34 @@ class ResumeIntegrity(unittest.TestCase):
             self.assertEqual((f2.head.id, _read_json(os.path.join(td, "graph.json"))["head"]), ("e1.0", "e1.0"))
             f2.step("sign", demo.fake_step(), parent=e2.selected)
             self.assertEqual((f2.head.id, f2.verification()["head"]), ("sign.0", "sign.0"))
+
+    def test_changed_scorer_rescores_without_rerunning_the_sweep(self):
+        from sipath import scores, registry
+
+        def factory(weight, bias=0):
+            def score(metrics, offset=bias):
+                return weight * metrics["wns"] + offset
+            return score
+
+        def measure(ctx):
+            calls.append(ctx.params["i"])
+            ctx.metrics["wns"] = ctx.params["i"]
+
+        calls = []
+        with tempfile.TemporaryDirectory() as td, unittest.mock.patch.dict(scores.SCORES):
+            for n, (weight, offset, winner) in enumerate([(1, 0, 2), (1, 0, 2), (1, 4, 2), (-1, 0, 1)]):
+                registry.register_score(factory(weight, offset), "weighted", replace=True)
+                f = self.flow(td, resume=bool(n))
+                try:
+                    r = f.step("sweep", measure, variants=[{"i": 1}, {"i": 2}], score="weighted")
+                    self.assertEqual(r.selected.params["i"], winner)
+                    self.assertEqual(r.selected.score, weight * winner + offset)
+                    self.assertEqual(sorted(calls), [1, 2])
+                    child = f.step("child", demo.fake_step(delay=0), parent=r.selected)
+                    self.assertEqual(child.selected.resumed, n in (1, 2))
+                    self.assertIs(f.head.parent, r.selected)
+                finally:
+                    f.close()
 
     def test_a_reselected_step_moves_the_result_and_retires_what_followed(self):
         from sipath.scheduler import run_chain
@@ -10104,6 +10356,29 @@ class Adaptive(unittest.TestCase):
             self.assertEqual((Adaptive.CALLS, r3.rounds[-1]["attempts"]), ([], []))  # tried before: not run again
             with self.assertRaisesRegex(ValueError, "nothing to extend"):
                 f2.extend("cts", self.step, [{}])
+
+    def test_proposal_bindings_invalidate_rounds_without_repeating_baseline(self):
+        from sipath import designfile, registry
+
+        def factory(target, offset=0):
+            def propose(flow, selected, options, *, adjust=offset):
+                return [({"density": round(target + adjust, 2)}, "requested")]
+            return propose
+
+        cases = [(0.6, 0, [None, 0.6]), (0.6, 0, []), (0.65, 0, [0.65]), (0.65, 0.05, [0.7])]
+        with tempfile.TemporaryDirectory() as td, unittest.mock.patch.dict(registry.ADAPTERS):
+            for i, (target, offset, calls) in enumerate(cases):
+                registry.register_adapter("place", factory(target, offset), replace=True)
+                f = ResumeIntegrity().flow(td, resume=bool(i))
+                try:
+                    Adaptive.CALLS.clear()
+                    item = {"step": "place", "score": "setup_wns", "adapt": {"rounds": 1}}
+                    designfile.run_items(f, [("place", "place", self.step, item)])
+                    self.assertEqual(Adaptive.CALLS, calls)
+                    self.assertEqual(f.head.params["density"], round(target + offset, 2))
+                    self.assertEqual(len(f.steps["place"].rounds), 1)
+                finally:
+                    f.close()
 
     def test_changed_adaptation_reuses_only_the_baseline(self):
         from sipath import designfile, registry
@@ -12407,6 +12682,48 @@ class SynthesisWorkerBudget(unittest.TestCase):
 
 
 class ReleaseQualification(unittest.TestCase):
+    def test_release_and_runtime_reject_partial_or_conflicting_precheck_inventory(self):
+        from copy import deepcopy
+        from pathlib import Path
+        from sipath import toolchain as tc
+        from sipath.tools.image_release import release_refs
+
+        lock = tc.lock()
+        for version in (1, 2):
+            base = deepcopy(lock["images"]["sipath"])
+            if version == 2:
+                ihp = lock["pdks"]["ihp-sg13g2"]["version"]
+                for record in base["qualified"].values():
+                    record["record_version"] = 2
+                    record["pdks"]["ihp-sg13g2"] = dict(version=ihp, locked=ihp, match=True, missing_libraries=[])
+            rev = base["qualified"]["amd64"]["source_commit"]
+            repo = base["ref"].split("@")[0]
+            with tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                for arch, record in base["qualified"].items():
+                    (root / f"ref-{arch}.txt").write_text(record["image"])
+                    _write_json(root / f"qualification-{arch}.json", record)
+                self.assertEqual(len(release_refs(root, repo, rev)), 2)
+                for arch, record in base["qualified"].items():
+                    path = root / f"qualification-{arch}.json"
+                    for edit in (lambda r: r.update(passed=["lvs"]),
+                                 lambda r: r["passed"].remove("klayout_feol"),
+                                 lambda r: r["skipped"].append("klayout_feol"),
+                                 lambda r: r["passed"].append("lvs"),
+                                 lambda r: r["passed"].append("unknown"),
+                                 lambda r: r["passed"].append([]),
+                                 lambda r: r.update(version=[]),
+                                 lambda r: r.update(failed=["xor"])):
+                        entry = deepcopy(base)
+                        bad = entry["qualified"][arch]
+                        edit(bad["openframe_precheck"])
+                        self.assertFalse(tc.qualification_evidence(bad, bad["image"], entry["tools"]))
+                        self.assertIsNone(tc.qualified_record(entry, "linux/" + arch))
+                        _write_json(path, bad)
+                        with self.assertRaises(ValueError):
+                            release_refs(root, repo, rev)
+                    _write_json(path, record)
+
     def test_producer_release_and_runtime_agree_on_qualification(self):
         from copy import deepcopy
         from sipath import toolchain as tc

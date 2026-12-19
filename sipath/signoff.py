@@ -403,10 +403,20 @@ def parse_lyrdb(path: str, owners: dict | None = None, top: str | None = None) -
     counted by the owner of the cell they are reported in (``by_owner``): a
     marker in ``top`` is the design's own geometry ("top"); one inside a cell
     belongs to whoever supplied that cell (a macro, a library)."""
-    root = ET.parse(path).getroot()
+    try:
+        root = ET.parse(path).getroot()
+    except (ET.ParseError, OSError) as exc:
+        raise SignoffError(f"cannot read KLayout report {path}: {exc}") from exc
+    if root.tag != "report-database" or len(root.findall("items")) != 1:
+        raise SignoffError(f"invalid KLayout report {path}: expected report-database with exactly one items element")
+    tops = root.findall("top-cell")
+    if top is not None and (len(tops) != 1 or (tops[0].text or "").strip() != top):
+        raise SignoffError(f"invalid KLayout report {path}: expected top-cell {top!r}")
     items = root.find("items")
+    if (items.text or "").strip() or any(it.tag != "item" or (it.tail or "").strip() for it in items):
+        raise SignoffError(f"invalid KLayout report {path}: unexpected content in items")
     by_rule, by_owner, owner_rules = {}, {}, {}
-    for it in (items if items is not None else []):
+    for it in items:
         rule = (it.findtext("category") or "?").strip("'")
         by_rule[rule] = by_rule.get(rule, 0) + 1
         if owners is not None:
@@ -1228,6 +1238,15 @@ def _route_widths(ctx) -> dict:
     return {name: int(w) / dbu for name, w, *_ in ops.tech_db(ctx.session)[0] if int(w) > 0}
 
 
+def _plugin_result(fn, ctx, summary, name, required):
+    """Give the plugin a private view and retain its result at callback return."""
+    from copy import deepcopy
+    from .verdict import validate_check_result
+    result = deepcopy(fn(ctx, deepcopy(summary)))
+    validate_check_result(name, result, required=required)
+    return result
+
+
 def run(ctx) -> dict:
     """All signoff checks on the parent's final database; returns the summary."""
     d, s, p = ctx.design, ctx.session, ctx.params
@@ -1437,9 +1456,7 @@ def run(ctx) -> dict:
         if name not in checks:
             continue
         t = time.time()
-        res = fn(ctx, summary)
-        from .verdict import validate_check_result
-        validate_check_result(name, res, required=name in required)
+        res = _plugin_result(fn, ctx, summary, name, name in required)
         summary[name] = res
         timings[name] = round(time.time() - t, 1)
         if not res["pass"]:

@@ -105,9 +105,22 @@ def hardened_entry(vdir: str) -> dict:
     if not os.path.isfile(path):
         raise FileNotFoundError(f"{vdir}: no macro.yaml (harden the macro first: python3 -m sipath harden ...)")
     macros = read_file(path).get("macros") or []
-    if len(macros) != 1:
-        raise ValueError(f"{path}: expected one macro entry, found {len(macros)}")
-    return macros[0]
+    if not isinstance(macros, list) or len(macros) != 1 or not isinstance(macros[0], dict):
+        raise ValueError(f"{path}: expected one macro entry")
+    entry = macros[0]
+    if "signoff" in entry:
+        status = entry["signoff"]
+        if not isinstance(status, dict) or type(status.get("pass")) is not bool:
+            raise ValueError(f"{path}: signoff must be a mapping with a Boolean pass")
+        if "attempt" in status and (not isinstance(status["attempt"], str) or not status["attempt"].strip()):
+            raise ValueError(f"{path}: signoff.attempt must be a nonempty string")
+        for field in ("checked_by", "failures"):
+            values = status.get(field, [])
+            if not isinstance(values, list) or not all(isinstance(item, str) for item in values):
+                raise ValueError(f"{path}: signoff.{field} must be a list of strings")
+        if status["pass"] and status.get("failures"):
+            raise ValueError(f"{path}: signoff.pass contradicts the recorded failures")
+    return entry
 
 
 def design_from_dict(data: dict, base: str) -> Design:
@@ -137,6 +150,7 @@ def design_from_dict(data: dict, base: str) -> Design:
     kw["rtl"] = [_path(base, p) for p in data.get("rtl", [])]
     kw["rtl_verilog"] = [_path(base, p) for p in data.get("rtl_verilog", [])]
     kw["rtl_blackboxes"] = [_path(base, p) for p in data.get("rtl_blackboxes", [])]
+    kw["rtl_data"] = [_path(base, p) for p in data.get("rtl_data", [])]
     kw["rtl_includes"] = [_path(base, p) for p in data.get("rtl_includes", [])]
     kw.setdefault("netlist", None)
     kw["pads"] = [Pad(**p) for p in data.get("pads", [])]
@@ -150,7 +164,7 @@ def design_from_dict(data: dict, base: str) -> Design:
             got = hardened_entry(vdir)
             m["view_digests"] = _published_views(vdir, got, m)
             child = got.get("signoff")  # the child's own verdict, in views SiPath made (#101)
-            if isinstance(child, dict) and child.get("pass") is False:
+            if child is not None and not child["pass"]:
                 what = (f"macro {m.get('inst')}: its views ({vdir}) come from a signoff that failed "
                         f"({child.get('attempt')}: {'; '.join(child.get('failures') or [])[:300]})")
                 if not allow_failed:
@@ -512,7 +526,7 @@ def _flow_step(flow, name, ref, fn, item, parent, score):
     policy = None
     if item.get("adapt"):
         propose = registry.adapter(ref)
-        policy = fingerprint.digest({"step": ref, "adapter": fingerprint.step_code(propose),
+        policy = fingerprint.digest({"step": ref, "adapter": fingerprint.step_code(propose, checker=True),
                                      "options": {**getattr(propose, "options", {}), **options}})
         score = score or "hotspots_then_wns"
     previous = flow.steps.get(name)

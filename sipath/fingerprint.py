@@ -109,6 +109,22 @@ def _include_names(text):
         yield None
 
 
+_MEMORY_TOKEN = re.compile(_RTL_TOKEN.pattern + r"|\$readmem[hb]\b", re.S)
+_MEMORY_ARG = re.compile(r'\s*\(\s*"([^"\\]+)"\s*,')
+
+
+def _memory_names(text):
+    """A literal first argument or None for an expression requiring the frontend."""
+    text = re.sub(r"\\\r?\n", "", text)
+    if "$readmem" not in text:
+        return
+    text = _RTL_TOKEN.sub(lambda m: " " if m[0].startswith("/") else m[0], text)
+    for token in _MEMORY_TOKEN.finditer(text):
+        if token.group().startswith("$"):
+            match = _MEMORY_ARG.match(text, token.end())
+            yield match[1] if match else None
+
+
 def _rtl_include_files(design, *, unresolved=None) -> list[str]:
     """Trace literal includes; conservatively scan roots for dynamic includes.
 
@@ -136,6 +152,13 @@ def _rtl_include_files(design, *, unresolved=None) -> list[str]:
                 text = fh.read()
         except OSError:
             continue  # explicit input validation reports missing source files
+        for memory in _memory_names(text):
+            # Data is terminal, even when a ROM image contains Verilog-looking text.
+            # Relative names can resolve from a tool's private working directory.
+            if memory:
+                dependencies.update(os.path.abspath(os.path.join(root, memory)) for root in [local, *roots])
+            if unresolved is not None and (not memory or not os.path.isabs(memory) or not os.path.isfile(memory)):
+                unresolved.add(source)
         for name in _include_names(text):
             if name is None:
                 fallback = True
@@ -327,7 +350,7 @@ def _bound(value):
 
 
 def step_code(fn, *, checker=False) -> str | None:
-    """Follow wrappers and partials. Include the effective policy of registered checkers."""
+    """Follow wrappers and partials. Include effective bindings for registered callbacks when requested."""
     try:
         return _callable_code(fn, checker)
     except (TypeError, ValueError, RecursionError):
