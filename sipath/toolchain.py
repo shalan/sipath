@@ -17,6 +17,11 @@ import os
 import platform
 import re
 
+if __package__:
+    from .precheck_inventory import PRECHECK_INVENTORIES, precheck_inventory_error
+else:  # tools/image_release.py runs directly on the publish runner.
+    from precheck_inventory import PRECHECK_INVENTORIES, precheck_inventory_error
+
 LOCK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "toolchain.json")
 
 def lock() -> dict:
@@ -52,10 +57,19 @@ def precheck_passed(record, image):
     result = record.get("openframe_precheck")
     if not isinstance(result, dict):
         return False
+    if result.get("image") != image or result.get("pass") is not True or result.get("failed", []) != []:
+        return False
     passed, skipped = result.get("passed"), result.get("skipped")
-    return (result.get("image") == image and result.get("pass") is True
-            and isinstance(passed, list) and "lvs" in passed
-            and isinstance(skipped, list) and "lvs" not in skipped and not result.get("failed"))
+    if not all(isinstance(group, list) and all(isinstance(name, str) for name in group)
+               for group in (passed, skipped)):
+        return False
+    names = passed + skipped
+    version = result.get("version")
+    # Full qualification never opts out of a required check. Only Magic DRC
+    # is optional in the default OpenFrame profile.
+    if precheck_inventory_error(version, passed) or len(names) != len(set(names)):
+        return False
+    return set(names) <= PRECHECK_INVENTORIES[version]
 
 
 def qualification_evidence(record, runtime, tools):

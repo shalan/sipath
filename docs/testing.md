@@ -99,7 +99,10 @@ installed PDK revisions alongside the version checks.
 The producer, release job and runtime validate the same suite membership,
 class results, executable paths, locked versions, PDK evidence and runtime
 image. Full records also require native platform evidence and a successful
-OpenFrame precheck including LVS. Promotion checks the source commit against
+OpenFrame precheck with every mandatory result in the passing list, including
+LVS. The versioned inventory allows optional Magic DRC to be absent or skipped.
+Unknown, duplicated, conflicting or failed checks invalidate the record.
+Promotion checks the source commit against
 the build. A later checkout can consume a previously qualified release.
 Version 2 records include every locked PDK variant. Only the original
 qualification revision may use the earlier schema with both SKY130 variants.
