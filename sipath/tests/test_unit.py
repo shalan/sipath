@@ -6940,13 +6940,36 @@ class ExecutableDocs(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertIn("plan for gcd8", r.stdout)
 
+    def run_documented_plan(self, args, cwd):
+        import subprocess
+        plan = [] if "--plan" in args else ["--plan"]
+        return subprocess.run([sys.executable, "-m", "sipath", "run", *plan, *args],
+                              env=dict(os.environ, PYTHONPATH=self.ROOT), cwd=cwd,
+                              capture_output=True, text=True, timeout=120)
+
+    def test_documented_plan_rejects_unknown_example_and_options(self):
+        with tempfile.TemporaryDirectory() as td:
+            self.assertEqual(self.run_documented_plan(["gcd8"], td).returncode, 0)
+            for args in (["gcd8_macro_route_search__typo"], ["gcd8", "runs/demo", "--no-such-flag"]):
+                with self.subTest(args=args):
+                    self.assertNotEqual(self.run_documented_plan(args, td).returncode, 0)
+
     def test_documented_commands_exist_and_run_commands_plan(self):
         import re
         import shlex
-        import subprocess
+        from pathlib import Path
         with open(os.path.join(self.ROOT, "sipath", "__main__.py")) as fh:
             main = fh.read()
         known = set(re.findall(r'cmd == "([a-z-]+)"', main)) | {"draw", "render"}
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        # Run the printed paths and switches in isolation. Only the reader's
+        # first recipe needs a fixture. Unknown names go to the real CLI.
+        (root / "sipath").mkdir()
+        (root / "sipath/examples").symlink_to(Path(self.ROOT) / "sipath/examples", target_is_directory=True)
+        guide = os.path.join("docs", "examples.md")
+        (root / "my_gcd8.yaml").write_text(next(body for f, _, body in self.blocks("yaml") if f == guide))
         planned = 0
         for f, line, body in self.blocks("bash") + self.blocks("sh"):
             for ln in body.replace("\\\n", " ").splitlines():
@@ -6957,16 +6980,8 @@ class ExecutableDocs(unittest.TestCase):
                 self.assertIn(m.group(1), known, f"{f}:{line}: `sipath {m.group(1)}` is not a command")
                 if m.group(1) != "run":
                     continue
-                args = shlex.split(m.group(2))
-                design = args[0] if args else ""
-                path = design if os.path.isfile(os.path.join(self.ROOT, design)) else \
-                    os.path.join(self.ROOT, "sipath", "examples", design + ".yaml")
-                if not os.path.isfile(os.path.join(self.ROOT, path)):
-                    continue  # a design of the reader's (my.yaml)
-                keep = [a for a in args if a in ("--explore",)]
-                r = subprocess.run([sys.executable, "-m", "sipath", "run", path, os.path.join(self.ROOT, "runs", "_docplan"),
-                                    *keep, "--plan"], capture_output=True, text=True, cwd=self.ROOT, timeout=120)
-                self.assertEqual(r.returncode, 0, f"{f}:{line}: {ln}\n{r.stdout[-800:]}{r.stderr[-800:]}")
+                r = self.run_documented_plan(shlex.split(m.group(2)), root)
+                self.assertEqual(r.returncode, 0, f"{f}:{line}: {ln}\\n{r.stdout[-800:]}{r.stderr[-800:]}")
                 self.assertIn("plan for", r.stdout)
                 planned += 1
         self.assertGreater(planned, 3)

@@ -19,7 +19,8 @@ Part of the [SiPath documentation](../README.md#documentation).
   and `sh` blocks. It plans shipped designs and recreates
   [recipe 1](examples.md#1-rtl-to-a-signed-off-layout) in a temporary
   checkout layout, checks the input paths and runs the printed plan.
-  Other reader-created files are skipped. Planning does not run the EDA
+  The run examples keep their printed flags in a temporary checkout
+  layout. An unknown example or flag fails the test. Planning does not run the EDA
   tools or verify the final layout. The MCP session of
   [recipe 13](examples.md#13-driving-a-run-from-an-agent-mcp) runs as printed
   on gcd8, through signoff and its ECO (live, `LiveDocs`); and the tutorial
