@@ -659,6 +659,16 @@ def _verify_chain(chain, execution, notes, step_checks=None):
             omitted += [f"{c} (not among the signoff checks)" for c in missing]
     if rtl and "equivalence" not in checks and not any(o.startswith("equivalence") for o in omitted):
         omitted.append("equivalence (synthesis recorded no result)")
+    # The first local attempt of a legacy continuation can name a producer
+    # absent from the graph. Later layout changes cannot resolve this gap.
+    if chain and chain[0].get("parent"):
+        child, parent = chain[0]["id"], chain[0]["parent"]
+        detail = f"{child} is missing ancestor {parent}. Only the recorded part of the chain can be verified."
+        notes.append(detail)
+        key = f"missing ancestor ({parent})"
+        while key in checks:  # keep any identically named plugin result
+            key = "ancestry: " + key
+        checks[key] = dict(status="inconclusive", required=True, attempt=child, detail=detail)
     statuses = [(c["status"], c["required"]) for c in checks.values()]
     if not checks:
         verification = "completed"
