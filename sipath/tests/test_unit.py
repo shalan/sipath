@@ -5474,6 +5474,24 @@ class Prerequisites(unittest.TestCase):
         self.assertIn("place needs floorplan", problems[0])
         self.assertIn("power_grid", problems[0])
 
+    def test_mcp_first_step_uses_design_capabilities(self):
+        from sipath import mcp_server
+        for mode, step in (("layout", "extract"), ("netlist", "floorplan"), ("rtl", "synth")):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as td:
+                d = Design("fake", "fake", None if mode == "rtl" else "x.v", "x.sdc", "macro",
+                           rtl=["x.v"] if mode == "rtl" else [], layout="x.odb" if mode == "layout" else None)
+                f = Flow(d, sky130hd("/p"), td, demo.fake_factory(), validate_inputs=False)
+                s = mcp_server.Server()
+                s.runs["r1"] = {"flow": f, "job": None}
+                with unittest.mock.patch.object(s, "_job") as job:
+                    if mode != "layout":
+                        with self.assertRaisesRegex(mcp_server.ToolError, "extract needs"):
+                            s.run_step("r1", "extract")
+                        job.assert_not_called()
+                    s.run_step("r1", step)
+                    job.assert_called_once()
+                f.close()
+
     def test_mcp_refuses_before_the_job_starts(self):
         from sipath import mcp_server
         from sipath.mcp_server import ToolError
@@ -12043,7 +12061,7 @@ class McpJobs(unittest.TestCase):
                          {"step": "place", "parent": "x.9"}):
                 with self.assertRaises(ToolError, msg=args):
                     s.run_step("r1", **args)
-            with self.assertRaisesRegex(ToolError, "'synth' or 'floorplan'"):
+            with self.assertRaisesRegex(ToolError, "cts needs"):
                 s.run_step("r1", step="cts")
             for ops in ([], [{"op": "resize", "inst": "u1"}], [{"op": "delete"}]):
                 f.attempts.append(Attempt("p.0", "p", 0, {}, None, td, status="selected"))
