@@ -2,8 +2,10 @@
 
 Part of the [SiPath documentation](../README.md#documentation).
 
-The `signoff` step (`sipath/signoff.py`) checks the final database; every
-check can also run as a step of its own.
+The `signoff` step (`sipath/signoff.py`) checks the final database. Each
+check can also run as a step of its own. The deck names and nine timing
+corners below describe SKY130A. [IHP SG13G2](pdks-and-runtimes.md#pdks)
+uses its own full-device LVS deck and three timing corners.
 
 - **GDS.** The routed DEF streamed with every cell's layout, supply nets
   labelled. A cell no GDS defines (a LEF-only macro) makes DRC/LVS impossible
@@ -199,7 +201,9 @@ counts), into MCP's `run_step` result, and as the CLI's last line.
   covers the chain up to the latest step that selected an attempt.
 - **Verification:** `passed` (every check that ran passed and the standard
   ones all ran: equivalence for an RTL design, and every check signoff
-  requires by default), `failed` (a required check failed, also when
+  requires by default). A passing equivalence check can cover a finite
+  cycle or sample bound. Read its method and detail before claiming a proof.
+  Other outcomes include `failed` (a required check failed, also when
   `fail_on_violation: false` let the step pass), `inconclusive` (nothing
   failed, something could not be decided: an equivalence timeout),
   `omitted` (nothing failed or undecided, but standard checks did not run: no
