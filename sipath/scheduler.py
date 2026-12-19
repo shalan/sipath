@@ -700,7 +700,7 @@ class Flow:
         unknown_decks = self.inputs.get("unverified_decks", [])
         legacy_sources = self.inputs.get("sourced_sdc") and not (g.get("inputs") or {}).get("sourced_sdc")
         if unknown or unknown_rtl or legacy_sources:
-            reason = ("unverified RTL includes in " + ", ".join(unknown_rtl) if unknown_rtl
+            reason = ("unverified RTL dependencies in " + ", ".join(unknown_rtl) if unknown_rtl
                       else "unverified Tcl dependencies in " + _unverified_sdc(self.design, unknown) if unknown
                       else "earlier graph did not fingerprint sourced constraints")
             self.input_changes.append(reason)

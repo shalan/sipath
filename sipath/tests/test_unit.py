@@ -102,6 +102,62 @@ class RtlIncludeDependencies(unittest.TestCase):
             nested.write_text("`define MASK 255\n")
             self.assertNotEqual(before, {p: file_hash(p) for p in _rtl_include_files(design)})
 
+    def test_memory_initialization_tracks_data_through_headers_and_resume(self):
+        from pathlib import Path
+        from sipath import designfile
+        with tempfile.TemporaryDirectory() as td:
+            v, hdr, rom, aux = [Path(td, name) for name in ("top.v", "mem.vh", "rom.hex", "other.bin")]
+            v.write_text('`include "mem.vh"\n// $readmemh(bogus)\nstring s = "$readmemb(unused)";\n')
+            hdr.write_text(f'initial $readmemh /* init */ ("{rom}", buf, 0, 7);\n')
+            rom.write_text("00\n")
+            aux.write_text("01\n")
+            d = designfile.design_from_dict(dict(name="top", top="top", mode="macro", pdk="sky130A",
+                                                  sdc="top.sdc", rtl=["top.v"], rtl_data=["other.bin"]), td)
+            d.netlist, d.floorplan_def = "x.v", "x.def"  # fake checkpoint loader
+            self.assertIn(str(aux), d.input_files())
+
+            def start(resume):
+                f = Flow(d, sky130hd("/p"), str(Path(td, "run")), demo.fake_factory(),
+                         validate_inputs=False, resume=resume)
+                self.addCleanup(f.close)
+                return f
+
+            f = start(False)
+            self.assertNotIn("unverified_rtl", f.inputs)
+            self.assertIn(str(rom), f.inputs["files"])
+            a = f.step("build", demo.fake_step(delay=0)).selected
+            f.close()
+            same = start(True)
+            self.assertTrue(same.step("build", demo.fake_step(delay=0)).selected.resumed)
+            rom.write_text("ff\n")
+            with self.assertRaisesRegex(ValueError, "rom.hex changed"):
+                same.fork(a.id, str(Path(td, "fork")))
+            same.close()
+            changed = start(True)
+            self.assertFalse(changed.step("build", demo.fake_step(delay=0)).selected.resumed)
+            self.assertNotEqual(f.inputs["digest"], changed.inputs["digest"])
+
+    def test_binary_memory_and_unresolved_first_argument(self):
+        from pathlib import Path
+        from sipath.fingerprint import _rtl_include_files
+        with tempfile.TemporaryDirectory() as td:
+            top, data = Path(td, "top.v"), Path(td, "data.bin")
+            data.write_text("01")
+            d = types.SimpleNamespace(rtl=[str(top)])
+            for arg, opaque in [(f'"{data}"', False), ('"data.bin"', True), ('"missing"', True),
+                                ('FILE', True), ('{"prefix", x}', True), (f'"{data}" + suffix', True)]:
+                top.write_text(f'initial $readmemb({arg}, ram);')
+                unknown = set()
+                files = _rtl_include_files(d, unresolved=unknown)
+                self.assertEqual(bool(unknown), opaque, arg)
+                if not opaque:
+                    self.assertIn(str(data), files)
+            data.unlink()
+            unknown.clear()
+            top.write_text(f'initial $readmemb("{data}", ram);')
+            _rtl_include_files(d, unresolved=unknown)
+            self.assertIn(str(top), unknown)
+
     def test_opaque_header_disables_resume_and_fork(self):
         from pathlib import Path
         with tempfile.TemporaryDirectory() as td:

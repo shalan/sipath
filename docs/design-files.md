@@ -244,3 +244,14 @@ under the include roots and visited source directories. A macro can expand
 to a file outside those roots, so SiPath records `unverified_rtl` and
 disables resume reuse and forking until the include can be resolved.
 Literal filenames remain traceable through comments and line continuations.
+
+### RTL data files
+
+List additional inputs such as ROM images in `rtl_data: [rom/boot.hex]`.
+Paths are relative to the design file and are validated, mounted and hashed.
+This declaration does not rewrite filenames inside Verilog. SiPath also
+tracks literal `$readmemh` and `$readmemb` operands in RTL and nested
+headers. An existing absolute literal allows reuse. For a relative filename,
+the frontend can search its own working directory, so reuse and forking are
+disabled. Missing files and expressions also disable reuse. Use a stable
+absolute literal and declare any additional mount needed by the frontend.
