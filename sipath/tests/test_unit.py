@@ -4303,6 +4303,26 @@ class MacroPublication(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "signoff evidence"):
                 verdict.layout_verdict(fixed)
 
+    def test_supplied_child_status_must_be_well_formed_before_any_override(self):
+        from pathlib import Path
+        from sipath import designfile
+        with tempfile.TemporaryDirectory() as td:
+            views = Path(td, "views")
+            views.mkdir()
+            for name in ("blk.lef", "blk.gds"):
+                (views / name).touch()
+            for record in (None, "failed", {}, {"pass": "false"}, {"pass": 0}, {"pass": None},
+                           {"pass": True, "attempt": []}, {"pass": True, "checked_by": "a"},
+                           {"pass": False, "failures": [None]}, {"pass": True, "failures": ["setup"]}):
+                child = dict(lef="blk.lef", gds="blk.gds", signoff=record)
+                _write_json(views / "macro.yaml", {"macros": [child]})
+                for allow in (True, False):
+                    macro = dict(inst="u0", views="views", location=[1, 2], allow_failed_signoff=allow)
+                    parent = dict(name="top", top="top", mode="macro", pdk="sky130A", netlist="n.v",
+                                  sdc="s.sdc", macros=[macro])
+                    with self.subTest(record=record, allow=allow), self.assertRaisesRegex(ValueError, "signoff"):
+                        designfile.design_from_dict(parent, td)
+
     def test_a_parent_refuses_child_views_of_a_failed_signoff_unless_allowed(self):
         """#101: views SiPath made record the child's verdict in macro.yaml; a parent refuses failed ones
         unless the macro says allow_failed_signoff; views without the record (older, or not SiPath's) load."""

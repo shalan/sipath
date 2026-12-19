@@ -760,7 +760,10 @@ Unverifiable runner bindings force a new ECO attempt.
   also runs after a signoff
   that failed (with `fail_on_violation: false`), with a warning and
   `views_signoff_passed: false`; a parent then refuses those views unless
-  the macro sets `allow_failed_signoff: true`. `harden` makes the views last
+  the macro sets `allow_failed_signoff: true`. Legacy views may omit the
+  signoff record. A supplied record must have a Boolean `pass` and valid
+  details. The override applies only to a well-formed failed result.
+  `harden` makes the views last
   (a flow that goes on after its `views` step has it moved to its end) and
   publishes them only when they are the selected head, the run's
   verdict has no failed or stale required check, their signoff passed
