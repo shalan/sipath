@@ -4,11 +4,11 @@ import json
 from pathlib import Path
 
 if __package__:
-    from ..toolchain import full_qualification, lock
+    from ..toolchain import distinct_children, full_qualification, lock
 else:  # The publish job runs this file directly, without installing SiPath or its dependencies.
     import sys
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    from toolchain import full_qualification, lock
+    from toolchain import distinct_children, full_qualification, lock
 
 
 def release_refs(directory, repository, revision):
@@ -21,7 +21,7 @@ def release_refs(directory, repository, revision):
                 or not full_qualification(record, ref, "linux/" + arch, lock()["images"]["sipath"]["tools"], revision)):
             raise ValueError(f"{arch}: incomplete or inconsistent native qualification for {ref!r}")
         refs.append(ref)
-    if refs[0] == refs[1]:
+    if not distinct_children(refs):
         raise ValueError("both platforms identify the same child manifest")
     return refs
 
