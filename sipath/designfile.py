@@ -513,7 +513,7 @@ def _flow_step(flow, name, ref, fn, item, parent, score):
     policy = None
     if item.get("adapt"):
         propose = registry.adapter(ref)
-        policy = fingerprint.digest({"step": ref, "adapter": fingerprint.step_code(propose),
+        policy = fingerprint.digest({"step": ref, "adapter": fingerprint.step_code(propose, checker=True),
                                      "options": {**getattr(propose, "options", {}), **options}})
         score = score or "hotspots_then_wns"
     previous = flow.steps.get(name)
