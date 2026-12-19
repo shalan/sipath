@@ -2,7 +2,12 @@
 
 Part of the [SiPath documentation](../README.md#documentation).
 
-Found by running it:
+For setup errors, failed checks or an interrupted run, start with
+[troubleshooting](troubleshooting.md). If OpenROAD stopped during repair,
+see [how to capture a replay](troubleshooting.md#capture-a-failure-during-global-route-repair).
+
+## Known tool behavior
+
 - `place_pins -random` is a no-op: automatic pins are placed provisionally at
   floorplan without it, and again after global placement.
 - `write_timing_model -scene <c>`, with several corners defined, takes
