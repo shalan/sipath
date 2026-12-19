@@ -149,14 +149,36 @@ def design_from_dict(data: dict, base: str) -> Design:
             vdir = _path(base, m.pop("views"))
             got = hardened_entry(vdir)
             m["view_digests"] = _published_views(vdir, got, m)
-            child = got.get("signoff")  # the child's own verdict, in views SiPath made (#101)
-            if isinstance(child, dict) and child.get("pass") is False:
-                what = (f"macro {m.get('inst')}: its views ({vdir}) come from a signoff that failed "
-                        f"({child.get('attempt')}: {'; '.join(child.get('failures') or [])[:300]})")
-                if not allow_failed:
-                    raise ValueError(f"{what}; set allow_failed_signoff: true on the macro to use them anyway")
-                import logging
-                logging.getLogger("sipath").warning("%s: used (allow_failed_signoff)", what)
+            if "signoff" in got:
+                child = got["signoff"]  # the child's own verdict, in views SiPath made (#101)
+                if not isinstance(child, dict):
+                    raise ValueError(
+                        f"macro {m.get('inst')}: malformed signoff metadata in views ({vdir}): expected a mapping"
+                    )
+                passed = child.get("pass")
+                if not isinstance(passed, bool):
+                    raise ValueError(
+                        f"macro {m.get('inst')}: malformed signoff metadata in views ({vdir}): 'pass' must be a boolean"
+                    )
+                attempt = child.get("attempt")
+                if attempt is not None and not isinstance(attempt, str):
+                    raise ValueError(
+                        f"macro {m.get('inst')}: malformed signoff metadata in views ({vdir}): 'attempt' must be a string"
+                    )
+                failures = child.get("failures")
+                if failures is not None and (
+                    not isinstance(failures, list) or not all(isinstance(f, str) for f in failures)
+                ):
+                    raise ValueError(
+                        f"macro {m.get('inst')}: malformed signoff metadata in views ({vdir}): 'failures' must be a list of strings"
+                    )
+                if passed is False:
+                    what = (f"macro {m.get('inst')}: its views ({vdir}) come from a signoff that failed "
+                            f"({attempt}: {'; '.join(failures or [])[:300]})")
+                    if not allow_failed:
+                        raise ValueError(f"{what}; set allow_failed_signoff: true on the macro to use them anyway")
+                    import logging
+                    logging.getLogger("sipath").warning("%s: used (allow_failed_signoff)", what)
             for k in ("lef", "gds", "cdl", "lib", "lvs", "supplies"):
                 if m.get(k) is None and got.get(k) is not None:
                     m[k] = got[k]

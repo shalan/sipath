@@ -4247,6 +4247,40 @@ class MacroPublication(unittest.TestCase):
                         with self.assertRaisesRegex(ValueError, "failed.*allow_failed_signoff"):
                             designfile.design_from_dict(data, td)
 
+    def test_a_parent_rejects_malformed_child_signoff_metadata(self):
+        """#398: malformed signoff metadata in child macro.yaml is rejected even with allow_failed_signoff."""
+        from sipath import designfile
+        with tempfile.TemporaryDirectory() as td:
+            vdir = os.path.join(td, "blk")
+            os.makedirs(vdir)
+            for f in ("blk.lef", "blk.gds"):
+                open(os.path.join(vdir, f), "w").close()
+            base = {"name": "top", "top": "top", "mode": "macro", "pdk": "sky130A", "netlist": "n.v",
+                    "sdc": "s.sdc"}
+            malformed_records = (
+                "failed",
+                None,
+                {"attempt": "signoff.0", "pass": "false", "failures": ["setup: -5.9"]},
+                {"attempt": "signoff.0", "pass": 0, "failures": ["setup: -5.9"]},
+                {"attempt": "signoff.0", "pass": None, "failures": ["setup: -5.9"]},
+                {"attempt": "signoff.0", "failures": ["setup: -5.9"]},
+                {"attempt": 123, "pass": False},
+                {"attempt": "signoff.0", "pass": False, "failures": "setup: -5.9"},
+                {"attempt": "signoff.0", "pass": False, "failures": [123]},
+            )
+            for record in malformed_records:
+                for allow in (False, True):
+                    with self.subTest(record=record, allow=allow):
+                        entry = {"inst": "<instance name>", "lef": "blk.lef", "gds": "blk.gds", "lib": None,
+                                 "location": None, "lvs": "blackbox", "signoff": record}
+                        _write_json(os.path.join(vdir, "macro.yaml"), {"macros": [entry]})
+                        m = {"inst": "u0", "views": "blk", "location": [1, 2]}
+                        if allow:
+                            m["allow_failed_signoff"] = True
+                        data = dict(base, macros=[m])
+                        with self.assertRaisesRegex(ValueError, "malformed signoff metadata"):
+                            designfile.design_from_dict(data, td)
+
 
 class HardenedViewsAndFill(unittest.TestCase):
     """P2.1 views directories, P0.2 fill/density and P1.5 opt-in checks, without OpenROAD."""
