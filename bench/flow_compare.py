@@ -62,8 +62,11 @@ from sipath.toolchain import image as _locked, lock  # noqa: E402
 FLOWS = ("sipath", "orfs", "librelane")
 WORKLOADS = os.path.join(ROOT, "bench", "workloads")
 ORFS_FLOW = "/OpenROAD-flow-scripts/flow"
-# the judge's checks: everything SiPath signs off, with both LVS engines; none fails the judge's own run
-JUDGE_CHECKS = ["drc", "density", "lvs", "lvs_netgen", "antenna", "setup", "hold", "drv", "annotation", "unconstrained"]
+# Keep the common comparison independent of the general macro defaults.
+# The two LVS engines are alternatives, so evaluate their disjunction here.
+JUDGE_POLICY = "sky130A-layout-v2"
+JUDGE_REQUIRED = ["drc", "density", "antenna", "setup", "hold", "drv", "annotation", "unconstrained"]
+JUDGE_CHECKS = [*JUDGE_REQUIRED, "lvs", "lvs_netgen"]
 
 
 def sha256(path: str | None) -> str | None:
@@ -326,6 +329,21 @@ RUNNERS = {"sipath": run_sipath, "orfs": run_orfs, "librelane": run_librelane}
 
 
 # ------------------------------------------------------------------- judge
+def judge_blocking(report: dict) -> list[str]:
+    """Apply the comparison policy even if the producer used weaker defaults."""
+    missing = set(JUDGE_REQUIRED) - (set(report.get("checks") or []) & set(report.get("required") or []))
+    blocking = [f"missing required check: {name}" for name in sorted(missing)]
+    blocking += [msg for msg in report["failures"] if msg.partition(":")[0] not in ("lvs", "lvs_netgen")]
+    endpoints = (report.get("timing") or {}).get("unconstrained")
+    if not isinstance(endpoints, list):
+        blocking.append("unconstrained: missing endpoint evidence")
+    elif endpoints and not any(msg.startswith("unconstrained:") for msg in blocking):
+        blocking.append(f"unconstrained: {len(endpoints)} endpoints")
+    if not any((report.get(key) or {}).get("match") is True for key in ("lvs", "lvs_netgen")):
+        blocking.append("lvs: neither engine established a match")
+    return blocking
+
+
 def judge(w: dict, r: dict, d: str, budget: dict, plat: str) -> dict:
     """SiPath's extraction and signoff on the flow's routed database: the same checks for every flow."""
     import yaml
@@ -340,7 +358,8 @@ def judge(w: dict, r: dict, d: str, budget: dict, plat: str) -> dict:
               "layout": r["odb"], "sdc": w["sdc"], "core_utilization": w["core_utilization"],
               "is_core": w["is_core"], "max_route_layer": w["max_route_layer"],
               "flow": [{"step": "extract"},
-                       {"step": "signoff", "variants": [{"checks": JUDGE_CHECKS, "fail_on_violation": False}]}]}
+                       {"step": "signoff", "variants": [{"checks": JUDGE_CHECKS, "require": JUDGE_REQUIRED,
+                                                          "fail_on_violation": False}]}]}
     if excluded:
         design["allow_excluded"] = excluded
     if r.get("supply_names"):
@@ -356,7 +375,8 @@ def judge(w: dict, r: dict, d: str, budget: dict, plat: str) -> dict:
     with open(os.path.join(d, "judge.log"), "w") as f:
         rc = subprocess.run([sys.executable, "-m", "sipath", "run", path, run], cwd=ROOT, env=env, stdout=f,
                             stderr=subprocess.STDOUT).returncode
-    out = {"exit": rc, "wall_s": round(time.time() - t0, 1), "excluded_cells_waived": excluded}
+    out = {"exit": rc, "wall_s": round(time.time() - t0, 1), "excluded_cells_waived": excluded,
+           "policy": JUDGE_POLICY}
     try:
         with open(os.path.join(run, "graph.json")) as f:
             g = json.load(f)
@@ -375,16 +395,12 @@ def judge(w: dict, r: dict, d: str, budget: dict, plat: str) -> dict:
     clock = clock_check(((s.get("timing") or {}).get("sdc") or {}).get("clocks"), w["clock_port"],
                         w["clock_period_ns"])
     lvs_k, lvs_n = (s.get("lvs") or {}).get("match"), (s.get("lvs_netgen") or {}).get("match")
-    # the judge's verdict: every required check but LVS, which passes when either engine matches
-    other = [f for f in s["failures"] if f.split(":")[0] not in ("lvs", "lvs_netgen")]
-    required = set(s.get("required") or [])
-    blocking = [f for f in other if f.split(":")[0] in required]
+    blocking = judge_blocking(s)
     if clock.get("problem"):  # slack against another clock than the row's says nothing about the row
         blocking.append(f"clock: {clock['problem']}")
-    lvs_ok = bool(lvs_k or lvs_n)
     from orfs_compare import def_wirelength  # the same wirelength measure as the ORFS benchmark
     final_def = os.path.join(ok["signoff"]["dir"], f"{w['top']}.def")
-    return {**out, "pass": not blocking and lvs_ok, "failures": s["failures"], "blocking": blocking,
+    return {**out, "pass": not blocking, "failures": s["failures"], "blocking": blocking,
             "clock": clock, "inputs": {"sdc": w["sdc"], "sdc_sha256": sha256(w["sdc"])},
             "drc": (s.get("drc") or {}).get("count"), "density": (s.get("density") or {}).get("count"),
             "lvs_klayout": lvs_k, "lvs_netgen": lvs_n, "antenna": (s.get("antenna") or {}).get("violations"),

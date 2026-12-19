@@ -13635,6 +13635,21 @@ class FlowComparison(unittest.TestCase):
         self.assertEqual((w["clock_period_ns"], os.path.basename(w["sdc_source"])), (8.0, "constraint.sdc"))
         self.assertTrue(all(os.path.isfile(p) for p in w["rtl"] + [w["tuned"]["orfs"]["FASTROUTE_TCL"]]))
 
+    def test_judge_requires_endpoint_evidence_and_either_lvs_match(self):
+        import flow_compare as fc
+        self.assertIn("unconstrained", fc.JUDGE_REQUIRED)
+        good = dict(checks=fc.JUDGE_CHECKS, required=fc.JUDGE_REQUIRED, failures=["lvs: mismatch"],
+                    timing={"unconstrained": []}, lvs={"match": False}, lvs_netgen={"match": True})
+        self.assertEqual(fc.judge_blocking(good), [])
+        self.assertEqual(fc.judge_blocking(dict(good, lvs={"match": True}, lvs_netgen={"match": False},
+                                                failures=["lvs_netgen: mismatch"])), [])
+        for change in ({"timing": {"unconstrained": ["result[0]"]}}, {"timing": {}},
+                       {"failures": ["unconstrained: 8 endpoints"]},
+                       {"required": [c for c in fc.JUDGE_REQUIRED if c != "unconstrained"]},
+                       {"checks": []}, {"lvs_netgen": {"match": False}}, {"lvs_netgen": {"match": "false"}}):
+            with self.subTest(change=change):
+                self.assertTrue(fc.judge_blocking({**good, **change}))
+
     def test_the_judge_checks_the_clock_the_sdc_actually_declares(self):
         """#125: the period a row advertises must be the period of the clock on its clock port, after the SDC is
         evaluated. A rewritten but unused ``set clk_period`` with a literal 10 ns clock fails a 4 ns row."""
