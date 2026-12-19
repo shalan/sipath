@@ -4536,6 +4536,33 @@ class ExploreMode(unittest.TestCase):
         self.assertEqual([s["step"] for s in designfile.explore_flow([{"step": "synth"}, {"step": "place"}])],
                          ["synth", "place", "ppa"])
 
+    def test_explore_search_and_macro_only_examples(self):
+        from pathlib import Path
+        from sipath import designfile
+        root = Path(__file__).resolve().parents[1] / "examples"
+        for design in ("openframe_gcd8_route_search", "gcd8_macro_route_search"):
+            p = designfile.plan(str(root / (design + ".yaml")), explore=True)
+            self.assertEqual(p["problems"], [])
+            self.assertEqual(p["steps"][-1]["step"], "route_digital")
+            self.assertTrue(p["steps"][-1]["decides"])
+            self.assertTrue(any("global routing" in n for n in p["notes"]))
+        p = designfile.plan(str(root / "sram8.yaml"), explore=True)
+        self.assertEqual(p["steps"][-1]["step"], "macros")
+        self.assertTrue(any("before standard-cell placement" in n for n in p["notes"]))
+
+    def test_explore_aliases_and_dropped_finalist_verification(self):
+        from sipath import designfile
+        spec = [dict(step="place", keep=2, decide_at="rc", decide_score="setup_wns",
+                     verify_at="check", finalists=1), dict(step="grt", fn="route_digital"),
+                dict(step="rc", fn="extract"), dict(step="check", fn="signoff")]
+        notes = []
+        steps = designfile.explore_flow(spec, notes=notes)
+        self.assertEqual(steps[0], dict(step="place", keep=2, decide_at="grt", decide_score="setup_wns"))
+        self.assertEqual(len(notes), 2)
+        self.assertEqual(spec[0]["verify_at"], "check")
+        self.assertEqual(spec[0]["decide_at"], "rc")
+        self.assertEqual(designfile.explore_flow([{"step": "ppa"}]), [{"step": "ppa"}])
+
     def test_explore_params_are_declared(self):
         from sipath.params import check
         check("route_digital", {"detailed": False})

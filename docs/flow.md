@@ -852,6 +852,12 @@ achievable period (period − WNS), fmax and a suggested `create_clock` period
 (achievable + 5%, the `ppa` step's `margin`).
 
 
+For route-aware placement searches that compare extracted setup slack,
+`--explore` keeps the branches and compares their **global-routing setup
+estimates**. The plan names the new decision step. Exploration skips
+finalist verification and reports that omission. A macro-only flow such
+as `sram8` stops at macro placement without a standard-cell PPA estimate.
+
 ## Inspecting search convergence
 
 Reports include a **Search artifact convergence** table and `convergence.json`.
