@@ -13,11 +13,14 @@ Part of the [SiPath documentation](../README.md#documentation).
   runs of the examples through OpenROAD, Yosys, KLayout and Magic, one process
   per test class, in parallel, with each class's time.
   `python3 -m unittest sipath.tests.test_sipath` runs everything in one process.
-- **Executable docs.** The documentation's code is tested, not only read:
-  every YAML block validates as a design file or a flow (step names,
-  parameters, prerequisites), every Python block compiles, every documented
-  `sipath run` makes a plan and every other documented command exists (unit
-  tests, `ExecutableDocs`); the MCP session of
+- **Executable docs.** `ExecutableDocs` scans the README and Markdown
+  guides under `docs/`, including the blog. It checks YAML design and flow
+  snippets, compiles Python blocks, and checks SiPath commands in `bash`
+  and `sh` blocks. It plans shipped designs and recreates
+  [recipe 1](examples.md#1-rtl-to-a-signed-off-layout) in a temporary
+  checkout layout, checks the input paths and runs the printed plan.
+  Other reader-created files are skipped. Planning does not run the EDA
+  tools or verify the final layout. The MCP session of
   [recipe 13](examples.md#13-driving-a-run-from-an-agent-mcp) runs as printed
   on gcd8, through signoff and its ECO (live, `LiveDocs`); and the tutorial
   notebook's first part runs on the native tools, without Docker, in the
@@ -119,7 +122,8 @@ Netgen LVS, for the same source commit and child digest on each platform.
   3.12 and 3.14: the unit tests, a check that the generated reference is
   current, and a check of the wheel's contents (what it must carry and what it
   must not). Tests that need an open_pdks tree skip there, with the reason.
-  Alongside it, `fabulous-plugin` and `bambu-plugin` test those plugins. SiFT,
+  The `fabulous-plugin`, `bambu-plugin` and `dffram-plugin` jobs test the
+  three in-tree plugins. SiFT,
   the design-for-test plugin, is tested in its own repository
   ([shalan/sift-dft](https://github.com/shalan/sift-dft)), against sipath's main.
 - **`plugin-live`** runs nightly and on manual dispatch. Separate jobs install
