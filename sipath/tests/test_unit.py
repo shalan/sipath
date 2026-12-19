@@ -5554,6 +5554,28 @@ class Verdict(unittest.TestCase):
                  "signoff": {"selected": "signoff.0" if last_selected else None, "parent": "floorplan.0"}}
         return self.graph(td, a, steps)
 
+    def test_synthesis_alias_cannot_hide_equivalence(self):
+        from sipath import verdict
+        with tempfile.TemporaryDirectory() as td:
+            g = self.chain(td, so=self.signoff(td, "full"))
+            a = g["attempts"][0]
+            g["head"] = "signoff.0"
+            a.update(step="map_gates", operation="synth", id="map_gates.0")
+            g["steps"]["map_gates"] = g["steps"].pop("synth")
+            g["steps"]["map_gates"]["selected"] = a["id"]
+            g["steps"]["floorplan"]["parent"] = g["attempts"][1]["parent"] = a["id"]
+            for result, expected in (("equivalent for 10 cycles from reset", "passed"), ("mismatch", "failed"),
+                                     ("inconclusive", "inconclusive")):
+                a["outputs"] = {"equiv": {"result": result}}
+                self.assertEqual(verdict.verify(g)["verification"], expected)
+            for params, outputs in (({"equiv": "off"}, {}), ({}, {"equiv_disabled": True})):
+                a.update(params=params, outputs=outputs)
+                v = verdict.verify(g)
+                self.assertEqual((v["verification"], v["omitted"]), ("omitted", ["equivalence (equiv: off)"]))
+            a.pop("operation")
+            a.update(params={"equiv": "off"}, outputs={"synth_script": "map.ys", "synth_log": "map.log"})
+            self.assertEqual(verdict.verify(g)["verification"], "omitted")
+
     def test_openframe_precheck_distinguishes_optional_and_missing_checks(self):
         from sipath import precheck, verdict
         # OpenFrame cf-precheck 1.3.7 project.json, reduced to the check names, statuses and skip reason.

@@ -1811,6 +1811,9 @@ def synth(ctx):
         eq = equivalence(ctx, out)
         ctx.outputs["equiv"] = eq
         ctx.metrics["equiv"] = eq["result"]
+    else:
+        # Resolved step defaults need not appear in the original variant.
+        ctx.outputs["equiv_disabled"] = True
 
 
 synth.tool = True  # the scheduler runs it without an OpenROAD process
