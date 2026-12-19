@@ -41,32 +41,6 @@ def _fmt(v) -> str:
     return str(v)
 
 
-def _current_verification(g, chain):
-    """Recheck the files behind the selected result without changing its historical graph (#263)."""
-    from .fingerprint import file_hash
-    v = verdict.verify(g)
-    for a in chain:
-        artifacts = a.get("artifacts")
-        if isinstance(artifacts, dict):
-            damaged = [path for path, expected in artifacts.items() if not expected or file_hash(path) != expected]
-            if not damaged:
-                continue
-            detail = "changed or missing: " + ", ".join(os.path.basename(path) for path in damaged[:8])
-        elif a.get("checkpoint") or (a.get("outputs") or {}).get("gds"):
-            detail = "no recorded artifact digests"
-        else:
-            continue
-        v["checks"][f"artifact integrity ({a['id']})"] = {
-            "status": "inconclusive", "required": True, "attempt": a["id"], "detail": detail}
-        v.setdefault("artifact_errors", {})[a["id"]] = detail
-    if v.get("artifact_errors"):
-        recorded = (g.get("verification") or {}).get("verification", "unknown")
-        v["notes"].append(f"Recorded verification was {recorded}. Current files could not be verified.")
-        if v["verification"] != "failed":
-            v["verification"] = "inconclusive"
-    return v
-
-
 def collect(workdir: str, g: dict | None = None) -> dict:
     if g is None:
         with open(os.path.join(workdir, "graph.json")) as f:
@@ -127,7 +101,7 @@ def collect(workdir: str, g: dict | None = None) -> dict:
         order.index(os.path.basename(p)[:-4]) if os.path.basename(p)[:-4] in order else len(order), p))
     return {"design": g.get("design", {}), "pdk": g.get("pdk"), "provenance": g.get("provenance", {}),
             "steps": steps, "signoff": signoff, "ppa": ppa, "files": files, "pictures": pictures,
-            "heatmaps": heatmaps, "stale": g.get("stale") or [], "verification": _current_verification(g, chain),
+            "heatmaps": heatmaps, "stale": g.get("stale") or [], "verification": verdict.verify(g, require_digests=True),
             "head": chain[-1]["id"] if chain else None, "decisions": g.get("decisions") or [],
             "workdir": workdir, "chain": chain,
             "convergence": convergence.analyze(g)}
@@ -389,7 +363,7 @@ def metrics2(g: dict, verification: dict | None = None) -> dict:
                 if vs:
                     final[f"timing__{kind}__ws"] = min(vs)
     out.update(final)
-    v = _current_verification(g, run_chain(g)) if verification is None else verification
+    v = verdict.verify(g, require_digests=True) if verification is None else verification
     if v:  # SiPath's own: METRICS2.1 has no verdict
         out["flow__execution__status"] = v["execution"]
         out["flow__verification__status"] = v["verification"]

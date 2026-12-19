@@ -9,6 +9,7 @@ writes the database. Registered as the default store (``registry``).
 from __future__ import annotations
 
 import os
+from contextlib import contextmanager
 
 from . import tcl
 
@@ -49,13 +50,42 @@ class OpenRoadCheckpoints:
             session.run(f"set_thread_count {threads}")
         session.run(tcl.HELPERS)
 
-    def load(self, session, pdk, design, parent):
-        """The design's inputs (no parent), a tool step's output as the netlist, or the parent's database."""
+    @staticmethod
+    def _producer(parent):
         # An external check may pass through its input unchanged. Use the producer's
         # checkpoint type, even through several checks or a resumed attempt.
         while (parent is not None and parent.kind == "tool" and parent.parent is not None
                and parent.checkpoint == parent.parent.checkpoint):
             parent = parent.parent
+        return parent
+
+    @contextmanager
+    def load_verified(self, session, pdk, design, parent, directory):
+        """Give OpenROAD a private copy verified after copying, never a mutable producer path."""
+        import copy
+        import shutil
+        import tempfile
+        from ...fingerprint import file_hash
+
+        producer = self._producer(parent)
+        source = producer.checkpoint
+        expected = (producer.artifacts or {}).get(os.path.abspath(source))
+        # The attempt directory is already mounted inside the tool container.
+        with tempfile.TemporaryDirectory(dir=directory, prefix=".load-") as temp:
+            snapshot = os.path.join(temp, os.path.basename(source))
+            shutil.copyfile(source, snapshot)
+            os.chmod(snapshot, 0o400)
+            if not expected or file_hash(snapshot) != expected:
+                raise RuntimeError(f"{producer.id}: checkpoint changed while preparing {source}")
+            private = copy.copy(producer)
+            private.checkpoint = snapshot
+            self.load(session, pdk, design, private)
+            # A pre-repair bundle must be able to preserve exactly what OpenROAD read.
+            yield snapshot, expected
+
+    def load(self, session, pdk, design, parent):
+        """The design's inputs (no parent), a tool step's output as the netlist, or the parent's database."""
+        parent = self._producer(parent)
         if parent is None and getattr(design, "layout", None):  # another flow's routed database
             session.run(tcl.load_layout(pdk, design))
         elif parent is None:

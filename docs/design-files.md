@@ -232,6 +232,12 @@ After editing inputs, reload the design and resume. For concurrent editing,
 run against a separate immutable checkout. Changes made and undone entirely
 between two observations cannot be detected by boundary checks.
 
+Selected checkpoint digests are checked at attempt boundaries, including
+checkpoints supplied from other runs. The OpenROAD loader reads a private
+copy verified after copying. Hardened publication also checks all recorded
+artifacts in the selected ancestry. Keep work directories exclusive to one
+run, especially for external tools that read producer files directly.
+
 ### Include-file provenance
 
 Resume fingerprints trace literal Verilog `include` directives transitively,
