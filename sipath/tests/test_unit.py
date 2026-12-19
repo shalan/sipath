@@ -6777,7 +6777,7 @@ class BoundedSearch(unittest.TestCase):
         seen = []
 
         def propose(flow, selected, options):
-            seen.append(selected.id)
+            flow.proposals_seen.append(selected.id)
             return [({"density": 0.60}, "alternate placement")]
 
         def refine(ctx):
@@ -6792,6 +6792,7 @@ class BoundedSearch(unittest.TestCase):
                 f = Flow(Design("fake", "fake", "x.v", "x.sdc", "macro", floorplan_def="x.def"),
                          sky130hd("/p"), td, demo.fake_factory(), validate_inputs=False, resume=resume)
                 try:
+                    f.proposals_seen = seen  # instrumentation is outside the policy closure
                     designfile.run_items(f, items)
                     self.assertEqual(len(seen), 4)  # three retained placements and the first finalist
                     for step in ("refine", "refine@place.0", "refine@place.2", "finalize@place.0"):
@@ -10056,6 +10057,29 @@ class Adaptive(unittest.TestCase):
             self.assertEqual((Adaptive.CALLS, r3.rounds[-1]["attempts"]), ([], []))  # tried before: not run again
             with self.assertRaisesRegex(ValueError, "nothing to extend"):
                 f2.extend("cts", self.step, [{}])
+
+    def test_proposal_bindings_invalidate_rounds_without_repeating_baseline(self):
+        from sipath import designfile, registry
+
+        def factory(target, offset=0):
+            def propose(flow, selected, options, *, adjust=offset):
+                return [({"density": round(target + adjust, 2)}, "requested")]
+            return propose
+
+        cases = [(0.6, 0, [None, 0.6]), (0.6, 0, []), (0.65, 0, [0.65]), (0.65, 0.05, [0.7])]
+        with tempfile.TemporaryDirectory() as td, unittest.mock.patch.dict(registry.ADAPTERS):
+            for i, (target, offset, calls) in enumerate(cases):
+                registry.register_adapter("place", factory(target, offset), replace=True)
+                f = ResumeIntegrity().flow(td, resume=bool(i))
+                try:
+                    Adaptive.CALLS.clear()
+                    item = {"step": "place", "score": "setup_wns", "adapt": {"rounds": 1}}
+                    designfile.run_items(f, [("place", "place", self.step, item)])
+                    self.assertEqual(Adaptive.CALLS, calls)
+                    self.assertEqual(f.head.params["density"], round(target + offset, 2))
+                    self.assertEqual(len(f.steps["place"].rounds), 1)
+                finally:
+                    f.close()
 
     def test_changed_adaptation_reuses_only_the_baseline(self):
         from sipath import designfile, registry

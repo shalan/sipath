@@ -532,8 +532,9 @@ for all, `box` for those in a box).
   new attempt records `adapted_from` and `adapt_reason`; the step records its
   `rounds` and why they stopped, so a resume replays them and runs nothing
   again. MCP's `adapt_step` runs more rounds on a step an agent ran.
-- Resume reuses adaptive rounds only for the same adapter implementation
-  and options. Raising the round limit can extend that history. Lowering
+- Resume reuses adaptive rounds only for the same adapter implementation,
+  captured settings, argument defaults and options. Opaque state forces
+  fresh proposals. Raising the round limit can extend that history. Lowering
   it below the executed rounds, changing the policy or removing `adapt`
   retires the old proposals. Matching baseline attempts can still be reused.
 - `place` (the built-in adapter, options `maps` [placement, rudy],
