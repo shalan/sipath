@@ -102,6 +102,48 @@ class RtlIncludeDependencies(unittest.TestCase):
             nested.write_text("`define MASK 255\n")
             self.assertNotEqual(before, {p: file_hash(p) for p in _rtl_include_files(design)})
 
+    def test_shared_header_uses_each_local_context_on_resume(self):
+        from pathlib import Path
+        from sipath import designfile
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "top.v").write_text('`include "left/shared.vh"\n`include "right/shared.vh"\n')
+            (root / "shared.vh").write_text('`include "choice.vh"\n')
+            for side in ("left", "right"):
+                folder = root / side
+                folder.mkdir()
+                (folder / "shared.vh").symlink_to("../shared.vh")
+                (folder / "choice.vh").write_text("// initial\n")
+            d = designfile.design_from_dict(dict(name="top", top="top", mode="macro", pdk="sky130A",
+                                                  sdc="top.sdc", rtl=["top.v"]), td)
+            d.netlist, d.floorplan_def = "x.v", "x.def"
+
+            def build(resume):
+                f = Flow(d, sky130hd("/p"), str(root / "run"), demo.fake_factory(),
+                         validate_inputs=False, resume=resume)
+                try:
+                    for side in ("left", "right"):
+                        self.assertIn(str(root / side / "choice.vh"), f.inputs["files"])
+                    return f.step("build", demo.fake_step(delay=0)).selected.resumed
+                finally:
+                    f.close()
+
+            self.assertFalse(build(False))
+            for side in ("left", "right"):
+                self.assertTrue(build(True))
+                (root / side / "choice.vh").write_text("// changed\n")
+                self.assertFalse(build(True))
+
+    def test_include_through_directory_symlink_still_closes_cycle(self):
+        from pathlib import Path
+        from sipath.fingerprint import _rtl_include_files
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "again").symlink_to(".", target_is_directory=True)
+            (root / "top.v").write_text('`include "again/top.v"\n')
+            d = types.SimpleNamespace(rtl=[str(root / "top.v")])
+            self.assertEqual(_rtl_include_files(d), [str(root / "again/top.v")])
+
     def test_memory_initialization_tracks_data_through_headers_and_resume(self):
         from pathlib import Path
         from sipath import designfile
