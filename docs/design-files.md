@@ -221,7 +221,10 @@ python3 -m unittest -v sipath.tests.test_route_search.RouteSearchRtl
 Keep the design inputs fixed while a run is active. SiPath checks the
 admitted input identity at attempt boundaries, selection and hardened
 export. A new `Flow` may use a selected checkpoint from another run as an
-explicit parent to explore a different SDC. Execution checks the new flow's
+explicit parent to explore a different SDC. The new graph stores a
+namespaced copy of the external ancestry and digests. Files stay in the
+source run, which must remain intact for resume. Imported attempts are
+excluded from local step selection and budgets. Execution checks the new flow's
 own producers against its admitted inputs. Hardened export checks the
 entire ancestry, including the external parent. A mismatched or unverifiable
 producer prevents publication even if the original files are restored later.

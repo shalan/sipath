@@ -6634,6 +6634,41 @@ class Fork(unittest.TestCase):
                     flow.verify_active_inputs(flow.attempts[-1])
                 flow.close()
 
+    def test_external_parent_round_trip_and_changed_source(self):
+        from pathlib import Path
+        from sipath.scheduler import run_chain
+        with tempfile.TemporaryDirectory() as td:
+            def start(folder, resume=False):
+                f = ResumeIntegrity().flow(Path(td, folder), resume=resume)
+                self.addCleanup(f.close)
+                return f
+
+            original = start("source")
+            fn = demo.fake_step(delay=0)
+            first = original.step("place", fn).selected
+            src = original.step("route", fn, parent=first).selected
+            child = start("child")
+            local = child.step("route", fn, parent=src).selected
+            self.assertEqual(local.id, src.id)
+            self.assertNotEqual(local.parent.id, src.id)
+            graph = child.graph()
+            self.assertEqual([a["step"] for a in run_chain(graph)], ["place", "route", "route"])
+            self.assertEqual(len(set(a["id"] for a in graph["attempts"])), 3)
+            self.assertEqual(len(child.attempts), 1)
+            child.close()
+            reopened = start("child", True)
+            kept = reopened.step("route", fn, parent=src).selected
+            self.assertTrue(kept.resumed)
+            self.assertEqual(kept.parent.checkpoint, src.checkpoint)
+            self.assertEqual(kept.parent.input_digest, src.input_digest)
+            repaired = reopened.step("repair", fn, parent=kept).selected
+            self.assertEqual(repaired.parent, kept)
+            self.assertEqual(len(run_chain(reopened.graph())), 4)
+            reopened.close()
+            Path(first.checkpoint).unlink()
+            with self.assertRaisesRegex(ValueError, "invalid external parent.*missing"):
+                start("child", True)
+
     def test_external_checkpoint_can_be_explored_but_mixed_inputs_cannot_be_published(self):
         from pathlib import Path
         from sipath.scheduler import StepFailed
