@@ -11372,6 +11372,30 @@ class ResumeAndCancel(unittest.TestCase):
         f = Flow(d, sky130hd("/p"), td, fac, validate_inputs=False, **kw)
         return f, made
 
+    def test_repeat_after_resume_checks_step_and_score_identity(self):
+        def replacement(ctx):
+            raise AssertionError("must reject before execution")
+
+        def new_score(metrics):
+            return 1
+
+        with tempfile.TemporaryDirectory() as td:
+            original = demo.fake_step(delay=0)
+            f, _ = self.make(td)
+            f.step("a", original, score="setup_wns")
+            f.close()
+            resumed, made = self.make(td, resume=True)
+            self.addCleanup(resumed.close)
+            selected = resumed.step("a", original, score="setup_wns")
+            self.assertIs(selected, resumed.step("a", original, score="setup_wns"))
+            with self.assertRaisesRegex(ValueError, "different implementation"):
+                resumed.step("a", replacement, score="setup_wns")
+            with unittest.mock.patch.dict(scores.SCORES, {"setup_wns": new_score}):
+                with self.assertRaisesRegex(ValueError, "scoring policy"):
+                    resumed.step("a", original, score="setup_wns")
+            self.assertIs(resumed.head, selected.selected)
+            self.assertEqual(made, [])
+
     def test_resume_reuses_recorded_steps(self):
         with tempfile.TemporaryDirectory() as td:
             f, _ = self.make(td)
