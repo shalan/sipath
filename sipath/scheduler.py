@@ -514,6 +514,7 @@ class Flow:
         self.session_factory = session_factory
         self.config = config or Config()
         self.provenance = dict(provenance or {})
+        self._external: dict[str, Attempt] = {}  # read-only ancestry, outside this run's selections and budget
         self.attempts: list[Attempt] = []
         self.steps: dict[str, StepRun] = {}
         self._lock = threading.RLock()
@@ -665,7 +666,8 @@ class Flow:
                 reason = None
                 if a.parent and a.parent.status == "stale":
                     reason = f"parent {a.parent.id} stale on resume"
-                elif recorded_digest and "input_digest" in j and a.fingerprint and a.input_digest != recorded_digest:
+                elif (not j.get("external") and recorded_digest and "input_digest" in j
+                      and a.fingerprint and a.input_digest != recorded_digest):
                     reason = "producer inputs differ from the recorded run or changed during execution"
                 elif not (a.checkpoint and os.path.isfile(a.checkpoint)):
                     reason = f"checkpoint {a.checkpoint} missing on resume"
@@ -680,7 +682,12 @@ class Flow:
                     a.status, a.stale_reason = "stale", reason
                     lost.append(a)
             by_id[a.id] = a
-            self.attempts.append(a)
+            if j.get("external"):
+                if not a.id.startswith("@external:") or a.status not in ("selected", "kept"):
+                    raise ValueError(f"{path}: invalid external parent {a.id}: {a.stale_reason or a.status}")
+                self._external[a.id] = a
+            else:
+                self.attempts.append(a)
         self.decisions = list(g.get("decisions") or [])
         for a in lost:
             self.stale.append({"step": a.step, "reason": a.stale_reason})
@@ -1026,6 +1033,28 @@ class Flow:
             except Exception:  # a progress listener never fails an attempt
                 log.exception("progress callback")
 
+    def _import_parent(self, parent):
+        """Give another flow's selected ancestry stable IDs and retain its original evidence."""
+        from copy import deepcopy
+        from dataclasses import replace
+
+        if parent is None or any(a is parent for a in self.attempts) or self._external.get(parent.id) is parent:
+            return parent
+        previous = None
+        for source in reversed(list(_ancestors(parent))):
+            damaged = artifacts_changed(source)
+            if damaged or source.status not in ("selected", "kept"):
+                raise ValueError(f"invalid external parent {source.id}: {damaged or source.status}")
+            identity = fp_mod.digest([source.dir, source.id, source.input_digest, source.fingerprint,
+                                      source.artifacts, previous.id if previous else None])
+            key = f"@external:{identity}:{source.id}"
+            with self._lock:
+                if key not in self._external:
+                    self._external[key] = deepcopy(replace(source, id=key, parent=None))
+                    self._external[key].parent = previous
+                previous = self._external[key]
+        return previous
+
     # ------------------------------------------------------------------ steps
     def step(self, name: str, fn: Callable, parent: Attempt | None = None, variants: list[dict] | None = None,
              score: str | None = None, parallel: int = 1) -> StepRun:
@@ -1042,6 +1071,7 @@ class Flow:
                              "continue from the selected chain")
         self.verify_imports()
         self.check_prerequisites(name, fn, parent, variants)
+        parent = self._import_parent(parent)
         self._start_run_clock()
         rec = self._recorded(name, parent, variants, score, fn)
         if rec is not None:
@@ -1155,7 +1185,7 @@ class Flow:
         origins = list(origins or [{}] * len(variants))
         if len(origins) != len(variants):
             raise ValueError(f"step {name}: {len(variants)} variants but {len(origins)} origins")
-        parent = next((a for a in self.attempts if a.id == run.parent), None) if run.parent else None
+        parent = next((a for a in self.attempts if a.id == run.parent), self._external.get(run.parent))
         mine = [a for a in self.attempts if a.step == name and a.status in ("ok", "selected", "rejected")]
         nxt = max([a.index for a in self.attempts if a.step == name] + [-1]) + 1
         new = []
@@ -1441,6 +1471,7 @@ class Flow:
         setup or hold slack drops by more than ``max_slack_loss`` ns against the
         parent (None disables the check)."""
         self._check_owner()
+        parent = self._import_parent(parent)
         self.verify_active_inputs(parent)
         score = score or "drc_then_slack"
         params = {"ops": ops, "max_patch_nets": max_patch_nets}
@@ -1753,7 +1784,8 @@ class Flow:
                 "head": self.head.id if self.head is not None else None,
                 **({"stale": self.stale} if self.stale else {}),
                 **({"reused": self.reused} if self.reused else {}),
-                "attempts": [a.to_json() for a in _parents_first(self.attempts)],
+                "attempts": [dict(a.to_json(), external=True) for a in self._external.values()]
+                            + [a.to_json() for a in _parents_first(self.attempts)],
                 "steps": {k: {"score": v.score_name, "selected": v.selected.id if v.selected else None,
                               "parent": v.parent, "variants": v.variants, "fingerprint": v.fingerprint,
                               **({"rounds": v.rounds} if v.rounds else {}), **({"kept": v.kept} if v.kept else {})}
