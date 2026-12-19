@@ -1532,7 +1532,7 @@ class Layers(unittest.TestCase):
     flow, and library code imports the moved modules from sipath.tools (not their compatibility aliases)."""
     ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     CORE = {"scheduler", "params", "scores", "registry", "config", "report", "recipes", "toolchain", "fingerprint",
-            "verdict", "convergence"}
+            "verdict", "convergence", "precheck_inventory"}
     MODEL = {"design", "pdk", "netlist", "lef", "heatmap", "sdc", "decks"}
     FLOWS = {"designfile", "mcp_server", "__main__", ""}  # "": the package's __init__ (its public API)
     ALIASES = {"session", "tcl", "tclquote", "nativetools"}  # = sipath.tools.openroad.*, sipath.tools.native
@@ -12614,6 +12614,48 @@ class SynthesisWorkerBudget(unittest.TestCase):
 
 
 class ReleaseQualification(unittest.TestCase):
+    def test_release_and_runtime_reject_partial_or_conflicting_precheck_inventory(self):
+        from copy import deepcopy
+        from pathlib import Path
+        from sipath import toolchain as tc
+        from sipath.tools.image_release import release_refs
+
+        lock = tc.lock()
+        for version in (1, 2):
+            base = deepcopy(lock["images"]["sipath"])
+            if version == 2:
+                ihp = lock["pdks"]["ihp-sg13g2"]["version"]
+                for record in base["qualified"].values():
+                    record["record_version"] = 2
+                    record["pdks"]["ihp-sg13g2"] = dict(version=ihp, locked=ihp, match=True, missing_libraries=[])
+            rev = base["qualified"]["amd64"]["source_commit"]
+            repo = base["ref"].split("@")[0]
+            with tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                for arch, record in base["qualified"].items():
+                    (root / f"ref-{arch}.txt").write_text(record["image"])
+                    _write_json(root / f"qualification-{arch}.json", record)
+                self.assertEqual(len(release_refs(root, repo, rev)), 2)
+                for arch, record in base["qualified"].items():
+                    path = root / f"qualification-{arch}.json"
+                    for edit in (lambda r: r.update(passed=["lvs"]),
+                                 lambda r: r["passed"].remove("klayout_feol"),
+                                 lambda r: r["skipped"].append("klayout_feol"),
+                                 lambda r: r["passed"].append("lvs"),
+                                 lambda r: r["passed"].append("unknown"),
+                                 lambda r: r["passed"].append([]),
+                                 lambda r: r.update(version=[]),
+                                 lambda r: r.update(failed=["xor"])):
+                        entry = deepcopy(base)
+                        bad = entry["qualified"][arch]
+                        edit(bad["openframe_precheck"])
+                        self.assertFalse(tc.qualification_evidence(bad, bad["image"], entry["tools"]))
+                        self.assertIsNone(tc.qualified_record(entry, "linux/" + arch))
+                        _write_json(path, bad)
+                        with self.assertRaises(ValueError):
+                            release_refs(root, repo, rev)
+                    _write_json(path, record)
+
     def test_producer_release_and_runtime_agree_on_qualification(self):
         from copy import deepcopy
         from sipath import toolchain as tc

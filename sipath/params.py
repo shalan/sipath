@@ -19,6 +19,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from .precheck_inventory import PRECHECK_INVENTORIES, precheck_inventory_error  # noqa: F401 (public API)
+
 def _recipe_choices():
     from .recipes import ALIASES, names
     return names() + sorted(ALIASES)
@@ -111,29 +113,6 @@ def signoff_jobs(checks):
     if any(c in checks for c in TIMING_CHECKS):
         jobs.append("sta")
     return jobs
-
-
-# The pinned OpenFrame cf-precheck suite. A tool upgrade must account for
-# changes to this inventory before its reports can authorize a tapeout.
-PRECHECK_INVENTORIES = {
-    "1.3.7": frozenset({
-        "topcell_check", "xor", "klayout_feol", "klayout_beol", "klayout_offgrid",
-        "klayout_met_min_ca_density", "klayout_pin_label_purposes_overlapping_drawing",
-        "klayout_zeroarea", "spike_check", "illegal_cellname_check", "lvs", "oeb", "magic_drc",
-    }),
-}
-
-
-def precheck_inventory_error(version, checks, *, skip=(), magic_drc=False):
-    """Only explicit exclusions and disabled optional checks may be absent."""
-    expected = PRECHECK_INVENTORIES.get(version) if isinstance(version, str) else None
-    if not expected:
-        return f"unsupported cf-precheck result version {version!r}"
-    optional = set(skip) | (set() if magic_drc else {"magic_drc"})
-    missing = expected.difference(checks, optional)
-    if missing:
-        return "missing required cf-precheck results: " + ", ".join(sorted(missing))
-    return None
 
 
 # Plugins share the top-level signoff report with these fields. Core verdict
