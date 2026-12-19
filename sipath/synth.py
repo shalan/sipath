@@ -1370,10 +1370,9 @@ def verilator_lint(ctx) -> dict:
         return {"skipped": "no verilator (host, native tool or image)"}
     host = binary[0] != "verilator"
     defs = [f"-D{k}" + (f"={v}" if v not in ("", None) else "") for k, v in d.rtl_defines.items()]
-    # include paths: the design's, then each source's own directory (where Yosys looks for `include files)
-    dirs = list(d.rtl_includes) + [x for x in dict.fromkeys(os.path.dirname(os.path.abspath(f)) for f in [*d.rtl, *d.rtl_blackboxes, *d.rtl_verilog])
-                                   if x not in d.rtl_includes]
-    incs = [f"-I{i}" for i in dirs]
+    # Resolve siblings at each include site. Promoting source directories
+    # to global search roots can shadow a nested header's own siblings.
+    incs = ["--relative-includes", *(f"-I{i}" for i in d.rtl_includes)]
     log, stubs = ctx.path("verilator.log"), ctx.path("verilator_stubs.v")
     std, others = _libs(pdk, d)
     known = _liberty_cells([std, *others])
