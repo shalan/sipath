@@ -12512,6 +12512,29 @@ class FrontEnd(unittest.TestCase):
             with unittest.mock.patch.object(synth, "verilator_binary", return_value=[shutil.which("verilator")]):
                 self.assertIn("warnings", synth.verilator_lint(ctx))
 
+    @unittest.skipUnless(shutil.which("verilator"), "requires Verilator")
+    def test_verilator_keeps_distinct_siblings_of_a_shared_symlink(self):
+        from pathlib import Path
+        from sipath import synth
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "work").mkdir()
+            (root / "shared.vh").write_text('`include "choice.vh"\n')
+            for side in ("left", "right"):
+                (root / side).mkdir()
+                (root / side / "shared.vh").symlink_to("../shared.vh")
+                (root / side / "choice.vh").write_text(f"localparam {side.upper()} = 1;\n")
+            (root / "top.v").write_text('module top(output y);\n`include "left/shared.vh"\n'
+                                        '`include "right/shared.vh"\nassign y = LEFT & RIGHT;\nendmodule\n')
+            (root / "cells.lib").write_text("library (l) {}\n")
+            d = types.SimpleNamespace(rtl_defines={}, rtl_includes=[], rtl=[str(root / "top.v")],
+                                      rtl_blackboxes=[], rtl_verilog=[], top="top", rtl_parameters={},
+                                      extra_libs=[], macros=[])
+            ctx = types.SimpleNamespace(design=d, pdk=types.SimpleNamespace(corners=[], liberty=str(root / "cells.lib")),
+                                        dir=str(root / "work"), path=lambda name: str(root / "work" / name))
+            with unittest.mock.patch.object(synth, "verilator_binary", return_value=[shutil.which("verilator")]):
+                self.assertIn("warnings", synth.verilator_lint(ctx))
+
     def test_verilator_lint_stubs_one_missing_cell_per_run(self):
         """Verilator 5.032 (the tools image's) names one unresolved module per run: lint adds a stub
         for each until none is missing (RTL with two instantiated cell types failed on the second)."""

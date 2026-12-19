@@ -1400,6 +1400,17 @@ def verilator_lint(ctx) -> dict:
                 if os.path.isfile(log):
                     with open(log, errors="replace") as fh:
                         out = fh.read()
+        # Verilator can canonicalize a file symlink found via relative
+        # lookup, losing its sibling directory. Looking it up via -I
+        # retains the spelling. Only retry roots with actual symlink includes.
+        if rc and "Cannot find include file" in out:
+            from .fingerprint import _rtl_include_files
+            roots = set()
+            _rtl_include_files(d, link_roots=roots)
+            extra_dirs = [f"-I{i}" for i in sorted(roots) if f"-I{i}" not in incs]
+            if extra_dirs:
+                incs.extend(extra_dirs)
+                continue
         # Verilator writes some characters as __0<hex> (a double underscore: ___05F)
         missing = sorted({re.sub(r"__0([0-9A-Fa-f]{2})", lambda h: chr(int(h.group(1), 16)), n)
                           for n in re.findall(r"(?:Cannot find file containing module|Can't resolve module reference): '([^']+)'", out)})
