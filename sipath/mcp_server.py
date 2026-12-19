@@ -219,7 +219,6 @@ class Server:
     def __init__(self, emit=None):
         self.runs: dict[str, dict] = {}
         self.jobs: dict[str, dict] = {}
-        self.runner = None
         self.emit = emit or (lambda msg: None)  # sends a notification to the client
         self._lock = threading.RLock()
         self._req = threading.local()  # request id / progress token of the call on this thread
@@ -233,18 +232,6 @@ class Server:
         if isinstance(v, str) and v.lower() in ("true", "false"):
             return v.lower() == "true"
         raise ToolError(f"{name} must be true or false, not {v!r}")
-
-    def _runner(self, config=None):
-        if config is not None:  # a design file's own configuration (image, runtime)
-            r = find_openroad(config)
-            if r is None:
-                raise ToolError("OpenROAD is not available (not on PATH, no ORFS docker image)")
-            return r
-        if self.runner is None:
-            self.runner = find_openroad()
-        if self.runner is None:
-            raise ToolError("OpenROAD is not available (not on PATH, no ORFS docker image)")
-        return self.runner
 
     def _run(self, run_id):
         if run_id not in self.runs:
@@ -305,7 +292,9 @@ class Server:
             cfg = Config.load(**designfile.file_config(path))  # as `sipath run` does
         except (ValueError, TypeError) as e:
             raise ToolError(f"{path}: config: {e}") from e
-        runner = self._runner(cfg)
+        runner = find_openroad(cfg)
+        if runner is None:
+            raise ToolError("OpenROAD is not available for the configured runtime")
         try:
             flow = designfile.build(d, workdir, runner, cfg, resume=resume, explore=explore)
         except ValueError as e:
@@ -614,7 +603,7 @@ class Server:
         flow, a = self._ckpt(run_id, attempt)
         out = os.path.join(flow.workdir, "_pictures", f"{a.id}{'_ring' if ring_only else ''}.svg")
         os.makedirs(os.path.dirname(out), exist_ok=True)
-        return draw(a.checkpoint, out, self._runner(), ring_only=ring_only)
+        return draw(a.checkpoint, out, flow.runner, ring_only=ring_only)
 
     def render_checkpoint(self, run_id, attempt, area=None, resolution=None):
         from .viz import render
@@ -622,18 +611,14 @@ class Server:
         out = os.path.join(flow.workdir, "_pictures", f"{a.id}.png")
         os.makedirs(os.path.dirname(out), exist_ok=True)
         try:
-            return render(a.checkpoint, out, self._runner(), tuple(area) if area else None, resolution)
+            return render(a.checkpoint, out, flow.runner, tuple(area) if area else None, resolution)
         except RuntimeError as e:
             raise ToolError(str(e)) from e
 
     def query_checkpoint(self, run_id, attempt, tcl_text):
-        run = self._run(run_id)
-        flow = run["flow"]
-        a = self._attempt(flow, attempt)
-        if not a.checkpoint:
-            raise ToolError(f"attempt {attempt} has no checkpoint (status {a.status})")
+        flow, a = self._ckpt(run_id, attempt)
         qdir = os.path.join(flow.workdir, "_queries", uuid.uuid4().hex[:8])
-        with OpenRoadSession(qdir, self._runner(), timeout=300) as s:
+        with OpenRoadSession(qdir, flow.runner, timeout=300) as s:
             s.run(tcl.HELPERS)
             s.run(tcl.load_checkpoint(flow.pdk, flow.design, a.checkpoint))
             # read-only: after loading, remove every command that writes files or
