@@ -5529,6 +5529,39 @@ class Verdict(unittest.TestCase):
             self.assertEqual(after["grid"]["status"], "stale")
             self.assertEqual(after["again:grid"]["status"], "skipped")
 
+    def test_plugin_results_survive_shared_buffers_and_later_mutation(self):
+        from sipath.signoff import _plugin_result
+        for first in (True, False):
+            summary = {}
+            buffer = {"data": {}}
+
+            def check(passed):
+                def callback(ctx, prior):
+                    if "first" in prior:
+                        prior["first"]["data"].clear()
+                    buffer.update({"pass": passed})
+                    buffer["data"]["limit"] = 10 if passed else 15
+                    return buffer
+                return callback
+
+            summary["first"] = _plugin_result(check(first), None, summary, "first", True)
+            summary["second"] = _plugin_result(check(not first), None, summary, "second", False)
+            self.assertIs(summary["first"]["pass"], first)
+            self.assertIs(summary["second"]["pass"], not first)
+            self.assertEqual(summary["first"]["data"]["limit"], 10 if first else 15)
+
+    def test_plugin_pass_must_agree_with_failure_ids_on_replay(self):
+        from sipath import verdict
+        with tempfile.TemporaryDirectory() as td:
+            for payload_pass in (False, True):
+                failures = ["grid: limit"] if payload_pass else []
+                path = self.signoff(td, "bad", checks=["grid"], required=["grid"], failures=failures,
+                                    failure_ids=["grid"] if failures else [], grid={"pass": payload_pass})
+                with self.assertRaisesRegex(ValueError, "contradicts its failure record"):
+                    verdict.signoff_evidence({"signoff": path}, {})
+            legacy = self.signoff(td, "old", checks=["grid"], required=["grid"])
+            self.assertTrue(verdict.signoff_evidence({"signoff": legacy}, {})["pass"])
+
     def test_plugin_applicability_is_strict_live_and_on_replay(self):
         from sipath import verdict
         with tempfile.TemporaryDirectory() as td:
