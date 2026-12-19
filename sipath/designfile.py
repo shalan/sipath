@@ -252,11 +252,11 @@ def expand_sweep(item: dict) -> dict:
     return item
 
 
-def explore_flow(spec: list[dict]) -> list[dict]:
+def explore_flow(spec: list[dict], *, root=(), notes=None) -> list[dict]:
     """A design's flow as a fast first cut at PPA (explore mode): no
     equivalence check, global routing only (PPA from its parasitics), no fill,
     post-route repair, extraction, signoff, check steps, precheck, views or integration; a ``ppa``
-    step closes a flow that stops before routing; a routing score that needs
+    step closes placed flows that stop before routing; a routing score that needs
     the detailed router's DRC count becomes ``setup_wns``. With the typical
     corner only (``build(..., explore=True)``)."""
     from .params import CHECK_STEPS
@@ -273,8 +273,37 @@ def explore_flow(spec: list[dict]) -> list[dict]:
             if item.get("score") in ("drc_then_slack", "drc_then_wns"):
                 item["score"] = "setup_wns"  # global routing only: no detailed-router DRC to rank by
         out.append(item)
-    if not any(i.get("fn", i["step"]) == "route_digital" for i in out):
-        out.append({"step": "ppa"})
+    def note(text):
+        if notes is None:
+            log.warning("explore: %s", text)
+        else:
+            notes.append(text)
+
+    # A retained branch must still reach a decision. Only move a setup
+    # comparison to global routing when that step is inside its interval.
+    from .steps import STEPS
+    ops = {i["step"]: i.get("fn", i["step"]) for i in spec}
+    names = list(ops)
+    kept = {i["step"] for i in out}
+    for item in out:
+        at = item.get("decide_at")
+        if at in ops and at not in kept and item.get("decide_score") == "setup_wns":
+            interval = names[names.index(item["step"]) + 1:names.index(at)]
+            routes = [n for n in interval if ops[n] == "route_digital"]
+            if routes:
+                item["decide_at"] = routes[-1]
+                note(f"{item['step']}: compare setup slack at {routes[-1]} using global routing instead of {at}")
+        verify = item.get("verify_at")
+        if verify in ops and verify not in kept:
+            item.pop("verify_at")
+            item.pop("finalists", None)
+            note(f"{item['step']}: exploration skips finalist verification at {verify}")
+
+    if not any(ops[n] in ("route_digital", "ppa") for n in kept):
+        if "placed" in root or any("placed" in getattr(STEPS.get(ops[n]), "provides", ()) for n in kept):
+            out.append({"step": "ppa"})
+        else:
+            note("Flow stops before standard-cell placement. No placement PPA estimate is available.")
     return out
 
 
@@ -422,7 +451,7 @@ def run(path_or_design, workdir: str, runner=None, overrides: dict | None = None
     if defaulted:  # the reference flow, now that the run's PDK is known (fill and signoff need its decks)
         spec = default_flow(d, flow.pdk)
     if explore:  # a first cut at PPA: see explore_flow
-        spec = explore_flow(spec)
+        spec = explore_flow(spec, root=flow.root_capabilities)
     flow.progress = progress
     items = resolve_steps(spec, overrides)
     problems = chain_problems(flow.root_capabilities, [(name, fn, item.get("variants")) for name, _, fn, item in items],
@@ -811,8 +840,9 @@ def plan(path_or_design, workdir: str | None = None, config=None, flow_steps=Non
         pass
     if not spec:
         spec = default_flow(d, pdk)
+    notes = []
     if explore:
-        spec = explore_flow(spec)
+        spec = explore_flow(spec, root=d.root_capabilities(), notes=notes)
     recorded = {}
     gpath = os.path.join(workdir, "graph.json") if workdir else None
     if gpath and os.path.isfile(gpath):
@@ -839,7 +869,7 @@ def plan(path_or_design, workdir: str | None = None, config=None, flow_steps=Non
     try:
         items = resolve_steps(spec)
         check_search(items)
-        notes = _check_fill(d, pdk, items, resolve)
+        notes.extend(_check_fill(d, pdk, items, resolve))
     except ValueError as e:
         return {"design": d.name, "steps": [], "attempts": 0, "notes": [],
                 "budget": {k: getattr(cfg, k) for k in ("threads", "parallel_cap", "budget_s", "step_budget_s",
