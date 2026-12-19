@@ -1,0 +1,50 @@
+# SiPath release notes
+
+See [documentation by revision](docs/README.md) to match a saved run
+with its guides, examples and toolchain. This log starts with selected
+development snapshots. The dates below refer to merges on `main`.
+
+## Unreleased
+
+The following changes are recorded by commit until a tagged release
+includes them.
+
+### 2026-12-19 · [0dc60ec](https://github.com/shalan/sipath/commit/0dc60ecb7c6a85e7bdca5987e8278870c8fca1bc)
+
+[Compare with the previous snapshot](https://github.com/shalan/sipath/compare/d6b2fce93beb1d5ac903d8142064ada66debb683...0dc60ecb7c6a85e7bdca5987e8278870c8fca1bc)
+
+- **Resume and search.** ROM initialization data and registered step
+  bindings now affect reuse. Changes to an adaptive proposal can require
+  new rounds. Changes to a scoring policy can rescore retained measurements
+  and select a different branch. Keep initialization files and policy
+  settings with the run. [#399](https://github.com/shalan/sipath/pull/399),
+  [#401](https://github.com/shalan/sipath/pull/401),
+  [#406](https://github.com/shalan/sipath/pull/406),
+  [#407](https://github.com/shalan/sipath/pull/407)
+- **Checkpoints and ancestry.** Active checkpoints are verified before
+  use. Export audits the producers. New continuations record external
+  ancestry, and invalid graphs with cycles or duplicate IDs are rejected.
+  For an [older continuation](docs/design-files.md#reading-older-continuation-runs)
+  with missing ancestry, begin in a new directory with the source checkpoint.
+  [#400](https://github.com/shalan/sipath/pull/400),
+  [#404](https://github.com/shalan/sipath/pull/404),
+  [#405](https://github.com/shalan/sipath/pull/405)
+- **Signoff evidence.** KLayout marker reports must be complete. Plugin
+  results are captured independently and checked against recorded failures
+  during replay. A supplied child macro signoff record must be valid even
+  with `allow_failed_signoff`. Regenerate incomplete reports before export.
+  [#402](https://github.com/shalan/sipath/pull/402),
+  [#403](https://github.com/shalan/sipath/pull/403),
+  [#409](https://github.com/shalan/sipath/pull/409)
+- **Tool images.** Qualification now checks coverage of the mandatory
+  OpenFrame precheck inventory. Keep the full check list with the
+  platform-specific image evidence. [#408](https://github.com/shalan/sipath/pull/408)
+
+### 2026-12-18 · [d6b2fce](https://github.com/shalan/sipath/commit/d6b2fce93beb1d5ac903d8142064ada66debb683)
+
+- **Plugin checks.** A required check cannot report success while skipping
+  a required measurement. Plugins that do not apply to a design should
+  declare `applicable: false` and give a reason. If you installed FABulous
+  separately, check that its version matches your checkout. See the
+  [signoff contract](docs/signoff.md#the-runs-verdict) and
+  [#381](https://github.com/shalan/sipath/pull/381).
