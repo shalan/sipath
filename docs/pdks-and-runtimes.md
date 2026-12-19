@@ -4,6 +4,9 @@ Part of the [SiPath documentation](../README.md#documentation).
 
 ## PDKs
 
+The [target matrix](design-files.md#choose-a-target) maps each example,
+harness and starter to its PDK and the checks it exercises.
+
 A PDK description (`sipath/pdks/*.yaml`, or a path to one) names the views,
 routing stack, special cells (tap/endcap optional, tie hi/lo, diode, CTS
 buffers), supply pins, PDN and analog defaults, RC, tracks, corners, the IO
@@ -63,11 +66,12 @@ mounted into the container.
   `sky130_fd_sc_hs` (unit site 0.48 × 3.33 µm, its own tracks, special cells
   and boundary defaults). Example: `sipath/examples/dp8_hs.yaml`.
 
-`sky130hd` (the ORFS platform copy inside the image) remains a fallback when
-no open_pdks tree is installed. The PDKs read from ORFS platform files
-(sky130hd, IHP SG13G2) are pinned with the ORFS image's digest; for a native
-binary set `$SIPATH_PLATFORMS` to an ORFS `flow/platforms` directory. With
-Docker, sipath copies the platform directories such a description names out of
+**Platform-only flows.** `sky130hd` and `ihp-sg13g2-orfs` use ORFS
+platform files. They have no signoff decks, so the default flow stops
+after extraction. For signoff, select the full `sky130A`, `sky130B` or
+`ihp-sg13g2` PDK and install its locked release. With native tools, set
+`$SIPATH_PLATFORMS` to an ORFS `flow/platforms` directory if needed.
+With Docker, SiPath copies the platform directories such a description names out of
 the image once per image (into `~/.cache/sipath/platforms/<image id>`,
 `$SIPATH_PLATFORM_CACHE` for another place; about 110 MB for IHP) and mounts
 the copy. It needs the copy because it reads some of those files itself, such
@@ -78,8 +82,9 @@ as the Liberty for synthesis and lint. OpenROAD reads the same copy.
 like Sky130. The description (`sipath/pdks/ihp-sg13g2.yaml`) takes everything
 from the PDK:
 
-- the `sg13g2_stdcell` views and its three corners, `tt_nom`, `ss_nom` (1.08 V,
-  125 °C) and `ff_nom` (1.32 V, −40 °C), each with the PDK's OpenRCX rules;
+- the `sg13g2_stdcell` views and three corners, `tt_nom`, `ss_nom` (1.08 V,
+  125 °C) and `ff_nom` (1.32 V, −40 °C), which share the PDK's nominal
+  interconnect rules.
 - tracks and the cells place and route leave out (`pnr_exclude.cells`) from
   the PDK's LibreLane configuration;
 - the sg13g2 IO pads, for pad rings (`sipath/examples/ihp_ring.py`).
@@ -132,7 +137,17 @@ decks.
 
 ## Setup
 
-One supported path per runtime. Each ends with `python3 -m sipath doctor`,
+Run the commands below from the checkout root in an active Python 3.10+
+virtual environment. Choose one tool runtime for your first run.
+
+| Where | What to install | How to check |
+|---|---|---|
+| Host, either runtime | Git, Python, SiPath, `ciel` and the pinned PDK tree (`$PDK_ROOT`, default `~/.ciel`) | `sipath doctor` shows the selected PDK and missing views. |
+| Docker on macOS or Linux | The qualified SiPath image for AMD64 or ARM64 contains OpenROAD, Yosys, KLayout, Magic, Netgen, CVC and cf-precheck. | Set `SIPATH_RUNTIME=docker`. Check the selected digest and platform with `sipath doctor`. |
+| Native Linux x86-64, glibc 2.35+ | `sipath install-tools` unpacks OpenROAD, Yosys and KLayout from the locked ORFS image. Magic, Netgen and ChipFoundry precheck still require Docker. | Use `auto` in a clean shell. Check the OpenROAD path and how `sipath doctor` found it. |
+| Optional CD-LNS macro placer | `sipath setup-placer` creates a separate host Python environment with CPU PyTorch and NumPy. | Check the placer Python reported by `sipath doctor`. |
+
+Each setup ends with `python3 -m sipath doctor`,
 which checks the machine (runtime, images, native tools, the PDK release and
 every view its description names, optional tools), says what a run would use,
 gives the fix for each problem and exits 1 when a run could not start
@@ -147,6 +162,7 @@ check:
 ```bash
 python3 -m pip install -e . ciel
 python3 -m sipath install-pdk
+export SIPATH_RUNTIME=docker
 docker pull "$(python3 -c 'from sipath.config import Config; print(Config.load().image)')"
 python3 -m sipath doctor
 ```
@@ -161,14 +177,14 @@ digest than the lock's: name it as
 [recipe 8](examples.md#8-an-openframe-chip-prechecked-with-its-seal-ring)
 shows (`SIPATH_MAGIC_IMAGE`, `SIPATH_PRECHECK_IMAGE`).
 
-**Linux x86_64 (native).** The locked image's own OpenROAD, Yosys and
-KLayout, without Docker; runs find them by themselves (`runtime: auto`).
-Magic, Netgen and the precheck still need Docker and the images above.
+**Linux x86_64 (native).** Use the ORFS toolset for the core flow.
+If you previously selected Docker, switch back to automatic discovery.
 
 ```bash
 python3 -m pip install -e . ciel
 python3 -m sipath install-pdk
 python3 -m sipath install-tools
+export SIPATH_RUNTIME=auto
 python3 -m sipath doctor
 ```
 
@@ -184,9 +200,10 @@ the configured image (by default the qualified SiPath tools image) if it is
 pulled. `native` stops before the image, and
 `docker` takes only the image. So on Linux, once `install-tools` has run, runs
 use the native tools with nothing else to set; elsewhere, or without it, they
-use Docker. Both run the same builds: the tree is the locked image's own
-files. A tree of another image (an older lock) is not used, and a warning
-says so. Host directories are
+use Docker. Native tools from the ORFS installer can differ from the
+qualified SiPath Docker builds. Record the runtime and versions when
+comparing runs. SiPath warns and skips an unpacked tree from an older
+image lock. Host directories are
 mounted at the same path, so file names in Tcl are the same inside and
 outside. On Linux the containers run as the calling user, so the files they
 write stay the user's (`SIPATH_DOCKER_AS_ROOT=1` keeps the image's user).
@@ -199,11 +216,9 @@ layers from the registry, checks each against its digest and unpacks them
 `SIPATH_TOOLS_ROOT`). Its `sipath-bin/` holds `openroad`, `sta`, `yosys`,
 `yosys-abc` and `klayout` wrappers that run the image's binaries with the
 image's libraries; the steps call them and read the image's platform tree, with
-nothing on PATH. Magic, Netgen and the precheck are other images, so their
-checks need Docker. The unpacked tools are always the locked ORFS image, even
-once a qualified SiPath tools image becomes the Docker default; with an
-explicit `image` set, they are used only when they were unpacked from that
-exact digest.
+nothing on PATH. Magic, Netgen and precheck still run in Docker. When
+you set `image` explicitly, SiPath uses the unpacked tools only if their
+source digest matches that exact image.
 
 On Apple silicon, runs use the SiPath tools image's arm64 child natively.
 `SIPATH_PLATFORM=linux/amd64` selects its amd64 child instead (under Rosetta),

@@ -23,10 +23,13 @@ Part of the [SiPath documentation](../README.md#documentation).
   Activ (32%) and Metal2 (34.9%) fall short. No gate-level simulation.
 - Seven sky130 HD cells are kept out of synthesis and sizing: the KLayout LVS
   deck cannot pair them.
-- A PDK whose slow and fast corner files are not found (the ORFS platform tree
-  alone, without the open_pdks release) falls back to the typical corner, and
-  signoff then judges timing there only; `sipath validate` and each run's
-  `corner_source` say which corners were used.
+- The ORFS platform descriptions `sky130hd` and `ihp-sg13g2-orfs` lack
+  signoff decks. Their default flows end at extraction. The `sky130hd`
+  description can fall back to typical-only analysis if its optional
+  corner files are missing. Use `sky130A` or `ihp-sg13g2` with the pinned
+  PDK for signoff. `sipath validate` lists the corners available to the
+  shipped examples. Check `timing.corners` in `signoff.json` to see which
+  corners the selected timing check actually analyzed.
 - The amd64 image's KLayout does not finish the OpenFrame wrapper's LVS
   (under Rosetta, and on CI's native runners); the arm64 runtime matches it in
   843 s, and ChipFoundry's precheck (Netgen LVS) passes it.
