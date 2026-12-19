@@ -39,6 +39,8 @@ import subprocess
 
 from .lef import lef_macro
 from .tools import yosys
+from .tools.yosys import filename as ys_path
+from .tools.openroad.tclquote import q
 from .tools.run import run_tool
 from .tools.run import runner as _runner
 
@@ -93,7 +95,7 @@ def macro_cells(d, others) -> list[str]:
 
 def _macro_libs(others) -> list[str]:
     """Yosys lines reading the macros' Liberty files as black boxes (each once)."""
-    return [f"read_liberty -lib {p}" for p in dict.fromkeys(others)]
+    return [f"read_liberty -lib {ys_path(p)}" for p in dict.fromkeys(others)]
 
 
 def _keep_macros(cells) -> list[str]:
@@ -125,20 +127,20 @@ def _read_rtl(d, autowire: bool, frontend: str = "yosys") -> list[str]:
     read first (slang then takes them as extern modules); ``rtl_parameters`` set
     the top's parameters (``-G`` for slang, ``chparam`` for Yosys)."""
     defs = " ".join(f"-D{k}" + (f"={v}" if v not in ("", None) else "") for k, v in d.rtl_defines.items())
-    incs = " ".join(f"-I{i}" for i in d.rtl_includes)
+    incs = " ".join(f"-I{yosys.include_dir(i)}" for i in d.rtl_includes)
     params = _parameters(d)
-    first = [f"read_verilog -lib -overwrite {f}" for f in d.rtl_blackboxes]
+    first = [f"read_verilog -lib -overwrite {ys_path(f)}" for f in d.rtl_blackboxes]
     if d.rtl_verilog:
         first.append(" ".join(x for x in ("read_verilog -sv", "" if autowire else "-noautowire", defs, incs,
-                                          *d.rtl_verilog) if x))
+                                          *map(ys_path, d.rtl_verilog)) if x))
     if frontend.startswith("slang"):
         flags = " ".join(x for x in (f"--top {d.top}", "--empty-blackboxes",
                                      "--keep-hierarchy" if d.rtl_keep_hierarchy else "",
                                      "--extern-modules" if first else "", defs, incs,
                                      *(f"-G{k}={v}" for k, v in params)) if x)
-        return first + (["plugin -i slang"] if frontend == "slang-plugin" else []) + [f"read_slang {flags} {' '.join(d.rtl)}"]
+        return first + (["plugin -i slang"] if frontend == "slang-plugin" else []) + [f"read_slang {flags} {yosys.slang_sources(d.rtl)}"]
     flags = " ".join(x for x in ("-sv", "" if autowire else "-noautowire", defs, incs) if x)
-    return first + [f"read_verilog {flags} {' '.join(d.rtl)}"] + [f"chparam -set {k} {v} {d.top}" for k, v in params]
+    return first + [f"read_verilog {flags} {' '.join(map(ys_path, d.rtl))}"] + [f"chparam -set {k} {v} {d.top}" for k, v in params]
 
 
 def slang_support(ctx) -> str | None:
@@ -222,7 +224,7 @@ def clock_period_ps(sdc: str, port: str | None = None) -> float | None:
 
 def lint_script(pdk, d, fe: str = "yosys") -> str:
     std, others = _libs(pdk, d)
-    lines = [f"read_liberty -lib -overwrite {f}" for f in [std, *others]]
+    lines = [f"read_liberty -lib -overwrite {ys_path(f)}" for f in [std, *others]]
     lines += _read_rtl(d, autowire=False, frontend=fe)
     lines += [f"hierarchy -check -top {d.top}", "proc", "opt_clean", "check -assert"]
     return "\n".join(lines) + "\n"
@@ -337,7 +339,7 @@ def clock_gating_lines(liberty: str, min_flops: int, dont_use_patterns=()) -> li
     legal = " ".join(f"-cell {c} 01" for c in CLOCK_GATE_LEGAL)
     du = "".join(f" -dont_use {p}" for p in dont_use_patterns)
     return [f"dfflegalize {legal}", "opt_merge", "opt_clean",
-            f"clockgate -liberty {liberty} -min_net_size {int(min_flops)}{du}", "opt_clean"]
+            f"clockgate -liberty {ys_path(liberty)} -min_net_size {int(min_flops)}{du}", "opt_clean"]
 
 
 def latch_cells(liberty: str, dont_use_patterns=()) -> dict:
@@ -412,7 +414,7 @@ def synth_script(pdk, d, out: str, abc_script: str, port_buffers: bool = True, f
     std, others = _corner_libs(pdk, d, corner) if corner is not None else _libs(pdk, d)
     du = " ".join(f"-dont_use {p}" for p in dont_use(pdk, d))
     flags, post = front_end_options(opts)
-    lines = [f"read_liberty -lib -overwrite -setattr liberty_cell {f}" for f in [std, *others]]
+    lines = [f"read_liberty -lib -overwrite -setattr liberty_cell {ys_path(f)}" for f in [std, *others]]
     lines += _read_rtl(d, autowire=True, frontend=fe)
     lines += [f"hierarchy -check -top {d.top}", *_keep_macros(macro_cells(d, others)),
               " ".join([f"synth -top {d.top} -flatten" + ("" if synth_abc else " -noabc"), *flags]),
@@ -421,10 +423,10 @@ def synth_script(pdk, d, out: str, abc_script: str, port_buffers: bool = True, f
               *(clock_gating_lines(std, clock_gating, dont_use(pdk, d)) if clock_gating else []),
               *([f"rename -wire -suffix _reg {' '.join('t:' + x for x in FF_TYPES)}"] if keep_names else []),
               "opt -purge",
-              f"dfflibmap -liberty {std} {du}",
+              f"dfflibmap -liberty {ys_path(std)} {du}",
               *latch_lines(std, dont_use(pdk, d)),
               "opt",
-              f"abc -liberty {std} {du}" + (f" -constr {constr}" if constr else "") + f" -script {abc_script}",
+              f"abc -liberty {ys_path(std)} {du}" + (f" -constr {ys_path(constr)}" if constr else "") + f" -script {abc_script}",
               "setundef -zero",
               "splitnets",
               "opt_clean -purge"]
@@ -437,9 +439,9 @@ def synth_script(pdk, d, out: str, abc_script: str, port_buffers: bool = True, f
         lines.append(f"hilomap -singleton {' '.join(ties)}")
     if pdk.synth_buffer and port_buffers:
         lines.append(f"insbuf -buf {' '.join(pdk.synth_buffer)}")
-    stat_libs = " ".join(f"-liberty {path}" for path in dict.fromkeys([std, *others]))
-    lines += ["opt_clean -purge", "check", f"tee -o {out}.stat stat {stat_libs}",
-              f"write_verilog -noattr -noexpr -nohex -nodec {out}"]
+    stat_libs = " ".join(f"-liberty {ys_path(path)}" for path in dict.fromkeys([std, *others]))
+    lines += ["opt_clean -purge", "check", f"tee -o {ys_path(out + '.stat')} stat {stat_libs}",
+              f"write_verilog -noattr -noexpr -nohex -nodec {ys_path(out)}"]
     return "\n".join(lines) + "\n"
 
 
@@ -486,18 +488,18 @@ def _proof_sides(pdk, d, netlist, fe, interface_json=None):
     std, others = _libs(pdk, d)
     cells = macro_cells(d, others)
     libs = _macro_libs(others)
-    stubs = [f"read_verilog -lib -overwrite {path}" for path in d.rtl_blackboxes]
+    stubs = [f"read_verilog -lib -overwrite {ys_path(path)}" for path in d.rtl_blackboxes]
     top = [f"hierarchy -check -top {d.top}", *_keep_macros(cells), "proc"]
     # A standard cell the RTL instantiates is its Liberty function on both sides (#195), as synthesis keeps it.
     # read_verilog: read after the RTL, so the RTL's own module of that name (a behavioural model) wins, as it does
     # in synthesis; slang resolves an instance only to a module already read, so the Liberty comes first.
-    cell_fns = f"read_liberty -ignore_miss_func -ignore_redef {std}"
+    cell_fns = f"read_liberty -ignore_miss_func -ignore_redef {ys_path(std)}"
     rtl = [cell_fns, *_read_rtl(d, True, fe)] if fe.startswith("slang") else [*_read_rtl(d, True, fe), cell_fns]
     gold = [*libs, *rtl, *top, "memory", "flatten", "opt_clean"]
     # Only HDL can declare parameters. Preserve the independent Liberty interface for preflight
     # before loading HDL declarations, which the mapped Verilog needs to elaborate explicit overrides.
-    inventory = [f"write_json {interface_json}"] if interface_json and stubs and others else []
-    gate = [*libs, *inventory, *stubs, f"read_liberty -ignore_miss_func {std}", f"read_verilog -icells {netlist}",
+    inventory = [f"write_json {ys_path(interface_json)}"] if interface_json and stubs and others else []
+    gate = [*libs, *inventory, *stubs, f"read_liberty -ignore_miss_func {ys_path(std)}", f"read_verilog -icells {ys_path(netlist)}",
             *top, "flatten", "opt_clean"]
     return gold, gate, cells
 
@@ -536,7 +538,7 @@ def equiv_script(pdk, d, netlist: str, rtlil: str, json_path: str, fe: str = "yo
         "miter -equiv -flatten -make_assert -ignore_gold_x gold gate miter", "hierarchy -top miter",
         "async2sync", "opt_clean",
         "select -set ff miter/t:*dff* miter/t:*DFF* %u miter/t:$ff %u miter/t:$_FF_ %u", "select -set ffw @ff %co:+[Q] w:* %i",
-        "select @ff @ffw %u", f"write_json -selected {json_path}", "select -clear", f"write_rtlil {rtlil}", ""])
+        "select @ff @ffw %u", f"write_json -selected {ys_path(json_path)}", "select -clear", f"write_rtlil {ys_path(rtlil)}", ""])
 
 
 def bounded_sat_script(rtlil: str, flops: dict, depth: int, reset: tuple[str, int] | None, timeout: int) -> str:
@@ -553,7 +555,7 @@ def bounded_sat_script(rtlil: str, flops: dict, depth: int, reset: tuple[str, in
     und = "".join(f" -set-all-undef-at 1 {b}" for b in flops["gold"])
     dfn = "".join(f" -set-def-at 1 {b}" for b in flops["gate"])
     assume = f"-enable_undef -set-def-inputs{rst}{und}{dfn}"
-    return (f"read_rtlil {rtlil}\nhierarchy -top miter\n"
+    return (f"read_rtlil {ys_path(rtlil)}\nhierarchy -top miter\n"
             f"sat -seq 1 {assume} -timeout {timeout} miter\n"
             f"sat -verify -prove-asserts {assume} -seq {depth} -timeout {timeout} miter\n")
 
@@ -599,7 +601,7 @@ def base_script(pdk, d, netlist: str, rtlil: str, json_path: str, fe: str = "yos
         *_paired_designs(pdk, d, netlist, fe, macro_sep, ticks),
         'setattr -set sipath_equiv_side "gold" gold/c:*', 'setattr -set sipath_equiv_side "gate" gate/c:*',
         "equiv_make -make_assert gold gate base", "hierarchy -top base",
-        "async2sync", "rename -unescape", f"write_rtlil {rtlil}", f"write_json {json_path}", ""])
+        "async2sync", "rename -unescape", f"write_rtlil {ys_path(rtlil)}", f"write_json {ys_path(json_path)}", ""])
 
 
 def _is_flop(cell_type: str) -> bool:
@@ -657,7 +659,7 @@ def base_sat_script(rtlil: str, ties, reset: tuple[str, int] | None, timeout: in
     stands for the netlist's own only while every pair is equal."""
     rst = f" -set-at 1 {reset[0]} {reset[1]}" if reset else ""
     tie = "".join(f" -set-at 1 {gate} {gold}" for gate, gold in ties)
-    return (f"read_rtlil {rtlil}\nhierarchy -top base\n"
+    return (f"read_rtlil {ys_path(rtlil)}\nhierarchy -top base\n"
             f"sat -verify -prove-asserts{rst}{tie} -seq {INDUCT_SEQ} -timeout {timeout} base\n")
 
 
@@ -672,7 +674,7 @@ def undef_induct_script(pdk, d, netlist: str, rtlil: str, json_path: str, fe: st
         "miter -equiv -flatten -make_assert -ignore_gold_x gold gate miter", "hierarchy -top miter",
         "async2sync", "opt_clean",
         "select -set ff miter/t:*dff* miter/t:*DFF* %u miter/t:$ff %u miter/t:$_FF_ %u", "select -set ffw @ff %co:+[Q] w:* %i",
-        "select @ff @ffw %u", f"write_json -selected {json_path}", "select -clear", f"write_rtlil {rtlil}", ""])
+        "select @ff @ffw %u", f"write_json -selected {ys_path(json_path)}", "select -clear", f"write_rtlil {ys_path(rtlil)}", ""])
 
 
 def flop_bits(module: dict) -> dict:
@@ -736,7 +738,7 @@ def undef_induct_sat_script(rtlil: str, flops: dict, reset: tuple[str, int] | No
     und = "".join(f" -set-all-undef-at 1 {b}" for b in flops["gold"])
     dfn = "".join(f" -set-def {b}" for b in flops["gate"])
     assumptions = f"-enable_undef -set-def-inputs{rst}{und}{dfn}"
-    return (f"read_rtlil {rtlil}\nhierarchy -top miter\n"
+    return (f"read_rtlil {ys_path(rtlil)}\nhierarchy -top miter\n"
             f"sat -seq 1 {assumptions} -timeout {timeout} miter\n"
             f"sat -verify -tempinduct -prove-asserts {assumptions} "
             f"-maxsteps {steps} -timeout {timeout} miter\n")
@@ -961,7 +963,7 @@ FLOP_CLOCK = {"$dff": "CLK", "$adff": "CLK", "$sdff": "CLK", "$dffe": "CLK", "$a
 def clocks_script(pdk, d, netlist: str, gold_json: str, gate_json: str, fe: str = "yosys") -> str:
     """Yosys script: the RTL and the netlist each flattened and written as JSON, for ``clock_domains``."""
     gold, gate, _ = _proof_sides(pdk, d, netlist, fe, gate_json + ".lib.json")
-    return "\n".join([*gold, f"write_json {gold_json}", "design -reset", *gate, f"write_json {gate_json}", ""])
+    return "\n".join([*gold, f"write_json {ys_path(gold_json)}", "design -reset", *gate, f"write_json {ys_path(gate_json)}", ""])
 
 
 
@@ -1493,9 +1495,9 @@ def synth_timing(ctx, netlist: str) -> dict:
     script = ctx.path("synth_sta.tcl")
     with open(script, "w") as f:
         lefs = design_lefs(pdk, d)
-        f.write(STA_TCL.format(lefs="\n".join(f"read_lef {x}" for x in lefs), std=std,
-                               others="\n".join(f"read_liberty {o}" for o in others), netlist=netlist,
-                               top=d.top, sdc=d.sdc, constraints="\n".join(constraints_setup(pdk, d)),
+        f.write(STA_TCL.format(lefs="\n".join(f"read_lef {q(x)}" for x in lefs), std=q(std),
+                               others="\n".join(f"read_liberty {q(o)}" for o in others), netlist=q(netlist),
+                               top=d.top, sdc=q(d.sdc), constraints="\n".join(constraints_setup(pdk, d)),
                                wire_load=f"set_wire_load_mode top\nset_wire_load_model -name {wl}" if wl else ""))
     binary = getattr(_runner(ctx), "binary", None) or "openroad"
     out = run_tool(ctx, [binary, "-no_init", "-no_splash", "-exit", script], ctx.path("synth_sta.log"), timeout=1800)
@@ -1879,8 +1881,12 @@ def _synth_one(ctx, recipe: str, wdir: str, fe: str, target, constr, period):
                                  error=None)
     try:
         abc_file = view.path(f"{recipe}.abc")
+        commands = recipes.materialize(recipe, target, bool(p.get("abc_wire_load", False)))
         with open(abc_file, "w") as f:
-            f.write(recipes.materialize(recipe, target, bool(p.get("abc_wire_load", False))) + "\n")
+            f.write(commands + "\n")
+        # ABC expands script paths to absolute paths and splits them again
+        # at spaces. Its inline syntax represents spaces with commas.
+        abc_arg = "+" + commands.replace(" ", ",") if any(c.isspace() for c in abc_file) else abc_file
         out, script, log = view.path(f"{d.top}.synth.v"), view.path("synth.ys"), view.path("synth.log")
         constr_file = None
         if constr:  # a file next to the recipe: Docker Desktop did not always show one written a level up
@@ -1888,7 +1894,7 @@ def _synth_one(ctx, recipe: str, wdir: str, fe: str, target, constr, period):
             with open(constr_file, "w") as f:
                 f.write(constr)
         with open(script, "w") as f:
-            f.write(synth_script(pdk, d, out, abc_file, p.get("port_buffers", True), fe, bool(p.get("retime", False)),
+            f.write(synth_script(pdk, d, out, abc_arg, p.get("port_buffers", True), fe, bool(p.get("retime", False)),
                                  p.get("synth_opts") or (), bool(p.get("keep_names", True)), constr_file,
                                  bool(p.get("synth_abc", False)), map_corner(pdk, p.get("map_corner")),
                                  int(p.get("clock_gating_min_flops", 3)) if p.get("clock_gating") else None))

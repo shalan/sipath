@@ -12276,6 +12276,36 @@ class FrontEnd(unittest.TestCase):
                          ["read_slang --top top --empty-blackboxes -DW=8 -I/inc /a/pkg.sv /a/top.sv"])
         self.assertEqual(synth._read_rtl(d, True, "slang-plugin")[0], "plugin -i slang")
 
+    def test_yosys_filenames_with_spaces(self):
+        from pathlib import Path
+        from sipath import synth
+        from sipath.tools import yosys
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            inc = root / "include files"
+            inc.mkdir()
+            (inc / "defs.vh").write_text("assign y = 1'b1;\n")
+            src = root / "source file.v"
+            src.write_text('module top(output y);\n`include "defs.vh"\nendmodule\n')
+            d = self.design([str(src)])
+            d.rtl_includes = [str(inc)]
+            ctx = types.SimpleNamespace(design=d, dir=td)
+            commands = synth._read_rtl(d, True)
+            self.assertIn(f'"{src}"', commands[0])
+            self.assertIn("-I" + yosys.include_dir(str(inc)), commands[0])
+            with unittest.mock.patch.object(yosys, "run_tool"):
+                for _ in range(2):
+                    yosys.script(ctx, "check.ys", "check.log", "check.out")
+            self.assertTrue((root / yosys.include_dir(str(inc))).samefile(inc))
+            self.assertIn("-f .sipath-sources.f", synth._read_rtl(d, True, "slang")[-1])
+            self.assertEqual((root / ".sipath-sources.f").read_text().splitlines(), [f'"{src}"'])
+            if shutil.which("yosys"):
+                import subprocess
+                out = root / "output file.json"
+                (root / "check.ys").write_text("\n".join(commands + ["write_json " + yosys.filename(out)]))
+                subprocess.run(["yosys", "-q", "-s", "check.ys"], cwd=td, check=True)
+                self.assertIn("top", _read_json(out)["modules"])
+
     def test_parameters_blackboxes_and_native_verilog(self):
         """#19 (front end): top-level parameters for both readers, interface files and native-reader files first."""
         from sipath import designfile, synth
