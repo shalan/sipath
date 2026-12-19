@@ -1,45 +1,208 @@
-# Introducing SiPath
+# Introducing SiPath — which layout would you keep?
 
-Follow one small design from a 10 ns clock constraint to a routed layout,
-then compare placements for the same circuit. If this is your first run,
-start with the [checkout and setup instructions](../../README.md#quick-start).
+Three open-source flows routed the same eight-bit circuit. All three met
+its 10 ns clock. The fastest run produced the most setup margin and
+**38 slew violations**.
 
-A placement run has improved the wirelength estimate. Is it the placement you should route? On a crowded block, a shorter estimate can still leave the router struggling to reach a pin. You want to route the candidate, compare it with the baseline, and be able to find both layouts tomorrow.
+SiPath is an [open-source RTL-to-GDS flow](../../README.md#the-reference-flow)
+built around decisions like this one. You can try several placements
+from the same floorplan, route the promising ones and compare timing
+after extraction. SiPath keeps the alternatives and records how it
+chose the winner.
 
-SiPath is an open-source framework for running experiments like this throughout physical design. It ships a reference flow that takes RTL through synthesis, floorplanning, placement, clock-tree synthesis, routing, extraction, and signoff. Yosys, OpenROAD, and KLayout do the implementation and checking. SiPath records what each tool ran, which inputs it used, and which result went into the next step. [Reference flow](../../README.md#the-reference-flow)
+## One block, three flows
 
-## Follow one small chip through the tools
+The circuit is [GCD8](../../sipath/examples/rtl/gcd8.v). It finds the
+greatest common divisor of two eight-bit numbers by subtracting and
+swapping. We gave SiPath, OpenROAD-flow-scripts (ORFS) and LibreLane
+Classic the [same SKY130A workload](../../bench/workloads/gcd8/workload.yaml),
+including a 10 ns clock, 35% target core utilization and a 0.75 ns
+transition limit. We ran each default configuration once and checked
+all three routed databases with the same extraction and signoff tools.
 
-The repository includes an eight-bit greatest-common-divisor circuit. Give it two operands and a start pulse, and it subtracts and swaps until it has their greatest common divisor. The design file names the Verilog, a 10 ns clock constraint, and the SKY130A process. Its floorplan grows from a target utilization, so you can start with RTL and an SDC. [Design file](../../sipath/examples/gcd8.yaml) · [RTL](../../sipath/examples/rtl/gcd8.v)
+| Flow | Worst setup slack | Slew violations | Cell area | Layout checks |
+|---|---:|---:|---:|---|
+| SiPath | +3.85 ns | **0** | 1,690 µm² | **Passed** |
+| ORFS | **+4.59 ns** | 38 | 1,897 µm² | Failed |
+| LibreLane Classic | +3.37 ns | 33 | 2,308 µm² | Failed |
 
-After setting up SiPath and the SKY130 PDK, run these commands from the repository root. The first prints the plan before any implementation tool starts. The second executes it. The third generates a report and a picture from the selected layout. [Runtime setup](../pdks-and-runtimes.md#setup)
+ORFS finished in 24 seconds, LibreLane in 45 and SiPath in 47, excluding
+the common checks. All three processes returned success. **Only SiPath's
+layout passed the common checks.** It also used the least cell area.
+
+How can a signal arrive early and still switch too slowly? Setup slack
+measures how far ahead of its deadline the data arrives. Slew measures
+how long the transition itself takes. Both limits matter.
+
+SiPath's [post-route repair](../flow.md#routing-and-repair) uses resistance
+and capacitance extracted from the detailed routes to find slow transitions.
+It can strengthen a driver or insert a buffer, reroute the affected nets
+and measure again. On an earlier AES run, the global routing estimate
+showed zero slew violations. Detailed routing revealed 499 at the slow
+corner. Two rounds of sizing and buffering cleared them.
+
+[GCD8 measurements, tool versions and input hashes](gcd8-results.json)
+
+<details>
+<summary>How we compared the layouts and how to repeat the experiment</summary>
+
+We ran the benchmark on 19 December 2026 at
+[revision `f396b6e`](https://github.com/shalan/sipath/commit/f396b6ee3f0a999f9d639ad99ad4a1ed2a20119b).
+Each flow had a budget of 12 CPUs, 24 GB and 30 minutes. SiPath and ORFS
+shared a tools image. LibreLane used its own pinned versions. These
+times include different amounts of verification and vary with host load.
+
+The [benchmark harness](../../bench/flow_compare.py) re-extracted each
+routed database and generated a fresh GDS. SiPath's `sky130A-layout-v2`
+checks covered physical rules, connectivity, electrical limits, constrained
+endpoints and timing across nine corners. A match from either KLayout or
+Netgen counted for LVS. Each verdict applies to the reconstructed layout.
+The original GDS and RTL equivalence need their own checks.
+
+On an ARM64 Docker host, follow the [quick start](../../README.md#quick-start)
+to install the PDK and SiPath tools image. Pull the locked LibreLane image
+as well, then run the comparison from the repository root.
 
 ```sh
-python3 -m sipath run sipath/examples/gcd8.yaml runs/intro-gcd8 --plan
-python3 -m sipath run sipath/examples/gcd8.yaml runs/intro-gcd8
+docker pull "$(python3 -c 'from sipath.toolchain import image; print(image("librelane_arm64"))')"
+python3 bench/flow_compare.py gcd8 --out runs/intro-compare
+python3 bench/flow_compare.py --summary --out runs/intro-compare
+```
+
+The comparison returns a nonzero status if any layout fails. Inspect
+each flow's `record.json` under `runs/intro-compare/gcd8/default/`.
+The [benchmark guide](../benchmarks.md#three-flows-one-judge) explains
+the checks and the limits of a single run.
+
+</details>
+
+## How would you try a different placement?
+
+Would a denser placement give GCD8 more timing margin after routing?
+Here is how you could explore that question in each flow.
+
+- **ORFS** exposes [Make variables](https://openroad-flow-scripts.readthedocs.io/en/latest/user/FlowVariables.html)
+  such as `PLACE_DENSITY`. Its [AutoTuner](https://openroad-flow-scripts.readthedocs.io/en/latest/user/InstructionsForAutoTuner.html)
+  is a good fit when you want to sweep many combinations or optimize a
+  power, performance and area objective across trials.
+- **LibreLane** passes design file paths and metrics between steps in
+  a [State object](https://librelane.readthedocs.io/en/latest/reference/architecture.html).
+  You can replace steps in Classic through configuration or use a
+  [custom Python flow](https://librelane.readthedocs.io/en/latest/usage/writing_custom_flows.html)
+  to launch alternatives in parallel and implement your own selection rule.
+- **SiPath** lets you declare a specific experiment in YAML. For example,
+  share one floorplan, try three densities, keep two finalists plus the
+  baseline and choose after extraction. One graph records the scores and
+  checkpoints, so a reviewer can follow the choice back to the floorplan.
+
+## Route GCD8 yourself
+
+Follow the [quick start](../../README.md#quick-start) to install the tools
+and PDK. From the repository root, preview the [design](../../sipath/examples/gcd8.yaml),
+run the flow and render the layout. SiPath uses Yosys for synthesis,
+OpenROAD for physical design and KLayout for design rule checks.
+
+```sh
+python3 -m sipath run gcd8 runs/intro-gcd8 --plan
+python3 -m sipath run gcd8 runs/intro-gcd8
 python3 -m sipath report runs/intro-gcd8 --render
 ```
 
 ![Routed SKY130A layout of the eight-bit GCD block](gcd8-routed.png)
 
-Open `runs/intro-gcd8/report.html`. In the run pictured here, synthesis mapped 177 cells. After routing and extraction, worst setup slack was +4.017 ns and worst hold slack was +0.176 ns across the checked corners. Signoff recorded zero DRC markers, zero antenna violations, and an LVS match. The equivalence row records a bounded result of ten cycles from reset. Density on this embedded macro is informational and is judged again in its parent. [Revision used for this run](https://github.com/shalan/sipath/tree/bbe790caa7f38092afb2a5b92fe1aa69eb4d7e03) · [Signoff checks](../signoff.md)
+*GCD8 on SKY130A, rendered from [an earlier run](https://github.com/shalan/sipath/tree/bbe790caa7f38092afb2a5b92fe1aa69eb4d7e03).*
 
-Try tracing your own result. Find the setup slack in `report.html`,
-then look for `timing__setup__ws` in `runs/intro-gcd8/metrics.json`.
-Use the [selected-branch example](../flow.md#inspect-a-selected-branch-with-python)
-with `run = Path("runs/intro-gcd8")` to find the signoff GDS. The numbers
-above belong to the pictured revision. Your report identifies the tools
-and checks behind your result.
+Open `runs/intro-gcd8/report.html`. Check the setup and hold margins,
+then read the equivalence row. In our run the checker established that
+the mapped circuit matched the RTL for **ten cycles from reset**. That
+leaves later cycles unproven. The parent design also needs to check
+metal density after integrating the macro. [What signoff covers](../signoff.md)
 
-## What happens when you try a second placement?
+If you automate the run, read `flow__execution__status` and
+`flow__verification__status` in `metrics.json`. The first tells you
+whether the tools finished. The second tells you what the checks
+established. The difference matters on the larger design below.
 
-Each run stores a graph of attempts. An attempt has a parent checkpoint, parameters, metrics, and outputs. A flow can try several placements from the same floorplan and carry more than one into routing. That lets you compare wirelength and congestion early, then choose using timing and checks on the routed result. The other attempts stay available. Open `graph.json` and you can trace a reported result back through its selected placement and synthesis.
+## Give the baseline a chance to win
 
-In the [route-aware GCD8 search](../../sipath/examples/gcd8_macro_route_search.yaml),
-compare the default placement with densities 0.50 and 0.70. The flow
-selects by extracted setup slack, runs signoff on the winner and exports
-reusable macro views. [Recipe 17](../examples.md#17-route-aware-search-an-openframe-wrapper-and-a-reusable-macro)
-walks through the experiment. Open the winner’s ancestry to see how the
-selected placement led to the exported views.
+The three-flow comparison used the default placement. Now we’ll spend
+two extra routing runs to test alternatives. This is the placement step
+from the [route-aware GCD8 example](../../sipath/examples/gcd8_macro_route_search.yaml).
 
-You can drive those same steps from the command line, Python, or an AI client through SiPath’s MCP server. A client can request another experiment and inspect its evidence. The design’s required checks still determine the verdict. For a first experiment, start with the GCD block, open the report, and follow one timing number back to the checkpoint that produced it. [Interactive tutorial](../../notebooks/sipath_tutorial.ipynb) · [Agent interface](../agents.md)
+```yaml
+- step: place
+  variants: [{}, {density: 0.50}, {density: 0.70}]
+  parallel: 3
+  score: routability_then_wns
+  keep: 2
+  decide_at: extract
+  decide_score: setup_wns
+```
+
+SiPath synthesizes and floorplans the circuit once. The empty variant
+`{}` uses the default density. The placement score keeps the best two
+candidates, **plus the default if it fell outside the top two**. Each
+survivor gets its own clock tree, routing and parasitic extraction.
+
+```sh
+export SIPATH_THREADS=2
+python3 -m sipath run gcd8_macro_route_search runs/intro-search
+```
+
+With the pinned ARM64 tools and a two-thread setting, all three placements
+reached extraction. The ranking held up, even though every placement lost
+some of its estimated margin.
+
+| Placement density | Setup slack at placement | Setup slack after extraction |
+|---|---:|---:|
+| Default (0.55) | +4.155 ns | +3.854 ns |
+| 0.50 | +4.338 ns | +4.069 ns |
+| 0.70 | +4.581 ns | **+4.337 ns** |
+
+The default ranked third, so keeping it gave us a direct comparison.
+At density 0.70, the design gained **484 ps of extracted setup margin**
+over the baseline, calculated from the [unrounded scores](gcd8-results.json).
+Only that branch went on to signoff. It passed and exported
+[reusable macro views](../examples.md#17-route-aware-search-an-openframe-wrapper-and-a-reusable-macro).
+
+Open `runs/intro-search/graph.json` and find `decisions`. Each candidate's
+`score` is the extracted slack used for this choice. Use those scores
+for the comparison. In this revision, exporting views can overwrite the
+summary slack in `metrics.json` with a placement estimate.
+
+Follow the winning extraction attempt's `parent` links back to `place`
+to see the density that produced it. You can also
+[fork a rejected candidate](../flow.md#sweeps-and-ecos)
+and try a different repair strategy without changing the original run.
+
+If you want signoff to decide which candidate survives, add
+[`verify_at: signoff`](../flow.md#sweeps-and-ecos) to the placement step.
+SiPath then checks candidates in rank order until one passes or it runs
+out of candidates.
+
+## What happens on a larger design?
+
+In the [archived SKY130A comparison](../benchmarks.md#three-flows-one-judge),
+the same three flows tackled the ORFS AES design. At 8 ns, SiPath had
+just **32 ps** of setup margin at the worst corner. ORFS missed by
+1.67 ns and LibreLane by 1.81 ns. SiPath also used the least cell area,
+about 4% less than ORFS and 19% less than LibreLane.
+
+On that 8 ns run, SiPath took 105 minutes, LibreLane 83 and ORFS 14.
+Each flow ran a different set of checks, and machine load varied.
+SiPath passed the common layout checks but exited with inconclusive
+verification because RTL equivalence timed out. At the original 3.6 ns
+clock, **all three missed setup**.
+
+The [archived AES results](../../bench/results/flows/) cover one recorded
+run per configuration and predate the stricter check for unconstrained
+endpoints. The GCD8 comparison above uses the newer check.
+
+The best reason to try SiPath is the next design review. When someone
+asks, “Would the original placement have worked just as well?”, you can
+open the same run, compare the extracted results and
+[trace the selected layout](../flow.md#inspect-a-selected-branch-with-python)
+back to the setting that changed.
+
+[Interactive tutorial](../../notebooks/sipath_tutorial.ipynb) ·
+[Driving SiPath from an agent](../agents.md)
