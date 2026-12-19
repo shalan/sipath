@@ -22,6 +22,7 @@ YAML or JSON; relative paths are relative to the file. Keys not listed are error
 | `layout` | path |  | a routed OpenROAD database from another flow (ORFS, LibreLane): the run starts from it instead of the netlist (default flow: extract, signoff), so SiPath's checks judge that layout; netlist: its final netlist |
 | `rtl` | list[path] |  | RTL (Verilog/SystemVerilog) files; the synth step writes the netlist |
 | `rtl_defines` | dict |  | RTL defines: name -> value ("" for a bare define) |
+| `rtl_data` | list[path] |  | additional RTL inputs such as ROM initialization files (mounted and fingerprinted) |
 | `rtl_includes` | list[path] |  | RTL include directories |
 | `rtl_parameters` | dict |  | top-level parameters: name -> numeric literal (e.g. 1, 32'h2000_0000), for synthesis and lint |
 | `rtl_verilog` | list[path] |  | RTL read by Yosys's own Verilog reader before slang (functional, not black boxes) |

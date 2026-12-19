@@ -137,6 +137,7 @@ def design_from_dict(data: dict, base: str) -> Design:
     kw["rtl"] = [_path(base, p) for p in data.get("rtl", [])]
     kw["rtl_verilog"] = [_path(base, p) for p in data.get("rtl_verilog", [])]
     kw["rtl_blackboxes"] = [_path(base, p) for p in data.get("rtl_blackboxes", [])]
+    kw["rtl_data"] = [_path(base, p) for p in data.get("rtl_data", [])]
     kw["rtl_includes"] = [_path(base, p) for p in data.get("rtl_includes", [])]
     kw.setdefault("netlist", None)
     kw["pads"] = [Pad(**p) for p in data.get("pads", [])]

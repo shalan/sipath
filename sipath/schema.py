@@ -179,6 +179,7 @@ DESIGN = {
     "layout": F("path", "a routed OpenROAD database from another flow (ORFS, LibreLane): the run starts from it instead of the netlist (default flow: extract, signoff), so SiPath's checks judge that layout; netlist: its final netlist"),
     "rtl": F("list[path]", "RTL (Verilog/SystemVerilog) files; the synth step writes the netlist"),
     "rtl_defines": F("dict", "RTL defines: name -> value (\"\" for a bare define)"),
+    "rtl_data": F("list[path]", "additional RTL inputs such as ROM initialization files (mounted and fingerprinted)"),
     "rtl_includes": F("list[path]", "RTL include directories"),
     "rtl_parameters": F("dict", "top-level parameters: name -> numeric literal (e.g. 1, 32'h2000_0000), for synthesis and lint"),
     "rtl_verilog": F("list[path]", "RTL read by Yosys's own Verilog reader before slang (functional, not black boxes)"),
