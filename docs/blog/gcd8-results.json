@@ -205,7 +205,8 @@
         "density": 0.55,
         "placement_wns_ns": 4.155103489997279,
         "extract": "extract@place.0.0",
-        "extracted_wns_ns": 3.853616201884737
+        "extracted_wns_ns": 3.853616201884737,
+        "extracted_whs_ns": 0.17476762198770118
       },
       {
         "placement": "place.1",
@@ -215,7 +216,8 @@
         "density": 0.5,
         "placement_wns_ns": 4.337503368139196,
         "extract": "extract@place.1.0",
-        "extracted_wns_ns": 4.0689857079875775
+        "extracted_wns_ns": 4.0689857079875775,
+        "extracted_whs_ns": 0.12244039462212393
       },
       {
         "placement": "place.2",
@@ -225,7 +227,8 @@
         "density": 0.7,
         "placement_wns_ns": 4.581094744326177,
         "extract": "extract.0",
-        "extracted_wns_ns": 4.337414106205492
+        "extracted_wns_ns": 4.337414106205492,
+        "extracted_whs_ns": 0.17712759538231584
       }
     ],
     "signoff": {
