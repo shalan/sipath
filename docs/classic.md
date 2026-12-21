@@ -37,3 +37,26 @@ Review port drivers, load and timing exceptions, enabled stages, optimization co
 routing bounds and required checks. Compare snapped rows and pin shapes, strap spacing and
 supply connectivity in DEF. Check setup, hold and electrical counts per corner under the same
 policy. Retain every warning even when the original checker treated it as advisory.
+
+## Physical and timing controls
+
+With the corresponding SiPath controls installed, explicit Classic resizer
+corners select placement and route repair views. CTS has its own selection.
+Use full Classic corner names, such as `nom_tt_025C_1v80`. Timing checker
+patterns are matched against Classic names and translated to the advisory
+comparison. The native signoff verdict stays strict. Use `[""]` to report
+a check without selecting any fatal corners for that comparison.
+
+The report places snapshot settings beside proposed views, checker policies,
+routing limits, grid and pin geometry. An empty source column means no snapshot
+evidence. A resolved null may inherit a value. The table describes requested
+settings before tool execution. Measure final shapes, timing and connectivity
+on both routed results before accepting a port.
+
+Explicit grid imports enable `extract.require_grid_connected`. A valid
+macro-to-grid connection can still leave islands on the supply network.
+A grid that fails connectivity needs its pitch or offset reviewed against
+the macro channels. No automatic geometry change is made to pass this check.
+The importer accepts rectangular obstructions, supported row and router settings,
+paired pin dimensions and explicit track spacing. External pin order files,
+arbitrary NDR specifications and independent voltage domains require review.

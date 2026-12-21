@@ -83,3 +83,42 @@ class ClassicImport(unittest.TestCase):
         r = self.inspect(MACROS={"ram": {"lef": ["ram.lef"], "instances": {"m": inst}}})
         self.assertFalse(r["errors"])
         self.assertEqual(r["design"]["macros"][0]["orient"], "MXR90")
+
+    def test_stage_policy_and_physical_controls(self):
+        from sipath import params, schema
+        from sipath.classic import PROFILE
+        names = list(PROFILE["corners"])
+        result = self.inspect(RSZ_CORNERS=names[:1], CTS_CORNERS=names, MAX_SLEW_VIOLATION_CORNERS=[""],
+                              TIMING_VIOLATION_CORNERS=["*tt*"], GRT_MACRO_EXTENSION=1,
+                              IO_PIN_MIN_DISTANCE_IN_TRACKS=True, IO_PIN_MIN_DISTANCE=3,
+                              ROUTING_OBSTRUCTIONS=[["met4", 0, 1, 3, 4]], FP_PDN_MULTILAYER=False,
+                              BOTTOM_MARGIN_MULT=2, TOP_MARGIN_MULT=2, LEFT_MARGIN_MULT=13, RIGHT_MARGIN_MULT=13)
+        d = result["design"]
+        self.assertTrue(d["step_defaults"]["extract"]["require_grid_connected"])
+        self.assertEqual(d["step_defaults"]["signoff"]["timing_policy"]["slew"], [])
+        self.assertEqual(len(d["step_defaults"]["signoff"]["timing_policy"]["setup"]), 3)
+        self.assertEqual(len(d["step_defaults"]["cts"]["analysis_corners"]), 9)
+        self.assertEqual(d["pin_placement"]["min_distance"], 3)
+        self.assertEqual(d["core_margins"]["left"], 5.98)
+        self.assertIn("Grid connectivity", report_html(result))
+        if ({"core_margins", "global_routing", "pin_placement"} <= set(schema.DESIGN)
+                and "spacing" in schema.STRAP and "analysis_corners" in params.DECLARED["cts"]):
+            self.assertFalse(result["errors"])
+        else:
+            self.assertTrue(result["errors"])
+
+    def test_multiclock_macro(self):
+        (self.src / "ram.lef").touch()
+        (self.src / "d.sdc").write_text("create_clock -period 10 [get_ports clk]\n"
+                                         "create_clock -period 10 [get_ports aux]\n")
+        r = self.inspect(CLOCK_PORT=["clk", "aux"], MACROS={"ram": {"lef": "ram.lef", "instances":
+                         {"u_ram": {"location": [10, 20], "orientation": "S"}}}})
+        self.assertFalse(r["errors"])
+        self.assertEqual(r["design"]["clock_ports"], ["clk", "aux"])
+        self.assertEqual(r["design"]["macros"][0]["orient"], "R180")
+
+    def test_block_unsafe_options(self):
+        for bad in [dict(RUN_DRT=False), dict(RUN_FILL_INSERTION=False), dict(IO_PIN_H_LENGTH=1),
+                    dict(TIMING_VIOLATION_CORNERS=["no_match*"]), dict(PDN_MULTILAYER=False, PDN_VPITCH=1),
+                    dict(RT_CLOCK_MIN_LAYER="met4", RT_CLOCK_MAX_LAYER="met3")]:
+            self.assertTrue(self.inspect(**bad)["errors"], bad)

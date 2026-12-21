@@ -6,6 +6,7 @@ instantiate the tool runner.
 """
 from __future__ import annotations
 
+from fnmatch import fnmatchcase
 import glob
 import html
 import json
@@ -32,7 +33,22 @@ STEPS = {"PL_TIMING_DRIVEN": ("place", "timing_driven"),
          "PL_TARGET_DENSITY_PCT": ("place", "density"),
          "DRT_THREADS": ("route_digital", "threads"), "DRT_OPT_ITERS": ("route_digital", "iters"),
          "RUN_ANTENNA_REPAIR": ("route_digital", "antenna_repair"),
-         "RUN_DRT": ("route_digital", "detailed"), "RUN_FILL_INSERTION": ("route_repair", "fillers")}
+         "RUN_DRT": ("route_digital", "detailed")}
+POLICY = {"TIMING_VIOLATION_CORNERS": "setup", "SETUP_VIOLATION_CORNERS": "setup",
+          "HOLD_VIOLATION_CORNERS": "hold", "MAX_SLEW_VIOLATION_CORNERS": "slew",
+          "MAX_CAP_VIOLATION_CORNERS": "cap"}
+NESTED = {"FP_FLIP_SITES": ("row_rules", "flip_sites"), "EXTRA_SITES": ("row_rules", "additional_sites"),
+          "FP_MACRO_HORIZONTAL_HALO": ("row_rules", "halo_x"), "FP_MACRO_VERTICAL_HALO": ("row_rules", "halo_y"),
+          "FP_PRUNE_THRESHOLD": ("row_rules", "min_width"), "FP_OBSTRUCTIONS": ("row_rules", "obstructions"),
+          "GRT_MACRO_EXTENSION": ("global_routing", "macro_extension"),
+          "GRT_ALLOW_CONGESTION": ("global_routing", "allow_congestion"),
+          "GRT_OVERFLOW_ITERS": ("global_routing", "congestion_iterations"),
+          "IO_PIN_MIN_DISTANCE": ("pin_placement", "min_distance"),
+          "IO_PIN_MIN_DISTANCE_IN_TRACKS": ("pin_placement", "in_tracks"),
+          "IO_PIN_CORNER_AVOIDANCE": ("pin_placement", "corner_avoidance"),
+          "IO_EXCLUDE_PIN_REGION": ("pin_placement", "exclude"),
+          "PDN_SKIPTRIM": ("pdn", "skip_trim"), "PDN_CORE_RING_ALLOW_OUT_OF_DIE": ("pdn", "allow_out_of_die")}
+PIN_PAIRS = {"LENGTH": "length", "EXTENSION": "extension", "THICKNESS_MULT": "thickness"}
 BOUNDS = {"RT_MIN_LAYER": "min_route_layer", "RT_MAX_LAYER": "max_route_layer",
           "RT_CLOCK_MIN_LAYER": "clock_min_layer", "RT_CLOCK_MAX_LAYER": "clock_max_layer"}
 
@@ -227,6 +243,81 @@ class Importer:
                 raise ValueError("unknown routing layer")
             d[BOUNDS[key]] = value
             return BOUNDS[key]
+        if key in ("RUN_FILL_INSERTION", "RUN_DRT") and value is not True:
+            raise ValueError("disabling fillers or detailed routing requires a reviewed custom flow")
+        if key == "RUN_FILL_INSERTION":
+            return "route_repair default filler insertion"
+        if key in ("RSZ_CORNERS", "CTS_CORNERS") or key in POLICY:
+            if key in POLICY:
+                patterns = strings(value) if value != [""] else []
+                matches = []
+                for pat in patterns:
+                    names = [name for ll, name in PROFILE["corners"].items() if fnmatchcase(ll, pat)]
+                    if not names:
+                        raise ValueError(f"unrecognized Classic timing pattern {pat!r}")
+                    matches.extend(names)
+                target = "step_defaults.signoff.timing_policy." + POLICY[key]
+                if key == "TIMING_VIOLATION_CORNERS" and "SETUP_VIOLATION_CORNERS" in self.keys:
+                    return target + " (overridden by explicit setup policy)"
+                cfg = d.setdefault("step_defaults", {}).setdefault("signoff", {})
+                cfg.setdefault("timing_policy", {})[POLICY[key]] = list(dict.fromkeys(matches))
+                self.notes.append("The timing policy is advisory. Strict signoff still checks all views.")
+                return target
+            names = strings(value)
+            if len(names) != len(set(names)) or set(names) - set(PROFILE["corners"]):
+                raise ValueError("expected unique, fully qualified Classic corner names")
+            stages = ["cts"] if key == "CTS_CORNERS" else ["place", "route_digital", "route_repair"]
+            for stage in stages:
+                cfg = d.setdefault("step_defaults", {}).setdefault(stage, {})
+                cfg["analysis_corners"] = [PROFILE["corners"][k] for k in names]
+            return "analysis_corners for " + ", ".join(stages)
+        if key in NESTED:
+            field, arg = NESTED[key]
+            if key == "FP_OBSTRUCTIONS":
+                value = [rectangle(r) for r in value]
+            if key == "IO_PIN_MIN_DISTANCE" and self.get("IO_PIN_MIN_DISTANCE_IN_TRACKS"):
+                if int(number(value)) != value:
+                    raise ValueError("track counts must be integers")
+                value = int(value)
+            if key in ("FP_PRUNE_THRESHOLD", "FP_MACRO_HORIZONTAL_HALO", "FP_MACRO_VERTICAL_HALO"):
+                number(value, zero=True)
+            if key in ("GRT_OVERFLOW_ITERS", "GRT_MACRO_EXTENSION"):
+                if type(value) is not int or value < int(key == "GRT_OVERFLOW_ITERS"):
+                    raise ValueError("invalid routing count")
+            d.setdefault(field, {})[arg] = value
+            return field + "." + arg
+        if key in ("PDN_OBSTRUCTIONS", "ROUTING_OBSTRUCTIONS"):
+            boxes = []
+            for item in value:
+                if not isinstance(item, list) or len(item) != 5 or item[0] not in LAYERS:
+                    raise ValueError("expected [layer, lx, ly, ux, uy]")
+                boxes.append(dict(layer=item[0], box=rectangle(item[1:])))
+            if key == "PDN_OBSTRUCTIONS":
+                d.setdefault("pdn", {})["obstructions"] = boxes
+                return "pdn.obstructions"
+            d["routing_obstructions"] = boxes
+            return "routing_obstructions"
+        if key == "IO_PIN_PLACEMENT_MODE":
+            if value not in ("matching", "annealing"):
+                raise ValueError("unknown pin placement mode")
+            d.setdefault("pin_placement", {})["annealing"] = value == "annealing"
+            return "pin_placement.annealing"
+        match = re.fullmatch("IO_PIN_[HV]_(LENGTH|EXTENSION|THICKNESS_MULT|LAYER)", key)
+        if match:
+            attr = match[1]
+            if attr == "LAYER":
+                if value != PROFILE["pin_layers"][int(key.startswith("IO_PIN_V"))]:
+                    raise ValueError("pin layer differs from the target PDK")
+                return "PDK pin layer"
+            both = [self.get(f"IO_PIN_{axis}_{attr}") for axis in "HV"]
+            if None in both:
+                raise ValueError("specify both horizontal and vertical values")
+            d.setdefault("pin_placement", {})[PIN_PAIRS[attr]] = both
+            return "pin_placement." + PIN_PAIRS[attr]
+        if key == "PDN_ENABLE_PINS":
+            if type(value) is not bool or "PDN_MULTILAYER" not in self.keys:
+                raise ValueError("provide PDN_MULTILAYER and a boolean pin selection")
+            return "pdn.pin_layers"
         if key in STEPS:
             step, arg = STEPS[key]
             if arg == "density":
@@ -273,12 +364,17 @@ class Importer:
                 if attr == "spacing" and attr not in schema.STRAP:
                     self.errors.append("pdn.straps.spacing is required to preserve the Classic grid")
                 stripe[attr] = number(self.get(key, default), zero=attr == "offset")
+            if stripe["pitch"] <= 2 * stripe["width"] + stripe["spacing"]:
+                raise ValueError(f"{layer}: pitch cannot accommodate stripe pair and spacing")
             pdn["connects"].append([prev, layer])
             pdn["straps"].append(stripe)
             prev = layer
         if "starts_with" in schema.PDN:
             pdn["starts_with"] = "POWER"
-            pdn["pin_layers"] = [s["layer"] for s in pdn["straps"]]
+            pdn["pin_layers"] = [s["layer"] for s in pdn["straps"]] if self.get("PDN_ENABLE_PINS", True) else []
+        d = self.data
+        d.setdefault("step_defaults", {}).setdefault("extract", {})["require_grid_connected"] = True
+        self.notes.append("The translated grid must pass the extraction connectivity check on every supply net.")
         self.notes.append("Profile defaults supplied for omitted stripe dimensions. Verify the realized grid in DEF.")
 
     def check(self):
@@ -316,8 +412,10 @@ class Importer:
         if "clock_min_layer" in schema.DESIGN:
             d.setdefault("clock_min_layer", low)
             d.setdefault("clock_max_layer", high)
+        if LAYERS.index(d.get("clock_min_layer", low)) > LAYERS.index(d.get("clock_max_layer", high)):
+            self.errors.append("reversed clock routing range")
         if any(LAYERS.index(layer) > LAYERS.index(PROFILE["signal_bounds"][1])
-               for layer in [high] + [s["layer"] for s in d.get("pdn", {}).get("straps", [])]):
+               for layer in [high, d.get("clock_max_layer", high)] + [s["layer"] for s in d.get("pdn", {}).get("straps", [])]):
             self.errors.append("the top metal requires a reviewed core or chip profile")
         if "PNR_SDC_FILE" not in self.keys:
             self.errors.append("supply PNR_SDC_FILE with resolved constraints, the base SDC is environment-dependent")
@@ -340,6 +438,32 @@ class Importer:
         schema.validate(d)
         params.check_defaults("import", d.get("step_defaults"))
 
+    def comparison(self):
+        """Compare declared settings only. The routed design is the source of physical evidence."""
+        source, d = self.resolved, self.data
+        steps, grid = d.get("step_defaults", {}), d.get("pdn", {})
+        rows = []
+
+        def add(item, keys, target):
+            rows.append(dict(item=item, source={k: source[k] for k in keys if k in source}, target=target))
+
+        add("Clock constraints (ns)", ["CLOCK_PORT", "CLOCK_PERIOD", "PNR_SDC_FILE", "SIGNOFF_SDC_FILE"],
+            {key: d.get(key) for key in ("clock_ports", "sdc", "signoff_sdc")})
+        for stage, key in (("place", "RSZ_CORNERS"), ("cts", "CTS_CORNERS"), ("route_digital", "RSZ_CORNERS")):
+            add(stage + " optimization views", [key, "STA_CORNERS"],
+                steps.get(stage, {}).get("analysis_corners", PROFILE["optimize_corners"]))
+        add("Signoff (strict native verdict, optional advisory comparison)", list(POLICY),
+            {"strict_views": list(PROFILE["corners"].values()), "comparison": steps.get("signoff", {}).get("timing_policy")})
+        add("Core geometry (um, before row snapping)", [*MARGINS, "CORE_AREA"],
+            d.get("core_margins", d.get("core_area", d.get("core_margin", 0))))
+        add("Routing ranges", list(BOUNDS), {k: d.get(k, "PDK default") for k in BOUNDS.values()})
+        add("Power grid (um, verify realized stripes and vias)", ["PDN_MULTILAYER", "PDN_VSPACING",
+            "PDN_HSPACING", "PDN_ENABLE_PINS", "PDN_VWIDTH", "PDN_HWIDTH"], grid or "PDK default")
+        add("Grid connectivity", ["PDN_CHECK_NODES"], steps.get("extract", {}).get("require_grid_connected", False))
+        add("Pin geometry (verify final LEF)", [k for k in source if k.startswith("IO_PIN_")],
+            d.get("pin_placement", "PDK and tool defaults"))
+        return rows
+
     def run(self):
         for name, row in self.rows.items():
             try:
@@ -350,7 +474,7 @@ class Importer:
                 self.errors.append(f"{name}: {exc}")
         try:
             self.check()
-        except (ValueError, OSError, TypeError, OverflowError) as exc:
+        except (ValueError, OSError, TypeError, OverflowError, KeyError) as exc:
             self.errors.append(str(exc))
         for key, value in self.resolved.items():
             if key in self.keys:
@@ -359,7 +483,7 @@ class Importer:
                 self.rows[key] = dict(key=key, value=value, status="context",
                                       detail="Resolved snapshot only, no design override")
         return {"source": "LibreLane Classic", "settings": list(self.rows.values()),
-                "design": self.data, "errors": self.errors, "notes": self.notes}
+                "design": self.data, "errors": self.errors, "notes": self.notes, "comparison": self.comparison()}
 
 
 def report_html(result):
@@ -373,7 +497,10 @@ def report_html(result):
             "td,th{border:1px solid #ccd5db;padding:8px;overflow-wrap:anywhere}th{background:#daeef4}</style>"
             "<h1>LibreLane Classic → SiPath</h1><h2>Review</h2><ul>" +
             "".join(f"<li>{escape(item)}</li>" for item in result["errors"] + result["notes"]) +
-            "</ul><h2>Proposed design</h2><pre>" + escape(yaml.safe_dump(result["design"], sort_keys=False)) +
+            "</ul><h2>Snapshot and proposed settings</h2><table><tr><th>Check</th><th>Source snapshot</th><th>Target</th></tr>" +
+            "".join("<tr>" + "".join(f"<td>{escape(row[k])}</td>" for k in ("item", "source", "target")) + "</tr>"
+                    for row in result["comparison"]) +
+            "</table><h2>Proposed design</h2><pre>" + escape(yaml.safe_dump(result["design"], sort_keys=False)) +
             "</pre><table><tr><th>Input</th><th>Value</th><th>Status</th><th>Mapping</th></tr>" + table + "</table>")
 
 
