@@ -1,0 +1,13 @@
+{
+  "pdk": "sky130A",
+  "scl": "sky130_fd_sc_hd",
+  "row_height": 2.72,
+  "site_width": 0.46,
+  "layers": ["met1", "met2", "met3", "met4", "met5"],
+  "signal_bounds": ["met1", "met4"],
+  "rail_layer": "met1",
+  "vertical": ["met4", 153.6, 16.32],
+  "horizontal": ["met5", 153.18, 16.65],
+  "width": 1.6,
+  "spacing": 1.7
+}

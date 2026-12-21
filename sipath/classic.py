@@ -1,0 +1,399 @@
+"""Conservative, data-only import of LibreLane Classic projects.
+
+Translate the user file. A resolved snapshot is context, never a second
+pile of design overrides. Analysis must not load plugins, run Tcl or
+instantiate the tool runner.
+"""
+from __future__ import annotations
+
+import glob
+import html
+import json
+import math
+import os
+from pathlib import Path
+import re
+import sys
+
+import yaml
+
+from . import params, schema
+from .synth import clock_period_ps
+
+ALIASES = {"FP_PDN_MULTILAYER": "PDN_MULTILAYER", "ROUTING_CORES": "DRT_THREADS",
+           "DESIGN_IS_CORE": "PDN_MULTILAYER"}
+FILES = {"VERILOG_FILES": "rtl", "VERILOG_INCLUDE_DIRS": "rtl_includes", "EXTRA_LEFS": "extra_lefs",
+         "EXTRA_LIBS": "extra_libs", "PNR_SDC_FILE": "sdc", "SIGNOFF_SDC_FILE": "signoff_sdc"}
+PROFILE = json.loads((Path(__file__).parent / "pdks/imports/classic.json").read_text())
+LAYERS = PROFILE["layers"]
+MARGINS = {side.upper() + "_MARGIN_MULT": side for side in ("bottom", "top", "left", "right")}
+STEPS = {"PL_TIMING_DRIVEN": ("place", "timing_driven"),
+         "PL_ROUTABILITY_DRIVEN": ("place", "routability_driven"),
+         "PL_TARGET_DENSITY_PCT": ("place", "density"),
+         "DRT_THREADS": ("route_digital", "threads"), "DRT_OPT_ITERS": ("route_digital", "iters"),
+         "RUN_ANTENNA_REPAIR": ("route_digital", "antenna_repair"),
+         "RUN_DRT": ("route_digital", "detailed"), "RUN_FILL_INSERTION": ("route_repair", "fillers")}
+BOUNDS = {"RT_MIN_LAYER": "min_route_layer", "RT_MAX_LAYER": "max_route_layer",
+          "RT_CLOCK_MIN_LAYER": "clock_min_layer", "RT_CLOCK_MAX_LAYER": "clock_max_layer"}
+
+
+def read(path):
+    def unique(pairs):
+        obj = {}
+        for k, v in pairs:
+            if k in obj:
+                raise ValueError(f"duplicate JSON key {k}")
+            obj[k] = v
+        return obj
+    obj = json.loads(Path(path).read_text(encoding="utf-8"), object_pairs_hook=unique)
+    if not isinstance(obj, dict):
+        raise ValueError(f"{path}: expected a JSON object")
+    json.dumps(obj, allow_nan=False)
+    return obj
+
+
+def number(x, lo=0, *, zero=False):
+    if type(x) not in (int, float) or not math.isfinite(x) or x < lo or (not zero and x == lo):
+        raise ValueError(f"expected a finite {'nonnegative' if zero else 'positive'} number")
+    return x
+
+
+def strings(value):
+    values = value if isinstance(value, list) else [value]
+    if not values or not all(isinstance(x, str) and x for x in values):
+        raise ValueError("expected a non-empty string or list of strings")
+    return values
+
+
+def rectangle(value):
+    values = [float(x) for x in value.split()] if isinstance(value, str) else value
+    if not isinstance(values, list) or len(values) != 4:
+        raise ValueError("expected [x0, y0, x1, y1] in microns")
+    x, y, x1, y1 = (number(v, zero=True) for v in values)
+    if x >= x1 or y >= y1:
+        raise ValueError("inverted or empty box")
+    return values
+
+
+class Importer:
+    def __init__(self, source, output=None, resolved=None, pdk=None):
+        self.base = Path(source).absolute().parent
+        self.dest = Path(output).absolute().parent if output else self.base
+        self.raw = read(source)
+        self.resolved = read(resolved) if resolved else {}
+        self.keys = {}
+        self.rows = {}
+        self.errors = []
+        self.notes = []
+        self.data = {"mode": "macro", "pdk": pdk or self.raw.get("PDK") or self.resolved.get("PDK") or PROFILE["pdk"]}
+        self.notes.append("Embedded block on the selected profile. Review the target PDK, boundary drive/load, "
+                          "placement density, clock layers, grid fitting, optimization corners and signoff checks.")
+        for name, value in self.raw.items():
+            key = ALIASES.get(name, name)
+            self.rows[name] = dict(key=name, canonical=key, value=value)
+            if key in self.keys:
+                self.errors.append(f"{name} conflicts with {self.keys[key]}")
+            self.keys[key] = name
+
+    def get(self, key, default=None):
+        return self.raw.get(self.keys.get(key), default)
+
+    def paths(self, val, *, directory=False, single=False):
+        names = strings(val)
+        paths = []
+        for name in names:
+            name = name.removeprefix("dir::")
+            if any(x in name for x in ("::", "$", "\n", "\x00")):
+                raise ValueError("resolve source expressions before import")
+            path = self.base / name
+            found = [path] if path.exists() else [Path(p) for p in sorted(glob.glob(name, root_dir=self.base))]
+            found = [self.base / p for p in found]
+            if not found or any(not (p.is_dir() if directory else p.is_file()) for p in found):
+                raise ValueError(f"input missing or wrong type: {name}")
+            paths.extend(os.path.relpath(p, self.dest) for p in found)
+        if single and len(paths) != 1:
+            raise ValueError("expected exactly one input file")
+        return paths[0] if single else paths
+
+    def macros(self, definitions):
+        if not isinstance(definitions, dict):
+            raise ValueError("expected a master-to-views object")
+        orient = dict(N="R0", S="R180", E="R270", W="R90", FN="MY", FS="MX", FE="MYR90", FW="MXR90")
+        result, seen = [], set()
+        for master, spec in definitions.items():
+            if not isinstance(spec, dict) or set(spec) - {"instances", "lef", "lib", "gds", "cdl"}:
+                raise ValueError(f"{master}: review extra macro views")
+            views = {}
+            for k in ("lef", "gds", "cdl", "lib"):
+                if spec.get(k):
+                    views[k] = self.paths(spec[k], single=True)
+            instances = spec.get("instances")
+            if not isinstance(instances, dict) or not instances or "lef" not in views:
+                raise ValueError(f"{master}: provide instances and one LEF")
+            for inst, pos in instances.items():
+                if not inst or inst in seen or not isinstance(pos, dict) or set(pos) - {"location", "orientation"}:
+                    raise ValueError(f"{master}: invalid or duplicate instance {inst}")
+                seen.add(inst)
+                entry = dict(views, inst=inst)
+                direction = pos.get("orientation") or "N"
+                if direction not in orient:
+                    raise ValueError(f"{inst}: unsupported orientation")
+                entry["orient"] = orient[direction]
+                if pos.get("location") is not None:
+                    xy = pos["location"]
+                    if not isinstance(xy, list) or len(xy) != 2:
+                        raise ValueError(f"{inst}: invalid location")
+                    entry["location"] = [number(v, zero=True) for v in xy]
+                result.append(entry)
+        self.notes.append("Check macro origins, transformed bounding boxes, supply pins and per-corner timing views.")
+        return result
+
+    def translate(self, key, value):
+        d = self.data
+        if key == "meta":
+            if (not isinstance(value, dict) or value.get("flow") not in (None, "Classic")
+                    or value.get("substituting_steps") or value.get("step")
+                    or set(value) - {"flow", "version", "librelane_version", "substituting_steps", "step"}):
+                raise ValueError("review source flow, substitutions and metadata")
+            return "Classic metadata"
+        if value is None:
+            raise ValueError("explicit null needs an effective value or confirmed omission")
+        if key == "DESIGN_NAME":
+            if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", value):
+                raise ValueError("expected a simple top module name")
+            d["name"] = d["top"] = value
+            return "name, top"
+        if key in ("PDK", "STD_CELL_LIBRARY"):
+            if value != {"PDK": PROFILE["pdk"], "STD_CELL_LIBRARY": PROFILE["scl"]}[key]:
+                raise ValueError("incompatible PDK or cell library for the selected profile")
+            return "pdk"
+        if key in FILES:
+            field = FILES[key]
+            d[field] = self.paths(value, directory=field == "rtl_includes", single=field.endswith("sdc"))
+            return field
+        if key in ("VERILOG_DEFINES", "SYNTH_PARAMETERS"):
+            field = "rtl_defines" if key == "VERILOG_DEFINES" else "rtl_parameters"
+            pairs = {}
+            for item in strings(value):
+                name, _, literal = item.partition("=")
+                if name in pairs or not re.fullmatch(r"[a-zA-Z_]\w*", name):
+                    raise ValueError("duplicate or invalid identifier")
+                if field == "rtl_parameters" and not re.fullmatch(r"(?:\d+'[bdhoBDHO][a-fA-F0-9_]+|[+-]?\d+)", literal):
+                    raise ValueError("non-numeric parameter")
+                pairs[name] = literal
+            d[field] = pairs
+            return field
+        if key in ("CLOCK_PORT", "CLOCK_NET"):
+            field = "clock_ports" if key == "CLOCK_PORT" else "clock_nets"
+            d[field] = strings(value)
+            return field
+        if key == "CLOCK_PERIOD":
+            number(value)
+            return "implementation SDC clock, ns"
+        if key in ("VDD_NETS", "GND_NETS"):
+            nets = strings(value)
+            if len(nets) != 1 or not re.fullmatch(r"[a-zA-Z_]\w*", nets[0]):
+                raise ValueError("review multiple or complex supply nets")
+            role = "VDD" if key == "VDD_NETS" else "VSS"
+            d.setdefault("supply_names", {})[role] = nets[0]
+            return "supply_names." + role
+        if key == "MACROS":
+            d["macros"] = self.macros(value)
+            return "macros"
+        if key in ("DIE_AREA", "CORE_AREA"):
+            field = "die" if key == "DIE_AREA" else "core_area"
+            d[field] = rectangle(value)
+            return field
+        if key == "FP_SIZING":
+            if value not in ("absolute", "relative"):
+                raise ValueError("unknown sizing mode")
+            return "die" if value == "absolute" else "core_utilization"
+        if key in ("FP_ASPECT_RATIO", "FP_CORE_UTIL"):
+            if key == "FP_CORE_UTIL":
+                if number(value) >= 100:
+                    raise ValueError("expected a percentage below 100")
+                d["core_utilization"] = value / 100
+                return "core_utilization"
+            d["aspect_ratio"] = number(value)
+            return "aspect_ratio"
+        if key in MARGINS:
+            if type(value) is not int:
+                raise ValueError("expected a whole number of sites or rows")
+            pitch = PROFILE["row_height" if MARGINS[key] in ("top", "bottom") else "site_width"]
+            d.setdefault("core_margins", {})[MARGINS[key]] = round(pitch * number(value, zero=True), 8)
+            return "core_margins." + MARGINS[key]
+        if key in BOUNDS:
+            if value not in LAYERS:
+                raise ValueError("unknown routing layer")
+            d[BOUNDS[key]] = value
+            return BOUNDS[key]
+        if key in STEPS:
+            step, arg = STEPS[key]
+            if arg == "density":
+                value = number(value) / 100
+            if arg == "threads":
+                self.notes.append("The thread budget covers the entire digital route step.")
+            d.setdefault("step_defaults", {}).setdefault(step, {})[arg] = value
+            return f"step_defaults.{step}.{arg}"
+        if key == "PDN_MULTILAYER":
+            if type(value) is not bool:
+                raise ValueError("expected a boolean")
+            self.notes.append("Grid topology is independent of is_core. Check stripe dimensions, fitting and pin layers.")
+            return "pdn.connects, pdn.straps"
+        if key in ("PDN_RAIL_LAYER", "PDN_RAIL_WIDTH", "PDN_CORE_RING", "PDN_CORE_RING_CONNECT_TO_PADS"):
+            field = {"PDN_CORE_RING": "rings", "PDN_CORE_RING_CONNECT_TO_PADS": "ring_connect_to_pads"}.get(
+                key, key[4:].lower())
+            d.setdefault("pdn", {})[field] = value
+            return "pdn." + field
+        if re.fullmatch("PDN_[VH](WIDTH|PITCH|OFFSET|SPACING)", key) or key in (
+                "PDN_VERTICAL_LAYER", "PDN_HORIZONTAL_LAYER"):
+            if "PDN_MULTILAYER" not in self.keys:
+                raise ValueError("provide PDN_MULTILAYER for explicit stripes")
+            return "pdn.straps"
+        raise ValueError("no verified mapping, review this setting")
+
+    def grid(self):
+        if "PDN_MULTILAYER" not in self.keys:
+            return
+        layers = [("V", "VERTICAL", *PROFILE["vertical"])]
+        if self.get("PDN_MULTILAYER"):
+            layers.append(("H", "HORIZONTAL", *PROFILE["horizontal"]))
+        elif any(k.startswith("PDN_H") for k in self.keys):
+            raise ValueError("horizontal stripe settings conflict with a single-layer grid")
+        pdn = self.data.setdefault("pdn", {})
+        prev = pdn.get("rail_layer", PROFILE["rail_layer"])
+        pdn["connects"], pdn["straps"] = [], []
+        for axis, name, fallback, pitch, offset in layers:
+            layer = self.get("PDN_" + name + "_LAYER", fallback)
+            if layer not in LAYERS or prev not in LAYERS or LAYERS.index(prev) >= LAYERS.index(layer):
+                raise ValueError("expected ascending PDN layers")
+            stripe = {"layer": layer}
+            for attr, default in (("width", PROFILE["width"]), ("pitch", pitch), ("offset", offset), ("spacing", PROFILE["spacing"])):
+                key = "PDN_" + axis + attr.upper()
+                if attr == "spacing" and attr not in schema.STRAP:
+                    self.errors.append("pdn.straps.spacing is required to preserve the Classic grid")
+                stripe[attr] = number(self.get(key, default), zero=attr == "offset")
+            pdn["connects"].append([prev, layer])
+            pdn["straps"].append(stripe)
+            prev = layer
+        if "starts_with" in schema.PDN:
+            pdn["starts_with"] = "POWER"
+            pdn["pin_layers"] = [s["layer"] for s in pdn["straps"]]
+        self.notes.append("Profile defaults supplied for omitted stripe dimensions. Verify the realized grid in DEF.")
+
+    def check(self):
+        d = self.data
+        if d["pdk"] != PROFILE["pdk"] or self.resolved.get("STD_CELL_LIBRARY", PROFILE["scl"]) != PROFILE["scl"]:
+            self.errors.append("unsupported PDK or standard-cell library")
+        if self.resolved:
+            for k in ("DESIGN_NAME", "PDK", "CLOCK_PERIOD", "FP_CORE_UTIL", "CLOCK_PORT"):
+                expected = d["pdk"] if k == "PDK" else self.get(k)
+                if expected is not None and k in self.resolved and self.resolved[k] != expected:
+                    self.errors.append(f"resolved snapshot disagrees with the project on {k}")
+        margins = d.get("core_margins")
+        if margins:
+            if set(margins) != set(MARGINS.values()):
+                self.errors.append("supply all four site-based margins")
+            elif len(set(margins.values())) == 1:
+                d["core_margin"] = next(iter(d.pop("core_margins").values()))
+            elif "core_margins" not in schema.DESIGN:
+                self.errors.append("independent core_margins required, refusing a scalar approximation")
+        if "core_area" in d and (margins or "die" not in d):
+            self.errors.append("CORE_AREA requires DIE_AREA and excludes margins")
+        if ("die" in d) == ("core_utilization" in d):
+            self.errors.append("specify exactly one of DIE_AREA and FP_CORE_UTIL")
+        if self.get("FP_SIZING", "absolute" if "die" in d else "relative") == "absolute" and "die" not in d:
+            self.errors.append("absolute sizing requires DIE_AREA")
+        if self.get("FP_SIZING") == "relative" and "die" in d:
+            self.errors.append("relative sizing conflicts with DIE_AREA")
+        supplies = d.get("supply_names", {})
+        if supplies.get("VDD", "VDD") == supplies.get("VSS", "VSS"):
+            self.errors.append("power and ground must be distinct")
+        self.grid()
+        low, high = d.get("min_route_layer", PROFILE["signal_bounds"][0]), d.get("max_route_layer", PROFILE["signal_bounds"][1])
+        if LAYERS.index(low) > LAYERS.index(high):
+            self.errors.append("reversed signal routing range")
+        if "clock_min_layer" in schema.DESIGN:
+            d.setdefault("clock_min_layer", low)
+            d.setdefault("clock_max_layer", high)
+        if any(LAYERS.index(layer) > LAYERS.index(PROFILE["signal_bounds"][1])
+               for layer in [high] + [s["layer"] for s in d.get("pdn", {}).get("straps", [])]):
+            self.errors.append("the top metal requires a reviewed core or chip profile")
+        if "PNR_SDC_FILE" not in self.keys:
+            self.errors.append("supply PNR_SDC_FILE with resolved constraints, the base SDC is environment-dependent")
+        if "sdc" in d:
+            from .sdc import clock_ports
+            for role in ("sdc", "signoff_sdc"):
+                if role not in d:
+                    continue
+                path = self.dest / d[role]
+                actual = clock_ports(path)
+                if not actual or set(actual) != set(d.setdefault("clock_ports", actual)):
+                    self.errors.append(f"{role}: cannot reconcile create_clock ports with CLOCK_PORT")
+                if "::env(" in path.read_text():
+                    self.errors.append(f"{role}: materialize environment-dependent constraints")
+                if role == "sdc" and "CLOCK_PERIOD" in self.keys:
+                    for port in actual:
+                        ps = clock_period_ps(path, port)
+                        if ps is None or not math.isclose(ps, self.get("CLOCK_PERIOD") * 1000):
+                            self.errors.append(f"CLOCK_PERIOD disagrees with or cannot be verified for {port}")
+        schema.validate(d)
+        params.check_defaults("import", d.get("step_defaults"))
+
+    def run(self):
+        for name, row in self.rows.items():
+            try:
+                target = self.translate(row["canonical"], row["value"])
+                row.update(status="mapped", detail=target)
+            except (ValueError, OSError, TypeError, OverflowError) as exc:
+                row.update(status="review", detail=str(exc))
+                self.errors.append(f"{name}: {exc}")
+        try:
+            self.check()
+        except (ValueError, OSError, TypeError, OverflowError) as exc:
+            self.errors.append(str(exc))
+        for key, value in self.resolved.items():
+            if key in self.keys:
+                self.rows[self.keys[key]]["resolved"] = value
+            else:
+                self.rows[key] = dict(key=key, value=value, status="context",
+                                      detail="Resolved snapshot only, no design override")
+        return {"source": "LibreLane Classic", "settings": list(self.rows.values()),
+                "design": self.data, "errors": self.errors, "notes": self.notes}
+
+
+def report_html(result):
+    def escape(val):
+        return html.escape(str(val))
+    table = "".join("<tr>" + "".join(f"<td>{escape(v)}</td>" for v in
+                    (row["key"], json.dumps(row["value"]), row["status"], row["detail"])) + "</tr>"
+                    for row in result["settings"])
+    return ("<!doctype html><meta charset=utf-8><title>Classic migration</title>"
+            "<style>body{font:15px system-ui;margin:3%}table{border-collapse:collapse;width:100%}"
+            "td,th{border:1px solid #ccd5db;padding:8px;overflow-wrap:anywhere}th{background:#daeef4}</style>"
+            "<h1>LibreLane Classic → SiPath</h1><h2>Review</h2><ul>" +
+            "".join(f"<li>{escape(item)}</li>" for item in result["errors"] + result["notes"]) +
+            "</ul><h2>Proposed design</h2><pre>" + escape(yaml.safe_dump(result["design"], sort_keys=False)) +
+            "</pre><table><tr><th>Input</th><th>Value</th><th>Status</th><th>Mapping</th></tr>" + table + "</table>")
+
+
+def command(source, opts):
+    output, report = opts.get("--output"), opts.get("--report")
+    if output and "--analyze" in opts:
+        raise Usage("--analyze excludes --output")
+    try:
+        result = Importer(source, output, opts.get("--resolved"), opts.get("--pdk")).run()
+        text = json.dumps(result, indent=2, ensure_ascii=False) + "\n"
+        if report:
+            with open(report, "x", encoding="utf-8") as stream:
+                stream.write(report_html(result) if report.lower().endswith(".html") else text)
+        print(text, end="")
+        if result["errors"]:
+            return 1 if output or "--strict" in opts else 0
+        if output:
+            with open(output, "x", encoding="utf-8") as stream:
+                yaml.safe_dump(result["design"], stream, sort_keys=False)
+        return 0
+    except (OSError, ValueError) as exc:
+        print(f"sipath import: {exc}", file=sys.stderr)
+        return 2
