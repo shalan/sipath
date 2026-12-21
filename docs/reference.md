@@ -35,6 +35,9 @@ YAML or JSON; relative paths are relative to the file. Keys not listed are error
 | `signoff_sdc` | path |  | independent signoff constraints for the signoff / timing STA (independent STA compares evaluated port clocks with sdc's); unset: sdc |
 | `floorplan_def` | path |  | macro mode: die, rows and pins (else die or core_utilization, pins placed by the flow) |
 | `die` | box |  | die area (um); die mode, or macro mode without floorplan_def |
+| `core_margins` | object |  | Independent die insets (um), replaces core_margin |
+| `core_area` | box |  | Absolute core rectangle (um) within die, replaces insets |
+| `row_rules` | object |  | Generated rows only |
 | `core_margin` | number |  | core inset from the die (um) |
 | `core_utilization` | number |  | macro mode without floorplan_def or die: target core utilization (0..1) |
 | `aspect_ratio` | number |  | core height / width with core_utilization (default 1) |
@@ -80,6 +83,26 @@ YAML or JSON; relative paths are relative to the file. Keys not listed are error
 | `config` | object |  | run configuration (also SIPATH_* environment, --config) |
 | `inputs` | object |  | generated inputs |
 | `flow` | list[object] |  | steps in order; default: the standard chain |
+
+### core_margins
+
+| key | type | required | description |
+|---|---|---|---|
+| `bottom` | number | yes | bottom inset (um) |
+| `top` | number | yes | top inset (um) |
+| `left` | number | yes | left inset (um) |
+| `right` | number | yes | right inset (um) |
+
+### row_rules
+
+| key | type | required | description |
+|---|---|---|---|
+| `additional_sites` | list[str] |  | Additional LEF sites |
+| `flip_sites` | list[str] |  | Sites starting with the opposite row orientation |
+| `halo_x` | number |  | Horizontal macro row-cut halo (um) |
+| `halo_y` | number |  | Vertical macro row-cut halo (um) |
+| `min_width` | number |  | Minimum row fragment after cuts (um), subject to tap safety |
+| `obstructions` | list[box] |  | Permanent hard placement blockages (um) |
 
 ### pads
 

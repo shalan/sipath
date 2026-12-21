@@ -203,9 +203,69 @@ class Design:
     generator_tool: dict = field(default_factory=dict)  # resolved tool identity used in this run
     rtl_data: list = field(default_factory=list)  # memory initialization and other RTL data files
 
+    core_margins: dict | None = field(default=None, kw_only=True)
+    core_area: tuple | None = field(default=None, kw_only=True)
+    row_rules: dict = field(default_factory=dict, kw_only=True)
+
+    def core_geometry(self, site=None):
+        """Check the source of the core and return B/T/L/R insets and optional box in microns."""
+        from math import isfinite
+
+        def length(x):
+            return type(x) in (float, int) and isfinite(x) and x >= 0
+
+        def box(coords, key):
+            if (len(coords) != 4 or not all(length(x) for x in coords)
+                    or coords[2] <= coords[0] or coords[3] <= coords[1]):
+                raise ValueError(f"{key} needs an ordered, finite rectangle in microns")
+            if self.die and any(coords[i] < self.die[i] or coords[i+2] > self.die[i+2] for i in (0, 1)):
+                raise ValueError(f"{key} must fit inside the die")
+
+        rules = self.row_rules or {}
+        sides = ("bottom", "top", "left", "right")
+        insets = [self.core_margin] * 4
+        if self.core_margins is not None or self.core_area is not None or rules:
+            if self.floorplan_def or self.harness:
+                raise ValueError("DEF and harness own their core geometry and rows")
+            if self.die and self.core_utilization is not None:
+                raise ValueError("choose die or core_utilization")
+            if self.core_margins is not None:
+                if set(self.core_margins) != set(sides) or self.core_area is not None or self.core_margin:
+                    raise ValueError("core_margins needs four sides and no other core sizing")
+                insets = [self.core_margins[k] for k in sides]
+            if not all(length(n) for n in insets):
+                raise ValueError("core margins must be finite non-negative lengths in microns")
+            if self.core_area is not None and (not self.die or self.core_margin):
+                raise ValueError("core_area requires die without core_margin")
+            if self.die:
+                box(self.die, "die")
+            for key in ("halo_x", "halo_y", "min_width"):
+                if key in rules and not length(rules[key]):
+                    raise ValueError(f"row_rules.{key} must be a non-negative length in microns")
+            for key in ("additional_sites", "flip_sites"):
+                names = rules.get(key, [])
+                if isinstance(names, list) and all(isinstance(n, str) and n.strip() for n in names) and len(names) == len(set(names)):
+                    continue
+                raise ValueError(f"row_rules.{key} needs unique site names")
+            if site:
+                more = rules.get("additional_sites", [])
+                if site in more or set(rules.get("flip_sites", [])) - {site, *more}:
+                    raise ValueError("flip_sites must select initialized sites, additional_sites must omit primary")
+            for rect in rules.get("obstructions", []):
+                box(rect, "row_rules.obstructions")
+        if not self.die:
+            return insets, None
+        x, y, u, v = self.die
+        b, t, l, r = insets
+        core = self.core_area if self.core_area is not None else (x+l, y+b, u-r, v-t)
+        if self.core_area is not None or self.core_margins is not None or rules:
+            box(core, "core_area")
+        return insets, core
+
     def resolve(self, pdk) -> "Design":
         """Fill every field left unset from the PDK's defaults (idempotent)."""
         import copy
+        self.core_geometry(pdk.site)
         pd, an = pdk.pdn_defaults, pdk.analog_defaults
         if not self.min_route_layer:
             self.min_route_layer = pdk.min_layer

@@ -36,6 +36,15 @@ def floorplan(ctx):
         from .. import chip
         fp_ops.floorplan_die(s, ctx.pdk, d)
         ctx.outputs["pad_ring"] = chip.pad_ring(ctx)
+    if d.row_rules and (d.row_rules.get("obstructions") or d.row_rules.get("min_width")):
+        from ..macroplace import row_min_width
+        width = max(row_min_width(s, ctx.pdk), d.row_rules.get("min_width", 0))
+        ctx.metrics["rows_pruned"] = fp_ops.prune_rows(s, round(width * db.dbu(s)))
+        if not db.row_count(s):
+            raise ValueError("row_rules removed all rows")
+    if d.core_margins or d.core_area or d.row_rules:
+        ctx.outputs["core_geometry"] = dict(core_dbu=list(map(int, fp_ops.core_box(s))),
+                                            dbu_per_um=db.dbu(s), row_rules=d.row_rules)
     ctx.metrics["rows"] = db.row_count(s)
 
 def macros(ctx):

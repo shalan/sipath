@@ -206,6 +206,16 @@ DESIGN = {
     "floorplan_def": F("path", "macro mode: die, rows and pins (else die or core_utilization, pins placed "
                                 "by the flow)"),
     "die": F("box", "die area (um); die mode, or macro mode without floorplan_def"),
+    "core_margins": F("object", "Independent die insets (um), replaces core_margin", fields={
+        k: F("number", f"{k} inset (um)", required=True) for k in ("bottom", "top", "left", "right")}),
+    "core_area": F("box", "Absolute core rectangle (um) within die, replaces insets"),
+    "row_rules": F("object", "Generated rows only", fields={
+        "additional_sites": F("list[str]", "Additional LEF sites"),
+        "flip_sites": F("list[str]", "Sites starting with the opposite row orientation"),
+        "halo_x": F("number", "Horizontal macro row-cut halo (um)"),
+        "halo_y": F("number", "Vertical macro row-cut halo (um)"),
+        "min_width": F("number", "Minimum row fragment after cuts (um), subject to tap safety"),
+        "obstructions": F("list[box]", "Permanent hard placement blockages (um)")}),
     "core_margin": F("number", "core inset from the die (um)"),
     "core_utilization": F("number", "macro mode without floorplan_def or die: target core utilization (0..1)"),
     "aspect_ratio": F("number", "core height / width with core_utilization (default 1)"),
@@ -340,6 +350,16 @@ def validate(data: dict, required: bool = True) -> None:
         for k in ("floorplan_def", "die", "core_utilization"):
             if data.get(k) is not None:
                 errors.append(f"{k}: not allowed with harness (the frame's wrapper template sets it)")
+    if not errors and any(k in data for k in ("core_margins", "core_area", "row_rules")):
+        from .design import Design
+        if sum(data.get(k) is not None for k in ("core_margin", "core_margins", "core_area")) > 1:
+            errors.append("choose one of core_margin, core_margins and core_area")
+        keys = ("die", "core_margin", "core_margins", "core_area", "core_utilization",
+                "floorplan_def", "harness", "row_rules")
+        try:
+            Design("", "", None, "", "macro", **{k: data[k] for k in keys if k in data}).core_geometry()
+        except (TypeError, ValueError) as e:
+            errors.append(f"core geometry: {e}")
     for k, m in enumerate(data.get("macros") or []):
         if isinstance(m, dict) and not m.get("lef") and not m.get("views") and not m.get("sram"):
             errors.append(f"macros[{k}]: lef, views or sram is required")
