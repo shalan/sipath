@@ -19,6 +19,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from .corner_policy import policy_error, resolve_policy
+
 from .precheck_inventory import PRECHECK_INVENTORIES, precheck_inventory_error  # noqa: F401 (public API)
 
 def _recipe_choices():
@@ -423,7 +425,14 @@ _LIBRARY_SLEW = Param("library_slew", "bool", False, "judge slew by the Liberty 
                       "not applied and a set_max_transition left in the SDC fails the check (give signoff a "
                       "signoff_sdc without one)")
 for _step in ("signoff", "timing"):
-    STEP_PARAMS[_step] += [_DRV_SCOPE, _LIBRARY_SLEW]
+    STEP_PARAMS[_step] += [_DRV_SCOPE, _LIBRARY_SLEW,
+        Param("timing_policy", "dict", None, "compare setup, hold, slew, cap and fanout against per-check "
+              "corner glob lists. An empty list means advisory. Native signoff still checks all corners",
+              validate=policy_error)]
+for _step in ("place", "cts", "route_digital", "route_repair"):
+    STEP_PARAMS[_step].append(Param("analysis_corners", "list[str]", None,
+        "ordered optimization corner names for this step, overriding the PDK subset for this attempt only",
+        validate=lambda xs: "provide distinct corner names" if not xs or len(set(xs)) != len(xs) else None))
 # every OpenROAD step (not the tool steps synth and integrate) takes these
 COMMON = (Param("threads", "int", None, "OpenROAD threads for this step's attempts (set_thread_count; signoff: "
                 "also KLayout DRC); unset: the run's threads, shared among the attempts running at once", min=1),)
@@ -494,6 +503,10 @@ def resolve(step: str, given: dict, pdk=None, design=None) -> dict:
         else:
             out[name] = list(p.default) if isinstance(p.default, tuple) else p.default
     out.update({k: v for k, v in given.items() if k not in decl})
+    if pdk is not None and "analysis_corners" in decl and out["analysis_corners"] is not None:
+        pdk.for_analysis(out["analysis_corners"])
+    if pdk is not None and "timing_policy" in decl and out["timing_policy"] is not None:
+        resolve_policy(out["timing_policy"], [c.name for c in pdk.signoff_corners()])
     return out
 
 

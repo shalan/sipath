@@ -1677,17 +1677,22 @@ class Flow:
             a.threads = threads  # what this attempt got: priced from here, not from the step's latest allocation
             started = getattr(getattr(session, "runner", None), "threads", getattr(self.config, "threads", None))
             self.checkpoints.prepare(session, threads, started)
+            view = self.pdk
+            if params.get("analysis_corners") is not None:
+                view = self.pdk.for_analysis(params["analysis_corners"])
             with ExitStack() as inputs:
                 loaded = None
                 load_verified = getattr(self.checkpoints, "load_verified", None)
                 if load_verified and a.parent is not None:
-                    loaded = inputs.enter_context(load_verified(session, self.pdk, self.design, a.parent, a.dir))
+                    loaded = inputs.enter_context(load_verified(session, view, self.design, a.parent, a.dir))
                 else:
-                    self.checkpoints.load(session, self.pdk, self.design, a.parent)
+                    self.checkpoints.load(session, view, self.design, a.parent)
                 t1 = mark("load", t1)
                 # The step sees resolved parameters. The attempt records the variant.
-                ctx = Ctx(session, self.design, self.pdk, params, a.dir, a.parent, a, config=self.config,
+                ctx = Ctx(session, self.design, view, params, a.dir, a.parent, a, config=self.config,
                           threads=threads, processes=_Processes(self, a.id), loaded_checkpoint=loaded)
+                if view is not self.pdk:
+                    ctx.outputs["analysis_corners"] = [c.name for c in view.analysis_corners()]
                 a.outputs = ctx.outputs  # preserve diagnostic artifacts even if the step/process fails
                 fn(ctx)
             self._check_budget_stop(a)

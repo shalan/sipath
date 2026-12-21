@@ -133,6 +133,14 @@ class Pdk:
         by = {c.name: c for c in allc}
         return [by[n] for n in self.optimize_corners]
 
+    def for_analysis(self, names: list[str]) -> "Pdk":
+        """Private optimization selection for one attempt. Keep all extraction/signoff views."""
+        from dataclasses import replace
+        available = {c.name for c in self.signoff_corners()}
+        if not names or len(set(names)) != len(names) or not set(names) <= available:
+            raise ValueError(f"analysis_corners: expected unique names from {sorted(available)}, got {names}")
+        return replace(self, optimize_corners=list(names))
+
     def excluded(self, cell: str, extra=()) -> bool:
         """``cell`` is on the PDK's exclude list or matches one of ``extra`` (patterns)."""
         import fnmatch
