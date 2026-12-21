@@ -29,8 +29,22 @@ STRAP = {
     "width": F("number", "strap width (um)", required=True),
     "pitch": F("number", "strap pitch (um)", required=True),
     "offset": F("number", "offset of the first strap from the grid origin (um)"),
+    "spacing": F("number", "Pair edge gap (um), defaults to tool spacing"),
+    "starts_with": F("str", "First stripe polarity", choices=("POWER", "GROUND")),
 }
 PDN = {
+    "starts_with": F("str", "First grid stripe", choices=("POWER", "GROUND")),
+    "pin_layers": F("list[str]", "Grid pin layers, empty disables PDN pins"),
+    "ring_widths": F("point", "Widths (um) in ring_layers order"),
+    "ring_spacings": F("point", "Spacings (um) in ring_layers order"),
+    "ring_offsets": F("point", "Offsets (um) in ring_layers order"),
+    "allow_out_of_die": F("bool", "Allow rings outside the die"),
+    "enable_rails": F("bool", "Add followpin rails (default true)"),
+    "skip_trim": F("bool", "Keep untrimmed PDN geometry"),
+    "extend_to": F("str", "Stripe extent", choices=("core", "core_ring", "boundary")),
+    "macro_halo": F("point", "Horizontal and vertical clearance (um) for boundary macro grids"),
+    "obstructions": F("list[object]", "Block only during grid generation", fields={
+        "layer": F("str", "PDK layer name", required=True), "box": F("box", "Rectangle (um)", required=True)}),
     "rail_layer": F("str", "standard-cell rail layer; default: the PDK's"),
     "rail_width": F("number", "rail width (um); default: the PDK's"),
     "straps": F("list[object]", "core straps, bottom to top; default: the PDK's", fields=STRAP),

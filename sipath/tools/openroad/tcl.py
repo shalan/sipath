@@ -511,13 +511,13 @@ def global_connect(d: Design, pdk: Pdk) -> str:
     out = []
     for gp in pdk.power_pins:
         kind = {"power": " -power", "ground": " -ground"}.get(gp.get("kind", ""), "")
-        out.append(f"add_global_connection -net {d.net(gp['net'])} -inst_pattern {{.*}} -pin_pattern {q(gp['pin'])}{kind}")
+        out.append(f"add_global_connection -net {q(d.net(gp['net']))} -inst_pattern {{.*}} -pin_pattern {q(gp['pin'])}{kind}")
     for m in d.macros:
         for pat, net in m.supplies.items():
             net = d.net(net)
             kind = "-ground" if d.is_ground(net) else "-power"
             # a regular expression: the instance name matched literally (bank[0].u_ram)
-            out.append(f"add_global_connection -net {net} -inst_pattern [::flow_inst_pattern {q(m.inst)}] "
+            out.append(f"add_global_connection -net {q(net)} -inst_pattern [::flow_inst_pattern {q(m.inst)}] "
                        f"-pin_pattern {q(pat)} {kind}")
     out.append("global_connect")
     return "\n".join(out)
@@ -527,10 +527,22 @@ def pdn(d: Design, pdk: Pdk, straps: list | None = None) -> str:
     """The power grid. ``straps``: the core straps to use instead of the
     design's (e.g. PDK defaults scaled to a small core)."""
     p = d.pdn
+    p.check_grid(d, pdk)
+
+    def pair(st):
+        st.validate_pair()
+        return ((f" -spacing {st.spacing}" if st.spacing is not None else "") +
+                (f" -starts_with {st.starts_with}" if st.starts_with else ""))
+
+    grid = "define_pdn_grid -name grid -voltage_domains CORE"
+    if p.starts_with:
+        grid += f" -starts_with {p.starts_with}"
+    if p.pin_layers:
+        grid += f" -pins {qlist(p.pin_layers)}"
     out = [global_connect(d, pdk),
-           f"set_voltage_domain -name CORE -power {d.net('VDD')} -ground {d.net('VSS')}",
-           "define_pdn_grid -name grid -voltage_domains CORE",
-           f"add_pdn_stripe -grid grid -layer {p.rail_layer} -width {p.rail_width} -followpins"]
+           f"set_voltage_domain -name CORE -power {q(d.net('VDD'))} -ground {q(d.net('VSS'))}", grid]
+    if p.enable_rails:
+        out.append(f"add_pdn_stripe -grid grid -layer {p.rail_layer} -width {p.rail_width} -followpins")
     if p.rings:
         h, v = p.ring_layers
         pads = ""
@@ -538,11 +550,17 @@ def pdn(d: Design, pdk: Pdk, straps: list | None = None) -> str:
             pads = " -connect_to_pads"
             if p.ring_pad_layers:
                 pads += f" -connect_to_pad_layers {{{' '.join(p.ring_pad_layers)}}}"
-        out.append(f"add_pdn_ring -grid grid -layers {{{h} {v}}} -widths {p.ring_width} -spacings {p.ring_spacing} "
-                   f"-core_offsets {p.ring_core_offset}{pads}")
-    ext = " -extend_to_core_ring" if p.rings else ""
+        widths = qlist(p.ring_widths) if p.ring_widths else p.ring_width
+        spaces = qlist(p.ring_spacings) if p.ring_spacings else p.ring_spacing
+        offsets = qlist(p.ring_offsets) if p.ring_offsets else p.ring_core_offset
+        if p.allow_out_of_die:
+            pads += " -allow_out_of_die"
+        out.append(f"add_pdn_ring -grid grid -layers {{{h} {v}}} -widths {widths} -spacings {spaces} "
+                   f"-core_offsets {offsets}{pads}")
+    extent = p.extend_to or ("core_ring" if p.rings else "core")
+    ext = "" if extent == "core" else f" -extend_to_{extent}"
     for s in (p.straps if straps is None else straps):
-        out.append(f"add_pdn_stripe -grid grid -layer {s.layer} -width {s.width} -pitch {s.pitch} -offset {s.offset}{ext}")
+        out.append(f"add_pdn_stripe -grid grid -layer {s.layer} -width {s.width} -pitch {s.pitch} -offset {s.offset}{pair(s)}{ext}")
     for a, b in p.connects:
         out.append(f"add_pdn_connect -grid grid -layers {{{a} {b}}}")
     for m in d.macros:
@@ -555,18 +573,30 @@ def pdn(d: Design, pdk: Pdk, straps: list | None = None) -> str:
                        f"-grid_over_pg_pins -halo {m.grid_halo}{start}")
             for st in m.grid_stripes:
                 out.append(f"add_pdn_stripe -grid {g} -layer {st.layer} -width {st.width} -pitch {st.pitch} "
-                           f"-offset {st.offset}")
+                           f"-offset {st.offset}{pair(st)}")
             for a, b in (m.grid_connects or []):
                 out.append(f"add_pdn_connect -grid {g} -layers {{{a} {b}}}")
             continue
         connects = m.grid_connects if m.grid_connects is not None else p.macro_connects
         if not connects:
             continue  # no macro grid: supply pins stay logical (reported by physical())
+        halo = qlist(p.macro_halo or [m.halo] * 4)
         out.append(f"define_pdn_grid -name {g} -voltage_domains CORE -macro "
-                   f"-instances [list [::flow_inst_pattern {q(m.inst)}]] -halo {{{m.halo} {m.halo} {m.halo} {m.halo}}} -grid_over_boundary{start}")
+                   f"-instances [list [::flow_inst_pattern {q(m.inst)}]] -halo {halo} -grid_over_boundary{start}")
         for a, b in connects:
             out.append(f"add_pdn_connect -grid {g} -layers {{{a} {b}}}")
-    out.append("pdngen")
+    generate = "pdngen" + (" -skip_trim" if p.skip_trim else "")
+    if p.pin_layers == []:
+        generate += " -dont_add_pins"
+    if p.obstructions:
+        out.extend(["set __pdn_obs {}", "try {"])
+        for obs in p.obstructions:
+            dbu = " ".join(f"[ord::microns_to_dbu {x}]" for x in obs["box"])
+            out.append(f"lappend __pdn_obs [odb::dbObstruction_create [ord::get_db_block] "
+                       f"[[ord::get_db_tech] findLayer {q(obs['layer'])}] {dbu}]")
+        out.extend([generate, "} finally {", "foreach o $__pdn_obs { odb::dbObstruction_destroy $o }", "}"])
+    else:
+        out.append(generate)
     return "\n".join(out)
 
 

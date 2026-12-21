@@ -23,6 +23,18 @@ class Strap:
     width: float
     pitch: float
     offset: float = 0.0
+    spacing: float | None = None  # edge-to-edge within the VDD/VSS pair
+    starts_with: str | None = None
+
+    def validate_pair(self):
+        from math import isfinite
+        if self.starts_with not in (None, "POWER", "GROUND"):
+            raise ValueError("invalid stripe starts_with")
+        if self.spacing is not None:
+            vals = (self.spacing, self.width, self.pitch, self.offset)
+            if (any(type(x) not in (float, int) or not isfinite(x) for x in vals)
+                    or min(vals[:3]) <= 0 or self.offset < 0 or self.pitch <= 2*self.width+self.spacing):
+                raise ValueError("PDN pitch must leave a gap after two positive widths and their spacing")
 
 
 @dataclass
@@ -41,6 +53,58 @@ class PdnSpec:
     ring_core_offset: float | None = None
     macro_connects: list[tuple[str, str]] = field(default_factory=list)
     straps_from_pdk: bool = False  # set by Design.resolve: straps are the PDK's defaults
+    starts_with: str | None = None
+    pin_layers: list | None = None
+    ring_widths: tuple | None = None
+    ring_spacings: tuple | None = None
+    ring_offsets: tuple | None = None
+    allow_out_of_die: bool = False
+    enable_rails: bool = True
+    skip_trim: bool = False
+    extend_to: str | None = None
+    macro_halo: tuple | None = None
+    obstructions: list = field(default_factory=list)
+
+    def check_grid(self, d, pdk):
+        from math import isfinite
+        domains = (d.net("VDD"), d.net("VSS"))
+        if domains[0] == domains[1] or any(not isinstance(n, str) or not n.strip() for n in domains):
+            raise ValueError("CORE requires one distinct power and ground net")
+        if self.starts_with not in (None, "POWER", "GROUND"):
+            raise ValueError("invalid PDN starts_with")
+        if self.extend_to not in (None, "core_ring", "boundary", "core"):
+            raise ValueError("invalid PDN extend_to")
+        if not self.rings and (self.allow_out_of_die or self.extend_to == "core_ring"):
+            raise ValueError("requested PDN option requires a core ring")
+        for key in ("ring_widths", "ring_spacings", "ring_offsets", "macro_halo"):
+            v = getattr(self, key)
+            if v is None:
+                continue
+            if key != "macro_halo" and not self.rings:
+                raise ValueError(f"pdn.{key} requires rings")
+            if len(v) != 2 or any(type(n) not in (int, float) or not isfinite(n) or n < 0 for n in v):
+                raise ValueError(f"pdn.{key} requires two non-negative lengths")
+            if key in ("ring_widths", "ring_spacings") and min(v) == 0:
+                raise ValueError(f"pdn.{key} must be positive")
+        for s in self.straps or []:
+            s.validate_pair()
+        if self.pin_layers is not None:
+            active = {s.layer for s in self.straps}
+            if self.enable_rails:
+                active.add(self.rail_layer)
+            if self.rings:
+                active.update(self.ring_layers)
+            pins = self.pin_layers
+            if len(pins) != len(set(pins)) or set(pins) - (active & set(pdk.layers)):
+                raise ValueError("pdn.pin_layers must select distinct active grid layers")
+        if not self.enable_rails and any(self.rail_layer in c for c in self.connects):
+            raise ValueError("disabled rails require explicit connects without the rail layer")
+        for obs in self.obstructions:
+            box = obs["box"]
+            if (obs["layer"] not in pdk.layers or len(box) != 4
+                    or not all(type(x) in (int, float) and isfinite(x) for x in box)
+                    or box[0] >= box[2] or box[1] >= box[3]):
+                raise ValueError("pdn.obstructions needs valid routing layers and ordered boxes")
 
 
 @dataclass
@@ -229,6 +293,7 @@ class Design:
                 setattr(p, f, pd.get(f, default))
         if p.ring_layers is None:
             p.ring_layers = tuple(pd.get("ring_layers", pdk.layers[-2:]))
+        p.check_grid(self, pdk)
         if self.analog_ndr is None:
             self.analog_ndr = copy.deepcopy(an["ndr"])
         if self.analog_row_blocked_layers is None:
