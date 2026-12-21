@@ -484,7 +484,7 @@ def floorplan_die(pdk: Pdk, d: Design) -> str:
             f"-core_area {{{x0 + m} {y0 + m} {x1 - m} {y1 - m}}} -site {pdk.site}\n{pdk.tracks_script}")
 
 
-def place_pins(pdk: Pdk, random: bool = False) -> str:
+def place_pins(pdk: Pdk, random: bool = False, options=None) -> str:
     """Pins on the die edges (PDK pin layers): provisional at floorplan
     (``random``: cells not placed yet; this OpenROAD build dropped
     ``-random``, so the pins are spread by the placer's default), then again
@@ -493,7 +493,29 @@ def place_pins(pdk: Pdk, random: bool = False) -> str:
     if len(pdk.pin_layers) != 2:
         raise ValueError(f"PDK {pdk.name} has no route.pin_layers (horizontal, vertical) for automatic pins")
     h, v = pdk.pin_layers
-    return f"place_pins -hor_layers {h} -ver_layers {v}"
+    cfg = options or {}
+    out = []
+    for key, cmd, arg in (("length", "set_pin_length", "length"),
+                          ("extension", "set_pin_length_extension", "extension"),
+                          ("thickness", "set_pin_thick_multiplier", "multiplier")):
+        if key in cfg:
+            a, b = cfg[key]
+            out.append(f"{cmd} -hor_{arg} {q(a)} -ver_{arg} {q(b)}")
+    # Ordered groups and regions persist in ODB. Replaying them after GPL duplicates each group.
+    for group in (cfg.get("groups", []) if random else []):
+        out.append(f"set_io_pin_constraint -pin_names {qlist(group['pins'])} "
+                   f"-region {q(group['region'])} -group -order")
+    cmd = f"place_pins -hor_layers {h} -ver_layers {v}"
+    for key in ("min_distance", "corner_avoidance"):
+        if key in cfg:
+            cmd += f" -{key} {q(cfg[key])}"
+    if cfg.get("in_tracks"):
+        cmd += " -min_distance_in_tracks"
+    if cfg.get("annealing"):
+        cmd += " -annealing"
+    for region in cfg.get("exclude", []):
+        cmd += f" -exclude {q(region)}"
+    return "\n".join([*out, cmd])
 
 
 def endcaps_and_taps(pdk: Pdk) -> str:

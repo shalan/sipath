@@ -175,6 +175,20 @@ DESIGN = {
               choices=("macro", "die")),
     "pdk": F("str", "PDK description name (sipath/pdks) or path", required=True),
     "description": F("str", "free text"),
+    "pin_placement": F("object", "Macro pin placement or DEF interface checks", fields={
+        "strict": F("bool", "Fail on unmatched pins (default true)"),
+        "copy_power_pins": F("bool", "Include power and ground pins from floorplan_def (default true)"),
+        "annealing": F("bool", "Use simulated annealing"),
+        "groups": F("list[object]", "Ordered pin groups", fields={
+            "pins": F("list[str]", "Literal port names in order", required=True),
+            "region": F("str", "Edge and interval, for example left:5-40 or top:*", required=True)}),
+        "exclude": F("list[str]", "Forbidden edge intervals (um)"),
+        "min_distance": F("number", "Minimum pin spacing (um unless in_tracks)"),
+        "in_tracks": F("bool", "Express minimum distance as an integer track count"),
+        "corner_avoidance": F("number", "Minimum distance to a corner (um)"),
+        "length": F("point", "Horizontal and vertical pin lengths (um)"),
+        "extension": F("point", "Horizontal and vertical extensions (um)"),
+        "thickness": F("point", "Horizontal and vertical thickness multipliers")}),
     "netlist": F("path", "flattened gate-level Verilog (or give rtl)"),
     "layout": F("path", "a routed OpenROAD database from another flow (ORFS, LibreLane): the run starts from it instead of the netlist (default flow: extract, signoff), so SiPath's checks judge that layout; netlist: its final netlist"),
     "rtl": F("list[path]", "RTL (Verilog/SystemVerilog) files; the synth step writes the netlist"),
@@ -336,6 +350,9 @@ def validate(data: dict, required: bool = True) -> None:
     errors: list = []
     spec = DESIGN if required else {k: Field(f.type, f.doc, False, f.fields, f.choices) for k, f in DESIGN.items()}
     check_object("", spec, data, errors)
+    if not errors and data.get("pin_placement"):
+        from .design import check_pin_placement
+        check_pin_placement(data["pin_placement"], data.get("floorplan_def"), data.get("harness"), data.get("mode"))
     if data.get("harness"):  # the harness gives the floorplan: a die or floorplan here would be ignored
         for k in ("floorplan_def", "die", "core_utilization"):
             if data.get(k) is not None:

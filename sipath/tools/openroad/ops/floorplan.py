@@ -30,8 +30,8 @@ def floorplan_die(s, pdk, design):
     s.run(tcl.floorplan_die(pdk, design))
 
 
-def place_pins(s, pdk, random: bool = False):
-    s.run(tcl.place_pins(pdk, random=True) if random else tcl.place_pins(pdk))
+def place_pins(s, pdk, random: bool = False, options=None):
+    s.run(tcl.place_pins(pdk, random=random, options=options))
 
 
 def core_box(s) -> list[str]:

@@ -149,6 +149,9 @@ def views(ctx):
     top = d.top
     lef = os.path.join(out, f"{top}.lef")
     finish_ops.write_abstract_lef(s, lef, p.get("bloat_occupied_layers", True))
+    if d.floorplan_def and d.pin_placement:
+        from ..pincheck import compare_abstract
+        ctx.outputs["pin_template_diff"] = compare_abstract(d, lef)
     v, pv = os.path.join(out, f"{top}.v"), os.path.join(out, f"{top}.pwr.v")
     finish_ops.write_netlists(s, v, pv)
     from ..signoff import _current_extraction, _spef_digests

@@ -132,6 +132,7 @@ class Design:
     netlist: str | None  # gate-level Verilog; None with rtl (the synth step writes it)
     sdc: str
     mode: str  # "macro" | "die"
+    pin_placement: dict = field(default_factory=dict, kw_only=True)
     floorplan_def: str | None = None
     die: tuple[float, float, float, float] | None = None
     core_margin: float = 0.0
@@ -308,6 +309,8 @@ class Design:
             m.verify_views()
             if m.lvs not in (None, "blackbox"):
                 problems.append(f"macro {m.inst}: lvs must be 'blackbox' or absent, not {m.lvs!r}")
+        if self.pin_placement:
+            check_pin_placement(self.pin_placement, self.floorplan_def, self.harness, self.mode)
         if self.mode not in ("macro", "die"):
             problems.append(f"unknown mode {self.mode!r}")
         if self.mode == "macro" and not (self.floorplan_def or self.die or self.core_utilization or self.harness):
@@ -364,3 +367,41 @@ class Design:
             problems.append("missing input files:\n  " + "\n  ".join(str(m) for m in missing))
         if problems:
             raise MissingInput("; ".join(problems))
+
+
+def check_pin_placement(cfg, template=None, harness=None, mode="macro"):
+    from math import isfinite
+
+    if harness or mode != "macro":
+        raise ValueError("pin_placement requires a soft macro without harness-owned pins")
+    if template:
+        if set(cfg) - {"strict", "copy_power_pins"}:
+            raise ValueError("floorplan_def owns placement, only strict and copy_power_pins apply")
+        return
+    if "copy_power_pins" in cfg:
+        raise ValueError("copy_power_pins needs a floorplan_def")
+    if cfg.get("in_tracks") and type(cfg.get("min_distance")) is not int:
+        raise ValueError("in_tracks requires min_distance in whole tracks")
+    for k in ("min_distance", "corner_avoidance", "length", "extension", "thickness"):
+        if k not in cfg:
+            continue
+        values = cfg[k] if k in ("length", "extension", "thickness") else [cfg[k]]
+        for n in values:
+            if (type(n) not in (float, int) or not isfinite(n) or n < 0
+                    or (n == 0 and k not in ("extension", "corner_avoidance"))
+                    or (k == "thickness" and int(n) != n)):
+                raise ValueError(f"invalid pin_placement.{k}")
+    seen = set()
+    regions = list(cfg.get("exclude", []))
+    for group in cfg.get("groups", []):
+        pins = group["pins"]
+        if not pins or any(not isinstance(n, str) or not n.strip() for n in pins):
+            raise ValueError("pin group requires non-empty literal names")
+        if len(set(pins)) != len(pins) or seen.intersection(pins):
+            raise ValueError("pin assigned more than once")
+        seen.update(pins)
+        regions.append(group["region"])
+    for region in regions:
+        m = re.fullmatch(r"(?:left|right|top|bottom):(?:\*|(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?))", region)
+        if not m or (m[1] and not (float(m[1]) < float(m[2]) and isfinite(float(m[2])))):
+            raise ValueError(f"invalid pin region {region!r}")
