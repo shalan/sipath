@@ -275,6 +275,8 @@ def _main(argv) -> int:
         pos, opts = options(argv[1:], flags=("--analyze", "--strict"), values=("--output", "--report", "--resolved", "--pdk"))
         if len(pos) != 2 or pos[0] != "librelane":
             raise Usage("expected librelane config.json")
+        if "--output" in opts and "--analyze" in opts:
+            raise Usage("--analyze excludes --output")
         return command(pos[1], opts)
     if cmd == "validate":
         return validate()

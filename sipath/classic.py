@@ -379,8 +379,6 @@ def report_html(result):
 
 def command(source, opts):
     output, report = opts.get("--output"), opts.get("--report")
-    if output and "--analyze" in opts:
-        raise Usage("--analyze excludes --output")
     try:
         result = Importer(source, output, opts.get("--resolved"), opts.get("--pdk")).run()
         text = json.dumps(result, indent=2, ensure_ascii=False) + "\n"
