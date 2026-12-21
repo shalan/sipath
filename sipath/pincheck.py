@@ -52,6 +52,9 @@ def prepare_template(ctx):
         raise ValueError("no DEF PINS section")
     stmts = [s for s in section[2].split(";") if s.strip()]
     die, dbu, pins = _pins(path)
+    orientations = re.findall(r"\+\s+(?:PLACED|FIXED)\s*\([^)]+\)\s*(\w+)", section[2])
+    if any(o != "N" for o in orientations):
+        raise ValueError("checked templates require N-oriented pin rectangles")
     by_name = {p["name"]: p for p in pins}
     keep, declared = [], set()
     for stmt in stmts:

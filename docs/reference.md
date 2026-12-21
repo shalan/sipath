@@ -18,7 +18,6 @@ YAML or JSON; relative paths are relative to the file. Keys not listed are error
 | `mode` | str | yes | macro: soft macro from floorplan_def; die: pad ring, die, macros (one of: macro, die) |
 | `pdk` | str | yes | PDK description name (sipath/pdks) or path |
 | `description` | str |  | free text |
-| `pin_placement` | object |  | Macro pin placement or DEF interface checks |
 | `netlist` | path |  | flattened gate-level Verilog (or give rtl) |
 | `layout` | path |  | a routed OpenROAD database from another flow (ORFS, LibreLane): the run starts from it instead of the netlist (default flow: extract, signoff), so SiPath's checks judge that layout; netlist: its final netlist |
 | `rtl` | list[path] |  | RTL (Verilog/SystemVerilog) files; the synth step writes the netlist |
@@ -79,31 +78,9 @@ YAML or JSON; relative paths are relative to the file. Keys not listed are error
 | `plugins` | list[str] |  | Python modules imported before this file is checked; they register steps, scores, signoff checks, harnesses and extension keys (sipath.registry) |
 | `extensions` | dict |  | plugin namespace -> its settings, checked against the keys the plugin registered |
 | `config` | object |  | run configuration (also SIPATH_* environment, --config) |
+| `pin_placement` | object |  | Macro pin placement or DEF interface checks |
 | `inputs` | object |  | generated inputs |
 | `flow` | list[object] |  | steps in order; default: the standard chain |
-
-### pin_placement
-
-| key | type | required | description |
-|---|---|---|---|
-| `strict` | bool |  | Fail on unmatched pins (default true) |
-| `copy_power_pins` | bool |  | Include power and ground pins from floorplan_def (default true) |
-| `annealing` | bool |  | Use simulated annealing |
-| `groups` | list[object] |  | Ordered pin groups |
-| `exclude` | list[str] |  | Forbidden edge intervals (um) |
-| `min_distance` | number |  | Minimum pin spacing (um unless in_tracks) |
-| `in_tracks` | bool |  | Express minimum distance as an integer track count |
-| `corner_avoidance` | number |  | Minimum distance to a corner (um) |
-| `length` | point |  | Horizontal and vertical pin lengths (um) |
-| `extension` | point |  | Horizontal and vertical extensions (um) |
-| `thickness` | point |  | Horizontal and vertical thickness multipliers |
-
-### pin_placement → groups
-
-| key | type | required | description |
-|---|---|---|---|
-| `pins` | list[str] | yes | Literal port names in order |
-| `region` | str | yes | Edge and interval, for example left:5-40 or top:* |
 
 ### pads
 
@@ -238,6 +215,29 @@ YAML or JSON; relative paths are relative to the file. Keys not listed are error
 | `debug_failed` | bool |  | write a debug checkpoint for a failed attempt |
 | `log_level` | str |  | sipath logger level (one of: DEBUG, INFO, WARNING, ERROR) |
 | `snapshots` | str |  | a layout picture after every step (_pictures/<attempt>.png, in the report): off, selected (each step's selected attempt) or all (every finished attempt) (one of: off, selected, all) |
+
+### pin_placement
+
+| key | type | required | description |
+|---|---|---|---|
+| `strict` | bool |  | Fail on unmatched pins (default true) |
+| `copy_power_pins` | bool |  | Include power and ground pins from floorplan_def (default true) |
+| `annealing` | bool |  | Use simulated annealing |
+| `groups` | list[object] |  | Ordered pin groups |
+| `exclude` | list[str] |  | Forbidden edge intervals (um) |
+| `min_distance` | number |  | Minimum pin spacing (um unless in_tracks) |
+| `in_tracks` | bool |  | Express minimum distance as an integer track count |
+| `corner_avoidance` | number |  | Minimum distance to a corner (um) |
+| `length` | point |  | Horizontal and vertical pin lengths (um) |
+| `extension` | point |  | Horizontal and vertical extensions (um) |
+| `thickness` | point |  | Horizontal and vertical thickness multipliers |
+
+### pin_placement → groups
+
+| key | type | required | description |
+|---|---|---|---|
+| `pins` | list[str] | yes | Literal port names in order |
+| `region` | str | yes | Edge and interval, for example left:5-40 or top:* |
 
 ### inputs
 
