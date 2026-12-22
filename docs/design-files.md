@@ -319,7 +319,10 @@ and `dbu_per_um` for realized coordinates. Placement blockages persist in the
 database. In utilization mode SiPath checks each rectangle against the realized die.
 Use site names defined in loaded LEFs for `additional_sites` and `flip_sites`.
 Check flipped rows against rail polarity. With macro instances, set `halo_x`
-and `halo_y` to control macro row cuts. Macro spacing still uses `macros[].halo`.
+and `halo_y` to control macro row cuts. If a design contains no macros,
+SiPath warns and ignores those two settings. Site keywords in LEF can use
+mixed case. Match the spelling and case of the site name itself.
+Macro spacing still uses `macros[].halo`.
 The output `row_prune_min_um` includes the well-tap safety minimum and
 `rows_pruned` counts the fragments removed during floorplanning.
 A DEF or harness already owns its rows and cannot use these overrides.

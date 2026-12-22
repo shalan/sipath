@@ -328,9 +328,10 @@ class Design:
         x, y, u, v = self.die
         b, t, l, r = insets
         core = self.core_area if self.core_area is not None else (x+l, y+b, u-r, v-t)
-        if self.core_area is None and (self.core_margins is not None or rules):
+        if self.core_area is None and (self.core_margin or self.core_margins is not None or rules):
             if x+l >= u-r or y+b >= v-t:
-                raise ValueError("core_margins leave no positive core inside die")
+                key = "core_margins" if self.core_margins is not None else "core_margin"
+                raise ValueError(f"{key}: no positive core remains inside die")
         if self.core_area is not None or self.core_margins is not None or rules:
             box(core, "core_area")
         return insets, core
@@ -346,7 +347,9 @@ class Design:
         if self.row_rules:
             rules = self.row_rules
             if not self.macros and ("halo_x" in rules or "halo_y" in rules):
-                raise ValueError("row_rules.halo_x and halo_y require macros")
+                import warnings
+                keys = ", ".join(f"row_rules.{k}" for k in ("halo_x", "halo_y") if k in rules)
+                warnings.warn(f"{keys} ignored because the design has no macros", stacklevel=2)
             requested = set(rules.get("additional_sites", [])) | set(rules.get("flip_sites", []))
             if requested:
                 from .lef import site_names

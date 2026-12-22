@@ -140,7 +140,7 @@ def site_names(paths):
     for path in paths:
         with open(path, errors="replace") as stream:
             for line in stream:
-                match = re.fullmatch(r"\s*SITE\s+([^\s;]+)\s*", line.split("#")[0])
+                match = re.fullmatch(r"\s*SITE\s+([^\s;]+)\s*", line.split("#")[0], re.I)
                 if match:
                     names.add(match[1])
     return names
