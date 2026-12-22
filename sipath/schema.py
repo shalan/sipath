@@ -389,13 +389,16 @@ def validate(data: dict, required: bool = True) -> None:
     errors: list = []
     spec = DESIGN if required else {k: Field(f.type, f.doc, False, f.fields, f.choices) for k, f in DESIGN.items()}
     check_object("", spec, data, errors)
-    if data.get("pin_placement") and not any(e.startswith(("pin_placement", "die:")) for e in errors):
+    if isinstance(data.get("pin_placement"), dict) and data["pin_placement"]:
         from .design import check_pin_placement
+        # Keep semantic checks on independently well-typed fields.
+        invalid = {e.split(":", 1)[0].split("[")[0] for e in errors}
+        pins = {k: v for k, v in data["pin_placement"].items() if f"pin_placement.{k}" not in invalid}
         try:
-            check_pin_placement(data["pin_placement"], data.get("floorplan_def"), data.get("harness"),
-                                data.get("mode", "macro"), data.get("die"))
-        except (TypeError, ValueError) as exc:
-            errors.append(f"pin_placement: {exc}")
+            check_pin_placement(pins, data.get("floorplan_def"), data.get("harness"),
+                                data.get("mode", "macro"), None if "die" in invalid else data.get("die"))
+        except ValueError as exc:
+            errors.extend(f"pin_placement: {line}" for line in str(exc).splitlines())
     if data.get("harness"):  # the harness gives the floorplan: a die or floorplan here would be ignored
         for k in ("floorplan_def", "die", "core_utilization"):
             if data.get(k) is not None:

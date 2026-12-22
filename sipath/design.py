@@ -433,7 +433,7 @@ class Design:
         if self.pin_placement:
             check_pin_placement(self.pin_placement, self.floorplan_def, self.harness, self.mode, self.die, pdk)
             if self.netlist and os.path.isfile(self.netlist):
-                self.check_pin_names(self.netlist)
+                self.check_pin_names(self.netlist, pdk)
         self.core_geometry(pdk.site)
         if self.row_rules:
             rules = self.row_rules
@@ -497,7 +497,16 @@ class Design:
                     self.extra_lefs.append(lef)
         return self
 
-    def check_pin_names(self, netlist):
+    def signal_pin_names(self, names, pdk):
+        """Use the same supply aliases for netlist and linked signal coverage."""
+        supplies = {self.net("VDD"), self.net("VSS"), *self.analog_supplies, *self.supply_names.values()}
+        patterns = []
+        for entry in getattr(pdk, "power_pins", ()):
+            supplies.add(self.net(entry["net"]))
+            patterns.append(re.compile(entry["pin"]))
+        return {n for n in names if n not in supplies and not any(p.fullmatch(n) for p in patterns)}
+
+    def check_pin_names(self, netlist, pdk=None):
         cfg = self.pin_placement
         if not cfg or not cfg.get("groups") or not (cfg.get("strict", True) or cfg.get("require_all_ports")):
             return
@@ -505,9 +514,10 @@ class Design:
         ports = read_verilog(netlist, self.top).port_bits()
         if ports:  # ANSI or generated declarations may only be visible after linking.
             selected = {p for g in cfg["groups"] for p in g["pins"]}
-            missing = selected - ports.keys()
-            if cfg.get("require_all_ports") and ports.keys() - selected:
-                raise ValueError(f"ports without a pin group: {sorted(ports.keys() - selected)}")
+            signals = self.signal_pin_names(ports, pdk)
+            missing = selected - signals
+            if cfg.get("require_all_ports") and signals - selected:
+                raise ValueError(f"ports without a pin group: {sorted(signals - selected)}")
             if missing and cfg.get("strict", True):
                 raise ValueError(f"unmatched pin constraints: {sorted(missing)}")
 
@@ -705,16 +715,15 @@ class Design:
 def check_pin_placement(cfg, template=None, harness=None, mode="macro", die=None, pdk=None):
     from math import isfinite
 
-    if harness or mode != "macro":
-        raise ValueError("pin_placement requires a soft macro without harness-owned pins")
-    if template:
-        if set(cfg) - {"strict", "copy_power_pins"}:
-            raise ValueError("floorplan_def owns placement, only strict and copy_power_pins apply")
-        return
-    if "copy_power_pins" in cfg:
-        raise ValueError("copy_power_pins needs a floorplan_def")
+    errors = []
+    if harness or mode == "die":  # schema.validate diagnoses an unknown mode itself
+        errors.append("pin_placement requires a soft macro without harness-owned pins")
+    if template and set(cfg) - {"strict", "copy_power_pins"}:
+        errors.append("floorplan_def owns placement, only strict and copy_power_pins apply")
+    if not template and "copy_power_pins" in cfg:
+        errors.append("copy_power_pins needs a floorplan_def")
     if cfg.get("in_tracks") and type(cfg.get("min_distance")) is not int:
-        raise ValueError("in_tracks requires min_distance in whole tracks")
+        errors.append("in_tracks requires min_distance in whole tracks")
     for k in ("min_distance", "corner_avoidance", "length", "extension", "thickness"):
         if k not in cfg:
             continue
@@ -723,58 +732,69 @@ def check_pin_placement(cfg, template=None, harness=None, mode="macro", die=None
             if (type(n) not in (float, int) or not isfinite(n) or n < 0
                     or (n == 0 and k not in ("extension", "corner_avoidance"))
                     or (k == "thickness" and int(n) != n)):
-                raise ValueError(f"invalid pin_placement.{k}")
+                errors.append(f"invalid pin_placement.{k}")
+                break
     if cfg.get("require_all_ports") and not cfg.get("groups"):
-        raise ValueError("require_all_ports requires pin groups")
+        errors.append("require_all_ports requires pin groups")
     if cfg.get("annealing") and cfg.get("groups"):
-        raise ValueError("annealing does not preserve ordered pin groups")
-    seen = set()
-    regions = list(cfg.get("exclude", []))
+        errors.append("annealing does not preserve ordered pin groups")
+
+    def interval(region):
+        m = re.fullmatch(r"(left|right|top|bottom):(?:\*|(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?))", region)
+        if not m or (m[2] and not (float(m[2]) < float(m[3]) and isfinite(float(m[3])))):
+            errors.append(f"invalid pin region {region!r}")
+            return None
+        edge = m[1]
+        axis = int(edge in ("left", "right"))
+        bounds = (die[axis], die[axis+2]) if die else (0, float("inf"))
+        start, end = (float(m[2]), float(m[3])) if m[2] else bounds
+        if start < bounds[0] or end > bounds[1]:
+            errors.append(f"pin region {region} lies outside die")
+            return None
+        return edge, start, end
+
+    def register(region, intervals, kind):
+        current = interval(region)
+        if current:
+            edge, start, end = current
+            if any(e == edge and max(lo, start) < min(hi, end) for e, lo, hi in intervals):
+                errors.append(f"overlapping pin {kind} at {region}")
+            intervals.append(current)
+        return current
+
+    blocked, taken, seen = [], [], set()
+    for region in cfg.get("exclude", []):
+        register(region, blocked, "exclusions")
     for group in cfg.get("groups", []):
         pins = group["pins"]
         if not pins or any(not isinstance(n, str) or not n.strip() for n in pins):
-            raise ValueError("pin group requires non-empty literal names")
-        if len(set(pins)) != len(pins) or seen.intersection(pins):
-            raise ValueError("pin assigned more than once")
-        seen.update(pins)
-        regions.append(group["region"])
-    for region in regions:
-        m = re.fullmatch(r"(?:left|right|top|bottom):(?:\*|(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?))", region)
-        if not m or (m[1] and not (float(m[1]) < float(m[2]) and isfinite(float(m[2])))):
-            raise ValueError(f"invalid pin region {region!r}")
-
-    def interval(region):
-        edge, coords = region.split(":")
-        axis = int(edge in ("left", "right"))
-        bounds = (die[axis], die[axis+2]) if die else (0, float("inf"))
-        start, end = bounds if coords == "*" else map(float, coords.split("-"))
-        if start < bounds[0] or end > bounds[1]:
-            raise ValueError(f"pin region {region} lies outside die")
-        return edge, start, end
-
-    blocked = [interval(x) for x in cfg.get("exclude", [])]
-    taken = []
-    for group in cfg.get("groups", []):
+            errors.append("pin group requires non-empty literal names")
+        elif len(set(pins)) != len(pins) or seen.intersection(pins):
+            errors.append("pin assigned more than once")
+        else:
+            seen.update(pins)
         region = group["region"]
-        edge, start, end = interval(region)
-        if any(e == edge and max(lo, start) < min(hi, end) for e, lo, hi in taken):
-            raise ValueError(f"overlapping pin groups at {region}")
-        taken.append((edge, start, end))
-        gap = cfg.get("min_distance", 0)
-        if cfg.get("in_tracks"):
-            gap = 0
-            if pdk and len(pdk.pin_layers) == 2:
-                horizontal = edge in ("left", "right")
-                layer = pdk.pin_layers[0 if horizontal else 1]
-                axis = "y" if horizontal else "x"
-                match = re.search(rf"(?m)^make_tracks\s+{re.escape(layer)}\s+.*?-{axis}_pitch\s+([\d.]+)",
-                                  pdk.tracks_script)
-                if match:
-                    gap = cfg["min_distance"] * float(match[1])
-        # Count an upper bound on contiguous slots. The placer checks actual track alignment.
+        current = register(region, taken, "groups")
+        if not current:
+            continue
+        edge, start, end = current
+        pitch = 0
+        if pdk and len(pdk.pin_layers) == 2:
+            horizontal = edge in ("left", "right")
+            layer = pdk.pin_layers[0 if horizontal else 1]
+            axis = "y" if horizontal else "x"
+            match = re.search(rf"(?m)^make_tracks\s+{re.escape(layer)}\s+.*?-{axis}_pitch\s+([\d.]+)",
+                              pdk.tracks_script)
+            if match:
+                pitch = float(match[1])
+        distance = cfg.get("min_distance", 0)
+        gap = max(pitch, pitch * distance if cfg.get("in_tracks") else distance)
+        # Upper bound on contiguous slots. The placer checks actual track alignment.
         free = [(start, end)]
         for e, lo, hi in blocked:
             if e == edge:
                 free = [(a, b) for x, y in free for a, b in ((x, min(y, lo)), (max(x, hi), y)) if b > a]
-        if not any(b-a + 1e-9 >= gap*(len(group["pins"])-1) for a, b in free):
-            raise ValueError(f"pin group cannot fit available interval {region}")
+        if not any(b-a + 1e-9 >= gap*(len(pins)-1) for a, b in free):
+            errors.append(f"pin group cannot fit available interval {region}")
+    if errors:
+        raise ValueError("\n".join(errors))
