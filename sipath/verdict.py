@@ -714,6 +714,9 @@ def line(v: dict) -> str:
     parts = [f"execution {v['execution']}", f"verification {v['verification'].upper()}"]
     if failed:
         parts.append("failed: " + ", ".join(failed))
+    for name, c in v["checks"].items():
+        if (name == "pin_interface" or name.endswith(":pin_interface")) and not c["required"] and c["status"] == "failed":
+            parts.append(f"Advisory pin_interface failed ({c.get('attempt', name)})")
     if undecided:
         parts.append("inconclusive: " + ", ".join(undecided))
     if v["omitted"]:

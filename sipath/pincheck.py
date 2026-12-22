@@ -11,7 +11,7 @@ def pin_options(ctx):
     cfg = ctx.design.pin_placement
     if not cfg or not cfg.get("groups"):
         return cfg
-    ports = signal_ports(ctx.session)
+    ports = ctx.design.signal_pin_names(signal_ports(ctx.session), ctx.pdk)
     groups, missing = [], []
     for group in cfg["groups"]:
         pins = [n for n in group["pins"] if n in ports]

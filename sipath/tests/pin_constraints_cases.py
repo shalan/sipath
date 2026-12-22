@@ -127,3 +127,48 @@ END DESIGN
             netlist.write_text("module x(clk); input clk; endmodule")
             with self.assertRaisesRegex(ValueError, "unmatched"):
                 self.ctx.design.check_pin_names(str(netlist))
+
+    def test_signal_only_coverage_before_and_after_link(self):
+        self.cfg["groups"] = [dict(pins=["clk", "gpio"], region="top:*")]
+        self.cfg["require_all_ports"] = True
+        d = self.ctx.design
+        d.supply_names = {"VDD": "PWR", "VSS": "GND"}
+        with tempfile.TemporaryDirectory() as td:
+            netlist = Path(td, "n.v")
+            netlist.write_text("module x(clk, gpio, VPWR, VGND, PWR, GND); input clk; "
+                               "inout gpio, VPWR, VGND, PWR, GND; endmodule")
+            self.ctx.session.value.return_value = "clk gpio VPWR VGND PWR GND"
+            d.check_pin_names(str(netlist), self.pdk)
+            self.assertEqual(pin_options(self.ctx)["groups"], self.cfg["groups"])
+            self.cfg["groups"][0]["pins"] = ["clk"]
+            with self.assertRaisesRegex(ValueError, r"without a pin group: \['gpio'\]"):
+                d.check_pin_names(str(netlist), self.pdk)
+            with self.assertRaisesRegex(ValueError, r"without a pin group: \['gpio'\]"):
+                pin_options(self.ctx)
+
+    def test_capacity_exclusions_and_combined_errors(self):
+        from sipath import schema
+        self.pdk.pin_layers = ("met3", "met2")
+        self.pdk.tracks_script = "make_tracks met3 -x_pitch 0.68 -y_pitch 0.68"
+        group = dict(pins=list("abcdefgh"), region="left:7-8")
+        with self.assertRaisesRegex(ValueError, "cannot fit"):
+            check_pin_placement(dict(groups=[group]), pdk=self.pdk)
+        check_pin_placement(dict(exclude=["left:0-10", "left:10-15", "right:0-15"]))
+        with self.assertRaisesRegex(ValueError, "overlapping pin exclusions"):
+            check_pin_placement(dict(exclude=["left:*", "left:12-18"]))
+        with self.assertRaises(ValueError) as err:
+            schema.validate(dict(mode="typo", pin_placement=dict(
+                annealing=True, groups=[group], min_distance=-1, thickness=[1, 0],
+                exclude=["left:0-30", "left:20-40"], unknown=True)), required=False)
+        for message in ("mode:", "unknown key", "annealing", "min_distance", "thickness", "overlapping"):
+            self.assertIn(message, str(err.exception))
+        self.assertNotIn("requires a soft macro", str(err.exception))
+
+    def test_advisory_pin_failure_is_visible_in_summary(self):
+        from sipath import verdict
+        v = dict(execution="completed", verification="passed", notes=[], omitted=[],
+                 checks={"pin_interface": dict(status="failed", required=False, attempt="views.0")})
+        self.assertIn("Advisory pin_interface failed (views.0)", verdict.line(v))
+        self.assertEqual(verdict.exit_code(v), 0)
+        v["checks"]["pin_interface"]["status"] = "passed"
+        self.assertNotIn("Advisory", verdict.line(v))

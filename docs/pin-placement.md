@@ -22,8 +22,12 @@ Lengths, extensions and integer thickness multipliers use horizontal, vertical
 order. Ordered groups run left to right on top and bottom, and bottom to top on
 left and right. The pinned annealing placer can reverse a group on the top
 edge. Use `annealing: true` only without groups. Check intervals against
-the die and exclusions. The planner checks track capacity when a pitch
-is available and port names once a gate-level netlist exists. Groups persist in
+the die and exclusions. Exclusions on one edge may touch but cannot
+overlap. When the PDK provides a track pitch, the planner uses at least
+one pitch of separation, including when `min_distance` is omitted. With
+`require_all_ports`, groups must cover every signal port. The design's
+supply names and PDK supply patterns are excluded from this check, both
+in gate-level netlists and after linking. Groups persist in
 the OpenROAD checkpoint. The flow sets them once, then applies dimensions
 and pitch at both placements. For the example above the left edge runs
 bottom to top. Check the DEF in the actual PDK for snapped locations.
@@ -39,7 +43,7 @@ original DEF stays intact. Use a floorplan template without routed supply nets.
 
 Signoff and views compare exported LEF pin names, directions, use, layers and rectangles in
 template DBU, allowing additional generated PDN rectangles on supply pins. Every template supply rectangle must still appear. Signal shapes must match exactly. Missing or changed pins fail
-by default. `strict: false` records a failing advisory `pin_interface` check and warns without blocking publication. Invalid geometry
+by default. `strict: false` records a failing advisory `pin_interface` check and names the failure in the CLI summary without blocking publication. Invalid geometry
 and conflicting supply nets still fail. For automatically placed groups,
 `strict: false` reports unknown ports and excludes them from the groups.
 Harness templates keep their dedicated checks. Omitting `pin_placement` preserves
