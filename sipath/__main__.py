@@ -2,6 +2,8 @@
 
     python3 -m sipath validate          inputs present + scheduler graph rules (FakeSession; no design)
     python3 -m sipath gen-inputs        (re)write sipath/examples/inputs
+    python3 -m sipath import librelane config.json [--analyze | --output design.yaml] [--strict]
+                                      [--resolved resolved.json] [--report report.json|report.html] [--pdk name]
     python3 -m sipath run <design.yaml|dp8|mcu8|ihp_add8> [workdir] [--resume|--fresh] [--explore]
                                       [--snapshots[=all]] [--plan] [--config file] [-v]
                                       real OpenROAD run -> routed DEF + SPEF; --resume continues the
@@ -268,6 +270,14 @@ def _fresh_or_resume(wd: str, opts: dict) -> bool:
 
 def _main(argv) -> int:
     cmd = argv[0]
+    if cmd == "import":
+        from .classic import command
+        pos, opts = options(argv[1:], flags=("--analyze", "--strict"), values=("--output", "--report", "--resolved", "--pdk"))
+        if len(pos) != 2 or pos[0] != "librelane":
+            raise Usage("expected librelane config.json")
+        if "--output" in opts and "--analyze" in opts:
+            raise Usage("--analyze excludes --output")
+        return command(pos[1], opts)
     if cmd == "validate":
         return validate()
     if cmd in ("draw", "render"):

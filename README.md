@@ -282,6 +282,7 @@ Run `python3 -m sipath --help` for the full command list. Use
 | Task | Guide |
 |---|---|
 | Start a design | [Introduction](docs/blog/introducing-sipath.md), [notebook](notebooks/sipath_tutorial.ipynb), [17 example flows](docs/examples.md) |
+| Migrate a block | [Import LibreLane Classic JSON](docs/classic.md) |
 | Configure the flow | [Design files](docs/design-files.md), [PDKs and runtimes](docs/pdks-and-runtimes.md), [generated parameter reference](docs/reference.md) |
 | Understand or debug a run | [Troubleshooting](docs/troubleshooting.md), [OpenROAD workarounds](docs/workarounds.md), [flow and metrics](docs/flow.md), [signoff](docs/signoff.md), [limits](docs/limits.md) |
 | Evaluate and extend SiPath | [Benchmarks](docs/benchmarks.md), [testing and CI](docs/testing.md), [modules](docs/modules.md), [agent API](docs/agents.md) |

@@ -9121,6 +9121,9 @@ class ResumeIntegrity(unittest.TestCase):
         self.assertEqual(f.attempts[0].status, "budget")
 
 
+from .test_classic import ClassicImport
+
+
 class CliExitCodes(unittest.TestCase):
     """Project review, batch 1: a run's exit status says what it established, not only that it ended."""
 
