@@ -1468,6 +1468,30 @@ class LiveMcuDie(unittest.TestCase):
 
 
 @LIVE
+@unittest.skipUnless(IHP, "no IHP-Open-PDK ihp-sg13g2 tree ($PDK_ROOT or ~/.ciel)")
+class LiveIhpDigital(unittest.TestCase):
+    def test_wide_digital_routes_clear_fill(self):
+        from sipath import designfile
+        wd = _workdir("ihp_add8_wide")
+        if not KEEP:
+            self.addCleanup(_rmtree, wd)
+        d, spec = designfile.load(os.path.join(os.path.dirname(__file__), "..", "examples", "ihp_add8.yaml"))
+        d.digital_ndrs = [dict(name="WIDE", nets=["a[*]", "*_0*"], vias=["Via2_XX"],
+                               width={"Metal3": 0.4}, spacing={"Metal3": 0.42})]
+        d.global_routing = dict(congestion_iterations=40)
+        f = designfile.run(d, wd, RUNNER, flow_steps=spec)
+        self.addCleanup(f.close)
+        targets = f.result("route_digital").outputs["digital_rule_targets"]["WIDE"]
+        self.assertTrue(set(f"a[{i}]" for i in range(8)).issubset(targets))
+        self.assertFalse(any(n.startswith("clknet_") for n in targets))
+        self.assertGreater(f.result("fill").outputs["fill"]["Metal3"], 0)
+        checks = _read_json(f.result("signoff").outputs["signoff"])
+        self.assertTrue(checks["pass"], checks["failures"])
+        self.assertEqual((checks["drc"]["count"], checks["lvs"]["match"], checks["antenna"]["violations"]),
+                         (0, True, 0))
+
+
+@LIVE
 class LiveIhp(unittest.TestCase):
     """The second PDK end to end: IHP SG13G2 from its description file, the same
     flow code; then a resize ECO checked with the IHP Liberty functions."""
