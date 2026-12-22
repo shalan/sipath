@@ -56,6 +56,71 @@ BOUNDS = {"RT_MIN_LAYER": "min_route_layer", "RT_MAX_LAYER": "max_route_layer",
 
 MAX_JSON_DEPTH = 32  # includes the root object and applies to snapshots too
 
+# Classic 3.0.16 JSON types for the controls this importer consumes. Do not
+# reinterpret arbitrary strings (net names, paths, HDL parameters) as numbers.
+DECIMALS = {*MARGINS, "CLOCK_PERIOD", "FP_ASPECT_RATIO", "FP_CORE_UTIL", "FP_PRUNE_THRESHOLD",
+            "FP_MACRO_HORIZONTAL_HALO", "FP_MACRO_VERTICAL_HALO", "PL_TARGET_DENSITY_PCT",
+            "IO_PIN_CORNER_AVOIDANCE", "IO_PIN_MIN_DISTANCE", "PDN_RAIL_WIDTH",
+            *(f"IO_PIN_{axis}_{field}" for axis in "HV" for field in PIN_PAIRS),
+            *(f"PDN_{axis}{field}" for axis in "HV" for field in ("WIDTH", "OFFSET", "PITCH", "SPACING"))}
+INTEGERS = {"DRT_THREADS", "DRT_OPT_ITERS", "GRT_MACRO_EXTENSION", "GRT_OVERFLOW_ITERS", "GPL_CELL_PADDING"}
+BOOLEANS = {"PL_TIMING_DRIVEN", "PL_ROUTABILITY_DRIVEN", "RUN_ANTENNA_REPAIR", "RUN_DRT",
+            "RUN_FILL_INSERTION", "ERROR_ON_PDN_VIOLATIONS", "FP_TEMPLATE_COPY_POWER_PINS",
+            "GRT_ALLOW_CONGESTION", "IO_PIN_MIN_DISTANCE_IN_TRACKS", "PDN_MULTILAYER", "PDN_ENABLE_PINS",
+            "PDN_CORE_RING", "PDN_CORE_RING_CONNECT_TO_PADS", "PDN_CORE_RING_ALLOW_OUT_OF_DIE", "PDN_SKIPTRIM"}
+LISTS = {*POLICY, "VERILOG_FILES", "VERILOG_INCLUDE_DIRS", "EXTRA_LEFS", "EXTRA_LIBS",
+         "VERILOG_DEFINES", "SYNTH_PARAMETERS", "VDD_NETS", "GND_NETS", "CTS_CORNERS", "RSZ_CORNERS",
+         "FP_FLIP_SITES", "EXTRA_SITES", "IO_EXCLUDE_PIN_REGION"}
+
+
+def classic_list(value, permissive):
+    if isinstance(value, list):
+        return value
+    if permissive and isinstance(value, str):
+        # Match the Classic loader's delimiter precedence, including a trailing delimiter.
+        parts = value.split("," if "," in value else ";" if ";" in value else None)
+        return parts[:-1] if parts and parts[-1] == "" else parts
+    raise ValueError("expected a JSON array")
+
+
+def classic_number(value, permissive, *, integer=False):
+    if isinstance(value, bool):  # Classic accepts booleans for Decimal and int even in v2.
+        return int(value)
+    if permissive and isinstance(value, str):
+        value = int(value) if integer else float(value)
+    if (type(value) not in (int, float) or not math.isfinite(value)
+            or (integer and int(value) != value)):
+        raise ValueError("expected an integer" if integer else "expected a finite number")
+    return int(value) if integer else value
+
+
+def classic_value(key, value, permissive):
+    if value is None:
+        return None
+    if key in DECIMALS or key in INTEGERS:
+        return classic_number(value, permissive, integer=key in INTEGERS)
+    if key in BOOLEANS:
+        if type(value) is bool:
+            return value
+        if permissive:
+            if value in (1, "1", "true", "True"):
+                return True
+            if value in (0, "0", "false", "False"):
+                return False
+        raise ValueError("expected a boolean")
+    if key in LISTS:
+        return classic_list(value, permissive)
+    if key in ("DIE_AREA", "CORE_AREA"):
+        return [classic_number(v, permissive) for v in classic_list(value, permissive)]
+    if key in ("FP_OBSTRUCTIONS", "PDN_OBSTRUCTIONS", "ROUTING_OBSTRUCTIONS"):
+        rows = []
+        start = 0 if key == "FP_OBSTRUCTIONS" else 1
+        for row in classic_list(value, permissive):
+            parts = classic_list(row, permissive)
+            rows.append(parts[:start] + [classic_number(v, permissive) for v in parts[start:]])
+        return rows
+    return value
+
 
 def check_depth(text):
     """Bound nesting before decoding or indenting a report. JSON syntax belongs to json.loads."""
@@ -96,6 +161,8 @@ def read(path):
         raise ValueError(f"{path}: JSON nesting is too deep") from exc
     except json.JSONDecodeError as exc:
         raise ValueError(f"{path}: only JSON is supported, {exc}") from exc
+    except ValueError as exc:
+        raise ValueError(f"{path}: {exc}") from exc
     if not isinstance(obj, dict):
         raise ValueError(f"{path}: expected a JSON object")
     return obj
@@ -168,6 +235,10 @@ class Importer:
         self.base = Path(source).absolute().parent
         self.dest = Path(output).absolute().parent if output else self.base
         self.raw = read(source)
+        meta = self.raw.get("meta", {})
+        version = meta.get("version", 1) if isinstance(meta, dict) else None
+        self.permissive = type(version) is int and version < 2
+        self.values = {}
         self.resolved = read(resolved) if resolved else {}
         self.keys = {}
         self.rows = {}
@@ -185,7 +256,7 @@ class Importer:
             self.keys[key] = name
 
     def get(self, key, default=None):
-        return self.raw.get(self.keys.get(key), default)
+        return self.values.get(key, default)
 
     def paths(self, val, *, directory=False, single=False):
         names = strings(val)
@@ -229,10 +300,10 @@ class Importer:
                     raise ValueError(f"{inst}: unsupported orientation")
                 entry["orient"] = orient[direction]
                 if pos.get("location") is not None:
-                    xy = pos["location"]
-                    if not isinstance(xy, list) or len(xy) != 2:
+                    xy = classic_list(pos["location"], self.permissive)
+                    if len(xy) != 2:
                         raise ValueError(f"{inst}: invalid location")
-                    entry["location"] = [number(v, zero=True) for v in xy]
+                    entry["location"] = [number(classic_number(v, self.permissive), zero=True) for v in xy]
                 result.append(entry)
         self.notes.append("Check macro origins, transformed bounding boxes, supply pins and per-corner timing views.")
         return result
@@ -240,6 +311,8 @@ class Importer:
     def translate(self, key, value):
         d = self.data
         if key == "meta":
+            if isinstance(value, dict) and type(value.get("version", 1)) is not int:
+                raise ValueError("meta.version must be an integer")
             if (not isinstance(value, dict) or value.get("flow") not in (None, "Classic")
                     or value.get("substituting_steps") or value.get("step")
                     or set(value) - {"flow", "version", "librelane_version", "substituting_steps", "step"}):
@@ -279,6 +352,8 @@ class Importer:
         if key == "CLOCK_PERIOD":
             number(value)
             return "implementation SDC clock, ns"
+        if key == "GPL_CELL_PADDING":
+            raise ValueError("padding affects the density estimate only. Review cell padding before export")
         if key in ("VDD_NETS", "GND_NETS"):
             nets = strings(value)
             if len(nets) != 1 or not re.fullmatch(r"[a-zA-Z_]\w*", nets[0]):
@@ -511,8 +586,8 @@ class Importer:
                 record("PL_TARGET_DENSITY_PCT", "measured utilization + 10 percentage points",
                        "Classic uses measured utilization, plus 5 points per padding site, capped at 100%. "
                        + target, True)
-            elif "FP_CORE_UTIL" not in self.keys or self.rows[self.keys["FP_CORE_UTIL"]]["status"] != "review":
-                padding = number(self.get("GPL_CELL_PADDING", 0), zero=True)
+            elif self._can_estimate_density():
+                padding = self.get("GPL_CELL_PADDING", 0)
                 record("PL_TARGET_DENSITY_PCT", min(100, self.get("FP_CORE_UTIL", 50) + 5 * padding + 10),
                        "Classic estimate in percent, measured utilization can change it. " + target, True)
         record("RT_MAX_LAYER", LAYERS[-1], f"Embedded target limits signals to {PROFILE['signal_bounds'][1]}.", True)
@@ -524,6 +599,13 @@ class Importer:
         for key in ("RSZ_CORNERS", "CTS_CORNERS"):
             record(key, list(PROFILE["corners"]), "Target optimization subset " +
                    ", ".join(PROFILE["optimize_corners"]) + ". Signoff retains all views.", True)
+
+    def _can_estimate_density(self):
+        util = self.keys.get("FP_CORE_UTIL")
+        if util and self.rows[util]["status"] == "review":
+            return False
+        # Valid padding informs the estimate even though exporting it requires review.
+        return "GPL_CELL_PADDING" not in self.keys or "GPL_CELL_PADDING" in self.values
 
     def check(self):
         d = self.data
@@ -570,7 +652,7 @@ class Importer:
                     self.errors.append(f"{role}: cannot reconcile create_clock ports with CLOCK_PORT")
                 if "::env(" in path.read_text():
                     self.errors.append(f"{role}: materialize environment-dependent constraints")
-                if role == "sdc" and "CLOCK_PERIOD" in self.keys:
+                if role == "sdc" and self.get("CLOCK_PERIOD") is not None:
                     for port in actual:
                         ps = clock_period_ps(path, port)
                         if ps is None or not math.isclose(ps, self.get("CLOCK_PERIOD") * 1000):
@@ -631,14 +713,29 @@ class Importer:
             raise ValueError("expected a finite number")
 
     def run(self):
+        # Normalize first so aliases, pairs and dependent defaults see the same
+        # typed values regardless of source order. Reports keep the raw input.
         for name, row in self.rows.items():
             try:
                 key = row["canonical"]
+                value = row["value"]
+                reject_expressions(value)
                 if key.startswith(("//", "#")):
                     row.update(status="ignored", detail="Classic comment key")
                     continue
-                value = row["value"]
-                reject_expressions(value)
+                value = classic_value(key, value, self.permissive)
+                if key == "GPL_CELL_PADDING":
+                    number(value, zero=True)
+                self.values[key] = value
+            except (ValueError, TypeError, OverflowError) as exc:
+                row.update(status="review", detail=str(exc))
+                self.errors.append(f"{name}: {exc}")
+        for name, row in self.rows.items():
+            if "status" in row:
+                continue
+            try:
+                key = row["canonical"]
+                value = self.values[key]
                 if key == "IO_PIN_PLACEMENT_MODE":
                     if value == "random_equidistant":
                         self.notes.append("Classic treats the deprecated random_equidistant mode as matching.")
