@@ -9,6 +9,7 @@ defaults or deciding whether to resume it.
 |---|---|
 | Set up a toolchain and PDK | [PDKs and runtimes](pdks-and-runtimes.md#setup) · [Toolchain lock](../sipath/toolchain.json) |
 | Prepare a design | [Design files](design-files.md) · [Examples](examples.md) · [Parameter reference](reference.md) |
+| Set layer ranges, blockages and net rules | [Digital routing controls](digital-routing.md) |
 | Interpret a result | [Flow](flow.md) · [Signoff](signoff.md) · [Limits](limits.md) · [Workarounds](workarounds.md) |
 | Compare revisions | [Change and migration notes](../CHANGELOG.md) · [Benchmarks](benchmarks.md) · [Tests](testing.md) |
 

@@ -772,10 +772,11 @@ def analog_ndr(d: Design) -> str:
     return "\n".join(out)
 
 
-def route_subset(nets: list[str], drc_report: str, iters: int = 20, congestion_report: str | None = None) -> str:
+def route_subset(nets: list[str], drc_report: str, iters: int = 20, congestion_report: str | None = None,
+                 *, flags="") -> str:
     cong = f" -congestion_report_file {q(congestion_report)}" if congestion_report else ""
     return (ROUTE_NETS + f"::flow_route_nets {qlist(nets)}\n"
-            f"global_route{cong}\n"
+            f"global_route{flags}{cong}\n"
             f"detailed_route -droute_end_iter {iters} -output_drc {q(drc_report)}")
 
 
@@ -814,12 +815,13 @@ def detailed_route_only(drc_report: str, iters: int = 64) -> str:
     return f"detailed_route -droute_end_iter {iters} -output_drc {q(drc_report)}"
 
 
-def route_digital(drc_report: str, iters: int = 64, guide: str | None = None) -> str:
+def route_digital(drc_report: str, iters: int = 64, guide: str | None = None,
+                  *, flags=" -congestion_iterations 50") -> str:
     """Route every non-special signal net. Frozen (special) analog nets are
     not in the list, so the router only sees their shapes as obstacles."""
     g = f" -guide_file {q(guide)}" if guide else ""
     return (DIGITAL_NETS + "::flow_route_nets $::flow_digital\n"
-            f"global_route -congestion_iterations 50{g}\n"
+            f"global_route{flags}{g}\n"
             f"detailed_route -droute_end_iter {iters} -output_drc {q(drc_report)}")
 
 

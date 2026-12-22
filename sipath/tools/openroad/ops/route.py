@@ -151,13 +151,21 @@ set __made"""))
 
 def expand_rules(rules, nets):
     """Only * is special. In particular a[3] is a literal bus bit."""
-    from fnmatch import fnmatchcase
+    from ....design import digital_name, digital_pattern
+    canonical = {}
+    for n in nets:
+        canonical.setdefault(digital_name(n), set()).add(n)
     result, used = {}, set()
     for rule in rules:
         selected = set()
         for selector in rule["nets"]:
-            pattern = selector.replace("[", "[[]").replace("?", "[?]")
-            hits = {n for n in nets if fnmatchcase(n, pattern)}
+            pattern = digital_pattern(selector)
+            hits = set()
+            for name, spellings in canonical.items():
+                if pattern.fullmatch(name):
+                    if len(spellings) > 1:
+                        raise ValueError(f"ambiguous digital net {name!r}: {sorted(spellings)}")
+                    hits.update(spellings)
             if not hits:
                 raise ValueError(f"no eligible digital nets match {selector!r}")
             selected.update(hits)
@@ -180,6 +188,17 @@ def install_constraints(s, design, pdk):
     design.route_limits(pdk)
     targets = rule_targets(s, design)
     commands = []
+    # Check every assignment before creating obstructions or rules. CTS can
+    # introduce new clock nets and rules after design validation.
+    for rule in design.digital_ndrs:
+        for via in rule.get("vias", []):
+            commands.append(f'if {{[[ord::get_db_tech] findVia {q(via)}] eq "NULL"}} '
+                            f'{{ error {q("unknown technology via " + via)} }}')
+        for net in targets[rule["name"]]:
+            commands.extend([f"set __n [::flow_net {q(net)}]",
+                             "set __prior [$__n getNonDefaultRule]",
+                             'if {$__prior ne "NULL"} { error "net [$__n getName] already has rule [$__prior getName]" }',
+                             'if {[$__n getSigType] eq "CLOCK"} { error "clock net [$__n getName] is managed by CTS" }'])
     for obs in design.routing_obstructions:
         commands.append(f"create_obstruction -region {qlist(obs['box'])} -layer {q(obs['layer'])}")
     for rule in design.digital_ndrs:
@@ -192,9 +211,7 @@ def install_constraints(s, design, pdk):
             create += " -via " + qlist(rule["vias"])
         commands.append(create)
         for net in targets[name]:
-            commands.extend([f"set __n [::flow_net {q(net)}]",
-                             'if {[$__n getNonDefaultRule] ne "NULL"} { error "net already has a rule: [$__n getName]" }',
-                             f"assign_ndr -ndr {q(name)} -net {q(net)}"])
+            commands.append(f"assign_ndr -ndr {q(name)} -net {q(net)}")
     if commands:
         s.run("\n".join(commands))
     verify_rules(s, targets)
