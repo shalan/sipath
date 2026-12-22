@@ -42,3 +42,44 @@ class CornerPolicy(unittest.TestCase):
             resolve_policy({"slew": ["bad*"]}, ["tt"])
         with self.assertRaises(ValueError):
             params.check("signoff", {"timing_policy": {"cap": [""]}})
+
+    def test_bad_defaults_cannot_erase_other_checks(self):
+        from types import SimpleNamespace
+        from sipath import scheduler
+        from sipath.tests.common import sky130hd
+        p = sky130hd("/p")
+        name = p.signoff_corners()[0].name
+        d = SimpleNamespace(step_defaults=dict(
+            place=dict(analysis_corners=["typo"], density=0.42),
+            signoff=dict(timing_policy=dict(slew=["not_a_view"]), drv_scope="all", checks=["magic_drc"])))
+        for stage in ("place", "signoff"):
+            with self.assertRaises(ValueError):
+                scheduler.resolve_step_params(None, stage, {}, p, d)
+        with self.assertRaises(ValueError):
+            params.resolve_defaults(p, d)
+        d.step_defaults["place"]["analysis_corners"] = [name]
+        d.step_defaults["signoff"]["timing_policy"]["slew"] = ["*"]
+        params.resolve_defaults(p, d)
+        self.assertEqual(scheduler.resolve_step_params(None, "signoff", {}, p, d)["checks"], ["magic_drc"])
+        self.assertEqual(scheduler.resolve_step_params(None, "place", {}, p, d)["density"], 0.42)
+        self.assertEqual(scheduler.resolve_step_params(None, "custom", {"unknown": 1}, p, d), {"unknown": 1})
+
+    def test_no_mixed_view_scores(self):
+        from sipath import scheduler
+        profiles = [{"analysis_corners": ["fast"]}, {"analysis_corners": ["slow"]}]
+        with self.assertRaisesRegex(ValueError, "same analysis_corners"):
+            scheduler.chain_problems(set(), [("place", lambda ctx: None, profiles)])
+        scheduler.comparable_views("place", [profiles[0], profiles[0]])
+
+    def test_advisory_visible_without_changing_verdict(self):
+        from unittest.mock import patch
+        from sipath import verdict
+        notes = []
+        report = dict(checks=[], failures=[], required=[], timing=dict(
+            policy_comparison=dict(policy_clean=False, scope="all", failures=[{}], warnings=[{}])))
+        with patch.object(verdict, "signoff_evidence", return_value=report):
+            verdict._signoff(dict(id="timing.0"), {}, notes)
+        line = verdict.line(dict(execution="completed", verification="passed", checks={}, notes=notes, omitted=[]))
+        self.assertIn("Advisory timing policy", line)
+        self.assertIn("1 failures", line)
+        self.assertIn("PASSED", line)

@@ -1044,7 +1044,7 @@ def timing(ctx, verilog: str, spef_corners: dict | None) -> dict:
                 report = files["design_rules"]
                 if len(corners) > 1:
                     report = os.path.join(wd, f"sta_drv_{index}.rpt")
-                    s.run(f"report_check_types -scenes [list {q(name)}] -max_slew -max_capacitance "
+                    s.run(f"report_check_types {{*}}[::flow_check_type_args {q(name)}] -max_slew -max_capacitance "
                           f"-max_fanout -violators -no_line_splits > {q(report)}")
                 by_corner[name] = design_rule_counts(_View(ctx, s), report, res["drv_scope"])
                 by_corner[name]["report"] = report

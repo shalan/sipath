@@ -130,6 +130,11 @@ proc ::flow_corner_args {corner} {
   if {![info exists ::flow_corners] || [llength $::flow_corners] < 2} { return {} }
   return [list [expr {[::flow_sta_scenes] ? "-scene" : "-corner"}] $corner]
 }
+proc ::flow_check_type_args {corner} {
+  # Multi-view report_check_types takes a list on scene-only builds.
+  if {[::flow_sta_scenes]} { return [list -scenes [list $corner]] }
+  return [::flow_corner_args $corner]
+}
 proc ::flow_read_spef {corner file} {
   read_spef {*}[::flow_corner_args $corner] $file
 }

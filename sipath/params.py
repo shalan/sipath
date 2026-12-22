@@ -510,6 +510,19 @@ def resolve(step: str, given: dict, pdk=None, design=None) -> dict:
     return out
 
 
+def resolve_defaults(pdk, design):
+    """Validate each source against this PDK even if overridden or outside the active chain."""
+    if pdk is None:
+        return
+    for source in (pdk, design):
+        for step, values in (getattr(source, "step_defaults", None) or {}).items():
+            if values and any(key in values for key in ("timing_policy", "analysis_corners")):
+                try:
+                    resolve(step, values, pdk, design)
+                except ValueError as exc:
+                    raise ValueError(f"step_defaults.{step}: {exc}") from exc
+
+
 def step_schema(step: str) -> dict:
     """JSON Schema of one variant of ``step``."""
     return {"type": "object", "additionalProperties": False,

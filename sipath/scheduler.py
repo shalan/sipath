@@ -220,10 +220,9 @@ def resolve_step_params(fn, name: str, params, pdk=None, design=None) -> dict:
     declared defaults, by the step function's declared name (an alias, ``step: x`` with ``fn: place``, resolves
     as place). The one resolution execution, prerequisites, admission, fingerprints and the plan all use."""
     decl = declared_name(fn, name)
-    try:
-        return params_mod.resolve(decl, params or {}, pdk, design)
-    except Exception:  # noqa: BLE001  (an undeclared step: its variant as given)
-        return dict(params or {})
+    # resolve already passes through undeclared steps. Invalid declared parameters
+    # must reach the caller, otherwise a typo discards every default for this step.
+    return params_mod.resolve(decl, params or {}, pdk, design)
 
 
 def _layout_caps(have, fn, profiles):
@@ -268,7 +267,17 @@ def _retained(have, fn):
     return kept
 
 
-def chain_problems(root: set, chain, resolve=None, design=None) -> list[str]:
+def comparable_views(name, profiles, pdk=None):
+    """Do not rank timing metrics drawn from different optimization views."""
+    if len(profiles) < 2 or not any(p.get("analysis_corners") is not None for p in profiles):
+        return
+    fallback = tuple(c.name for c in pdk.analysis_corners()) if pdk else ()
+    views = {tuple(p.get("analysis_corners") or fallback) for p in profiles}
+    if len(views) > 1:
+        raise ValueError(f"{name}: variants must use the same analysis_corners for scoring")
+
+
+def chain_problems(root: set, chain, resolve=None, design=None, pdk=None) -> list[str]:
     """Check a whole flow before it runs: ``chain`` is [(name, fn, variants)], each continuing from the one
     before; the problems (a step whose chain lacks what it needs), in order. ``resolve(fn, name, variant)``:
     the parameters the step will run with (step_defaults too), as Flow._resolve gives them."""
@@ -276,6 +285,7 @@ def chain_problems(root: set, chain, resolve=None, design=None) -> list[str]:
     for name, fn, variants in chain:
         miss = set()
         profiles = [resolve(fn, name, v) if resolve else v for v in variants or [{}]]
+        comparable_views(name, profiles, pdk)
         for profile in profiles:
             n = needs(fn, profile, design)
             if n is not None:
@@ -548,6 +558,7 @@ class Flow:
         # how attempts load, measure and save checkpoints: an opaque path here (default: OpenROAD databases)
         self.checkpoints = checkpoints or registry.checkpoint_store()
         self.design, self.pdk = design.resolve(pdk), pdk  # unset design fields take the PDK's defaults
+        params_mod.resolve_defaults(pdk, design)
         self.workdir = os.path.abspath(workdir)
         os.makedirs(self.workdir, exist_ok=True)
         self._lock_fd, self._superseded = None, False
@@ -890,8 +901,10 @@ class Flow:
         have = set(parent.capabilities) if parent is not None and parent.capabilities is not None else (
             None if parent is not None else set(self.root_capabilities))
         miss, declared = set(), False
-        for v in variants or [{}]:
-            n = needs(fn, self._resolve(fn, name, v), self.design)
+        profiles = [self._resolve(fn, name, v) for v in variants or [{}]]
+        comparable_views(name, profiles, self.pdk)
+        for profile in profiles:
+            n = needs(fn, profile, self.design)
             if n is None:
                 continue
             declared = True
