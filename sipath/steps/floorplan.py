@@ -39,6 +39,7 @@ def floorplan(ctx):
     if d.row_rules and (d.row_rules.get("obstructions") or d.row_rules.get("min_width")):
         from ..macroplace import row_min_width
         width = max(row_min_width(s, ctx.pdk), d.row_rules.get("min_width", 0))
+        ctx.outputs["row_prune_min_um"] = width
         ctx.metrics["rows_pruned"] = fp_ops.prune_rows(s, round(width * db.dbu(s)))
         if not db.row_count(s):
             raise ValueError("row_rules removed all rows")

@@ -327,6 +327,9 @@ class Design:
         x, y, u, v = self.die
         b, t, l, r = insets
         core = self.core_area if self.core_area is not None else (x+l, y+b, u-r, v-t)
+        if self.core_area is None and (self.core_margins is not None or rules):
+            if x+l >= u-r or y+b >= v-t:
+                raise ValueError("core_margins leave no positive core inside die")
         if self.core_area is not None or self.core_margins is not None or rules:
             box(core, "core_area")
         return insets, core
@@ -335,6 +338,19 @@ class Design:
         """Fill every field left unset from the PDK's defaults (idempotent)."""
         import copy
         self.core_geometry(pdk.site)
+        if self.row_rules:
+            rules = self.row_rules
+            if not self.macros and ("halo_x" in rules or "halo_y" in rules):
+                raise ValueError("row_rules.halo_x and halo_y require macros")
+            requested = set(rules.get("additional_sites", [])) | set(rules.get("flip_sites", []))
+            if requested:
+                from .lef import site_names
+                paths = [pdk.tech_lef, *pdk.cell_lefs, *self.extra_lefs, *(m.lef for m in self.macros)]
+                # Runner-only LEFs are checked against the linked database below.
+                if all(p and os.path.isfile(p) for p in paths):
+                    unknown = requested - site_names(tuple(paths))
+                    if unknown:
+                        raise ValueError(f"row_rules: unknown LEF sites {sorted(unknown)}")
         pd, an = pdk.pdn_defaults, pdk.analog_defaults
         if not self.min_route_layer:
             self.min_route_layer = pdk.min_layer

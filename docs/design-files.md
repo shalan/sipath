@@ -307,8 +307,6 @@ method when overriding the default inset. All distances below are microns.
 core_utilization: 0.35
 core_margins: {bottom: 5.44, top: 5.44, left: 5.98, right: 5.98}
 row_rules:
-  halo_x: 4
-  halo_y: 5
   min_width: 6
   obstructions: [[15, 18, 20, 21]]
 ```
@@ -316,7 +314,10 @@ row_rules:
 The insets above correspond to two 2.72 µm rows and thirteen 0.46 µm sites.
 OpenROAD snaps to the site grid. Check the floorplan output `core_geometry.core_dbu`
 and `dbu_per_um` for realized coordinates. Placement blockages persist in the
-database. `additional_sites` and `flip_sites` take LEF site names. Check flipped
-rows against rail polarity. The halo and minimum width affect macro row cuts,
-with the well-tap safety minimum retained. Macro spacing still uses `macros[].halo`.
+database. In utilization mode SiPath checks each rectangle against the realized die.
+Use site names defined in loaded LEFs for `additional_sites` and `flip_sites`.
+Check flipped rows against rail polarity. With macro instances, set `halo_x`
+and `halo_y` to control macro row cuts. Macro spacing still uses `macros[].halo`.
+The output `row_prune_min_um` includes the well-tap safety minimum and
+`rows_pruned` counts the fragments removed during floorplanning.
 A DEF or harness already owns its rows and cannot use these overrides.
