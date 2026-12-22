@@ -260,6 +260,13 @@ def expand_sweep(item: dict) -> dict:
 EXPLORE_VIEWS = "Optimization uses only the typical corner. Stage analysis_corners selections are ignored."
 
 
+def _overrides_views(pdk, items, resolve):
+    """Inspect retained variants with the same defaults and aliases as execution."""
+    return getattr(pdk, "explore_only", False) and any(
+        resolve(fn, name, variant).get("analysis_corners") is not None
+        for name, _, fn, item in items for variant in item.get("variants") or [{}])
+
+
 def explore_flow(spec: list[dict], *, root=(), notes=None) -> list[dict]:
     """A design's flow as a fast first cut at PPA (explore mode): no
     equivalence check, global routing only (PPA from its parasitics), no fill,
@@ -346,7 +353,6 @@ def build(d: Design, workdir: str, runner, config=None, resume: bool = False, ex
     pdk = load_pdk(d.pdk, runner)
     if explore and pdk.corners:
         pdk = pdk.for_exploration()
-        log.warning("explore: %s", EXPLORE_VIEWS)
     harness_info = None
     if d.harness:  # before resolve: the harness sets supplies, PDN and floorplan
         from . import harness
@@ -463,6 +469,8 @@ def run(path_or_design, workdir: str, runner=None, overrides: dict | None = None
         spec = explore_flow(spec, root=flow.root_capabilities)
     flow.progress = progress
     items = resolve_steps(spec, overrides)
+    if explore and _overrides_views(flow.pdk, items, flow._resolve):
+        log.warning("explore: %s", EXPLORE_VIEWS)
     problems = chain_problems(flow.root_capabilities, [(name, fn, item.get("variants")) for name, _, fn, item in items],
                               resolve=flow._resolve, design=d, pdk=flow.pdk)  # the parameters each step will run with
     if problems:  # before any step runs
@@ -853,7 +861,6 @@ def plan(path_or_design, workdir: str | None = None, config=None, flow_steps=Non
     if explore:
         if pdk is not None and pdk.corners:
             pdk = pdk.for_exploration()
-            notes.append(EXPLORE_VIEWS)
         spec = explore_flow(spec, root=d.root_capabilities(), notes=notes)
     recorded = {}
     gpath = os.path.join(workdir, "graph.json") if workdir else None
@@ -883,6 +890,8 @@ def plan(path_or_design, workdir: str | None = None, config=None, flow_steps=Non
     try:
         items = resolve_steps(spec)
         check_search(items)
+        if explore and _overrides_views(pdk, items, resolve):
+            notes.append(EXPLORE_VIEWS)
         notes.extend(_check_fill(d, pdk, items, resolve))
     except ValueError as e:
         return {"design": d.name, "steps": [], "attempts": 0, "notes": [],

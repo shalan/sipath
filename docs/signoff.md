@@ -336,7 +336,8 @@ step_defaults:
 ```
 
 In `--explore` mode SiPath checks selector names for errors and uses only
-the typical corner for optimization. The plan and run flag this override.
+the typical corner for optimization. The plan and run flag this override
+when a retained stage selects `analysis_corners`, including through defaults.
 A normal run keeps the requested stage views. A null `step_defaults` entry
 (for example, a step with all its settings commented out) contributes no
 overrides and keeps lower-priority defaults.

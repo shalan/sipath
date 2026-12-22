@@ -118,3 +118,60 @@ class CornerPolicy(unittest.TestCase):
                 self.assertEqual(main(["run", "gcd8", root + "/out"]), 1)
             self.assertIn("step place: analysis_corners", err.getvalue())
             self.assertNotIn("Traceback", err.getvalue())
+
+    def test_refused_resume_keeps_budget_verdict(self):
+        import contextlib
+        import io
+        import json
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from sipath.__main__ import main
+        from sipath.scheduler import MissingPrerequisite
+
+        with tempfile.TemporaryDirectory() as root, patch("sipath.designfile.run",
+                side_effect=MissingPrerequisite("place needs power_grid")):
+            graph = Path(root, "graph.json")
+            graph.write_text(json.dumps(dict(steps={"place": {"selected": None}},
+                attempts=[dict(step="place", id="place.0", status="budget", outputs={}, metrics={})])))
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(main(["run", "gcd8", root, "--resume"]), 3)
+            for text in ("MissingPrerequisite: place needs power_grid", str(graph), "execution budget"):
+                self.assertIn(text, out.getvalue())
+
+    def test_explore_reports_only_retained_view_selections(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from sipath import designfile, scheduler
+        from sipath.design import Design
+        from sipath.tests.common import sky130hd
+
+        pdk = sky130hd("/p")
+        pdk.corners = [Corner(n, n+".lib", n+".rules") for n in ("tt", "ss", "ff")]
+        d = Design("top", "top", "n.v", "c.sdc", "macro", pdk=pdk)
+        selected = {"analysis_corners": ["ss"]}
+        stage = dict(step="placement", fn="place")
+        spec = [stage, dict(step="route_repair", variants=[selected])]
+        fast = pdk.for_exploration()
+        flow = SimpleNamespace(root_capabilities=set(), pdk=fast,
+            _resolve=lambda fn, name, v: scheduler.resolve_step_params(fn, name, v, fast, d))
+
+        def check(expected):
+            plan = designfile.plan(d, flow_steps=spec, explore=True)
+            self.assertEqual(plan["notes"].count(designfile.EXPLORE_VIEWS), expected)
+            with (patch.object(designfile, "build", return_value=flow),
+                  patch.object(designfile, "chain_problems", return_value=[]),
+                  patch.object(designfile, "run_items"), patch.object(designfile.log, "warning") as warning):
+                designfile.run(d, "unused", runner=object(), flow_steps=spec, explore=True)
+            self.assertEqual(sum(designfile.EXPLORE_VIEWS in args for args, _ in warning.call_args_list), expected)
+
+        check(0)  # only the dropped step selects corners
+        stage["variants"] = [dict(selected), dict(selected)]
+        check(1)
+        stage.pop("variants")
+        d.step_defaults = {"place": selected}
+        check(1)
+        d.step_defaults = {"place": None}
+        pdk.step_defaults = fast.step_defaults = {"place": selected}
+        check(1)
