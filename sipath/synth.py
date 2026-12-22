@@ -1811,6 +1811,8 @@ def synth(ctx):
         _sh.copyfile(win.out + ".stat", out + ".stat")
     ctx.metrics.update(win.metrics)
     ctx.outputs.update(checkpoint=out, netlist=out, synth_log=win.log, synth_script=win.script)
+    if getattr(ctx.design, "pin_placement", None):
+        ctx.design.check_pin_names(out)
     if win.timing:
         ctx.outputs["synth_timing"] = win.timing
     if len(results) > 1:

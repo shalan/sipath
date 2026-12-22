@@ -354,7 +354,11 @@ def _main(argv) -> int:
         if snapshots:
             run_cfg = run_cfg.replace(snapshots=snapshots)
         if "--plan" in opts:  # what the run would do, nothing run
-            p = designfile.plan(path, wd, run_cfg, explore=explore)
+            try:
+                p = designfile.plan(path, wd, run_cfg, explore=explore)
+            except ValueError as exc:
+                print(f"Cannot plan {name}: {exc}", file=sys.stderr)
+                return 1
             print(designfile.plan_text(p))
             return 1 if p["problems"] else 0
         resume = _fresh_or_resume(wd, opts)

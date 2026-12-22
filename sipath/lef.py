@@ -132,3 +132,15 @@ def layer_cover(paths: tuple[str, ...], layer: str) -> dict[str, tuple[float, fl
             if not polygon:
                 out[m.group(1)] = (w * h, _union_area(rects) / (w * h))
     return out
+
+
+def site_names(paths):
+    """Read site definitions. A macro's SITE reference ends in a semicolon."""
+    names = set()
+    for path in paths:
+        with open(path, errors="replace") as stream:
+            for line in stream:
+                match = re.fullmatch(r"\s*SITE\s+([^\s;]+)\s*", line.split("#")[0])
+                if match:
+                    names.add(match[1])
+    return names
