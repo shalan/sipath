@@ -296,6 +296,21 @@ DESIGN = {
                               "signoff checks, harnesses and extension keys (sipath.registry)"),
     "extensions": F("dict", "plugin namespace -> its settings, checked against the keys the plugin registered"),
     "config": F("object", "run configuration (also SIPATH_* environment, --config)", fields=CONFIG),
+    "pin_placement": F("object", "Macro pin placement or DEF interface checks", fields={
+        "strict": F("bool", "Fail on unmatched pins (default true)"),
+        "require_all_ports": F("bool", "Require groups to cover every signal port (default false)"),
+        "copy_power_pins": F("bool", "Include power and ground pins from floorplan_def (default true)"),
+        "annealing": F("bool", "Use simulated annealing"),
+        "groups": F("list[object]", "Ordered pin groups", fields={
+            "pins": F("list[str]", "Literal port names in order", required=True),
+            "region": F("str", "Edge and interval, for example left:5-40 or top:*", required=True)}),
+        "exclude": F("list[str]", "Forbidden edge intervals (um)"),
+        "min_distance": F("number", "Minimum pin spacing (um unless in_tracks)"),
+        "in_tracks": F("bool", "Express minimum distance as an integer track count"),
+        "corner_avoidance": F("number", "Minimum distance to a corner (um)"),
+        "length": F("point", "Horizontal and vertical pin lengths (um)"),
+        "extension": F("point", "Horizontal and vertical extensions (um)"),
+        "thickness": F("point", "Horizontal and vertical thickness multipliers")}),
     "inputs": F("object", "generated inputs", fields={"generate": F("str", "module:function that writes them")}),
     "flow": F("list[object]", "steps in order; default: the standard chain", fields=FLOW_STEP),
 }
@@ -374,6 +389,13 @@ def validate(data: dict, required: bool = True) -> None:
     errors: list = []
     spec = DESIGN if required else {k: Field(f.type, f.doc, False, f.fields, f.choices) for k, f in DESIGN.items()}
     check_object("", spec, data, errors)
+    if data.get("pin_placement") and not any(e.startswith(("pin_placement", "die:")) for e in errors):
+        from .design import check_pin_placement
+        try:
+            check_pin_placement(data["pin_placement"], data.get("floorplan_def"), data.get("harness"),
+                                data.get("mode", "macro"), data.get("die"))
+        except (TypeError, ValueError) as exc:
+            errors.append(f"pin_placement: {exc}")
     if data.get("harness"):  # the harness gives the floorplan: a die or floorplan here would be ignored
         for k in ("floorplan_def", "die", "core_utilization"):
             if data.get(k) is not None:

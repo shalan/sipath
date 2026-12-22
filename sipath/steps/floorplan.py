@@ -23,6 +23,9 @@ def floorplan(ctx):
                 fp = path
                 ctx.outputs["harness_pin_channels"] = [[k, a, b] for k, a, b in channels]
             ctx.metrics["harness_pin_channels"] = len(channels)
+        if d.pin_placement:
+            from ..pincheck import prepare_template
+            fp = prepare_template(ctx)
         fp_ops.floorplan_from_def(s, ctx.pdk, fp)
         if d.harness:  # the frame's user-supply pins (the netlist has no power ports)
             fp_ops.harness_power_pins(s, h.create_power_pins_tcl())
@@ -30,7 +33,8 @@ def floorplan(ctx):
             ctx.outputs["harness"] = d.harness
     elif d.mode == "macro":  # die box or utilization; pins at random until placement places them
         fp_ops.floorplan_die(s, ctx.pdk, d)
-        fp_ops.place_pins(s, ctx.pdk, random=True)
+        from ..pincheck import pin_options
+        fp_ops.place_pins(s, ctx.pdk, random=True, options=pin_options(ctx))
         ctx.outputs["auto_pins"] = True
     else:
         from .. import chip

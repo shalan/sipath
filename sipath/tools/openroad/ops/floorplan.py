@@ -46,8 +46,8 @@ def floorplan_die(s, pdk, design):
                 raise ValueError(f"row_rules.obstructions {box} outside realized die or empty in DBU")
 
 
-def place_pins(s, pdk, random: bool = False):
-    s.run(tcl.place_pins(pdk, random=True) if random else tcl.place_pins(pdk))
+def place_pins(s, pdk, random: bool = False, options=None):
+    s.run(tcl.place_pins(pdk, random=random, options=options))
 
 
 def prune_rows(s, width_dbu: int) -> int:

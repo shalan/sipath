@@ -297,6 +297,8 @@ the frontend can search its own working directory, so reuse and forking are
 disabled. Missing files and expressions also disable reuse. Use a stable
 absolute literal and declare any additional mount needed by the frontend.
 
+See [Pin placement and template checks](pin-placement.md) for ordered edges and fixed interfaces.
+
 ### Core and row geometry
 
 Generated floorplans accept a scalar `core_margin`, four `core_margins` or an absolute

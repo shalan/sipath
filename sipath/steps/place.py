@@ -164,7 +164,8 @@ def place(ctx):
     if d.mode == "macro" and not d.floorplan_def:
         # pins placed by the flow: a placement ignoring them, pins by the cells, then the real one
         place_ops.global_place_skip_io(s, p.get("density", 0.55), p.get("seed"))
-        place_ops.place_pins(s, ctx.pdk)
+        from ..pincheck import pin_options
+        place_ops.place_pins(s, ctx.pdk, options=pin_options(ctx))
     if d.harness:  # its pin channels are for repair's buffers, not for the logic gpl pulls to the far pins
         ctx.metrics["pin_channel_rows_blocked"] = place_ops.block_pin_channels(s, CHANNEL_ROW)
     try:
