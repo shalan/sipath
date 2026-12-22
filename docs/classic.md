@@ -9,7 +9,10 @@ sipath import librelane config.json --output design.yaml --strict --report migra
 ```
 
 The importer prints JSON and creates new files only. An HTML report escapes the input.
-Analysis runs without a PDK, plugin loading or execution of Tcl. Exit codes are 0 for a
+Source and snapshot JSON accept at most 32 nested objects and arrays,
+including the root. Deeper inputs stop before decoding and report generation.
+Classic ignores top-level keys beginning with `#` or `//`. The report records
+them as ignored. Analysis runs without a PDK, plugin loading or execution of Tcl. Exit codes are 0 for a
 completed analysis or export, 1 for an unresolved strict check or blocked export and 2
 for a bad invocation or unreadable file. Review source files before running the exported design.
 After export, `sipath run design.yaml --plan` checks prerequisites. It cannot establish physical or timing equivalence.
@@ -38,13 +41,14 @@ Classic ignores `DIE_AREA` in relative mode, so the importer requires review
 instead of inferring an absolute die. Use absolute sizing only if intended.
 Specify fractional or partial margin multipliers as needed. Each omitted
 side defaults to four rows vertically or twelve sites horizontally. Absolute
-sizing ignores aspect ratio and uses explicit core bounds in preference to
-margins. Utilization can still affect the Classic density estimate.
+sizing ignores `FP_ASPECT_RATIO` and `FP_CORE_UTIL` and uses explicit core
+bounds in preference to margins. Classic uses measured utilization for an
+absolute floorplan. The report gives the formula until a measurement exists.
 
 Classic timing-driven placement defaults to off. The defaults table compares
 grid topology, optimization views, the met5 versus met4 signal ceiling and
-placement density. Classic uses measured utilization when available, otherwise
-configured utilization, plus five percentage points per padding site and ten
+placement density. For relative sizing the importer uses configured utilization
+as an estimate until placement. Classic adds five points per padding site and ten
 additional points, capped at 100%. SiPath defaults to 55%. Review the estimate
 before choosing an explicit target. A core ring uses the multilayer default
 even if `PDN_MULTILAYER` is omitted and requires review on this embedded profile.
@@ -62,9 +66,14 @@ allows unmatched names while retaining exact geometry checks.
 `//` lines, regular expressions and custom slots need manual translation.
 The report marks side and order as a partial mapping. Classic spreads pins
 along each edge and SiPath keeps ordered groups together. Check spacing in
-the final DEF. With an order file, Classic skips automatic IO placement.
+the final DEF. With an order file, Classic 3.0.16 uses the vertical thickness
+multiplier on east/west pins and the horizontal one on north/south pins.
+The importer swaps the pair for this case. Standard placement keeps H/V order.
+The legacy `random_equidistant` mode selects `matching` and adds a note.
+With an order file, Classic skips automatic IO placement.
 The report marks its mode, minimum distance, track units, corner avoidance
-and exclusion regions as ignored and omits them from the target.
+and exclusion regions as ignored and omits them from the target. These
+settings still undergo source type checks.
 
 The destination schema must support the proposed pin and timing controls.
 Validation errors block export and leave proposals provisional.
