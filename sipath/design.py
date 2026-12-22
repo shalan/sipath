@@ -378,6 +378,9 @@ class Design:
     core_area: tuple | None = field(default=None, kw_only=True)
     row_rules: dict = field(default_factory=dict, kw_only=True)
 
+    def __post_init__(self):
+        self.pin_placement = pin_settings(self.pin_placement)
+
     def core_geometry(self, site=None):
         """Check the source of the core and return B/T/L/R insets and optional box in microns."""
         from math import isfinite
@@ -440,6 +443,7 @@ class Design:
     def resolve(self, pdk) -> "Design":
         """Fill every field left unset from the PDK's defaults (idempotent)."""
         import copy
+        self.pin_placement = pin_settings(self.pin_placement)
         if self.pin_placement:
             check_pin_placement(self.pin_placement, self.floorplan_def, self.harness, self.mode, self.die, pdk)
             if self.netlist and os.path.isfile(self.netlist):
@@ -722,9 +726,21 @@ class Design:
             raise MissingInput("; ".join(problems))
 
 
+def pin_settings(cfg):
+    """A commented-out optional YAML field inherits its default. Keep explicit false and zero."""
+    if cfg is None:
+        return {}
+    if any(v is None for v in cfg.values()):
+        return {k: v for k, v in cfg.items() if v is not None}
+    return cfg
+
+
 def check_pin_placement(cfg, template=None, harness=None, mode="macro", die=None, pdk=None):
     from math import isfinite
 
+    cfg = pin_settings(cfg)
+    if not cfg:
+        return
     errors = []
     if harness or mode == "die":  # schema.validate diagnoses an unknown mode itself
         errors.append("pin_placement requires a soft macro without harness-owned pins")
@@ -732,8 +748,10 @@ def check_pin_placement(cfg, template=None, harness=None, mode="macro", die=None
         errors.append("floorplan_def owns placement, only strict and copy_power_pins apply")
     if not template and "copy_power_pins" in cfg:
         errors.append("copy_power_pins needs a floorplan_def")
-    if cfg.get("in_tracks") and type(cfg.get("min_distance")) is not int:
+    distance = cfg.get("min_distance")
+    if cfg.get("in_tracks") and type(distance) is not int:
         errors.append("in_tracks requires min_distance in whole tracks")
+        distance = None
     for k in ("min_distance", "corner_avoidance", "length", "extension", "thickness"):
         if k not in cfg:
             continue
@@ -743,6 +761,8 @@ def check_pin_placement(cfg, template=None, harness=None, mode="macro", die=None
                     or (n == 0 and k not in ("extension", "corner_avoidance"))
                     or (k == "thickness" and int(n) != n)):
                 errors.append(f"invalid pin_placement.{k}")
+                if k == "min_distance":
+                    distance = None
                 break
     if cfg.get("require_all_ports") and not cfg.get("groups"):
         errors.append("require_all_ports requires pin groups")
@@ -750,6 +770,9 @@ def check_pin_placement(cfg, template=None, harness=None, mode="macro", die=None
         errors.append("annealing does not preserve ordered pin groups")
 
     def interval(region):
+        if not isinstance(region, str):
+            errors.append(f"invalid pin region {region!r}")
+            return None
         m = re.fullmatch(r"(left|right|top|bottom):(?:\*|(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?))", region)
         if not m or (m[2] and not (float(m[2]) < float(m[3]) and isfinite(float(m[3])))):
             errors.append(f"invalid pin region {region!r}")
@@ -797,8 +820,9 @@ def check_pin_placement(cfg, template=None, harness=None, mode="macro", die=None
                               pdk.tracks_script)
             if match:
                 pitch = float(match[1])
-        distance = cfg.get("min_distance", 0)
-        gap = max(pitch, pitch * distance if cfg.get("in_tracks") else distance)
+        gap = pitch
+        if distance is not None:
+            gap = max(pitch, pitch * distance if cfg.get("in_tracks") else distance)
         # Upper bound on contiguous slots. The placer checks actual track alignment.
         free = [(start, end)]
         for e, lo, hi in blocked:
@@ -807,4 +831,4 @@ def check_pin_placement(cfg, template=None, harness=None, mode="macro", die=None
         if not any(b-a + 1e-9 >= gap*(len(pins)-1) for a, b in free):
             errors.append(f"pin group cannot fit available interval {region}")
     if errors:
-        raise ValueError("\n".join(errors))
+        raise ValueError("\n".join(f"pin_placement: {msg}" for msg in errors))

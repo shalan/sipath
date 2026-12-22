@@ -172,3 +172,42 @@ END DESIGN
         self.assertEqual(verdict.exit_code(v), 0)
         v["checks"]["pin_interface"]["status"] = "passed"
         self.assertNotIn("Advisory", verdict.line(v))
+
+    def test_null_settings_use_defaults_through_placement(self):
+        from sipath.designfile import design_from_dict
+        raw = dict(groups=self.cfg["groups"], exclude=None, length=None, extension=None,
+                   thickness=None, min_distance=None, corner_avoidance=0, strict=False)
+        expected = dict(groups=self.cfg["groups"], corner_avoidance=0, strict=False)
+        data = dict(name="x", top="x", mode="macro", pdk="sky130hd", netlist="x.v",
+                    sdc="x.sdc", pin_placement=raw)
+        d = design_from_dict(data, ".")
+        self.assertEqual(d.pin_placement, expected)
+        self.assertIn("exclude", raw)
+        d.resolve(self.pdk)
+        for random in (True, False):
+            self.assertEqual(tcl.place_pins(self.pdk, random, raw),
+                             tcl.place_pins(self.pdk, random, expected))
+        d.pin_placement = dict(groups=None, exclude=None, copy_power_pins=None)
+        self.assertEqual(d.resolve(self.pdk).pin_placement, {})
+        with self.assertRaisesRegex(ValueError, "requires pin groups"):
+            check_pin_placement(dict(groups=None, require_all_ports=True))
+
+    def test_independent_pin_errors_keep_context(self):
+        from sipath import schema
+        cfg = dict(groups=[dict(region="left:*")], require_all_ports=True, min_distance="bad",
+                   in_tracks=True, exclude=["side:*"])
+        with self.assertRaises(ValueError) as err:
+            schema.validate(dict(pin_placement=cfg), required=False)
+        detail = str(err.exception)
+        for text in ("pin_placement.groups[0].pins: required", "pin_placement.min_distance:",
+                     "pin_placement: invalid pin region"):
+            self.assertIn(text, detail)
+        for text in ("requires pin groups", "in_tracks requires", "pin_placement: pin_placement:"):
+            self.assertNotIn(text, detail)
+        for distance in ("bad", float("inf"), -1, False):
+            with self.assertRaises(ValueError) as err:
+                check_pin_placement(dict(groups=self.cfg["groups"], min_distance=distance, exclude=["bad"]))
+            lines = str(err.exception).splitlines()
+            self.assertEqual(len(lines), 2)
+            self.assertTrue(all(line.startswith("pin_placement: ") for line in lines))
+            self.assertNotIn("cannot fit", str(err.exception))

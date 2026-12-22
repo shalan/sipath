@@ -3,6 +3,9 @@
 For a soft macro with generated pins, give literal port names in placement order.
 Intervals and distances use microns. With `in_tracks: true` the minimum distance
 is a positive integer count of tracks. A bus bit is one name, including brackets.
+An empty optional YAML value, such as `exclude:` above a commented-out list,
+uses the same default as an omitted field. An enabled `require_all_ports`
+still needs groups, and each group needs both `pins` and `region`.
 
 ```yaml
 pin_placement:

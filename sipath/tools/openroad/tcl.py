@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 
-from ...design import Design, Group
+from ...design import Design, Group, pin_settings
 from ...pdk import Pdk
 
 
@@ -508,7 +508,7 @@ def place_pins(pdk: Pdk, random: bool = False, options=None) -> str:
     if len(pdk.pin_layers) != 2:
         raise ValueError(f"PDK {pdk.name} has no route.pin_layers (horizontal, vertical) for automatic pins")
     h, v = pdk.pin_layers
-    cfg = options or {}
+    cfg = pin_settings(options)
     out = []
     for key, cmd, arg in (("length", "set_pin_length", "length"),
                           ("extension", "set_pin_length_extension", "extension"),
