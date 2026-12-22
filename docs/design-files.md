@@ -326,7 +326,9 @@ Use site names defined in loaded LEFs for `additional_sites` and `flip_sites`.
 Check flipped rows against rail polarity. With macro instances, set `halo_x`
 and `halo_y` to control macro row cuts. If a design contains no macros,
 SiPath ignores those settings and lists them together in the plan, once
-in the run log and in the saved run report. Site keywords in LEF can use
+in the run log and in the saved run report. If step validation fails,
+the plan retains the notes collected before the error alongside the
+reported problems. Site keywords in LEF can use
 mixed case. Match the spelling and case of the site name itself.
 Macro spacing still uses `macros[].halo`.
 The output `row_prune_min_um` includes the well-tap safety minimum and

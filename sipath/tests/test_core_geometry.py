@@ -153,6 +153,22 @@ class CoreGeometry(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "halo_y"):
             schema.validate(dict(data, row_rules=dict(halo_y=-1)))
 
+    def test_failed_step_validation_retains_plan_notes(self):
+        d = designfile.design_from_dict(dict(self.base, core_utilization=0.35,
+                                             row_rules=dict(halo_x=4, halo_y=5)), ".")
+        d.pdk = self.pdk
+        halo, = d.floorplan_notes()
+        for explore in (False, True):
+            with self.subTest(explore=explore):
+                plan = designfile.plan(d, flow_steps=[dict(step="unknown_stage")], explore=explore)
+                text = designfile.plan_text(plan)
+                self.assertEqual((plan["steps"], plan["attempts"]), ([], 0))
+                self.assertIn("unknown_stage", plan["problems"][0])
+                self.assertIn("problem: unknown step", text)
+                self.assertEqual(plan["notes"].count(halo), 1)
+                self.assertEqual(text.count(halo), 1)
+                self.assertEqual(text.count("No placement PPA estimate"), int(explore))
+
     def test_scalar_margin_without_row_rules_must_leave_positive_core(self):
         for margin in (5, 6):
             with self.assertRaisesRegex(ValueError, "core_margin: no positive core"):
