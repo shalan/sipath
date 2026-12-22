@@ -470,7 +470,8 @@ class Design:
             if preferred in layers and lo in layers and cmax in layers:
                 if layers.index(lo) <= layers.index(preferred) <= layers.index(cmax):
                     cmin = preferred
-        for a, b, floor in ((lo, hi, layers[0]), (cmin, cmax, pdk.min_layer if self.clock_min_layer else layers[0])):
+        floor = layers[0]  # min_layer is a default, just like max_layer_core
+        for a, b in ((lo, hi), (cmin, cmax)):
             if (a not in layers or b not in layers or not
                     layers.index(floor) <= layers.index(a) <= layers.index(b) <= layers.index(top)):
                 raise ValueError(f"invalid routing range {a}-{b}, allowed {floor}-{top}")
@@ -494,6 +495,8 @@ class Design:
             if not rule["nets"] or any(not isinstance(n, str) or not n.strip() for n in rule["nets"]):
                 raise ValueError(f"{name} needs net selectors")
             for selector in rule["nets"]:
+                if "*" in selector:
+                    continue  # wildcard expansion filters clock nets in the linked database
                 pattern = digital_pattern(selector)
                 hits = sorted(n for n in clocks_known if pattern.fullmatch(digital_name(n)))
                 if hits:
@@ -510,8 +513,12 @@ class Design:
                 from .lef import tech_vias
                 if via_names is None:
                     via_names = tech_vias(pdk.tech_lef)
+                    for path in set(self.extra_lefs):
+                        if os.path.isfile(path):
+                            via_names.update(tech_vias(path))
                 unknown = set(rule["vias"]) - via_names
-                if unknown:
+                # Runner-only extra LEFs are checked by findVia before installation.
+                if unknown and all(os.path.isfile(path) for path in self.extra_lefs):
                     raise ValueError(f"{name}: unknown technology vias {sorted(unknown)}")
         for k, minimum in (("macro_extension", 0), ("congestion_iterations", 1)):
             x = self.global_routing.get(k, minimum)

@@ -2904,6 +2904,7 @@ set cut""").split()
             ctx = SimpleNamespace(session=s, params={"iters": 16}, pdk=f.pdk, design=f.design,
                                   metrics={"antenna_violations": 1}, outputs={},
                                   path=lambda n: os.path.join(wd, "loop", n))
+            ctx.design.global_routing = dict(congestion_iterations=40, macro_extension=1)
             self.assertEqual(common.antenna_loop(ctx, 1), 1)
             e = ctx.outputs["antenna_log"][0]
             self.assertEqual(sorted(e["unwired_after_route"]), sorted([n, 0] for n in cut))  # the router skipped them

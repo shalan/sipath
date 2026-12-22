@@ -1,6 +1,8 @@
 # Digital routing controls
 
-Clock and signal ranges can differ. The clock ceiling defaults to
+Clock and signal ranges can differ. Both accept explicit floors down to
+the first routing layer. IHP defaults to Metal2 to leave Metal1 for rails
+and cell access. Lower either floor only if your design can share Metal1. The clock ceiling defaults to
 `max_route_layer` and can be raised independently within the routing stack.
 The PDK's embedded-macro ceiling applies to both ranges. A core can use higher
 layers than the PDK's default signal range. For example, on IHP a core can use
@@ -30,18 +32,20 @@ GCells. Digital routing installs keepouts before pin access and retains them
 in the database for detailed routing and repair. Use separate PDN obstructions
 for grid generation. Allowing overflow in global routing does not relax the
 detailed routing checks. Both full and incremental patch routes reuse the
-configured global routing options.
+configured global routing options. Antenna recovery uses the same options.
 
 Only `*` is a wildcard. `a[3]` is one literal net. `x[*]` matches internal
 bus bits even if OpenDB stores them as `x\[3\]`. The recorded assignments
 keep the database spelling. Selectors exclude special, power, ground and analog
-nets. Avoid clock targets managed by CTS. SiPath rejects missing, ambiguous or
+nets. Wildcards skip declared and CTS-managed clocks. An explicit clock
+target or a selector with no eligible matches fails validation or assignment. SiPath rejects missing, ambiguous or
 overlapping matches and attempts to replace an existing rule. The names
 `ANALOG`, `ANALOG_SH`, `ASUPPLY` and `CTS_NDR_<number>` are reserved.
-Use technology LEF `VIA` names in `vias`. The
+Use `VIA` names from the technology LEF or `extra_lefs` in `vias`.
+Keywords are case-insensitive and via names retain their exact spelling. The
 digital route outputs the expanded `digital_rule_targets` and `digital_guide`.
 Repair verifies the original net assignments. Starting from a routed `layout`
 alone lacks that record. Run `route_digital` before repair when requesting
-digital rules. New buffer branches have their
-own names and do not automatically inherit the rule. Review the final DEF
-and spacing checks after repair.
+digital rules. OpenROAD can propagate a rule to new buffer branches.
+The recorded targets only list the original matches. Inspect the final DEF
+for inherited assignments and check spacing after repair.

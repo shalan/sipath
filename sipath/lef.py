@@ -27,7 +27,7 @@ def tech_vias(path: str) -> set[str]:
     names = set()
     with open(path, errors="replace") as stream:
         for line in stream:
-            m = re.fullmatch(r"\s*VIA\s+([^\s;]+)(?:\s+(?:DEFAULT|GENERATED))?\s*", line.partition("#")[0])
+            m = re.fullmatch(r"\s*VIA\s+([^\s;]+)(?:\s+(?:DEFAULT|GENERATED))?\s*", line.partition("#")[0], re.I)
             if m:
                 names.add(m[1])
     return names

@@ -84,7 +84,7 @@ class DigitalRules(unittest.TestCase):
         d = self.d
         d.clock_nets = ["sys_clk"]
         for name, nets, error in [("ANALOG_SH", ["x[3]"], "reserved"), ("CTS_NDR_0", ["a"], "reserved"),
-                                  ("WIDE", ["sys_*"], "managed by CTS"), ("WIDE", ["clk"], "managed by CTS")]:
+                                  ("WIDE", ["sys_clk"], "managed by CTS"), ("WIDE", ["clk"], "managed by CTS")]:
             d.digital_ndrs = [dict(name=name, nets=nets, width={"met3": 0.4})]
             with self.assertRaisesRegex(ValueError, error):
                 d.resolve(self.pdk)
@@ -136,3 +136,49 @@ class DigitalRules(unittest.TestCase):
             self.assertIn("set_macro_extension 2", commands)
             self.assertIn("global_route -congestion_iterations 63 -allow_congestion", commands)
         self.assertIn("\nglobal_route\n", tcl.route_subset(["a"], "drc"))
+
+    def test_ihp_via_spelling_and_extra_lefs(self):
+        import tempfile
+        from pathlib import Path
+        from sipath.lef import tech_vias
+        from sipath.pdk import load
+        pdk = load("ihp-sg13g2-orfs", platforms="/p")
+        d = Design("top", "top", "n.v", "c.sdc", "macro", is_core=True, clock_min_layer="Metal1",
+                   min_route_layer="Metal1", digital_ndrs=[
+                       dict(name="W", nets=["a[*]"], width={"Metal3": 0.4}, vias=["Via1_XX", "Via2_XX"])])
+        with tempfile.TemporaryDirectory() as tmp:
+            tech = Path(tmp) / "tech.lef"
+            tech.write_text("Via  Via1_XX DEFAULT\nEnd Via1_XX\nViaRule excluded GENERATE\nEnd excluded\n")
+            extra = Path(tmp) / "extra.lef"
+            extra.write_text("via Via2_XX default\nend Via2_XX\n")
+            self.assertEqual(tech_vias(str(tech)), {"Via1_XX"})
+            pdk.tech_lef = str(tech)
+            with self.assertRaisesRegex(ValueError, "Via2_XX"):
+                d.resolve(pdk)
+            d.extra_lefs = [str(extra)]
+            self.assertIn("-signal Metal1-Metal5 -clock Metal1-Metal5", tcl.routing_layers(d.resolve(pdk), pdk))
+            d.digital_ndrs[0]["vias"] = ["via1_xx"]
+            with self.assertRaisesRegex(ValueError, "via1_xx"):
+                d.resolve(pdk)
+
+    def test_clock_filter_and_antenna_recovery(self):
+        from unittest.mock import patch
+        from sipath.steps import common
+        d, s = self.d, Mock()
+        d.clock_nets = ["core_clk"]
+        d.digital_ndrs = [dict(name="W", nets=["c*"], width={"met3": 0.4})]
+        d.resolve(self.pdk)
+        s.value.return_value = "clk core_clk count"
+        self.assertEqual(route.rule_targets(s, d), {"W": ["count"]})
+        self.assertIn("CTS_NDR_*", s.value.call_args.args[0])
+        s.value.return_value = "clk core_clk"
+        with self.assertRaisesRegex(ValueError, "no eligible"):
+            route.rule_targets(s, d)
+        d.global_routing = dict(macro_extension=1, congestion_iterations=37, allow_congestion=True)
+        ctx = Mock(session=s, design=d, params={}, metrics={})
+        ctx.path.side_effect = str
+        s.run.return_value.output = "Number of violations = 0"
+        with patch.object(common.db, "unwired_nets", return_value=[]):
+            self.assertEqual(common._recover_unwired(ctx, {}, [("count", 0)], "test"), [])
+        self.assertEqual(s.run.call_args_list[-2].args[0], "set_macro_extension 1")
+        self.assertIn("global_route -congestion_iterations 37 -allow_congestion", s.run.call_args.args[0])
