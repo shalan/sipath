@@ -394,11 +394,16 @@ def validate(data: dict, required: bool = True) -> None:
         # Keep semantic checks on independently well-typed fields.
         invalid = {e.split(":", 1)[0].split("[")[0] for e in errors}
         pins = {k: v for k, v in data["pin_placement"].items() if f"pin_placement.{k}" not in invalid}
+        if "pin_placement.groups" in invalid:
+            pins.pop("require_all_ports", None)
+        if "pin_placement.min_distance" in invalid:
+            pins.pop("in_tracks", None)
         try:
             check_pin_placement(pins, data.get("floorplan_def"), data.get("harness"),
                                 data.get("mode", "macro"), None if "die" in invalid else data.get("die"))
-        except ValueError as exc:
-            errors.extend(f"pin_placement: {line}" for line in str(exc).splitlines())
+        except (TypeError, ValueError) as exc:
+            errors.extend(line if line.startswith("pin_placement:") else f"pin_placement: {line}"
+                          for line in str(exc).splitlines())
     if data.get("harness"):  # the harness gives the floorplan: a die or floorplan here would be ignored
         for k in ("floorplan_def", "die", "core_utilization"):
             if data.get(k) is not None:
