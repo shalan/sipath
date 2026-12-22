@@ -475,13 +475,23 @@ def floorplan_from_def(pdk: Pdk, def_path: str) -> str:
 def floorplan_die(pdk: Pdk, d: Design) -> str:
     """Die and core from the die box and core margin, or (no die) from the
     target utilization and aspect ratio with the margin around the core."""
-    if not d.die:
-        return (f"initialize_floorplan -utilization {d.core_utilization * 100:g} -aspect_ratio {d.aspect_ratio:g} "
-                f"-core_space {d.core_margin:g} -site {pdk.site}\n{pdk.tracks_script}")
-    x0, y0, x1, y1 = d.die
-    m = d.core_margin
-    return (f"initialize_floorplan -die_area {{{x0} {y0} {x1} {y1}}} "
-            f"-core_area {{{x0 + m} {y0 + m} {x1 - m} {y1 - m}}} -site {pdk.site}\n{pdk.tracks_script}")
+    insets, core = d.core_geometry(pdk.site)
+    rules = d.row_rules or {}
+    out = []
+    for rect in rules.get("obstructions", []):
+        dbu = " ".join(f"[ord::microns_to_dbu {v}]" for v in rect)
+        out.append(f"odb::dbBlockage_create [ord::get_db_block] {dbu}")
+    if core:
+        bounds = f"-die_area {qlist(d.die)} -core_area {qlist(core)}"
+    else:
+        space = qlist(insets) if d.core_margins else f"{d.core_margin:g}"
+        bounds = (f"-utilization {d.core_utilization * 100:g} -aspect_ratio {d.aspect_ratio:g} "
+                  f"-core_space {space}")
+    init = f"initialize_floorplan {bounds} -site {q(pdk.site)}"
+    for key in ("additional_sites", "flip_sites"):
+        if rules.get(key):
+            init += f" -{key} {qlist(rules[key])}"
+    return "\n".join([*out, init, pdk.tracks_script])
 
 
 def place_pins(pdk: Pdk, random: bool = False) -> str:

@@ -512,6 +512,9 @@ class Packing(unittest.TestCase):
             datapath.check_internal([a, b])
 
 
+from .test_core_geometry import CoreGeometry
+
+
 class MacroRules(unittest.TestCase):
     """sipath.macroplace geometry: orientation of pin sides and placement rules."""
 
