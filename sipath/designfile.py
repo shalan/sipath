@@ -460,7 +460,7 @@ def run(path_or_design, workdir: str, runner=None, overrides: dict | None = None
     flow.progress = progress
     items = resolve_steps(spec, overrides)
     problems = chain_problems(flow.root_capabilities, [(name, fn, item.get("variants")) for name, _, fn, item in items],
-                              resolve=flow._resolve, design=d)  # the parameters each step will run with
+                              resolve=flow._resolve, design=d, pdk=flow.pdk)  # the parameters each step will run with
     if problems:  # before any step runs
         from .scheduler import MissingPrerequisite
         raise MissingPrerequisite("the flow cannot run as listed:\n  " + "\n  ".join(problems))
@@ -861,6 +861,8 @@ def plan(path_or_design, workdir: str | None = None, config=None, flow_steps=Non
     from .scheduler import resolve_step_params
     if pdk is not None:
         d.resolve(pdk)  # the design's unset fields and step defaults as the run will have them
+        from .params import resolve_defaults
+        resolve_defaults(pdk, d)
 
     def resolve(fn, name, v):  # the resolution execution uses (Flow._resolve), on this PDK and design
         return resolve_step_params(fn, name, v, pdk, d)
@@ -929,7 +931,8 @@ def plan(path_or_design, workdir: str | None = None, config=None, flow_steps=Non
             row["recorded_peak_mb"] = mem
         rows.append(row)
     root = d.root_capabilities()
-    problems = chain_problems(root, [(n, f, i.get("variants")) for n, _, f, i in items], resolve=resolve, design=d)
+    problems = chain_problems(root, [(n, f, i.get("variants")) for n, _, f, i in items],
+                              resolve=resolve, design=d, pdk=pdk)
     problems += [f"input file missing: {f}" for f in missing]
     budget = {k: getattr(cfg, k) for k in ("threads", "parallel_cap", "budget_s", "step_budget_s", "max_attempts",
                                            "memory_gb")}
@@ -983,13 +986,15 @@ def flow_problems(d: Design, spec, pdk=None) -> list[str]:
     def resolve(fn, name, variant):
         return resolve_step_params(fn, name, variant, pdk, d)
     try:
+        from .params import resolve_defaults
+        resolve_defaults(pdk, d)
         items = resolve_steps(spec)
         check_search(items)
         _check_fill(d, pdk, items, resolve)
+        return chain_problems(d.root_capabilities(), [(n, f, i.get("variants")) for n, _, f, i in items],
+                              resolve=resolve, design=d, pdk=pdk)
     except ValueError as exc:
         return [str(exc)]
-    return chain_problems(d.root_capabilities(), [(n, f, i.get("variants")) for n, _, f, i in items],
-                          resolve=resolve, design=d)
 
 
 def snapshot(flow, run, which: str = "selected") -> list[str]:

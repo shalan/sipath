@@ -320,3 +320,36 @@ router writes right after a via (`( * * 0 )`, no metal) as if it were a corner,
 which drew a zero-length met1 path; cf-precheck's zero-area and spike checks
 flagged it and SiPath's own DRC did not. Repeated points are now left alone.
 
+
+## Stage views and comparison policies
+
+Select optimization views before a step loads the checkpoint. A list replaces the
+PDK optimization subset for that attempt. It does not trim the extraction or
+independent signoff views. For example, in a design file use
+
+```yaml
+step_defaults:
+  place: {analysis_corners: [tt_nom]}
+  cts: {analysis_corners: [tt_nom, ss_max, ff_min]}
+  signoff:
+    timing_policy: {setup: ["tt_*"], hold: ["*"], slew: [], cap: []}
+```
+
+The optional policy adds per-view electrical reports and a `policy_comparison`
+to the timing result. For multiple views the flow selects the scene or corner
+syntax supported by the OpenROAD build. Keys are setup, hold, slew, cap and fanout. Globs match
+SiPath corner names. Omitted checks use all corners. An empty list reports
+all violations as warnings in this comparison. Unknown patterns fail.
+The native signoff verdict remains strict. Missing evidence prevents a clean
+comparison. Keep raw counts by corner since a pin can occur more than once.
+
+Variants competing within a step must use the same ordered optimization views.
+Both planning and execution validate explicit corner lists and policies against
+the PDK, including defaults for stages outside the active flow. Include the
+PDK typical view for CTS whenever possible. If an explicit subset omits that
+view, the first selected view supplies the library used for CTS dummy loads.
+The PDK-wide default still requires the configured typical corner.
+
+The CLI and both run reports identify the advisory comparison, its scope and
+counts. A comparison failure alone cannot change native pass or fail criteria.
+Missing evidence still fails the affected required checks.

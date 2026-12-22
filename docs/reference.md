@@ -397,6 +397,7 @@ Set per attempt in `variants` (design file `flow:` or MCP `run_step`), or as def
 | `pin_max_wire` | float | 400.0 | 0.. | harness designs: longest wire left on a signal pin's buffer chain (the nets from each pin through its buffers repaired with this wire length limit: a wrapper's pad nets run millimetres; longer wires end at the capacitance limit or collect antenna diodes, which count as fanout); 0: no limit [um] |
 | `congestion_check` | bool | true |  | global route after placement and record the congestion |
 | `congestion_margin` | float | 0.0 | 0..1 | extra layer capacity reduction for the congestion check |
+| `analysis_corners` | list[str] | – |  | ordered optimization corner names for this step, overriding the PDK subset for this attempt only |
 | `threads` | int | – | 1.. | OpenROAD threads for this step's attempts (set_thread_count; signoff: also KLayout DRC); unset: the run's threads, shared among the attempts running at once |
 | `heatmaps` | list[str] | ['placement', 'rudy', 'pin', 'power'] | placement, rudy, routing, pin, power, irdrop | heatmaps written after the checkpoint is saved (gui::dump_heatmap; CSVs, summary metrics heatmap_<map>_peak|p95|hot_share, hotspots with their instances or nets); [] for none |
 
@@ -410,6 +411,7 @@ Set per attempt in `variants` (design file `flow:` or MCP `run_step`), or as def
 | `lift_clock_gates` | str | loops | loops, all, none | combinational cells among a clock net's sinks (AND/OR clock gates, clock muxes) kept out of the tree while it is built and joined to the net's root after it: loops (those in a combinational timing loop, which crash this OpenROAD's CTS), all, or none |
 | `max_slew` | float | – | 0.001.. | slew ceiling for CTS's wire-segment characterization (configure_cts_characterization -max_slew); set with max_cap: OpenROAD ignores either one alone and takes both from the buffer's Liberty [ns] |
 | `max_cap` | float | – | 0.0001.. | capacitance ceiling for CTS's characterization (configure_cts_characterization -max_cap); set with max_slew [pF] |
+| `analysis_corners` | list[str] | – |  | ordered optimization corner names for this step, overriding the PDK subset for this attempt only |
 | `threads` | int | – | 1.. | OpenROAD threads for this step's attempts (set_thread_count; signoff: also KLayout DRC); unset: the run's threads, shared among the attempts running at once |
 | `heatmaps` | list[str] | ['placement', 'rudy', 'pin', 'power'] | placement, rudy, routing, pin, power, irdrop | heatmaps written after the checkpoint is saved (gui::dump_heatmap; CSVs, summary metrics heatmap_<map>_peak|p95|hot_share, hotspots with their instances or nets); [] for none |
 
@@ -436,6 +438,7 @@ Set per attempt in `variants` (design file `flow:` or MCP `run_step`), or as def
 | `crash_bundle` | bool | false |  | save a local pre-repair ODB, SDC, guides and replay bundle before post-global-route repair (opt-in: tens of MB per attempt); never a selectable checkpoint |
 | `repair_after_grt` | bool | true |  | repair timing on global-route parasitics, then re-route incrementally |
 | `fail_on_violation` | bool | false |  | fail the attempt when setup or hold is not met after the step |
+| `analysis_corners` | list[str] | – |  | ordered optimization corner names for this step, overriding the PDK subset for this attempt only |
 | `threads` | int | – | 1.. | OpenROAD threads for this step's attempts (set_thread_count; signoff: also KLayout DRC); unset: the run's threads, shared among the attempts running at once |
 | `heatmaps` | list[str] | ['placement', 'rudy', 'routing', 'pin', 'power'] | placement, rudy, routing, pin, power, irdrop | heatmaps written after the checkpoint is saved (gui::dump_heatmap; CSVs, summary metrics heatmap_<map>_peak|p95|hot_share, hotspots with their instances or nets); [] for none |
 
@@ -456,6 +459,7 @@ Set per attempt in `variants` (design file `flow:` or MCP `run_step`), or as def
 | `iters` | int | 64 | 1.. | detailed-router iterations |
 | `max_drc` | int | 0 | 0.. | routing DRC violations allowed |
 | `fail_on_violation` | bool | false |  | fail the attempt when setup or hold is not met after the step |
+| `analysis_corners` | list[str] | – |  | ordered optimization corner names for this step, overriding the PDK subset for this attempt only |
 | `threads` | int | – | 1.. | OpenROAD threads for this step's attempts (set_thread_count; signoff: also KLayout DRC); unset: the run's threads, shared among the attempts running at once |
 
 ### fill
@@ -520,6 +524,7 @@ Set per attempt in `variants` (design file `flow:` or MCP `run_step`), or as def
 | `drc_split` | bool | true |  | run the PDK's DRC rule groups (signoff.drc_groups) as concurrent processes and merge their reports |
 | `drv_scope` | str | core | core, all | pins the drv check counts: core (standard cells, the PDK's limits; IO-ring cells, hard macros and top-level ports reported apart in drv_excluded) or all (every violator fails, macro and port pins against their Liberty and SDC limits) |
 | `library_slew` | bool | false |  | judge slew by the Liberty limits: the PDK's max_transition is not applied and a set_max_transition left in the SDC fails the check (give signoff a signoff_sdc without one) |
+| `timing_policy` | dict | – |  | compare setup, hold, slew, cap and fanout against per-check corner glob lists. An empty list means advisory. Native signoff still checks all corners |
 | `threads` | int | – | 1.. | OpenROAD threads for this step's attempts (set_thread_count; signoff: also KLayout DRC); unset: the run's threads, shared among the attempts running at once |
 
 ### eco
@@ -581,6 +586,7 @@ Set per attempt in `variants` (design file `flow:` or MCP `run_step`), or as def
 | `fail_on_violation` | bool | true |  | fail the attempt when a required check fails (signoff.json is written either way) |
 | `drv_scope` | str | core | core, all | pins the drv check counts: core (standard cells, the PDK's limits; IO-ring cells, hard macros and top-level ports reported apart in drv_excluded) or all (every violator fails, macro and port pins against their Liberty and SDC limits) |
 | `library_slew` | bool | false |  | judge slew by the Liberty limits: the PDK's max_transition is not applied and a set_max_transition left in the SDC fails the check (give signoff a signoff_sdc without one) |
+| `timing_policy` | dict | – |  | compare setup, hold, slew, cap and fanout against per-check corner glob lists. An empty list means advisory. Native signoff still checks all corners |
 | `threads` | int | – | 1.. | OpenROAD threads for this step's attempts (set_thread_count; signoff: also KLayout DRC); unset: the run's threads, shared among the attempts running at once |
 
 ### magic_drc
