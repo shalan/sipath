@@ -373,7 +373,7 @@ STEP_PARAMS: dict[str, list[Param]] = {
     ],
     "extract": [
         Param("require_grid_connected", "bool", False, "fail when check_power_grid finds a supply net not "
-              "connected to its terminals"),
+              "connected to its terminals. Always enabled for disabled rails, PDN obstructions or skip_trim"),
         Param("max_analog_coupling_ff", "float", None, "fail when an analog net's coupling to digital nets "
               "(sum, worst corner) exceeds this", unit="fF", min=0),
         Param("max_analog_aggressor_ff", "float", None, "fail when one digital net couples more than this onto "
@@ -493,6 +493,8 @@ def resolve(step: str, given: dict, pdk=None, design=None) -> dict:
                 break
         else:
             out[name] = list(p.default) if isinstance(p.default, tuple) else p.default
+    if step == "extract" and getattr(design, "pdn", None) and design.pdn.requires_connectivity():
+        out["require_grid_connected"] = True
     out.update({k: v for k, v in given.items() if k not in decl})
     return out
 

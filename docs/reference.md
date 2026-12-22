@@ -173,7 +173,7 @@ YAML or JSON; relative paths are relative to the file. Keys not listed are error
 | key | type | required | description |
 |---|---|---|---|
 | `starts_with` | str |  | First grid stripe (one of: POWER, GROUND) |
-| `pin_layers` | list[str] |  | Grid pin layers, empty disables PDN pins |
+| `pin_layers` | list[str] |  | Grid pin layers, empty or omitted leaves -pins unset |
 | `ring_widths` | point |  | Widths (um) in ring_layers order |
 | `ring_spacings` | point |  | Spacings (um) in ring_layers order |
 | `ring_offsets` | point |  | Offsets (um) in ring_layers order |
@@ -190,7 +190,7 @@ YAML or JSON; relative paths are relative to the file. Keys not listed are error
 | `rings` | bool |  | core ring (off unless asked) |
 | `ring_connect_to_pads` | bool |  | join the core ring to pad supply pins of the same net |
 | `ring_pad_layers` | list[str] |  | pad pin layers the ring may connect to |
-| `ring_layers` | list[str] |  | two ring layers (horizontal, vertical); default: the PDK's |
+| `ring_layers` | list[str] |  | one horizontal and one vertical layer, in either order |
 | `ring_width` | number |  | ring width (um) |
 | `ring_spacing` | number |  | ring spacing (um) |
 | `ring_core_offset` | number |  | ring offset from the core (um) |
@@ -503,7 +503,7 @@ Set per attempt in `variants` (design file `flow:` or MCP `run_step`), or as def
 
 | parameter | type | default | allowed | description |
 |---|---|---|---|---|
-| `require_grid_connected` | bool | false |  | fail when check_power_grid finds a supply net not connected to its terminals |
+| `require_grid_connected` | bool | false |  | fail when check_power_grid finds a supply net not connected to its terminals. Always enabled for disabled rails, PDN obstructions or skip_trim |
 | `max_analog_coupling_ff` | float | – | 0.. | fail when an analog net's coupling to digital nets (sum, worst corner) exceeds this [fF] |
 | `max_analog_aggressor_ff` | float | – | 0.. | fail when one digital net couples more than this onto an analog net (worst corner) [fF] |
 | `fail_on_violation` | bool | false |  | fail the attempt when setup or hold is not met after the step |

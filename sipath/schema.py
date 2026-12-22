@@ -34,7 +34,7 @@ STRAP = {
 }
 PDN = {
     "starts_with": F("str", "First grid stripe", choices=("POWER", "GROUND")),
-    "pin_layers": F("list[str]", "Grid pin layers, empty disables PDN pins"),
+    "pin_layers": F("list[str]", "Grid pin layers, empty or omitted leaves -pins unset"),
     "ring_widths": F("point", "Widths (um) in ring_layers order"),
     "ring_spacings": F("point", "Spacings (um) in ring_layers order"),
     "ring_offsets": F("point", "Offsets (um) in ring_layers order"),
@@ -52,7 +52,7 @@ PDN = {
     "rings": F("bool", "core ring (off unless asked)"),
     "ring_connect_to_pads": F("bool", "join the core ring to pad supply pins of the same net"),
     "ring_pad_layers": F("list[str]", "pad pin layers the ring may connect to"),
-    "ring_layers": F("list[str]", "two ring layers (horizontal, vertical); default: the PDK's"),
+    "ring_layers": F("list[str]", "one horizontal and one vertical layer, in either order"),
     "ring_width": F("number", "ring width (um)"),
     "ring_spacing": F("number", "ring spacing (um)"),
     "ring_core_offset": F("number", "ring offset from the core (um)"),

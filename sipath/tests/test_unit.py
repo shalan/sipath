@@ -1516,7 +1516,7 @@ class Validation(unittest.TestCase):
         d = Design("x", "x", __file__, __file__, "macro", floorplan_def=__file__).resolve(pdk)
         self.assertFalse(d.is_core)
         self.assertEqual(d.max_route_layer, "met4")  # the PDK's embedded-macro top layer
-        d.pdn = PdnSpec(straps=[Strap("met5", 1.6, 30)])
+        d.pdn = PdnSpec(straps=[Strap("met5", 1.6, 30)], connects=[("met1", "met5")])
         with self.assertRaises(MissingInput) as cm:
             d.validate(pdk, check_pdk_files=False)
         self.assertIn("cannot use met5 straps", str(cm.exception))

@@ -1,4 +1,8 @@
+import shutil
+import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 
 from sipath.design import Design, PdnSpec, Strap, Macro
 from sipath.tests.common import sky130hd
@@ -26,7 +30,11 @@ class PdnGeometry(unittest.TestCase):
         self.assertLess(text.index("dbObstruction_create"), text.index("pdngen -skip_trim"))
         self.assertLess(text.index("finally"), text.index("dbObstruction_destroy"))
         p.pin_layers = []
-        self.assertIn("-dont_add_pins", self.script())
+        empty = self.script()
+        self.assertNotIn("-dont_add_pins", empty)
+        self.assertNotIn("-pins ", empty)
+        p.pin_layers = None
+        self.assertEqual(empty, self.script())
 
     def test_two_layers_and_macro(self):
         self.d.is_core = True
@@ -39,8 +47,96 @@ class PdnGeometry(unittest.TestCase):
         p.rings, p.ring_widths, p.ring_offsets, p.ring_spacings = True, [1, 2], [3, 4], [2, 3]
         text = self.script()
         for part in ("-spacing 2.0 -starts_with GROUND", "-halo {2 3}", "-widths {1 2} -spacings {2 3}",
-                     "-core_offsets {3 4}", "add_pdn_connect -grid {mg_u[0]} -layers {met4 met5}", "^VPWR$"):
+                     "-core_offsets $__ring_offsets", "add_pdn_connect -grid {mg_u[0]} -layers {met4 met5}", "^VPWR$"):
             self.assertIn(part, text)
+
+    @unittest.skipUnless(shutil.which("tclsh"), "needs tclsh")
+    def test_ring_offsets_in_both_layer_orders(self):
+        p = self.d.pdn
+        p.rings, p.ring_offsets = True, [3, 4]
+        fake = """
+namespace eval ord { proc get_db_tech {} { return tech } }
+proc tech {op layer} { return $layer }
+proc met4 {op} { return VERTICAL }
+proc met3 {op} { return HORIZONTAL }
+proc add_pdn_ring {args} { puts [lindex $args [expr {[lsearch -exact $args -core_offsets] + 1}]] }
+"""
+        for layers, expected in [(["met3", "met4"], "4 3"), (["met4", "met3"], "3 4")]:
+            p.ring_layers = layers
+            commands = [line for line in self.script().splitlines() if "__ring_offsets" in line]
+            result = subprocess.run(["tclsh"], input=fake + "\n".join(commands) + "\n",
+                                    capture_output=True, text=True, check=True)
+            self.assertEqual(result.stderr, "")
+            self.assertEqual(result.stdout.strip(), expected)
+
+    def test_cell_path_and_required_extraction(self):
+        from sipath.params import resolve
+        p = self.d.pdn
+        def required():
+            return resolve("extract", {"require_grid_connected": False}, self.pdk, self.d)["require_grid_connected"]
+        self.assertFalse(required())
+        p.skip_trim = True
+        self.assertTrue(required())
+        p.skip_trim = False
+        p.obstructions = [dict(layer="met4", box=[1, 2, 3, 4])]
+        self.assertTrue(required())
+        p.obstructions = []
+        p.enable_rails = False
+        self.assertTrue(required())
+        p.straps.append(Strap("met5", 2, 20))
+        for p.connects in ([], [("met4", "met5")]):
+            with self.assertRaisesRegex(ValueError, "cell supply layer met1"):
+                self.d.resolve(self.pdk)
+        p.straps.append(Strap("met1", 0.48, 20))
+        with self.assertRaisesRegex(ValueError, "cannot reach"):
+            self.d.resolve(self.pdk)
+        p.connects.append(("met4", "met1"))
+        self.assertNotIn("-followpins", self.script())
+
+    def test_lef_minimums_and_macro_pairs(self):
+        p = self.d.pdn
+        m = Macro("ram", "ram.lef", grid_stripes=[Strap("met4", 1.6, 4, 0, 2)])
+        self.d.macros = [m]
+        with self.assertRaisesRegex(ValueError, "pitch"):
+            self.d.resolve(self.pdk)
+        with tempfile.TemporaryDirectory() as tmp:
+            lef = Path(tmp) / "tech.lef"
+            lef.write_text("""LAYER met4
+ TYPE ROUTING ;
+ WIDTH 0.4 ;
+ MINWIDTH 0.3 ;
+ SPACINGTABLE
+ PARALLELRUNLENGTH 0
+ WIDTH 0 0.3
+ WIDTH 3 0.4 ;
+END met4
+LAYER met3
+ TYPE ROUTING ;
+ WIDTH 0.3 ;
+ SPACING 0.3 ;
+END met3
+""")
+            self.pdk.tech_lef = str(lef)
+            m.grid_stripes = [Strap("met4", 1.6, 20, 0, 0.05)]
+            with self.assertRaisesRegex(ValueError, "ram.grid_stripes.*spacing"):
+                self.d.resolve(self.pdk)
+            m.grid_stripes[0].spacing = 0.3
+            p.straps[0].spacing = 0.05
+            with self.assertRaisesRegex(ValueError, "met4 spacing"):
+                self.d.resolve(self.pdk)
+            p.straps[0].spacing = 150.3  # 0.1 um to the next pair
+            with self.assertRaisesRegex(ValueError, "met4 spacing"):
+                self.d.resolve(self.pdk)
+            p.straps[0].spacing = 1.7
+            p.rings, p.ring_layers = True, ["met3", "met4"]
+            p.ring_widths = [0.01, 0.3]
+            with self.assertRaisesRegex(ValueError, "met3 width"):
+                self.d.resolve(self.pdk)
+            p.ring_widths, p.ring_spacings = [0.3, 0.3], [0.05, 1.7]
+            with self.assertRaisesRegex(ValueError, "met3 spacing"):
+                self.d.resolve(self.pdk)
+            p.ring_spacings = [0.3, 1.7]
+            self.d.resolve(self.pdk)
 
     def test_bad_grid(self):
         for field, value in [("starts_with", "OTHER"), ("pin_layers", ["met5"]),
