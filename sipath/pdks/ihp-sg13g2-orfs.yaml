@@ -43,6 +43,12 @@ pdn:
   straps: [{layer: Metal4, width: 1.8, pitch: 25.2, offset: 12.6}]
   connects: [[Metal1, Metal4]]
   ring_layers: [TopMetal1, TopMetal2]
+  # Vertical Metal4 straps meet the horizontal sides of the core ring.
+  # The 1.8 um straps do not fit the via stack up to TopMetal2.
+  ring_grid:
+    straps: [{layer: Metal4, width: 2.2, pitch: 25.2, offset: 12.6}]
+    connects: [[Metal1, Metal4], [Metal4, TopMetal2]]
+    ring_spacing: 2.0  # TopMetal2 minimum
   via_pitch: 1.6
   via_inset: 0.8
 

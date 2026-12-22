@@ -45,6 +45,15 @@ Specify `pdn.ring_layers: [met3, met4]` with a path to met1. On IHP use
 `[Metal3, Metal4]` with a path to Metal1. SiPath rejects an out-of-range
 ring before generating metal or exporting blockages in the macro abstract.
 
+On `ihp-sg13g2-orfs`, a core with the default `[TopMetal1, TopMetal2]`
+ring uses 2.0 µm ring spacing and 2.2 µm vertical Metal4 straps. The
+`pdn.ring_grid` section of the PDK supplies a connection from Metal4 to
+the horizontal TopMetal2 sides. The wider straps fit the via stack.
+Ring-free designs keep their 1.8 µm straps. Explicit strap and connection
+lists replace their respective defaults. For custom grids inspect pdngen
+warnings and check both supplies with `check_power_grid`. A path between
+layer names alone cannot confirm that the vias fit.
+
 When the technology LEF is available locally, validation checks minimum widths
 and basic spacing, including the gap to the next stripe pair. Width-dependent,
 end-of-line and other detailed geometry rules still require signoff DRC.

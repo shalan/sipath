@@ -176,6 +176,53 @@ END met3
             self.d.resolve(pdk)
             self.assertIn((lo, hi), self.d.pdn.effective_connects(pdk))
 
+    def test_ihp_orfs_core_ring_defaults_are_scoped(self):
+        from sipath.pdk import load
+        pdk = load("ihp-sg13g2-orfs", platforms="/p")
+
+        def core(**options):
+            return Design("top", "top", "n.v", "c.sdc", "macro", is_core=True,
+                          pdn=PdnSpec(**options)).resolve(pdk)
+
+        plain = core()
+        self.assertEqual(plain.pdn.straps[0].width, 1.8)
+        self.assertEqual(plain.pdn.effective_connects(pdk), [("Metal1", "Metal4")])
+        for pair in (None, ["TopMetal2", "TopMetal1"]):
+            d = core(rings=True, ring_layers=pair)
+            text = tcl.pdn(d.resolve(pdk), pdk)
+            self.assertIn("-layer Metal4 -width 2.2", text)
+            self.assertIn("-spacings 2.0", text)
+            for layers in ("Metal1 Metal4", "Metal4 TopMetal2", "TopMetal1 TopMetal2"):
+                self.assertEqual(text.count(f"add_pdn_connect -grid grid -layers {{{layers}}}"), 1)
+        lower = core(rings=True, ring_layers=["Metal3", "Metal4"])
+        self.assertEqual(lower.pdn.straps[0].width, 1.8)
+        self.assertNotIn("TopMetal", tcl.pdn(lower, pdk))
+        custom = core(rings=True, straps=[Strap("Metal4", 3, 30, 15)], ring_spacing=3,
+                      connects=[("Metal1", "Metal4"), ("Metal4", "TopMetal2")])
+        self.assertEqual((custom.pdn.straps[0].width, custom.pdn.ring_spacing), (3, 3))
+        with self.assertRaisesRegex(ValueError, "cannot reach"):
+            core(rings=True, connects=[("Metal1", "Metal4")])
+        self.assertEqual(core().pdn.straps[0].width, 1.8)
+
+    def test_ring_stack_checked_before_width(self):
+        p = self.d.pdn
+        p.rings, p.ring_layers, p.ring_width = True, ["met4", "met5"], -1
+        with self.assertRaisesRegex(ValueError, "embedded macro.*met5"):
+            self.script()
+        self.d.is_core = True
+        with self.assertRaisesRegex(ValueError, "met4 width"):
+            self.script()
+
+    def test_unknown_connection_layer_is_not_an_inactive_layer(self):
+        self.d.pdn.connects = [("met1", "metx")]
+        with self.assertRaisesRegex(ValueError, "unknown PDN layers.*metx"):
+            self.script()
+        self.d.pdn.connects = None
+        self.pdk.pdn_defaults["connects"] = [["met1", "metx"]]
+        self.d.is_core = True
+        with self.assertRaisesRegex(ValueError, "inherited from PDK.*unknown PDN layers.*metx"):
+            self.script()
+
     def test_connect_each_ring_once(self):
         self.d.is_core = True
         p = self.d.pdn

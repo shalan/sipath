@@ -1552,6 +1552,32 @@ class LiveIhp(unittest.TestCase):
         bad = [x for x in f.attempts if x.step == "eco_ihp_pins"][0]
         self.assertIn("did not happen", bad.error)
 
+    def test_orfs_core_ring_reaches_both_supplies(self):
+        from pathlib import Path
+        from sipath import designfile
+        from sipath.tools.openroad.ops import power
+        wd = _workdir("ihp_orfs_ring")
+        if not KEEP:
+            self.addCleanup(_rmtree, wd)
+        rtl = Path(__file__).resolve().parents[1] / "examples" / "rtl"
+        d = Design("gcd8", "gcd8", None, str(rtl / "gcd8.sdc"), "macro", pdk="ihp-sg13g2-orfs",
+                   rtl=[str(rtl / "gcd8.v")], die=(0, 0, 136, 136), core_margin=16,
+                   is_core=True, pdn=PdnSpec(rings=True))
+        spec = [dict(step=s) for s in ("synth", "floorplan", "physical", "place")]
+        f = designfile.run(d, wd, RUNNER, flow_steps=spec)
+        self.addCleanup(f.close)
+        # A valid layer graph can still leave the ring floating if the via stack does not fit.
+        with OpenRoadSession(wd, RUNNER) as s:
+            s.run("read_db " + tcl.q(f.result("place").checkpoint))
+            for net in ("VDD", "VSS"):
+                check = power.check_grid(s, net, False)
+                self.assertEqual(check.rc, 0, check.output)
+            path = str(Path(wd) / "grid.def")
+            s.run("write_def " + tcl.q(path))
+            text = Path(path).read_text()
+            for layer in ("TopMetal1", "TopMetal2"):
+                self.assertRegex(text, rf"{layer} \d+ \+ SHAPE RING")
+
     def test_from_rtl_on_ihp(self):
         """#226: synthesis reads the Liberty in this process. With the docker runner the IHP files were only
         in the image, so a run from RTL failed before Yosys; the runner now copies the platform directories
