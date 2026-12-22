@@ -227,12 +227,22 @@ def _stops():
     return (StepFailed, StepCancelled, BudgetExceeded, MissingPrerequisite, EcoRefused)
 
 
-def _stopped(e: Exception, wd: str) -> int:
+def _graph_version(wd):
+    """Flow.save_graph replaces graph.json atomically, even for identical results."""
+    try:
+        st = os.stat(os.path.join(wd, "graph.json"))
+    except FileNotFoundError:
+        return None
+    return st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size
+
+
+def _stopped(e: Exception, wd: str, previous=None) -> int:
     """A run that stopped (a step failed, a budget ran out, a cancel, a flow that cannot run): one line for
     it, the verdict of what it recorded, and its exit status (verdict.exit_code; 1 when nothing was recorded)."""
     from . import verdict
     print(f"{type(e).__name__}: {e}")
-    if not os.path.isfile(os.path.join(wd, "graph.json")):
+    current = _graph_version(wd)
+    if current is None or current == previous:
         return 1
     v = verdict.verify(_read_graph(wd))
     print("graph:", os.path.join(wd, "graph.json"))
@@ -362,10 +372,11 @@ def _main(argv) -> int:
             print(designfile.plan_text(p))
             return 1 if p["problems"] else 0
         resume = _fresh_or_resume(wd, opts)
+        previous = _graph_version(wd) if "--fresh" in opts else None
         try:
             flow = designfile.run(path, wd, config=run_cfg, resume=resume, explore=explore)
         except _stops() as exc:  # MissingPrerequisite is also a ValueError.
-            return _stopped(exc, wd)
+            return _stopped(exc, wd, previous)
         except ValueError as exc:
             print(f"Cannot run {name}: {exc}", file=sys.stderr)
             return 1
@@ -400,12 +411,11 @@ def _main(argv) -> int:
             path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "examples", path + ".yaml")
         wd = args[2] if len(args) > 2 else os.path.join(os.getcwd(), "runs", designfile.load(path)[0].name + "_harden")
         resume = _fresh_or_resume(wd, opts)
+        previous = _graph_version(wd) if "--fresh" in opts else None
         try:
             out = designfile.harden(path, os.path.abspath(args[1]), wd, resume=resume)
-        except Exception as e:  # noqa: BLE001
-            if not isinstance(e, _stops()):
-                raise
-            return _stopped(e, wd)
+        except _stops() as exc:
+            return _stopped(exc, wd, previous)
         print("views:", out)
         from . import verdict
         v = verdict.verify(_read_graph(wd))

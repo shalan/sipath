@@ -337,13 +337,17 @@ class Server:
         p = self._attempt(flow, parent) if parent else None
         if p is not None and p.status != "selected":
             raise ToolError(f"parent {p.id} is {p.status}; continue only from a selected attempt")
-        from .scheduler import MissingPrerequisite
+        from . import designfile
         try:  # before the job starts: nothing runs for a step its parent cannot feed
             flow.check_prerequisites(step, STEPS[step], p, variants)
-        except MissingPrerequisite as e:
+            override = designfile.overrides_views(flow.pdk, flow._resolve, STEPS[step], step, variants)
+        except ValueError as e:
             raise ToolError(str(e)) from e
+        notice = {"warnings": [designfile.EXPLORE_VIEWS]} if override else {}
 
         def body():
+            if override:
+                designfile.log.warning("explore: %s: %s", step, designfile.EXPLORE_VIEWS)
             try:
                 r = flow.step(step, STEPS[step], parent=p, variants=variants, score=score, parallel=parallel)
             except StepCancelled:
@@ -353,13 +357,14 @@ class Server:
             except ValueError as e:
                 raise ToolError(str(e)) from e
             v = flow.verification()
-            return {"step": step, "selected": r.selected.id, "score": r.score_name,
+            return {**notice, "step": step, "selected": r.selected.id, "score": r.score_name,
                     "recorded": bool(getattr(r, "resumed", False)),
                     "attempts": [self._summary(a) for a in r.attempts],
                     # the run so far: what its checks established (not just that the step finished)
                     "verification": {k: v[k] for k in ("execution", "verification", "omitted", "notes")}
                     | {"checks": {c: x["status"] for c, x in v["checks"].items()}}}
-        return self._job(run_id, f"run_step {step}", body, len(variants or [{}]), background)
+        reply = self._job(run_id, f"run_step {step}", body, len(variants or [{}]), background)
+        return {**reply, **notice} if notice else reply  # also warn before a background caller polls
 
     def adapt_step(self, run_id, step, rounds=1, options=None, parallel=1, background=False):
         from . import designfile, registry

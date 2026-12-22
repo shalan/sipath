@@ -89,6 +89,10 @@ it.
 - `run_step` / `run_eco` are jobs: in the foreground they send
   `notifications/progress` as attempts start and end (with a
   `progressToken`); with `background: true` they return a job id at once.
+- When `open_run` uses `explore: true`, each `run_step` that overrides an
+  explicit or inherited `analysis_corners` selection reports it in
+  `warnings`. A background call includes it in the immediate response
+  and in the completed job's result.
 - `cancel_job`, or `notifications/cancelled`, kills the job's OpenROAD
   processes and its tool processes (Yosys, KLayout, Magic, the precheck, the
   macro placer), with their whole process trees and containers; its attempts

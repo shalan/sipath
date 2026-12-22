@@ -140,6 +140,44 @@ class CornerPolicy(unittest.TestCase):
             for text in ("MissingPrerequisite: place needs power_grid", str(graph), "execution budget"):
                 self.assertIn(text, out.getvalue())
 
+    def test_fresh_refusal_preserves_old_graph_but_never_reports_it(self):
+        import contextlib
+        import io
+        import json
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from sipath.__main__ import main
+        from sipath.scheduler import BudgetExceeded, MissingPrerequisite
+
+        with tempfile.TemporaryDirectory() as root:
+            graph = Path(root, "graph.json")
+            budget = json.dumps(dict(steps={"place": {"selected": None}},
+                attempts=[dict(step="place", id="place.0", status="budget", outputs={}, metrics={})]))
+            for previous in (budget, "invalid old graph"):
+                graph.write_text(previous)
+                for cmd, args in [("run", []), ("harden", ["out"])]:
+                    out = io.StringIO()
+                    with (patch("sipath.designfile." + cmd, side_effect=MissingPrerequisite("place needs power_grid")),
+                          contextlib.redirect_stdout(out)):
+                        self.assertEqual(main([cmd, "gcd8", *args, root, "--fresh"]), 1)
+                    self.assertIn("place needs power_grid", out.getvalue())
+                    self.assertNotIn("graph:", out.getvalue())
+                    self.assertNotIn("execution budget", out.getvalue())
+                    self.assertEqual(graph.read_text(), previous)
+
+            def stop(*args, **kwargs):
+                tmp = graph.with_suffix(".tmp")
+                tmp.write_text(budget)
+                tmp.replace(graph)
+                raise BudgetExceeded("new budget")
+
+            graph.write_text(budget)
+            out = io.StringIO()
+            with patch("sipath.designfile.run", stop), contextlib.redirect_stdout(out):
+                self.assertEqual(main(["run", "gcd8", root, "--fresh"]), 3)
+            self.assertIn("execution budget", out.getvalue())
+
     def test_explore_reports_only_retained_view_selections(self):
         from types import SimpleNamespace
         from unittest.mock import patch

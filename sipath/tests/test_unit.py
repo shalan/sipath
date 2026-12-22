@@ -12260,6 +12260,36 @@ class McpJobs(unittest.TestCase):
             with self.assertRaises(ToolError):
                 s.job_status("job-none")
 
+    def test_explore_override_is_visible_on_foreground_and_background_steps(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from sipath import designfile, mcp_server
+        from sipath.pdk import Corner
+        with tempfile.TemporaryDirectory() as td:
+            server, flow, _ = self.server(td)
+            self.addCleanup(flow.close)
+            flow.root_capabilities.update({"floorplan", "power_grid", "macros_placed"})
+            flow.pdk.corners = [Corner(n, n+".lib", n+".rules") for n in ("tt", "ss")]
+            normal = flow.pdk
+            flow.pdk = normal.for_exploration()
+            choice = dict(analysis_corners=["ss"])
+            result = SimpleNamespace(selected=SimpleNamespace(id="place.0"), attempts=[], score_name="ok")
+            with patch.object(flow, "step", return_value=result):
+                self.assertNotIn("warnings", server.run_step("r1", "place"))
+                with self.assertLogs("sipath", "WARNING") as log:
+                    reply = server.run_step("r1", "place", variants=[choice, choice])
+                    self.assertEqual(reply["warnings"], [designfile.EXPLORE_VIEWS])
+                    flow.design.step_defaults = {"place": choice}
+                    job = server.run_step("r1", "place", background=True)
+                    self.assertEqual(job["warnings"], reply["warnings"])
+                    server.jobs[job["job_id"]]["thread"].join(5)
+                    self.assertEqual(server.job_status(job["job_id"])["result"]["warnings"], reply["warnings"])
+                self.assertEqual(sum(designfile.EXPLORE_VIEWS in m for m in log.output), 2)
+                with self.assertRaisesRegex(mcp_server.ToolError, "analysis_corners"):
+                    server.run_step("r1", "place", variants=[dict(analysis_corners=["typo"])])
+                flow.pdk = normal
+                self.assertNotIn("warnings", server.run_step("r1", "place"))
+
     def test_background_job_progress_and_cancel(self):
         import time as _t
         from unittest import mock
