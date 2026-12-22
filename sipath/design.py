@@ -440,6 +440,16 @@ class Design:
             box(core, "core_area")
         return insets, core
 
+    def floorplan_notes(self):
+        """Describe inactive row settings without warning each time the design is resolved."""
+        if self.macros or not self.row_rules:
+            return []
+        keys = [f"row_rules.{k}" for k in ("halo_x", "halo_y") if k in self.row_rules]
+        if not keys:
+            return []
+        return [f"{', '.join(keys)} ignored because the design has no macros. "
+                "Remove unused halos or specify macro instances to cut rows around them."]
+
     def resolve(self, pdk) -> "Design":
         """Fill every field left unset from the PDK's defaults (idempotent)."""
         import copy
@@ -451,10 +461,6 @@ class Design:
         self.core_geometry(pdk.site)
         if self.row_rules:
             rules = self.row_rules
-            if not self.macros and ("halo_x" in rules or "halo_y" in rules):
-                import warnings
-                keys = ", ".join(f"row_rules.{k}" for k in ("halo_x", "halo_y") if k in rules)
-                warnings.warn(f"{keys} ignored because the design has no macros", stacklevel=2)
             requested = set(rules.get("additional_sites", [])) | set(rules.get("flip_sites", []))
             if requested:
                 from .lef import site_names

@@ -307,6 +307,8 @@ See [Pin placement and template checks](pin-placement.md) for ordered edges and 
 Generated floorplans accept a scalar `core_margin`, four `core_margins` or an absolute
 `core_area: [lx, ly, ux, uy]` inside an explicit `die`. Specify exactly one sizing
 method when overriding the default inset. All distances below are microns.
+For an explicit die, twice the scalar margin must be smaller than both
+the die width and height. SiPath checks this when loading the design.
 
 ```yaml
 core_utilization: 0.35
@@ -323,7 +325,8 @@ database. In utilization mode SiPath checks each rectangle against the realized 
 Use site names defined in loaded LEFs for `additional_sites` and `flip_sites`.
 Check flipped rows against rail polarity. With macro instances, set `halo_x`
 and `halo_y` to control macro row cuts. If a design contains no macros,
-SiPath warns and ignores those two settings. Site keywords in LEF can use
+SiPath ignores those settings and lists them together in the plan, once
+in the run log and in the saved run report. Site keywords in LEF can use
 mixed case. Match the spelling and case of the site name itself.
 Macro spacing still uses `macros[].halo`.
 The output `row_prune_min_um` includes the well-tap safety minimum and
