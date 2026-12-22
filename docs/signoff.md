@@ -335,6 +335,12 @@ step_defaults:
     timing_policy: {setup: ["tt_*"], hold: ["*"], slew: [], cap: []}
 ```
 
+In `--explore` mode SiPath checks selector names for errors and uses only
+the typical corner for optimization. The plan and run flag this override.
+A normal run keeps the requested stage views. A null `step_defaults` entry
+(for example, a step with all its settings commented out) contributes no
+overrides and keeps lower-priority defaults.
+
 The optional policy adds per-view electrical reports and a `policy_comparison`
 to the timing result. For multiple views the flow selects the scene or corner
 syntax supported by the OpenROAD build. Keys are setup, hold, slew, cap and fanout. Globs match

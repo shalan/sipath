@@ -1527,6 +1527,26 @@ class Validation(unittest.TestCase):
 
 class StaCornerSelector(unittest.TestCase):
     @unittest.skipUnless(shutil.which("tclsh"), "needs tclsh")
+    def test_check_type_args_legacy_and_scenes(self):
+        import subprocess
+        from sipath.tools.openroad.tcl import HELPERS
+        script = HELPERS + """
+proc define_corners args {}
+set ::flow_corners {tt}
+puts [llength [::flow_check_type_args tt]]
+set ::flow_corners {tt ss}
+puts [::flow_check_type_args {slow corner}]
+rename define_corners {}
+set args [::flow_check_type_args {slow corner}]
+puts [lindex $args 0]
+puts [llength [lindex $args 1]]
+puts [lindex $args 1 0]
+"""
+        out = subprocess.run(["tclsh"], input=script, capture_output=True, text=True, check=True)
+        self.assertEqual(out.stderr, "")
+        self.assertEqual(out.stdout.splitlines(), ["0", "-corner {slow corner}", "-scenes", "1", "slow corner"])
+
+    @unittest.skipUnless(shutil.which("tclsh"), "needs tclsh")
     def test_legacy_scene_and_single_corner_arguments(self):
         import subprocess
         from sipath.tools.openroad.tcl import HELPERS

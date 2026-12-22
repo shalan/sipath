@@ -493,8 +493,8 @@ def resolve(step: str, given: dict, pdk=None, design=None) -> dict:
     if not decl:
         return dict(given)
     out = {}
-    layers = [given, (getattr(design, "step_defaults", None) or {}).get(step, {}),
-              (getattr(pdk, "step_defaults", None) or {}).get(step, {})]
+    layers = [given, (getattr(design, "step_defaults", None) or {}).get(step) or {},
+              (getattr(pdk, "step_defaults", None) or {}).get(step) or {}]
     for name, p in decl.items():
         for layer in layers:
             if name in layer:
@@ -504,7 +504,9 @@ def resolve(step: str, given: dict, pdk=None, design=None) -> dict:
             out[name] = list(p.default) if isinstance(p.default, tuple) else p.default
     out.update({k: v for k, v in given.items() if k not in decl})
     if pdk is not None and "analysis_corners" in decl and out["analysis_corners"] is not None:
-        pdk.for_analysis(out["analysis_corners"])
+        pdk.for_analysis(out["analysis_corners"])  # diagnose typos even in explore mode
+        if getattr(pdk, "explore_only", False):
+            out["analysis_corners"] = list(pdk.optimize_corners)
     if pdk is not None and "timing_policy" in decl and out["timing_policy"] is not None:
         resolve_policy(out["timing_policy"], [c.name for c in pdk.signoff_corners()])
     return out

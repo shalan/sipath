@@ -83,3 +83,38 @@ class CornerPolicy(unittest.TestCase):
         self.assertIn("Advisory timing policy", line)
         self.assertIn("1 failures", line)
         self.assertIn("PASSED", line)
+
+    def test_null_defaults_and_explore_override(self):
+        from types import SimpleNamespace
+        from sipath import scheduler
+        from sipath.tests.common import sky130hd
+        p = sky130hd("/p")
+        p.corners = [Corner(n, n+".lib", n+".rules") for n in ("tt", "ss", "ff")]
+        p.step_defaults = {"place": {"density": 0.42}, "cts": None}
+        d = SimpleNamespace(step_defaults={"place": None, "cts": {"analysis_corners": ["ss", "ff"]},
+                                           "signoff": {"drv_scope": "all"}})
+        params.check_defaults("design", d.step_defaults)
+        self.assertEqual(params.resolve("place", {}, p, d)["density"], 0.42)
+        self.assertEqual(params.resolve("signoff", {}, p, d)["drv_scope"], "all")
+        fast = p.for_exploration()
+        self.assertEqual(params.resolve("cts", {}, fast, d)["analysis_corners"], ["tt"])
+        self.assertEqual(params.resolve("cts", {"analysis_corners": ["ff"]}, fast, d)["analysis_corners"], ["tt"])
+        self.assertEqual(params.resolve("cts", {}, p, d)["analysis_corners"], ["ss", "ff"])
+        self.assertEqual(len(fast.signoff_corners()), 3)
+        alias = SimpleNamespace(declared_as="cts")
+        with self.assertRaisesRegex(ValueError, r"step build_tree \(cts\).*analysis_corners"):
+            scheduler.resolve_step_params(alias, "build_tree", {"analysis_corners": ["bogus"]}, fast, d)
+
+    def test_cli_run_diagnoses_invalid_variant(self):
+        import contextlib
+        import io
+        import tempfile
+        from unittest.mock import patch
+        from sipath.__main__ import main
+        with tempfile.TemporaryDirectory() as root, patch("sipath.designfile.run",
+                side_effect=ValueError("step place: analysis_corners: bad selector")):
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                self.assertEqual(main(["run", "gcd8", root + "/out"]), 1)
+            self.assertIn("step place: analysis_corners", err.getvalue())
+            self.assertNotIn("Traceback", err.getvalue())

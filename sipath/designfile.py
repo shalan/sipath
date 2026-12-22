@@ -257,6 +257,9 @@ def expand_sweep(item: dict) -> dict:
     return item
 
 
+EXPLORE_VIEWS = "Optimization uses only the typical corner. Stage analysis_corners selections are ignored."
+
+
 def explore_flow(spec: list[dict], *, root=(), notes=None) -> list[dict]:
     """A design's flow as a fast first cut at PPA (explore mode): no
     equivalence check, global routing only (PPA from its parasitics), no fill,
@@ -342,7 +345,8 @@ def build(d: Design, workdir: str, runner, config=None, resume: bool = False, ex
     cfg = config or Config.load()
     pdk = load_pdk(d.pdk, runner)
     if explore and pdk.corners:
-        pdk.optimize_corners = [pdk.typical().name]
+        pdk = pdk.for_exploration()
+        log.warning("explore: %s", EXPLORE_VIEWS)
     harness_info = None
     if d.harness:  # before resolve: the harness sets supplies, PDN and floorplan
         from . import harness
@@ -847,6 +851,9 @@ def plan(path_or_design, workdir: str | None = None, config=None, flow_steps=Non
         spec = default_flow(d, pdk)
     notes = []
     if explore:
+        if pdk is not None and pdk.corners:
+            pdk = pdk.for_exploration()
+            notes.append(EXPLORE_VIEWS)
         spec = explore_flow(spec, root=d.root_capabilities(), notes=notes)
     recorded = {}
     gpath = os.path.join(workdir, "graph.json") if workdir else None

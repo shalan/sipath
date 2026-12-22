@@ -354,6 +354,9 @@ def _main(argv) -> int:
         resume = _fresh_or_resume(wd, opts)
         try:
             flow = designfile.run(path, wd, config=run_cfg, resume=resume, explore=explore)
+        except ValueError as exc:
+            print(f"Cannot run {name}: {exc}", file=sys.stderr)
+            return 1
         except Exception as e:  # noqa: BLE001
             if not isinstance(e, _stops()):
                 raise
