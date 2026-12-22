@@ -317,7 +317,7 @@ DESIGN = {
 
 # design-file key -> dataclass field, where they differ (no difference today)
 FILE_ONLY = {"description", "config", "inputs", "flow", "views", "allow_failed_signoff"}  # not Design fields (views: read into a Macro)
-INTERNAL = {"view_digests", "straps_from_pdk", "rtl_generator", "generator_inputs", "generator_tool"}  # resolved by the flow
+INTERNAL = {"view_digests", "straps_from_pdk", "connects_from_pdk", "rtl_generator", "generator_inputs", "generator_tool"}  # resolved by the flow
 
 
 def _num(v):
