@@ -62,3 +62,9 @@ alone lacks that record. Run `route_digital` before repair when requesting
 digital rules. OpenROAD can propagate a rule to new buffer branches.
 The recorded targets only list the original matches. Inspect the final DEF
 for inherited assignments and check spacing after repair.
+
+On wide digital routes, metal fill must clear the actual wire edges. For
+example, measuring from a nominal 0.20 µm Metal3 wire leaves 0.10 µm too
+little clearance on each side of a 0.40 µm wire. During `fill`, SiPath
+temporarily blocks the routed rectangles of widened digital rules, including
+branches that inherited the rule. The signoff deck checks the final spacing.

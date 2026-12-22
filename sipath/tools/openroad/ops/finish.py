@@ -1,10 +1,47 @@
 """Finishing: metal fill, the hardened-macro views, parasitics for the PPA summary."""
 from __future__ import annotations
 
-from ..tcl import q, tcl_parse, tcl_words
+from ..tcl import q, qlist, tcl_parse, tcl_words
 
 
-def density_fill(s, rules: str, area: str = "", obstruct_unseen: bool = False):
+def _wide_wire_obstructions(names):
+    """Give fill the routed edges of digital NDR segments, including propagated branches."""
+    if not names:
+        return ""
+    return r"""
+proc ::__fill_wide_wires {names} {
+  set it [odb::new_dbWirePathItr]
+  set path [odb::new_dbWirePath]
+  set seg [odb::new_dbWirePathShape]
+  try {
+    foreach net [[ord::get_db_block] getNets] {
+      set rule [$net getNonDefaultRule]
+      if {$rule eq "NULL" || [$rule getName] ni $names} continue
+      set wire [$net getWire]
+      if {$wire eq "NULL"} continue
+      odb::dbWirePathItr_begin $it $wire
+      while {[odb::dbWirePathItr_getNextPath $it $path]} {
+        while {[odb::dbWirePathItr_getNextShape $it $seg]} {
+          set box [odb::dbWirePathShape_shape_get $seg]
+          if {[$box isVia]} continue
+          set layer [$box getTechLayer]
+          set lr [$rule getLayerRule $layer]
+          if {$lr ne "NULL" && [$lr getWidth] > [$layer getWidth]} {
+            ::__fill_obstruct $layer [$box xMin] [$box yMin] [$box xMax] [$box yMax]
+          }
+        }
+      }
+    }
+  } finally {
+    odb::delete_dbWirePathShape $seg
+    odb::delete_dbWirePath $path
+    odb::delete_dbWirePathItr $it
+  }
+}
+::__fill_wide_wires """ + qlist(names) + "\n"
+
+
+def density_fill(s, rules: str, area: str = "", obstruct_unseen: bool = False, ndr_names=()):
     """``density_fill`` with a rules file (``area``: the -area option text, or empty). ``obstruct_unseen``:
     metal density_fill does not keep away from is a fill obstruction while it runs, removed after, whether
     or not it succeeds: the block pins' boxes, and the boxes of tech vias in special wires (it reads a
@@ -26,7 +63,9 @@ def density_fill(s, rules: str, area: str = "", obstruct_unseen: bool = False):
           "  foreach __vb [$__v getBoxes] {\n"
           "    ::__fill_obstruct [$__vb getTechLayer] [expr {[$__vb xMin] + $__dx}] [expr {[$__vb yMin] + $__dy}] \\\n"
           "      [expr {[$__vb xMax] + $__dx}] [expr {[$__vb yMax] + $__dy}] } } } }")
-    s.run(f"set __rc [catch {{density_fill -rules {q(rules)}{area}}} __msg __opts]\n"
+    # Keep the same cleanup path for a failed wire walk and a failed fill.
+    wide = _wide_wire_obstructions(ndr_names)
+    s.run(f"set __rc [catch {{{wide}density_fill -rules {q(rules)}{area}}} __msg __opts]\n"
           "foreach __o $::__fill_obs { odb::dbObstruction_destroy $__o }; set ::__fill_obs {}\n"
           "if {$__rc} { return -options $__opts $__msg }")
 

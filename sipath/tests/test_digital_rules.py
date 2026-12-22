@@ -190,6 +190,19 @@ class DigitalRules(unittest.TestCase):
                 self.assertIn("WIDE: unknown technology via macrovia in the linked database", script)
                 self.assertLess(script.index("findVia macrovia"), script.index("create_ndr"))
 
+    def test_wide_fill_obstructions_are_scoped_and_removed(self):
+        from sipath.tools.openroad.ops import finish
+        s = Mock()
+        finish.density_fill(s, "fill.json", obstruct_unseen=True)
+        self.assertNotIn("dbWirePathItr", s.run.call_args.args[0])
+        finish.density_fill(s, "fill.json", obstruct_unseen=True, ndr_names=["WIDE"])
+        script = s.run.call_args.args[0]
+        self.assertIn("getNonDefaultRule", script)
+        self.assertIn("[$lr getWidth] > [$layer getWidth]", script)
+        self.assertLess(script.index("::__fill_wide_wires {WIDE}"), script.index("density_fill"))
+        self.assertLess(script.index("density_fill"), script.index("dbObstruction_destroy"))
+        self.assertLess(script.index("dbObstruction_destroy"), script.index("return -options"))
+
     def test_literal_generated_clocks_and_wildcards(self):
         d, s = self.d, Mock()
         rule = dict(name="WIDE", nets=["clknet_0_clk"], width={"met3": 0.4})

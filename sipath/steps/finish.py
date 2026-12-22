@@ -86,7 +86,11 @@ def fill(ctx):
             path = ctx.path("fill_rules.json" if len(runs) == 1 else f"fill_rules.{i}.json")
             with open(path, "w") as f:
                 json.dump({**data, "layers": group}, f, indent=1)
-        finish_ops.density_fill(s, path, f" -area {{{area}}}" if area else "", obstruct_unseen=True)
+        # The filler can measure clearance from a default-width trace on a wider NDR wire.
+        wide = [r["name"] for r in getattr(ctx.design, "digital_ndrs", ())
+                if any(layer in group for layer in r.get("width", {}))]
+        finish_ops.density_fill(s, path, f" -area {{{area}}}" if area else "",
+                                obstruct_unseen=True, ndr_names=wide)
     per = finish_ops.fill_counts(s)
     counts = {per[i]: int(per[i + 1]) for i in range(0, len(per), 2)}
     check_fill_layers(ctx.design, ctx.pdk, counts)
