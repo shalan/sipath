@@ -364,13 +364,11 @@ def _main(argv) -> int:
         resume = _fresh_or_resume(wd, opts)
         try:
             flow = designfile.run(path, wd, config=run_cfg, resume=resume, explore=explore)
+        except _stops() as exc:  # MissingPrerequisite is also a ValueError.
+            return _stopped(exc, wd)
         except ValueError as exc:
             print(f"Cannot run {name}: {exc}", file=sys.stderr)
             return 1
-        except Exception as e:  # noqa: BLE001
-            if not isinstance(e, _stops()):
-                raise
-            return _stopped(e, wd)
         last = flow.result()  # the run's head: after a bounded search, the winner's chain
         ppa_md = (last.outputs.get("reports") or {}).get("ppa")
         if ppa_md and os.path.isfile(ppa_md):
