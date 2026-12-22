@@ -13,6 +13,16 @@ import re
 from dataclasses import dataclass, field
 
 
+def digital_name(name):
+    """Compare bus bits in user and OpenDB spelling. Preserve other escapes."""
+    return name.replace(r"\[", "[").replace(r"\]", "]")
+
+
+def digital_pattern(selector):
+    """Only * is special in a digital net selector."""
+    return re.compile(".*".join(re.escape(part) for part in digital_name(selector).split("*")))
+
+
 class MissingInput(FileNotFoundError):
     pass
 
@@ -537,17 +547,19 @@ class Design:
         hi = self.max_route_layer
         cmin = self.clock_min_layer
         cmax = self.clock_max_layer if self.clock_max_layer is not None else hi
-        top = pdk.max_layer_core if self.is_core else pdk.max_layer_macro
+        # A core's default signal ceiling is a routing policy, not a stack limit.
+        top = layers[-1] if self.is_core else pdk.max_layer_macro
         if cmin is None:
             preferred = getattr(pdk, "clock_min_layer", None)
             cmin = lo
             if preferred in layers and lo in layers and cmax in layers:
                 if layers.index(lo) <= layers.index(preferred) <= layers.index(cmax):
                     cmin = preferred
+        floor = layers[0]  # min_layer is a default, just like max_layer_core
         for a, b in ((lo, hi), (cmin, cmax)):
             if (a not in layers or b not in layers or not
-                    layers.index(pdk.min_layer) <= layers.index(a) <= layers.index(b) <= layers.index(top)):
-                raise ValueError(f"invalid routing range {a}-{b}, allowed {pdk.min_layer}-{top}")
+                    layers.index(floor) <= layers.index(a) <= layers.index(b) <= layers.index(top)):
+                raise ValueError(f"invalid routing range {a}-{b}, allowed {floor}-{top}")
         signals = layers[layers.index(lo):layers.index(hi)+1]
         clocks = layers[layers.index(cmin):layers.index(cmax)+1]
         for obs in self.routing_obstructions:
@@ -556,14 +568,24 @@ class Design:
                     or any(type(v) not in (float, int) or not isfinite(v) for v in rect)
                     or rect[0] >= rect[2] or rect[1] >= rect[3]):
                 raise ValueError("routing_obstructions needs an active layer and an ordered box in microns")
-        names = {"ANALOG", "ASUPPLY"}
+        names = {"ANALOG", "ANALOG_SH", "ASUPPLY"}
+        clocks_known = set(self.clock_ports) | set(self.clock_nets)
+        via_names = None
         for rule in self.digital_ndrs:
             name = rule["name"]
-            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) or name in names:
-                raise ValueError(f"bad or duplicate digital rule name {name}")
+            if (not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) or name in names
+                    or re.fullmatch(r"CTS_NDR_\d+", name)):
+                raise ValueError(f"invalid, reserved or duplicate digital rule name {name}")
             names.add(name)
             if not rule["nets"] or any(not isinstance(n, str) or not n.strip() for n in rule["nets"]):
                 raise ValueError(f"{name} needs net selectors")
+            for selector in rule["nets"]:
+                if "*" in selector:
+                    continue  # wildcard expansion filters clock nets in the linked database
+                pattern = digital_pattern(selector)
+                hits = sorted(n for n in clocks_known if pattern.fullmatch(digital_name(n)))
+                if hits:
+                    raise ValueError(f"{name}: {selector!r} selects clock nets managed by CTS: {hits}")
             if not (rule.get("width") or rule.get("spacing")):
                 raise ValueError(f"{name} needs layer widths or spacings")
             for arg in ("width", "spacing"):
@@ -572,6 +594,17 @@ class Design:
                         raise ValueError(f"invalid digital_ndrs {arg} for {layer}")
             if any(not isinstance(v, str) or not v.strip() for v in rule.get("vias", [])):
                 raise ValueError(f"invalid vias for {name}")
+            if rule.get("vias") and os.path.isfile(pdk.tech_lef):
+                from .lef import tech_vias
+                if via_names is None:
+                    via_names = tech_vias(pdk.tech_lef)
+                    for path in set(self.extra_lefs):
+                        if os.path.isfile(path):
+                            via_names.update(tech_vias(path))
+                unknown = set(rule["vias"]) - via_names
+                # Runner-only extra LEFs are checked by findVia before installation.
+                if unknown and all(os.path.isfile(path) for path in self.extra_lefs):
+                    raise ValueError(f"{name}: unknown technology vias {sorted(unknown)}")
         for k, minimum in (("macro_extension", 0), ("congestion_iterations", 1)):
             x = self.global_routing.get(k, minimum)
             if type(x) is not int or x < minimum:

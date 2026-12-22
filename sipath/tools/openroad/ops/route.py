@@ -72,8 +72,11 @@ def detailed_route_all_digital(s, drc_report: str, iters: int):
                  + tcl.detailed_route_only(drc_report, iters))  # config.command_timeout
 
 
-def route_nets(s, nets, drc_report: str, iters: int, congestion_report: str | None = None):
-    return s.run(tcl.route_subset(nets, drc_report, iters, congestion_report))
+def route_nets(s, nets, drc_report: str, iters: int, congestion_report: str | None = None, *, options=None):
+    if options:
+        set_extension(s, options)
+    flags = grt_options(options) if options else ""
+    return s.run(tcl.route_subset(nets, drc_report, iters, congestion_report, flags=flags))
 
 
 def check_antennas(s, report: str, verbose: bool = False):
@@ -151,13 +154,21 @@ set __made"""))
 
 def expand_rules(rules, nets):
     """Only * is special. In particular a[3] is a literal bus bit."""
-    from fnmatch import fnmatchcase
+    from ....design import digital_name, digital_pattern
+    canonical = {}
+    for n in nets:
+        canonical.setdefault(digital_name(n), set()).add(n)
     result, used = {}, set()
     for rule in rules:
         selected = set()
         for selector in rule["nets"]:
-            pattern = selector.replace("[", "[[]").replace("?", "[?]")
-            hits = {n for n in nets if fnmatchcase(n, pattern)}
+            pattern = digital_pattern(selector)
+            hits = set()
+            for name, spellings in canonical.items():
+                if pattern.fullmatch(name):
+                    if len(spellings) > 1:
+                        raise ValueError(f"ambiguous digital net {name!r}: {sorted(spellings)}")
+                    hits.update(spellings)
             if not hits:
                 raise ValueError(f"no eligible digital nets match {selector!r}")
             selected.update(hits)
@@ -171,8 +182,20 @@ def expand_rules(rules, nets):
 def rule_targets(s, design):
     if not design.digital_ndrs:
         return {}
-    eligible = tcl_words(s.value(tcl.DIGITAL_NETS + "set ::flow_digital"))
-    return expand_rules(design.digital_ndrs, eligible)
+    from ....design import digital_name
+    clocks = {digital_name(n) for n in (*design.clock_ports, *design.clock_nets)}
+    # Only filter the assignment candidates. The global router still needs clocks.
+    eligible = tcl_words(s.value(tcl.DIGITAL_NETS + """
+set candidates {}
+foreach name $::flow_digital {
+  set net [::flow_net $name]
+  if {[$net getSigType] eq "CLOCK"} continue
+  set prior [$net getNonDefaultRule]
+  if {$prior ne "NULL" && [string match CTS_NDR_* [$prior getName]]} continue
+  lappend candidates $name
+}
+set candidates"""))
+    return expand_rules(design.digital_ndrs, (n for n in eligible if digital_name(n) not in clocks))
 
 
 def install_constraints(s, design, pdk):
@@ -180,6 +203,17 @@ def install_constraints(s, design, pdk):
     design.route_limits(pdk)
     targets = rule_targets(s, design)
     commands = []
+    # Check every assignment before creating obstructions or rules. CTS can
+    # introduce new clock nets and rules after design validation.
+    for rule in design.digital_ndrs:
+        for via in rule.get("vias", []):
+            commands.append(f'if {{[[ord::get_db_tech] findVia {q(via)}] eq "NULL"}} '
+                            f'{{ error {q("unknown technology via " + via)} }}')
+        for net in targets[rule["name"]]:
+            commands.extend([f"set __n [::flow_net {q(net)}]",
+                             "set __prior [$__n getNonDefaultRule]",
+                             'if {$__prior ne "NULL"} { error "net [$__n getName] already has rule [$__prior getName]" }',
+                             'if {[$__n getSigType] eq "CLOCK"} { error "clock net [$__n getName] is managed by CTS" }'])
     for obs in design.routing_obstructions:
         commands.append(f"create_obstruction -region {qlist(obs['box'])} -layer {q(obs['layer'])}")
     for rule in design.digital_ndrs:
@@ -192,9 +226,7 @@ def install_constraints(s, design, pdk):
             create += " -via " + qlist(rule["vias"])
         commands.append(create)
         for net in targets[name]:
-            commands.extend([f"set __n [::flow_net {q(net)}]",
-                             'if {[$__n getNonDefaultRule] ne "NULL"} { error "net already has a rule: [$__n getName]" }',
-                             f"assign_ndr -ndr {q(name)} -net {q(net)}"])
+            commands.append(f"assign_ndr -ndr {q(name)} -net {q(net)}")
     if commands:
         s.run("\n".join(commands))
     verify_rules(s, targets)

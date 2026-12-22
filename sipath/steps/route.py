@@ -104,6 +104,15 @@ def route_repair(ctx):
     max_patch_nets (a quarter of the signal nets, at least 40), drv_sizing,
     setup_repair, fail_on_violation."""
     s, p = ctx.session, ctx.params
+    targets = {}
+    if ctx.design.digital_ndrs:
+        try:
+            targets = ctx.ancestor_output("digital_rule_targets")
+        except KeyError:
+            targets = {}
+        if not targets or any(not targets.get(rule["name"]) for rule in ctx.design.digital_ndrs):
+            raise ValueError("missing digital rule assignment evidence: run route_digital before route_repair")
+        route_ops.verify_rules(s, targets)
     for k in ("drc", "wirelength_um", "vias"):  # unchanged unless a patch route runs
         if k in (ctx.parent.metrics if ctx.parent else {}):
             ctx.metrics[k] = ctx.parent.metrics[k]
@@ -132,10 +141,7 @@ def route_repair(ctx):
     insert_fillers(ctx, p.get("fillers"))
     check_placement(ctx)
     _timing_gate(ctx)
-    if d.digital_ndrs:
-        targets = ctx.ancestor_output("digital_rule_targets")
-        if not targets:
-            raise ValueError("missing digital rule assignment evidence")
+    if targets:
         route_ops.verify_rules(s, targets)
         ctx.outputs["digital_rule_targets"] = targets
     reports(ctx, "repair")

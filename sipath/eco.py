@@ -142,15 +142,16 @@ def patch_route(ctx, touched: set[str], sig0: dict, analog_before: str, max_patc
     s, d = ctx.session, ctx.design
     out = {}
     route_ops.set_routing_layers(s, d, ctx.pdk)
+    route_ops.set_extension(s, d.global_routing)
     drc = ctx.path(f"drc{tag}.rpt")
     if len(touched) > max_patch:
         out["route_mode"] = "full"
         out["ripped"] = _destroy_wires(s)
-        r = eco_ops.route_all_digital(s, drc, iters)
+        r = eco_ops.route_all_digital(s, drc, iters, d.global_routing)
     else:
         out["route_mode"] = "incremental"
         out["ripped"] = _destroy_wires(s, touched)
-        r = eco_ops.route_nets(s, touched, drc, iters)
+        r = eco_ops.route_nets(s, touched, drc, iters, d.global_routing)
     nums = steps._drt_numbers(r.output)
     if "drc" not in nums:
         raise RuntimeError("detailed_route reported no violation count")

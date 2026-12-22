@@ -22,6 +22,17 @@ def lef_macros(path: str) -> dict[str, list[str]]:
     return out
 
 
+def tech_vias(path: str) -> set[str]:
+    """Declared technology VIA names, excluding VIARULEs and geometry references."""
+    names = set()
+    with open(path, errors="replace") as stream:
+        for line in stream:
+            m = re.fullmatch(r"\s*VIA\s+([^\s;]+)(?:\s+(?:DEFAULT|GENERATED))?\s*", line.partition("#")[0], re.I)
+            if m:
+                names.add(m[1])
+    return names
+
+
 def lef_pin_shorts(path: str, master: str) -> dict[str, str]:
     """Pins of ``master`` whose LEF rectangles overlap or touch on one layer
     (one net in the abstract): {pin: first pin of its group, in LEF order}
