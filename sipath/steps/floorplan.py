@@ -40,6 +40,15 @@ def floorplan(ctx):
         from .. import chip
         fp_ops.floorplan_die(s, ctx.pdk, d)
         ctx.outputs["pad_ring"] = chip.pad_ring(ctx)
+    if d.row_rules and (d.row_rules.get("obstructions") or d.row_rules.get("min_width")):
+        from ..macroplace import row_min_width
+        width = max(row_min_width(s, ctx.pdk), d.row_rules.get("min_width", 0))
+        ctx.metrics["rows_pruned"] = fp_ops.prune_rows(s, round(width * db.dbu(s)))
+        if not db.row_count(s):
+            raise ValueError("row_rules removed all rows")
+    if d.core_margins or d.core_area or d.row_rules:
+        ctx.outputs["core_geometry"] = dict(core_dbu=list(map(int, fp_ops.core_box(s))),
+                                            dbu_per_um=db.dbu(s), row_rules=d.row_rules)
     ctx.metrics["rows"] = db.row_count(s)
 
 def macros(ctx):
@@ -55,7 +64,7 @@ def fit_straps(ctx) -> list:
     with pin channels (rows outside the core region, which widen the core)
     their offsets keep them where they are without channels, over the
     region (recorded in outputs)."""
-    from ..design import Strap
+    from dataclasses import replace
     d, s = ctx.design, ctx.session
     if not d.pdn.straps_from_pdk:
         return align_straps(ctx, list(d.pdn.straps))
@@ -65,11 +74,13 @@ def fit_straps(ctx) -> list:
     for st in d.pdn.straps:
         vertical = db.layer_is_vertical(s, st.layer)
         span = (x1 - x0) if vertical else (y1 - y0)
-        if span >= st.offset + st.pitch / 2 + 2 * st.width:
+        separation = st.pitch / 2 if st.spacing is None else st.width + st.spacing
+        if span >= st.offset + separation + 2 * st.width:
             out.append(st)
             continue
         pitch = max(round(span * 0.8, 2), 4 * st.width)
-        new = Strap(st.layer, st.width, pitch, round(max(span * 0.1, st.width), 2))
+        new = replace(st, pitch=pitch, offset=round(max(span * 0.1, st.width), 2))
+        new.validate_pair()
         out.append(new)
         scaled.append({"layer": st.layer, "core_um": round(span, 2), "pitch": [st.pitch, new.pitch],
                        "offset": [st.offset, new.offset]})
@@ -82,7 +93,7 @@ def align_straps(ctx, straps: list) -> list:
     distance from it to the core region's rows (modulo the pitch), when pin
     channel rows widen the core: the region's grid is then the one it has
     without channels."""
-    from ..design import Strap
+    from dataclasses import replace
     from ..harness import CHANNEL_ROW
     s = ctx.session
     v = fp_ops.channel_rows_and_origins(s, CHANNEL_ROW)
@@ -93,7 +104,7 @@ def align_straps(ctx, straps: list) -> list:
     for st in straps:
         vertical = db.layer_is_vertical(s, st.layer)
         shift = ((rx0 - cx0) if vertical else (ry0 - cy0)) % round(st.pitch * dbu) / dbu
-        out.append(Strap(st.layer, st.width, st.pitch, round((st.offset + shift) % st.pitch, 3)))
+        out.append(replace(st, offset=round((st.offset + shift) % st.pitch, 3)))
     ctx.outputs["pdn_straps_aligned"] = [{"layer": a.layer, "offset": [a.offset, b.offset]}
                                          for a, b in zip(straps, out)]
     return out
@@ -133,7 +144,11 @@ def physical(ctx):
     if untapped:
         raise RuntimeError(f"{len(untapped)} row(s) have no well tap (their n-well would float), e.g. "
                            f"{untapped[:5]}; cut rows that short (macroplace.row_min_width)")
-    fp_ops.pdn(s, d, ctx.pdk, fit_straps(ctx))
+    straps = fit_straps(ctx)
+    ctx.outputs["pdn_grid"] = dict(straps=[vars(st).copy() for st in straps],
+                                   starts_with=d.pdn.starts_with, pin_layers=d.pdn.pin_layers,
+                                   from_pdk=d.pdn.straps_from_pdk)
+    fp_ops.pdn(s, d, ctx.pdk, straps)
     connect_supplies(ctx)
     apply_dont_touch(ctx)  # after the supply hookup, which skips frozen instances
     if d.harness:  # the frame's user-supply pins to the grid

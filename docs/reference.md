@@ -35,6 +35,9 @@ YAML or JSON; relative paths are relative to the file. Keys not listed are error
 | `signoff_sdc` | path |  | independent signoff constraints for the signoff / timing STA (independent STA compares evaluated port clocks with sdc's); unset: sdc |
 | `floorplan_def` | path |  | macro mode: die, rows and pins (else die or core_utilization, pins placed by the flow) |
 | `die` | box |  | die area (um); die mode, or macro mode without floorplan_def |
+| `core_margins` | object |  | Independent die insets (um), replaces core_margin |
+| `core_area` | box |  | Absolute core rectangle (um) within die, replaces insets |
+| `row_rules` | object |  | Generated rows only |
 | `core_margin` | number |  | core inset from the die (um) |
 | `core_utilization` | number |  | macro mode without floorplan_def or die: target core utilization (0..1) |
 | `aspect_ratio` | number |  | core height / width with core_utilization (default 1) |
@@ -67,6 +70,11 @@ YAML or JSON; relative paths are relative to the file. Keys not listed are error
 | `macro_channel` | number |  | space between facing macros (um) |
 | `macro_pin_clearance` | number |  | space in front of macro edges with signal pins (um) |
 | `analog_guard` | number |  | extra space around analog macros (um) |
+| `clock_min_layer` | str |  | Clock route floor, defaults to PDK within signal range |
+| `clock_max_layer` | str |  | Clock route ceiling, defaults to signal ceiling |
+| `routing_obstructions` | list[object] |  | Persistent blockages installed before digital routing |
+| `digital_ndrs` | list[object] |  | Non-default rules for digital nets |
+| `global_routing` | object |  | Global digital route settings |
 | `layer_adjustments` | dict |  | layer -> global-route capacity reduction (over the PDK's) |
 | `dont_use` | list[str] |  | more cell patterns never used |
 | `allow_excluded` | list[str] |  | PDK-excluded cells used on purpose (waivers) |
@@ -81,6 +89,26 @@ YAML or JSON; relative paths are relative to the file. Keys not listed are error
 | `pin_placement` | object |  | Macro pin placement or DEF interface checks |
 | `inputs` | object |  | generated inputs |
 | `flow` | list[object] |  | steps in order; default: the standard chain |
+
+### core_margins
+
+| key | type | required | description |
+|---|---|---|---|
+| `bottom` | number | yes | bottom inset (um) |
+| `top` | number | yes | top inset (um) |
+| `left` | number | yes | left inset (um) |
+| `right` | number | yes | right inset (um) |
+
+### row_rules
+
+| key | type | required | description |
+|---|---|---|---|
+| `additional_sites` | list[str] |  | Additional LEF sites |
+| `flip_sites` | list[str] |  | Sites starting with the opposite row orientation |
+| `halo_x` | number |  | Horizontal macro row-cut halo (um) |
+| `halo_y` | number |  | Vertical macro row-cut halo (um) |
+| `min_width` | number |  | Minimum row fragment after cuts (um), subject to tap safety |
+| `obstructions` | list[box] |  | Permanent hard placement blockages (um) |
 
 ### pads
 
@@ -138,11 +166,24 @@ YAML or JSON; relative paths are relative to the file. Keys not listed are error
 | `width` | number | yes | strap width (um) |
 | `pitch` | number | yes | strap pitch (um) |
 | `offset` | number |  | offset of the first strap from the grid origin (um) |
+| `spacing` | number |  | Pair edge gap (um), defaults to tool spacing |
+| `starts_with` | str |  | First stripe polarity (one of: POWER, GROUND) |
 
 ### pdn
 
 | key | type | required | description |
 |---|---|---|---|
+| `starts_with` | str |  | First grid stripe (one of: POWER, GROUND) |
+| `pin_layers` | list[str] |  | Grid pin layers, empty disables PDN pins |
+| `ring_widths` | point |  | Widths (um) in ring_layers order |
+| `ring_spacings` | point |  | Spacings (um) in ring_layers order |
+| `ring_offsets` | point |  | Offsets (um) in ring_layers order |
+| `allow_out_of_die` | bool |  | Allow rings outside the die |
+| `enable_rails` | bool |  | Add followpin rails (default true) |
+| `skip_trim` | bool |  | Keep untrimmed PDN geometry |
+| `extend_to` | str |  | Stripe extent (one of: core, core_ring, boundary) |
+| `macro_halo` | point |  | Horizontal and vertical clearance (um) for boundary macro grids |
+| `obstructions` | list[object] |  | Block only during grid generation |
 | `rail_layer` | str |  | standard-cell rail layer; default: the PDK's |
 | `rail_width` | number |  | rail width (um); default: the PDK's |
 | `straps` | list[object] |  | core straps, bottom to top; default: the PDK's |
@@ -156,6 +197,13 @@ YAML or JSON; relative paths are relative to the file. Keys not listed are error
 | `ring_core_offset` | number |  | ring offset from the core (um) |
 | `macro_connects` | list[pair] |  | layer pairs joining macro pins to the grid |
 
+### pdn → obstructions
+
+| key | type | required | description |
+|---|---|---|---|
+| `layer` | str | yes | PDK layer name |
+| `box` | box | yes | Rectangle (um) |
+
 ### pdn → straps
 
 | key | type | required | description |
@@ -164,6 +212,8 @@ YAML or JSON; relative paths are relative to the file. Keys not listed are error
 | `width` | number | yes | strap width (um) |
 | `pitch` | number | yes | strap pitch (um) |
 | `offset` | number |  | offset of the first strap from the grid origin (um) |
+| `spacing` | number |  | Pair edge gap (um), defaults to tool spacing |
+| `starts_with` | str |  | First stripe polarity (one of: POWER, GROUND) |
 
 ### groups
 
@@ -185,6 +235,31 @@ YAML or JSON; relative paths are relative to the file. Keys not listed are error
 | `origin` | point | yes | lower-left of the structure (um) |
 | `stage_gap` | int |  | sites between stage columns (slices) |
 | `rows_per_slice` | int |  | rows per slice (slices) |
+
+### routing_obstructions
+
+| key | type | required | description |
+|---|---|---|---|
+| `layer` | str | yes | Active routing layer |
+| `box` | box | yes | Rectangle (um) |
+
+### digital_ndrs
+
+| key | type | required | description |
+|---|---|---|---|
+| `name` | str | yes | Unique rule identifier |
+| `nets` | list[str] | yes | Net names, * matches any substring including bus indices |
+| `width` | dict |  | Layer to width (um) |
+| `spacing` | dict |  | Layer to spacing (um) |
+| `vias` | list[str] |  | Named vias |
+
+### global_routing
+
+| key | type | required | description |
+|---|---|---|---|
+| `macro_extension` | int |  | Extra macro blockage in GCells |
+| `congestion_iterations` | int |  | Overflow iterations (default 50) |
+| `allow_congestion` | bool |  | Continue global route on overflow, keep DRC gates |
 
 ### config
 

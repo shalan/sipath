@@ -23,6 +23,18 @@ class Strap:
     width: float
     pitch: float
     offset: float = 0.0
+    spacing: float | None = None  # edge-to-edge within the VDD/VSS pair
+    starts_with: str | None = None
+
+    def validate_pair(self):
+        from math import isfinite
+        if self.starts_with not in (None, "POWER", "GROUND"):
+            raise ValueError("invalid stripe starts_with")
+        if self.spacing is not None:
+            vals = (self.spacing, self.width, self.pitch, self.offset)
+            if (any(type(x) not in (float, int) or not isfinite(x) for x in vals)
+                    or min(vals[:3]) <= 0 or self.offset < 0 or self.pitch <= 2*self.width+self.spacing):
+                raise ValueError("PDN pitch must leave a gap after two positive widths and their spacing")
 
 
 @dataclass
@@ -41,6 +53,58 @@ class PdnSpec:
     ring_core_offset: float | None = None
     macro_connects: list[tuple[str, str]] = field(default_factory=list)
     straps_from_pdk: bool = False  # set by Design.resolve: straps are the PDK's defaults
+    starts_with: str | None = None
+    pin_layers: list | None = None
+    ring_widths: tuple | None = None
+    ring_spacings: tuple | None = None
+    ring_offsets: tuple | None = None
+    allow_out_of_die: bool = False
+    enable_rails: bool = True
+    skip_trim: bool = False
+    extend_to: str | None = None
+    macro_halo: tuple | None = None
+    obstructions: list = field(default_factory=list)
+
+    def check_grid(self, d, pdk):
+        from math import isfinite
+        domains = (d.net("VDD"), d.net("VSS"))
+        if domains[0] == domains[1] or any(not isinstance(n, str) or not n.strip() for n in domains):
+            raise ValueError("CORE requires one distinct power and ground net")
+        if self.starts_with not in (None, "POWER", "GROUND"):
+            raise ValueError("invalid PDN starts_with")
+        if self.extend_to not in (None, "core_ring", "boundary", "core"):
+            raise ValueError("invalid PDN extend_to")
+        if not self.rings and (self.allow_out_of_die or self.extend_to == "core_ring"):
+            raise ValueError("requested PDN option requires a core ring")
+        for key in ("ring_widths", "ring_spacings", "ring_offsets", "macro_halo"):
+            v = getattr(self, key)
+            if v is None:
+                continue
+            if key != "macro_halo" and not self.rings:
+                raise ValueError(f"pdn.{key} requires rings")
+            if len(v) != 2 or any(type(n) not in (int, float) or not isfinite(n) or n < 0 for n in v):
+                raise ValueError(f"pdn.{key} requires two non-negative lengths")
+            if key in ("ring_widths", "ring_spacings") and min(v) == 0:
+                raise ValueError(f"pdn.{key} must be positive")
+        for s in self.straps or []:
+            s.validate_pair()
+        if self.pin_layers is not None:
+            active = {s.layer for s in self.straps}
+            if self.enable_rails:
+                active.add(self.rail_layer)
+            if self.rings:
+                active.update(self.ring_layers)
+            pins = self.pin_layers
+            if len(pins) != len(set(pins)) or set(pins) - (active & set(pdk.layers)):
+                raise ValueError("pdn.pin_layers must select distinct active grid layers")
+        if not self.enable_rails and any(self.rail_layer in c for c in self.connects):
+            raise ValueError("disabled rails require explicit connects without the rail layer")
+        for obs in self.obstructions:
+            box = obs["box"]
+            if (obs["layer"] not in pdk.layers or len(box) != 4
+                    or not all(type(x) in (int, float) and isfinite(x) for x in box)
+                    or box[0] >= box[2] or box[1] >= box[3]):
+                raise ValueError("pdn.obstructions needs valid routing layers and ordered boxes")
 
 
 @dataclass
@@ -148,6 +212,11 @@ class Design:
     extra_lefs: list[str] = field(default_factory=list)
     extra_libs: list[str] = field(default_factory=list)
     is_core: bool = False  # DESIGN_IS_CORE
+    clock_min_layer: str | None = field(default=None, kw_only=True)
+    clock_max_layer: str | None = field(default=None, kw_only=True)
+    routing_obstructions: list = field(default_factory=list, kw_only=True)
+    digital_ndrs: list = field(default_factory=list, kw_only=True)
+    global_routing: dict = field(default_factory=dict, kw_only=True)
     min_route_layer: str = ""
     max_route_layer: str = ""  # default: the PDK's core or embedded-macro top layer
     pdn: PdnSpec = field(default_factory=PdnSpec)
@@ -204,14 +273,76 @@ class Design:
     generator_tool: dict = field(default_factory=dict)  # resolved tool identity used in this run
     rtl_data: list = field(default_factory=list)  # memory initialization and other RTL data files
 
+    core_margins: dict | None = field(default=None, kw_only=True)
+    core_area: tuple | None = field(default=None, kw_only=True)
+    row_rules: dict = field(default_factory=dict, kw_only=True)
+
+    def core_geometry(self, site=None):
+        """Check the source of the core and return B/T/L/R insets and optional box in microns."""
+        from math import isfinite
+
+        def length(x):
+            return type(x) in (float, int) and isfinite(x) and x >= 0
+
+        def box(coords, key):
+            if (len(coords) != 4 or not all(length(x) for x in coords)
+                    or coords[2] <= coords[0] or coords[3] <= coords[1]):
+                raise ValueError(f"{key} needs an ordered, finite rectangle in microns")
+            if self.die and any(coords[i] < self.die[i] or coords[i+2] > self.die[i+2] for i in (0, 1)):
+                raise ValueError(f"{key} must fit inside the die")
+
+        rules = self.row_rules or {}
+        sides = ("bottom", "top", "left", "right")
+        insets = [self.core_margin] * 4
+        if self.core_margins is not None or self.core_area is not None or rules:
+            if self.floorplan_def or self.harness:
+                raise ValueError("DEF and harness own their core geometry and rows")
+            if self.die and self.core_utilization is not None:
+                raise ValueError("choose die or core_utilization")
+            if self.core_margins is not None:
+                if set(self.core_margins) != set(sides) or self.core_area is not None or self.core_margin:
+                    raise ValueError("core_margins needs four sides and no other core sizing")
+                insets = [self.core_margins[k] for k in sides]
+            if not all(length(n) for n in insets):
+                raise ValueError("core margins must be finite non-negative lengths in microns")
+            if self.core_area is not None and (not self.die or self.core_margin):
+                raise ValueError("core_area requires die without core_margin")
+            if self.die:
+                box(self.die, "die")
+            for key in ("halo_x", "halo_y", "min_width"):
+                if key in rules and not length(rules[key]):
+                    raise ValueError(f"row_rules.{key} must be a non-negative length in microns")
+            for key in ("additional_sites", "flip_sites"):
+                names = rules.get(key, [])
+                if isinstance(names, list) and all(isinstance(n, str) and n.strip() for n in names) and len(names) == len(set(names)):
+                    continue
+                raise ValueError(f"row_rules.{key} needs unique site names")
+            if site:
+                more = rules.get("additional_sites", [])
+                if site in more or set(rules.get("flip_sites", [])) - {site, *more}:
+                    raise ValueError("flip_sites must select initialized sites, additional_sites must omit primary")
+            for rect in rules.get("obstructions", []):
+                box(rect, "row_rules.obstructions")
+        if not self.die:
+            return insets, None
+        x, y, u, v = self.die
+        b, t, l, r = insets
+        core = self.core_area if self.core_area is not None else (x+l, y+b, u-r, v-t)
+        if self.core_area is not None or self.core_margins is not None or rules:
+            box(core, "core_area")
+        return insets, core
+
     def resolve(self, pdk) -> "Design":
         """Fill every field left unset from the PDK's defaults (idempotent)."""
         import copy
+        self.core_geometry(pdk.site)
         pd, an = pdk.pdn_defaults, pdk.analog_defaults
         if not self.min_route_layer:
             self.min_route_layer = pdk.min_layer
         if not self.max_route_layer:
             self.max_route_layer = pdk.max_layer_core if self.is_core else pdk.max_layer_macro
+        if self.clock_min_layer is not None or self.clock_max_layer is not None or self.routing_obstructions or self.digital_ndrs or self.global_routing:
+            self.route_limits(pdk)
         p = self.pdn
         if p.rail_layer is None:
             p.rail_layer = pd.get("rail_layer", pdk.layers[0])
@@ -230,6 +361,7 @@ class Design:
                 setattr(p, f, pd.get(f, default))
         if p.ring_layers is None:
             p.ring_layers = tuple(pd.get("ring_layers", pdk.layers[-2:]))
+        p.check_grid(self, pdk)
         if self.analog_ndr is None:
             self.analog_ndr = copy.deepcopy(an["ndr"])
         if self.analog_row_blocked_layers is None:
@@ -277,6 +409,55 @@ class Design:
                 files.append(m.lib)
             files += [f for f in (m.gds, m.cdl) if f]
         return files
+
+    def route_limits(self, pdk):
+        """Resolve independent ranges. Digital shapes must respect signal routing bounds."""
+        from math import isfinite
+        layers = list(pdk.layers)
+        lo = self.min_route_layer
+        hi = self.max_route_layer
+        cmin = self.clock_min_layer
+        cmax = self.clock_max_layer if self.clock_max_layer is not None else hi
+        top = pdk.max_layer_core if self.is_core else pdk.max_layer_macro
+        if cmin is None:
+            preferred = getattr(pdk, "clock_min_layer", None)
+            cmin = lo
+            if preferred in layers and lo in layers and cmax in layers:
+                if layers.index(lo) <= layers.index(preferred) <= layers.index(cmax):
+                    cmin = preferred
+        for a, b in ((lo, hi), (cmin, cmax)):
+            if (a not in layers or b not in layers or not
+                    layers.index(pdk.min_layer) <= layers.index(a) <= layers.index(b) <= layers.index(top)):
+                raise ValueError(f"invalid routing range {a}-{b}, allowed {pdk.min_layer}-{top}")
+        signals = layers[layers.index(lo):layers.index(hi)+1]
+        clocks = layers[layers.index(cmin):layers.index(cmax)+1]
+        for obs in self.routing_obstructions:
+            rect = obs["box"]
+            if (obs["layer"] not in signals + clocks or len(rect) != 4
+                    or any(type(v) not in (float, int) or not isfinite(v) for v in rect)
+                    or rect[0] >= rect[2] or rect[1] >= rect[3]):
+                raise ValueError("routing_obstructions needs an active layer and an ordered box in microns")
+        names = {"ANALOG", "ASUPPLY"}
+        for rule in self.digital_ndrs:
+            name = rule["name"]
+            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) or name in names:
+                raise ValueError(f"bad or duplicate digital rule name {name}")
+            names.add(name)
+            if not rule["nets"] or any(not isinstance(n, str) or not n.strip() for n in rule["nets"]):
+                raise ValueError(f"{name} needs net selectors")
+            if not (rule.get("width") or rule.get("spacing")):
+                raise ValueError(f"{name} needs layer widths or spacings")
+            for arg in ("width", "spacing"):
+                for layer, v in rule.get(arg, {}).items():
+                    if layer not in signals or type(v) not in (int, float) or not isfinite(v) or v <= 0:
+                        raise ValueError(f"invalid digital_ndrs {arg} for {layer}")
+            if any(not isinstance(v, str) or not v.strip() for v in rule.get("vias", [])):
+                raise ValueError(f"invalid vias for {name}")
+        for k, minimum in (("macro_extension", 0), ("congestion_iterations", 1)):
+            x = self.global_routing.get(k, minimum)
+            if type(x) is not int or x < minimum:
+                raise ValueError(f"global_routing.{k} must be an integer >= {minimum}")
+        return cmin, cmax
 
     def net(self, name: str) -> str:
         """A supply net's name in this design (supply_names applied)."""

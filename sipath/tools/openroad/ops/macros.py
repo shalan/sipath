@@ -167,8 +167,9 @@ def guard_blockage(s, box, min_row_dbu: int):
     s.run(f"::flow_cut_rows_box {box[0]} {box[1]} {box[2]} {box[3]} {int(min_row_dbu)}")
 
 
-def cut_rows(s, halo: float, min_row: float):
-    s.run(f"cut_rows -halo_width_x {halo} -halo_width_y {halo} -row_min_width {min_row:g}")
+def cut_rows(s, halo: float, min_row: float, halo_y=None):
+    y = halo if halo_y is None else halo_y
+    s.run(f"cut_rows -halo_width_x {halo} -halo_width_y {y} -row_min_width {min_row:g}")
 
 
 def macro_hpwl(s, insts) -> float:

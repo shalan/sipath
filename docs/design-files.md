@@ -296,3 +296,27 @@ headers. An existing absolute literal allows reuse. For a relative filename,
 the frontend can search its own working directory, so reuse and forking are
 disabled. Missing files and expressions also disable reuse. Use a stable
 absolute literal and declare any additional mount needed by the frontend.
+
+### Core and row geometry
+
+Generated floorplans accept a scalar `core_margin`, four `core_margins` or an absolute
+`core_area: [lx, ly, ux, uy]` inside an explicit `die`. Specify exactly one sizing
+method when overriding the default inset. All distances below are microns.
+
+```yaml
+core_utilization: 0.35
+core_margins: {bottom: 5.44, top: 5.44, left: 5.98, right: 5.98}
+row_rules:
+  halo_x: 4
+  halo_y: 5
+  min_width: 6
+  obstructions: [[15, 18, 20, 21]]
+```
+
+The insets above correspond to two 2.72 µm rows and thirteen 0.46 µm sites.
+OpenROAD snaps to the site grid. Check the floorplan output `core_geometry.core_dbu`
+and `dbu_per_um` for realized coordinates. Placement blockages persist in the
+database. `additional_sites` and `flip_sites` take LEF site names. Check flipped
+rows against rail polarity. The halo and minimum width affect macro row cuts,
+with the well-tap safety minimum retained. Macro spacing still uses `macros[].halo`.
+A DEF or harness already owns its rows and cannot use these overrides.
