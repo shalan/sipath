@@ -152,16 +152,21 @@ foreach __n {qlist(names)} {{
 set __made"""))
 
 
-def expand_rules(rules, nets):
+def expand_rules(rules, nets, clocks=()):
     """Only * is special. In particular a[3] is a literal bus bit."""
     from ....design import digital_name, digital_pattern
+    clock_names = {digital_name(n) for n in clocks}
     canonical = {}
     for n in nets:
-        canonical.setdefault(digital_name(n), set()).add(n)
+        name = digital_name(n)
+        if name not in clock_names:
+            canonical.setdefault(name, set()).add(n)
     result, used = {}, set()
     for rule in rules:
         selected = set()
         for selector in rule["nets"]:
+            if "*" not in selector and digital_name(selector) in clock_names:
+                raise ValueError(f"{rule['name']}: clock net {selector!r} is managed by CTS")
             pattern = digital_pattern(selector)
             hits = set()
             for name, spellings in canonical.items():
@@ -182,20 +187,22 @@ def expand_rules(rules, nets):
 def rule_targets(s, design):
     if not design.digital_ndrs:
         return {}
-    from ....design import digital_name
-    clocks = {digital_name(n) for n in (*design.clock_ports, *design.clock_nets)}
     # Only filter the assignment candidates. The global router still needs clocks.
-    eligible = tcl_words(s.value(tcl.DIGITAL_NETS + """
+    candidates, clocks = tcl_words(s.value(tcl.DIGITAL_NETS + """
 set candidates {}
+set cts_nets {}
 foreach name $::flow_digital {
   set net [::flow_net $name]
-  if {[$net getSigType] eq "CLOCK"} continue
   set prior [$net getNonDefaultRule]
-  if {$prior ne "NULL" && [string match CTS_NDR_* [$prior getName]]} continue
-  lappend candidates $name
+  if {[$net getSigType] eq "CLOCK" || ($prior ne "NULL" && [string match CTS_NDR_* [$prior getName]])} {
+    lappend cts_nets $name
+  } else {
+    lappend candidates $name
+  }
 }
-set candidates"""))
-    return expand_rules(design.digital_ndrs, (n for n in eligible if digital_name(n) not in clocks))
+list $candidates $cts_nets"""))
+    return expand_rules(design.digital_ndrs, tcl_words(candidates),
+                        (*design.clock_ports, *design.clock_nets, *tcl_words(clocks)))
 
 
 def install_constraints(s, design, pdk):
@@ -207,8 +214,9 @@ def install_constraints(s, design, pdk):
     # introduce new clock nets and rules after design validation.
     for rule in design.digital_ndrs:
         for via in rule.get("vias", []):
+            error = f"{rule['name']}: unknown technology via {via} in the linked database. Check the loaded LEFs."
             commands.append(f'if {{[[ord::get_db_tech] findVia {q(via)}] eq "NULL"}} '
-                            f'{{ error {q("unknown technology via " + via)} }}')
+                            f'{{ error {q(error)} }}')
         for net in targets[rule["name"]]:
             commands.extend([f"set __n [::flow_net {q(net)}]",
                              "set __prior [$__n getNonDefaultRule]",

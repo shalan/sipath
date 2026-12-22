@@ -29,7 +29,7 @@ class DigitalRules(unittest.TestCase):
         d, s = self.d, Mock()
         d.routing_obstructions = [dict(layer="met4", box=[40, 40, 43, 43])]
         d.digital_ndrs = [dict(name="WIDE", nets=["a[*]"], width=dict(met3=0.4))]
-        s.value.return_value = "{a[0]} {a[1]} a0 clk"
+        s.value.return_value = "{{a[0]} {a[1]} a0 clk} {}"
         targets = route.install_constraints(s, d, self.pdk)
         self.assertEqual(targets, {"WIDE": ["a[0]", "a[1]"]})
         cmd = s.run.call_args_list[0].args[0]
@@ -98,7 +98,7 @@ class DigitalRules(unittest.TestCase):
             d.digital_ndrs[0]["vias"] = ["M3M4_PR"]
             d.resolve(self.pdk)
             s = Mock()
-            s.value.return_value = r"{x\[0\]} {x\[1\]}"
+            s.value.return_value = r"{{x\[0\]} {x\[1\]}} {}"
             targets = route.install_constraints(s, d, self.pdk)
             self.assertEqual(targets, {"W": [r"x\[0\]", r"x\[1\]"]})
             script = s.run.call_args_list[0].args[0]
@@ -161,6 +161,48 @@ class DigitalRules(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "via1_xx"):
                 d.resolve(pdk)
 
+    def test_macro_via_and_runner_only_lefs(self):
+        import tempfile
+        from pathlib import Path
+        from sipath.design import Macro
+        d, s = self.d, Mock()
+        rule = dict(name="WIDE", nets=["data"], width={"met3": 0.4}, vias=["MacroVia"])
+        d.digital_ndrs = [rule]
+        with tempfile.TemporaryDirectory() as tmp:
+            tech, macro = Path(tmp, "tech.lef"), Path(tmp, "macro.lef")
+            tech.write_text("VIA Via1\nEND Via1\n")
+            macro.write_text("VIA MacroVia\nEND MacroVia\n")
+            self.pdk.tech_lef = str(tech)
+            d.macros = [Macro("mem", str(macro))]
+            d.resolve(self.pdk)
+            rule["vias"] = ["macrovia"]
+            with self.assertRaisesRegex(ValueError, "WIDE.*macrovia"):
+                d.resolve(self.pdk)
+            s.value.return_value = "data {}"
+            for paths in ([str(Path(tmp, "runner.lef"))], []):
+                d.extra_lefs = paths
+                if not paths:
+                    d.macros[0].lef = str(Path(tmp, "remote-macro.lef"))
+                d.resolve(self.pdk)
+                s.reset_mock()
+                route.install_constraints(s, d, self.pdk)
+                script = s.run.call_args_list[0].args[0]
+                self.assertIn("WIDE: unknown technology via macrovia in the linked database", script)
+                self.assertLess(script.index("findVia macrovia"), script.index("create_ndr"))
+
+    def test_literal_generated_clocks_and_wildcards(self):
+        d, s = self.d, Mock()
+        rule = dict(name="WIDE", nets=["clknet_0_clk"], width={"met3": 0.4})
+        d.digital_ndrs = [rule]
+        s.value.return_value = r"clk_data {clknet_0_clk {clk\[2\]}}"
+        for name in ("clknet_0_clk", "clk[2]"):
+            rule["nets"] = ["clk*", name]
+            with self.assertRaisesRegex(ValueError, "WIDE: clock net.*managed by CTS"):
+                route.install_constraints(s, d, self.pdk)
+        s.run.assert_not_called()
+        rule["nets"] = ["clk*"]
+        self.assertEqual(route.rule_targets(s, d), {"WIDE": ["clk_data"]})
+
     def test_clock_filter_and_antenna_recovery(self):
         from unittest.mock import patch
         from sipath.steps import common
@@ -168,10 +210,10 @@ class DigitalRules(unittest.TestCase):
         d.clock_nets = ["core_clk"]
         d.digital_ndrs = [dict(name="W", nets=["c*"], width={"met3": 0.4})]
         d.resolve(self.pdk)
-        s.value.return_value = "clk core_clk count"
+        s.value.return_value = "{clk core_clk count} {}"
         self.assertEqual(route.rule_targets(s, d), {"W": ["count"]})
         self.assertIn("CTS_NDR_*", s.value.call_args.args[0])
-        s.value.return_value = "clk core_clk"
+        s.value.return_value = "{clk core_clk} {}"
         with self.assertRaisesRegex(ValueError, "no eligible"):
             route.rule_targets(s, d)
         d.global_routing = dict(macro_extension=1, congestion_iterations=37, allow_congestion=True)

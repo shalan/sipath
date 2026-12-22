@@ -41,9 +41,22 @@ nets. Wildcards skip declared and CTS-managed clocks. An explicit clock
 target or a selector with no eligible matches fails validation or assignment. SiPath rejects missing, ambiguous or
 overlapping matches and attempts to replace an existing rule. The names
 `ANALOG`, `ANALOG_SH`, `ASUPPLY` and `CTS_NDR_<number>` are reserved.
-Use `VIA` names from the technology LEF or `extra_lefs` in `vias`.
-Keywords are case-insensitive and via names retain their exact spelling. The
-digital route outputs the expanded `digital_rule_targets` and `digital_guide`.
+Generated clocks may become visible only after CTS. A literal selector for
+one of these clocks fails at `route_digital` and names the rule and clock.
+
+Use `VIA` names from the technology LEF, `extra_lefs` or `macros[].lef` in
+`vias`. Keywords are case-insensitive and via names retain their exact spelling.
+If any of those LEFs is available only on the runner, validation defers
+unknown names to OpenROAD. Before installing rules, SiPath checks each name
+with `findVia` against the linked database.
+
+Via choices also affect access to cell pins. In an IHP `ihp_add8` run,
+`vias: [Via1_XX, Via2_XX]` caused 11 Metal1 spacing violations at cell pins
+on WIDE nets. The 0.29 µm Metal1 pad of `Via1_XX` did not fit. Using
+`vias: [Via2_XX]` alone passed in that design, leaving the first via choice
+to the router. Check pin access and detailed DRC for your own floorplan.
+
+The digital route outputs the expanded `digital_rule_targets` and `digital_guide`.
 Repair verifies the original net assignments. Starting from a routed `layout`
 alone lacks that record. Run `route_digital` before repair when requesting
 digital rules. OpenROAD can propagate a rule to new buffer branches.

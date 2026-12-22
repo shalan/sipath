@@ -581,6 +581,7 @@ class Design:
         names = {"ANALOG", "ANALOG_SH", "ASUPPLY"}
         clocks_known = set(self.clock_ports) | set(self.clock_nets)
         via_names = None
+        all_via_lefs_local = True
         for rule in self.digital_ndrs:
             name = rule["name"]
             if (not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) or name in names
@@ -608,12 +609,14 @@ class Design:
                 from .lef import tech_vias
                 if via_names is None:
                     via_names = tech_vias(pdk.tech_lef)
-                    for path in set(self.extra_lefs):
-                        if os.path.isfile(path):
+                    for path in set(self.extra_lefs) | {m.lef for m in self.macros}:
+                        if path and os.path.isfile(path):
                             via_names.update(tech_vias(path))
+                        else:
+                            all_via_lefs_local = False
                 unknown = set(rule["vias"]) - via_names
-                # Runner-only extra LEFs are checked by findVia before installation.
-                if unknown and all(os.path.isfile(path) for path in self.extra_lefs):
+                # A runner-only LEF may supply the via. Always check findVia at installation.
+                if unknown and all_via_lefs_local:
                     raise ValueError(f"{name}: unknown technology vias {sorted(unknown)}")
         for k, minimum in (("macro_extension", 0), ("congestion_iterations", 1)):
             x = self.global_routing.get(k, minimum)
