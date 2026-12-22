@@ -359,6 +359,10 @@ def build(d: Design, workdir: str, runner, config=None, resume: bool = False, ex
     runner.mount(workdir, *d.input_files(), *d.rtl_includes, *pdk.trees(), *pdk.files())
     prov = runner.provenance() if hasattr(runner, "provenance") else {}
     prov = dict(prov, sipath=sipath_identity())  # recorded; not part of the input fingerprint
+    if notes := d.floorplan_notes():
+        prov["floorplan_notes"] = notes
+        for note in notes:
+            log.warning("%s", note)
     from . import toolchain
     release = toolchain.require_pdk(pdk, cfg)
     if release:
@@ -849,7 +853,7 @@ def plan(path_or_design, workdir: str | None = None, config=None, flow_steps=Non
         pass
     if not spec:
         spec = default_flow(d, pdk)
-    notes = []
+    notes = d.floorplan_notes()
     if explore:
         if pdk is not None and pdk.corners:
             pdk = pdk.for_exploration()

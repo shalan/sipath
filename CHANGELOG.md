@@ -9,6 +9,13 @@ development snapshots. The dates below refer to merges on `main`.
 The following changes are recorded by commit until a tagged release
 includes them.
 
+- **Core geometry** — SiPath now rejects a scalar `core_margin` that leaves
+  zero or negative core width or height inside an explicit die, even when
+  `row_rules` is absent. For a 10 µm square die the margin must be below
+  5 µm. Earlier versions could plan an inverted core that failed during
+  floorplanning. Unused macro row halos now appear together in the plan
+  and run report.
+
 ### 2026-12-19 · [0dc60ec](https://github.com/shalan/sipath/commit/0dc60ecb7c6a85e7bdca5987e8278870c8fca1bc)
 
 [Compare with the previous snapshot](https://github.com/shalan/sipath/compare/d6b2fce93beb1d5ac903d8142064ada66debb683...0dc60ecb7c6a85e7bdca5987e8278870c8fca1bc)

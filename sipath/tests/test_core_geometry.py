@@ -116,15 +116,48 @@ class CoreGeometry(unittest.TestCase):
                 floorplan(ctx)
             self.assertIn("< 35000", ctx.session.value.call_args.args[0])
 
-    def test_legacy_halos_warn_without_changing_floorplan(self):
+    def test_legacy_halos_report_once_without_changing_floorplan(self):
+        import tempfile
+        import warnings
+        from unittest.mock import Mock, patch
+        from sipath import report
+
         data = dict(self.base, core_utilization=0.35, row_rules=dict(halo_x=4, halo_y=5))
         schema.validate(data)
         d = designfile.design_from_dict(data, ".")
-        with self.assertWarnsRegex(UserWarning, "halo_x.*halo_y.*no macros"):
+        with warnings.catch_warnings(record=True) as seen:
+            warnings.simplefilter("always")
             d.resolve(self.pdk)
+            d.resolve(self.pdk)
+        self.assertFalse(any("halo_" in str(w.message) for w in seen))
+        note, = d.floorplan_notes()
+        self.assertRegex(note, "halo_x.*halo_y.*no macros")
+        runner = Mock()
+        runner.provenance.return_value = {}
+        with (tempfile.TemporaryDirectory() as root, patch.object(designfile, "load_pdk", return_value=self.pdk),
+              patch("sipath.scheduler.Flow") as flow, patch("sipath.toolchain.require_pdk", return_value=None)):
+            plan = designfile.plan(d, flow_steps=[dict(step="floorplan")])
+            self.assertEqual(designfile.plan_text(plan).count(note), 1)
+            with self.assertLogs("sipath", "WARNING") as log:
+                designfile.build(d, root, runner)
+            self.assertEqual(sum(note in line for line in log.output), 1)
+            graph = dict(design=d.name, pdk=self.pdk.name, provenance=flow.call_args.kwargs["provenance"])
+            md = report.markdown(root, report.collect(root, graph))
+            self.assertEqual(md.count(note), 1)
+            self.assertEqual(report.to_html(md, d.name).count(note), 1)
         self.assertEqual(tcl.floorplan_die(self.pdk, d), self.emit(core_utilization=0.35))
+        d.row_rules = {"halo_y": 0}
+        self.assertNotIn("halo_x", d.floorplan_notes()[0])
+        d.macros = [object()]
+        self.assertEqual(d.floorplan_notes(), [])
         with self.assertRaisesRegex(ValueError, "halo_y"):
             schema.validate(dict(data, row_rules=dict(halo_y=-1)))
+
+    def test_scalar_margin_without_row_rules_must_leave_positive_core(self):
+        for margin in (5, 6):
+            with self.assertRaisesRegex(ValueError, "core_margin: no positive core"):
+                schema.validate(dict(self.base, die=[0, 0, 10, 20], core_margin=margin))
+        schema.validate(dict(self.base, die=[0, 0, 10, 20], core_margin=4))
 
     def test_mixed_case_site_declarations(self):
         from pathlib import Path

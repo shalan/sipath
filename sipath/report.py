@@ -114,6 +114,8 @@ def markdown(workdir: str, r: dict) -> str:
     prov = r["provenance"]
     out.append(f"PDK `{r['pdk']}`; runner {prov.get('kind', '?')} {prov.get('image', '')}; workdir `{workdir}`")
     out.append("")
+    if prov.get("floorplan_notes"):
+        out += [f"- {note}" for note in prov["floorplan_notes"]] + [""]
     v = r.get("verification")
     if v:  # first: what the run established, apart from whether its steps finished
         out += [f"## Verification: {v['verification'].upper()} (execution {v['execution']})", ""]
