@@ -36,6 +36,10 @@ class PinConstraints(unittest.TestCase):
         self.cfg["strict"] = False
         self.assertEqual(pin_options(self.ctx)["groups"][0]["pins"], ["a[1]"])
         self.assertEqual(self.ctx.outputs["unmatched_pins"], ["a[0]"])
+        self.ctx.session.value.return_value = "{a[1]} other"
+        self.cfg["require_all_ports"] = True
+        with self.assertRaisesRegex(ValueError, "without a pin group"):
+            pin_options(self.ctx)
 
     def test_reject(self):
         for bad in (dict(in_tracks=True), dict(exclude=["left:50-4"]), dict(thickness=[1, 0]),

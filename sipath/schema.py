@@ -298,6 +298,7 @@ DESIGN = {
     "config": F("object", "run configuration (also SIPATH_* environment, --config)", fields=CONFIG),
     "pin_placement": F("object", "Macro pin placement or DEF interface checks", fields={
         "strict": F("bool", "Fail on unmatched pins (default true)"),
+        "require_all_ports": F("bool", "Require groups to cover every signal port (default false)"),
         "copy_power_pins": F("bool", "Include power and ground pins from floorplan_def (default true)"),
         "annealing": F("bool", "Use simulated annealing"),
         "groups": F("list[object]", "Ordered pin groups", fields={

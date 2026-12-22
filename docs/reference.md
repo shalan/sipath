@@ -296,6 +296,7 @@ YAML or JSON; relative paths are relative to the file. Keys not listed are error
 | key | type | required | description |
 |---|---|---|---|
 | `strict` | bool |  | Fail on unmatched pins (default true) |
+| `require_all_ports` | bool |  | Require groups to cover every signal port (default false) |
 | `copy_power_pins` | bool |  | Include power and ground pins from floorplan_def (default true) |
 | `annealing` | bool |  | Use simulated annealing |
 | `groups` | list[object] |  | Ordered pin groups |

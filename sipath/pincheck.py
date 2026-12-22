@@ -19,6 +19,9 @@ def pin_options(ctx):
         if pins:
             groups.append(dict(group, pins=pins))
     ctx.outputs["unmatched_pins"] = missing
+    uncovered = ports - {n for g in groups for n in g["pins"]}
+    if cfg.get("require_all_ports") and uncovered:
+        raise ValueError(f"ports without a pin group: {sorted(uncovered)}")
     if missing and cfg.get("strict", True):
         raise ValueError(f"unmatched pin constraints: {missing}")
     return dict(cfg, groups=groups)

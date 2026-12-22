@@ -388,13 +388,16 @@ class Design:
 
     def check_pin_names(self, netlist):
         cfg = self.pin_placement
-        if not cfg or not cfg.get("groups") or not cfg.get("strict", True):
+        if not cfg or not cfg.get("groups") or not (cfg.get("strict", True) or cfg.get("require_all_ports")):
             return
         from .netlist import read_verilog
         ports = read_verilog(netlist, self.top).port_bits()
         if ports:  # ANSI or generated declarations may only be visible after linking.
-            missing = {p for g in cfg["groups"] for p in g["pins"]} - ports.keys()
-            if missing:
+            selected = {p for g in cfg["groups"] for p in g["pins"]}
+            missing = selected - ports.keys()
+            if cfg.get("require_all_ports") and ports.keys() - selected:
+                raise ValueError(f"ports without a pin group: {sorted(ports.keys() - selected)}")
+            if missing and cfg.get("strict", True):
                 raise ValueError(f"unmatched pin constraints: {sorted(missing)}")
 
     def root_capabilities(self) -> set:
@@ -587,6 +590,8 @@ def check_pin_placement(cfg, template=None, harness=None, mode="macro", die=None
                     or (n == 0 and k not in ("extension", "corner_avoidance"))
                     or (k == "thickness" and int(n) != n)):
                 raise ValueError(f"invalid pin_placement.{k}")
+    if cfg.get("require_all_ports") and not cfg.get("groups"):
+        raise ValueError("require_all_ports requires pin groups")
     if cfg.get("annealing") and cfg.get("groups"):
         raise ValueError("annealing does not preserve ordered pin groups")
     seen = set()
