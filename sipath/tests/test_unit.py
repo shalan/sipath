@@ -10997,6 +10997,9 @@ class PadPlan(unittest.TestCase):
             self.assertIn(expected, msg)
 
 
+from .test_pdn_geometry import PdnGeometry
+
+
 class PowerStrap(unittest.TestCase):
     """Strap geometry (no OpenROAD): nearest same-net target above, reach
     limited to the strap width, other nets and obstructions respected."""

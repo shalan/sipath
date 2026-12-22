@@ -160,11 +160,24 @@ YAML or JSON; relative paths are relative to the file. Keys not listed are error
 | `width` | number | yes | strap width (um) |
 | `pitch` | number | yes | strap pitch (um) |
 | `offset` | number |  | offset of the first strap from the grid origin (um) |
+| `spacing` | number |  | Pair edge gap (um), defaults to tool spacing |
+| `starts_with` | str |  | First stripe polarity (one of: POWER, GROUND) |
 
 ### pdn
 
 | key | type | required | description |
 |---|---|---|---|
+| `starts_with` | str |  | First grid stripe (one of: POWER, GROUND) |
+| `pin_layers` | list[str] |  | Grid pin layers, empty disables PDN pins |
+| `ring_widths` | point |  | Widths (um) in ring_layers order |
+| `ring_spacings` | point |  | Spacings (um) in ring_layers order |
+| `ring_offsets` | point |  | Offsets (um) in ring_layers order |
+| `allow_out_of_die` | bool |  | Allow rings outside the die |
+| `enable_rails` | bool |  | Add followpin rails (default true) |
+| `skip_trim` | bool |  | Keep untrimmed PDN geometry |
+| `extend_to` | str |  | Stripe extent (one of: core, core_ring, boundary) |
+| `macro_halo` | point |  | Horizontal and vertical clearance (um) for boundary macro grids |
+| `obstructions` | list[object] |  | Block only during grid generation |
 | `rail_layer` | str |  | standard-cell rail layer; default: the PDK's |
 | `rail_width` | number |  | rail width (um); default: the PDK's |
 | `straps` | list[object] |  | core straps, bottom to top; default: the PDK's |
@@ -178,6 +191,13 @@ YAML or JSON; relative paths are relative to the file. Keys not listed are error
 | `ring_core_offset` | number |  | ring offset from the core (um) |
 | `macro_connects` | list[pair] |  | layer pairs joining macro pins to the grid |
 
+### pdn → obstructions
+
+| key | type | required | description |
+|---|---|---|---|
+| `layer` | str | yes | PDK layer name |
+| `box` | box | yes | Rectangle (um) |
+
 ### pdn → straps
 
 | key | type | required | description |
@@ -186,6 +206,8 @@ YAML or JSON; relative paths are relative to the file. Keys not listed are error
 | `width` | number | yes | strap width (um) |
 | `pitch` | number | yes | strap pitch (um) |
 | `offset` | number |  | offset of the first strap from the grid origin (um) |
+| `spacing` | number |  | Pair edge gap (um), defaults to tool spacing |
+| `starts_with` | str |  | First stripe polarity (one of: POWER, GROUND) |
 
 ### groups
 

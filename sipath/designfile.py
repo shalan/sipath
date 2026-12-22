@@ -202,6 +202,10 @@ def design_from_dict(data: dict, base: str) -> Design:
     kw["datapaths"] = [Datapath(**{**dp, "origin": tuple(dp["origin"])}) for dp in data.get("datapaths", [])]
     if "pdn" in data:
         p = dict(data["pdn"])
+        for pair, scalar in (("ring_widths", "ring_width"), ("ring_spacings", "ring_spacing"),
+                             ("ring_offsets", "ring_core_offset")):
+            if pair in p and scalar in p:
+                raise ValueError(f"choose pdn.{pair} or pdn.{scalar}")
         if p.get("straps") is not None:
             p["straps"] = [_strap(s) for s in p["straps"]]
         for k in ("connects", "macro_connects"):
