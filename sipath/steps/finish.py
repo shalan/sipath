@@ -150,8 +150,8 @@ def views(ctx):
     lef = os.path.join(out, f"{top}.lef")
     finish_ops.write_abstract_lef(s, lef, p.get("bloat_occupied_layers", True))
     if getattr(d, "pin_placement", None) and d.floorplan_def:
-        from ..pincheck import compare_abstract
-        ctx.outputs["pin_template_diff"] = compare_abstract(d, lef)
+        from ..pincheck import interface_check
+        interface_check(ctx, lef)
     v, pv = os.path.join(out, f"{top}.v"), os.path.join(out, f"{top}.pwr.v")
     finish_ops.write_netlists(s, v, pv)
     from ..signoff import _current_extraction, _spef_digests
@@ -536,4 +536,7 @@ def signoff(ctx):
     fail_on_violation (default True)."""
     from .. import signoff as so
     ctx.outputs["check_only"] = "signoff"  # reads the layout, changes nothing: under any step name (#104)
+    if getattr(ctx.design, "pin_placement", None):
+        from ..pincheck import interface_check
+        interface_check(ctx)
     ctx.outputs["signoff_summary"] = so.run(ctx)

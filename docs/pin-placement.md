@@ -1,4 +1,3 @@
-
 # Pin placement and template checks
 
 For a soft macro with generated pins, give literal port names in placement order.
@@ -20,7 +19,11 @@ pin_placement:
 ```
 
 Lengths, extensions and integer thickness multipliers use horizontal, vertical
-order. Use `annealing: true` to select the alternate placer. Groups persist in
+order. Ordered groups run left to right on top and bottom, and bottom to top on
+left and right. The pinned annealing placer can reverse a group on the top
+edge. Use `annealing: true` only without groups. Check intervals against
+the die and exclusions. The planner checks track capacity when a pitch
+is available and port names once a gate-level netlist exists. Groups persist in
 the OpenROAD checkpoint. The flow sets them once, then applies dimensions
 and pitch at both placements. For the example above the left edge runs
 bottom to top. Check the DEF in the actual PDK for snapped locations.
@@ -34,9 +37,9 @@ Use N-oriented rectangular ports and a rectangular die. For a signal-only copy,
 `copy_power_pins: false` removes supply pin entries from a working copy. The
 original DEF stays intact. Use a floorplan template without routed supply nets.
 
-The views step compares exported LEF pin names, use, layers and rectangles in
-template DBU, allowing additional generated PDN pins. Missing or changed pins fail
-by default. `strict: false` records discrepancies for review. Invalid geometry
+Signoff and views compare exported LEF pin names, directions, use, layers and rectangles in
+template DBU, allowing additional generated PDN rectangles on supply pins. Every template supply rectangle must still appear. Signal shapes must match exactly. Missing or changed pins fail
+by default. `strict: false` records a failing advisory `pin_interface` check and warns without blocking publication. Invalid geometry
 and conflicting supply nets still fail. For automatically placed groups,
 `strict: false` reports unknown ports and excludes them from the groups.
 Harness templates keep their dedicated checks. Omitting `pin_placement` preserves

@@ -335,6 +335,10 @@ class Design:
     def resolve(self, pdk) -> "Design":
         """Fill every field left unset from the PDK's defaults (idempotent)."""
         import copy
+        if self.pin_placement:
+            check_pin_placement(self.pin_placement, self.floorplan_def, self.harness, self.mode, self.die, pdk)
+            if self.netlist and os.path.isfile(self.netlist):
+                self.check_pin_names(self.netlist)
         self.core_geometry(pdk.site)
         pd, an = pdk.pdn_defaults, pdk.analog_defaults
         if not self.min_route_layer:
@@ -381,6 +385,17 @@ class Design:
                 if lef and lef not in self.extra_lefs:
                     self.extra_lefs.append(lef)
         return self
+
+    def check_pin_names(self, netlist):
+        cfg = self.pin_placement
+        if not cfg or not cfg.get("groups") or not cfg.get("strict", True):
+            return
+        from .netlist import read_verilog
+        ports = read_verilog(netlist, self.top).port_bits()
+        if ports:  # ANSI or generated declarations may only be visible after linking.
+            missing = {p for g in cfg["groups"] for p in g["pins"]} - ports.keys()
+            if missing:
+                raise ValueError(f"unmatched pin constraints: {sorted(missing)}")
 
     def root_capabilities(self) -> set:
         """What the design itself gives the first step: its netlist (instead of RTL), and with a ``layout`` (a
@@ -550,7 +565,7 @@ class Design:
             raise MissingInput("; ".join(problems))
 
 
-def check_pin_placement(cfg, template=None, harness=None, mode="macro"):
+def check_pin_placement(cfg, template=None, harness=None, mode="macro", die=None, pdk=None):
     from math import isfinite
 
     if harness or mode != "macro":
@@ -572,6 +587,8 @@ def check_pin_placement(cfg, template=None, harness=None, mode="macro"):
                     or (n == 0 and k not in ("extension", "corner_avoidance"))
                     or (k == "thickness" and int(n) != n)):
                 raise ValueError(f"invalid pin_placement.{k}")
+    if cfg.get("annealing") and cfg.get("groups"):
+        raise ValueError("annealing does not preserve ordered pin groups")
     seen = set()
     regions = list(cfg.get("exclude", []))
     for group in cfg.get("groups", []):
@@ -586,3 +603,39 @@ def check_pin_placement(cfg, template=None, harness=None, mode="macro"):
         m = re.fullmatch(r"(?:left|right|top|bottom):(?:\*|(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?))", region)
         if not m or (m[1] and not (float(m[1]) < float(m[2]) and isfinite(float(m[2])))):
             raise ValueError(f"invalid pin region {region!r}")
+
+    def interval(region):
+        edge, coords = region.split(":")
+        axis = int(edge in ("left", "right"))
+        bounds = (die[axis], die[axis+2]) if die else (0, float("inf"))
+        start, end = bounds if coords == "*" else map(float, coords.split("-"))
+        if start < bounds[0] or end > bounds[1]:
+            raise ValueError(f"pin region {region} lies outside die")
+        return edge, start, end
+
+    blocked = [interval(x) for x in cfg.get("exclude", [])]
+    taken = []
+    for group in cfg.get("groups", []):
+        region = group["region"]
+        edge, start, end = interval(region)
+        if any(e == edge and max(lo, start) < min(hi, end) for e, lo, hi in taken):
+            raise ValueError(f"overlapping pin groups at {region}")
+        taken.append((edge, start, end))
+        gap = cfg.get("min_distance", 0)
+        if cfg.get("in_tracks"):
+            gap = 0
+            if pdk and len(pdk.pin_layers) == 2:
+                horizontal = edge in ("left", "right")
+                layer = pdk.pin_layers[0 if horizontal else 1]
+                axis = "y" if horizontal else "x"
+                match = re.search(rf"(?m)^make_tracks\s+{re.escape(layer)}\s+.*?-{axis}_pitch\s+([\d.]+)",
+                                  pdk.tracks_script)
+                if match:
+                    gap = cfg["min_distance"] * float(match[1])
+        # Count an upper bound on contiguous slots. The placer checks actual track alignment.
+        free = [(start, end)]
+        for e, lo, hi in blocked:
+            if e == edge:
+                free = [(a, b) for x, y in free for a, b in ((x, min(y, lo)), (max(x, hi), y)) if b > a]
+        if not any(b-a + 1e-9 >= gap*(len(group["pins"])-1) for a, b in free):
+            raise ValueError(f"pin group cannot fit available interval {region}")

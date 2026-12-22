@@ -72,3 +72,54 @@ END DESIGN
             lef.write_text(lef.read_text().replace("2.3", "2.4"))
             with self.assertRaisesRegex(ValueError, "changed"):
                 compare_abstract(self.ctx.design, lef)
+
+    def test_real_supply_abstract(self):
+        from sipath.pincheck import interface_check
+        lef = Path(__file__).parent / "fixtures" / "gcd8-supply-pins.lef"
+        with tempfile.TemporaryDirectory() as td:
+            template = Path(td, "power.def")
+            template.write_text("""UNITS DISTANCE MICRONS 1000 ;
+DIEAREA ( 0 0 ) ( 76035 76035 ) ;
+PINS 2 ;
+- VDD + NET VDD + DIRECTION INOUT + USE POWER
+ + PORT + LAYER met4 ( 0 0 ) ( 1600 54880 ) + FIXED ( 37380 10640 ) N ;
+- VSS + NET VSS + DIRECTION INOUT + USE GROUND
+ + PORT + LAYER met4 ( 0 0 ) ( 1600 60320 ) + FIXED ( 62770 7920 ) N ;
+END PINS
+END DESIGN
+""")
+            d = self.ctx.design
+            d.floorplan_def, d.pin_placement = str(template), {"strict": True}
+            self.ctx.ancestor_output = lambda k: {}
+            self.assertFalse(any(compare_abstract(d, lef).values()))
+            good = template.read_text()
+            for key, val in (("INOUT", "OUTPUT"), ("37380", "37381")):
+                template.write_text(good.replace(key, val, 1))
+                with self.assertRaisesRegex(ValueError, "VDD"):
+                    compare_abstract(d, lef)
+            for strict in (True, False):
+                d.pin_placement["strict"] = strict
+                interface_check(self.ctx, str(lef))
+                c = self.ctx.outputs["checks"]["pin_interface"]
+                self.assertEqual((c["status"], c["required"]), ("failed", strict))
+
+    def test_early_geometry_and_names(self):
+        from sipath import schema
+        self.pdk.tracks_script = "make_tracks met3 -x_pitch 0.68 -y_pitch 0.68"
+        self.pdk.pin_layers = ("met3", "met2")
+        for opts in (dict(annealing=True), dict(exclude=["left:5-70"]),
+                     dict(groups=self.cfg["groups"]+[dict(pins=["clk"], region="left:12-60")]),
+                     dict(groups=[dict(pins=list("abcdefgh"), region="left:7-8")])):
+            with self.assertRaises(ValueError):
+                check_pin_placement({**self.cfg, **opts}, pdk=self.pdk)
+        with self.assertRaisesRegex(ValueError, "outside die"):
+            check_pin_placement(self.cfg, die=(0, 0, 30, 30))
+        with self.assertRaises(ValueError) as err:
+            schema.validate(dict(unknown=1, pin_placement=dict(self.cfg, annealing=True)), required=False)
+        self.assertIn("unknown key", str(err.exception))
+        self.assertIn("annealing", str(err.exception))
+        with tempfile.TemporaryDirectory() as td:
+            netlist = Path(td, "n.v")
+            netlist.write_text("module x(clk); input clk; endmodule")
+            with self.assertRaisesRegex(ValueError, "unmatched"):
+                self.ctx.design.check_pin_names(str(netlist))

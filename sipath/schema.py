@@ -388,9 +388,13 @@ def validate(data: dict, required: bool = True) -> None:
     errors: list = []
     spec = DESIGN if required else {k: Field(f.type, f.doc, False, f.fields, f.choices) for k, f in DESIGN.items()}
     check_object("", spec, data, errors)
-    if not errors and data.get("pin_placement"):
+    if data.get("pin_placement") and not any(e.startswith(("pin_placement", "die:")) for e in errors):
         from .design import check_pin_placement
-        check_pin_placement(data["pin_placement"], data.get("floorplan_def"), data.get("harness"), data.get("mode"))
+        try:
+            check_pin_placement(data["pin_placement"], data.get("floorplan_def"), data.get("harness"),
+                                data.get("mode", "macro"), data.get("die"))
+        except (TypeError, ValueError) as exc:
+            errors.append(f"pin_placement: {exc}")
     if data.get("harness"):  # the harness gives the floorplan: a die or floorplan here would be ignored
         for k in ("floorplan_def", "die", "core_utilization"):
             if data.get(k) is not None:

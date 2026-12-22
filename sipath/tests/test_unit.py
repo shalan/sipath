@@ -4858,7 +4858,7 @@ class UartExamples(unittest.TestCase):
             params.check("cts", {"sink_clustering_size": 0})
 
 
-from .test_pin_constraints import PinConstraints
+from .pin_constraints_cases import PinConstraints
 
 
 class DesignFiles(unittest.TestCase):
