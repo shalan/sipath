@@ -67,25 +67,31 @@ class PdnSpec:
     extend_to: str | None = None
     macro_halo: tuple | None = None
     obstructions: list = field(default_factory=list)
+    connects_from_pdk: bool = field(default=False, init=False)
 
     def requires_connectivity(self):
         return not self.enable_rails or bool(self.obstructions) or self.skip_trim
 
+    def effective_connects(self, pdk):
+        """Validate and emit the same edges, including explicit ring-corner vias."""
+        pairs = list(self.connects or [])
+        if self.rings and not any(set(c) == set(self.ring_layers) for c in pairs):
+            pairs.append(tuple(sorted(self.ring_layers, key=pdk.layers.index)))
+        return pairs
+
     def _check_connections(self, pdk, active):
         if self.enable_rails and not self.straps and not self.rings and not self.connects:
             return  # a followpin-only grid
-        cell = pdk.pdn_defaults.get("rail_layer", self.rail_layer)
-        if not self.connects or cell not in active:
-            raise ValueError(f"pdn.connects needs a grid path to the cell supply layer {cell}")
+        cell = getattr(pdk, "pdn_defaults", {}).get("rail_layer", self.rail_layer)
+        label = "pdn.connects (inherited from PDK)" if self.connects_from_pdk else "pdn.connects"
+        edges = self.effective_connects(pdk)
+        if not edges or cell not in active:
+            raise ValueError(f"{label} needs a grid path to the cell supply layer {cell}")
         adjacent = {layer: set() for layer in active}
-        for pair in self.connects:
+        for pair in edges:
             if len(pair) != 2 or pair[0] == pair[1] or set(pair) - active:
-                raise ValueError(f"pdn.connects requires two distinct active layers, got {pair}")
+                raise ValueError(f"{label} requires two distinct active layers, got {pair}")
             a, b = pair
-            adjacent[a].add(b)
-            adjacent[b].add(a)
-        if self.rings:  # add_pdn_ring connects both sides at the corners
-            a, b = self.ring_layers
             adjacent[a].add(b)
             adjacent[b].add(a)
         seen, todo = set(), [cell]
@@ -94,15 +100,20 @@ class PdnSpec:
             seen.add(current)
             todo.extend(adjacent[current] - seen)
         if active - seen:
-            raise ValueError(f"pdn.connects cannot reach {sorted(active - seen)} from cell layer {cell}")
+            raise ValueError(f"{label} cannot reach {sorted(active - seen)} from cell layer {cell}")
 
     def _check_dimensions(self, d, pdk):
         from math import isfinite
         from .pdk import tech_lef_geometry
-        rules = tech_lef_geometry(pdk.tech_lef)
+        import warnings
+        path = getattr(pdk, "tech_lef", None)
+        rules = tech_lef_geometry(path)
+        if not rules:
+            warnings.warn(f"PDN minimum width and spacing checks skipped: no local technology "
+                          f"LEF geometry ({path or 'unspecified'})", stacklevel=2)
 
         def check(label, layer, width, *gaps):
-            if layer not in pdk.layers:
+            if hasattr(pdk, 'layers') and layer not in pdk.layers:
                 raise ValueError(f"{label}: unknown PDN layer {layer}")
             min_width, min_gap = rules.get(layer, (0, 0))
             if not isfinite(width) or width <= 0 or width < min_width:
@@ -112,8 +123,15 @@ class PdnSpec:
                     raise ValueError(f"{label}: {layer} spacing {gap:g} violates minimum {min_gap} um")
 
         def stripe(label, st):
-            st.validate_pair()
-            gap = st.spacing if st.spacing is not None else st.pitch / 2 - st.width
+            try:
+                st.validate_pair()
+            except ValueError as exc:
+                raise ValueError(f"{label} ({st.layer}): {exc}") from exc
+            if st.spacing is None:
+                check(f"{label} (gap derived from pitch {st.pitch:g} and width {st.width:g})",
+                      st.layer, st.width, st.pitch / 2 - st.width)
+                return
+            gap = st.spacing
             check(label, st.layer, st.width, gap, st.pitch - 2*st.width - gap)
 
         if self.enable_rails:
@@ -439,6 +457,7 @@ class Design:
         if p.connects is None:
             key = "connects_macro" if macro and "connects_macro" in pd else "connects"
             p.connects = [tuple(c) for c in pd.get(key, [])]
+            p.connects_from_pdk = True
         for f, default in (("ring_width", 2.0), ("ring_spacing", 1.6), ("ring_core_offset", 2.0)):
             if getattr(p, f) is None:
                 setattr(p, f, pd.get(f, default))

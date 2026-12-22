@@ -147,6 +147,7 @@ def physical(ctx):
                            f"{untapped[:5]}; cut rows that short (macroplace.row_min_width)")
     straps = fit_straps(ctx)
     ctx.outputs["pdn_grid"] = dict(straps=[vars(st).copy() for st in straps],
+                                   connects=d.pdn.effective_connects(ctx.pdk),
                                    starts_with=d.pdn.starts_with, pin_layers=d.pdn.pin_layers,
                                    from_pdk=d.pdn.straps_from_pdk)
     fp_ops.pdn(s, d, ctx.pdk, straps)

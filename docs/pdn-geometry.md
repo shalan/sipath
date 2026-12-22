@@ -34,9 +34,14 @@ metal there and explicit connections. A met4–met5 pair alone cannot feed met1
 cells. Extraction requires a connected grid whenever rails are disabled,
 obstructions are present or `skip_trim` is true, even with a false step override.
 
+SiPath adds a connection between the two ring layers if the grid does
+not already specify that pair. Inspect `pdn_grid.connects` for the full list
+sent to OpenROAD. A ring still needs a path to the cell supply layer.
+
 When the technology LEF is available locally, validation checks minimum widths
 and basic spacing, including the gap to the next stripe pair. Width-dependent,
 end-of-line and other detailed geometry rules still require signoff DRC.
+A warning identifies unavailable local LEF geometry and skipped minimum checks.
 
 SiPath generates a single CORE domain. Rename its two distinct nets with
 `supply_names` and map macro supplies with their pin patterns. Independent

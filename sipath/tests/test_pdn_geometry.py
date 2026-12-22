@@ -153,3 +153,42 @@ END met3
         self.d.supply_names = {"VDD": "short", "VSS": "short"}
         with self.assertRaises(ValueError):
             self.script()
+
+    def test_lightweight_pdk_without_local_lef(self):
+        from types import SimpleNamespace
+        self.d.pdn = PdnSpec(rail_layer="metal1", rail_width=0.2, straps=[], connects=[])
+        with self.assertWarnsRegex(UserWarning, "minimum width and spacing checks skipped"):
+            script = tcl.pdn(self.d, SimpleNamespace(power_pins=[]))
+        self.assertIn("-layer metal1 -width 0.2 -followpins", script)
+
+    def test_connect_each_ring_once(self):
+        p = self.d.pdn
+        p.rings, p.ring_layers = True, ["met5", "met4"]
+        line = "add_pdn_connect -grid grid -layers {met4 met5}"
+        self.assertEqual(self.script().count(line), 1)
+        self.assertEqual(p.connects, [("met1", "met4")])
+        p.connects.append(("met4", "met5"))
+        self.assertEqual(self.script().count(line), 1)
+        p.ring_layers = ["met2", "met3"]
+        p.connects.pop()
+        with self.assertRaisesRegex(ValueError, "cannot reach"):
+            self.script()
+
+    def test_grid_diagnostics(self):
+        self.d.macros = [Macro("ram", "ram.lef", grid_stripes=[Strap("met4", 2, 3)])]
+        with self.assertRaisesRegex(ValueError, "ram.grid_stripes.*pitch"):
+            self.script()
+        self.d.macros = []
+        self.d.pdn.connects = None
+        self.pdk.pdn_defaults["connects"] = [["met1", "met4"], ["met4", "met5"]]
+        self.d.is_core = True
+        with self.assertRaisesRegex(ValueError, "inherited from PDK"):
+            self.script()
+        self.d.pdn.connects = [("met1", "met4")]
+        self.d.pdn.straps = [Strap("met4", 1.6, 3.3)]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "t.lef"
+            path.write_text("Layer met4\n Type Routing ;\n Width 0.3 ;\n Spacing 0.3 ;\nEnd met4\n")
+            self.pdk.tech_lef = str(path)
+            with self.assertRaisesRegex(ValueError, "derived from pitch 3.3"):
+                self.script()

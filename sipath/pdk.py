@@ -280,7 +280,7 @@ def tracks_from_info(path: str) -> str:
     return "\n".join(out) + "\n"
 
 
-def tech_lef_geometry(path: str) -> dict:
+def tech_lef_geometry(path: str | None) -> dict:
     """Minimum wire sizes in microns from routing layers of a technology LEF.
 
     Respect MINWIDTH when WIDTH is a wider default. Take the smallest
@@ -297,6 +297,7 @@ def tech_lef_geometry(path: str) -> dict:
             w = line.rstrip(" ;").split()
             if not w:
                 continue
+            w[0] = w[0].upper()  # preserve layer names, fold keywords only
             if w[0] == "LAYER" and len(w) == 2 and not line.endswith(";"):
                 layer, routing, table = w[1], False, False
                 default = minimum = 0.0
@@ -307,12 +308,12 @@ def tech_lef_geometry(path: str) -> dict:
                 if routing:
                     rules[layer] = (minimum or default, min(gaps, default=0.0))
                 layer = None
-            elif w == ["TYPE", "ROUTING"]:
+            elif len(w) == 2 and w[0] == "TYPE" and w[1].upper() == "ROUTING":
                 routing = True
             elif routing:
                 if w[0] == "SPACINGTABLE":
                     table = True
-                elif table and w[0] == "WIDTH" and len(w) >= 3 and w[2] != "PRL":
+                elif table and w[0] == "WIDTH" and len(w) >= 3 and w[2].upper() != "PRL":
                     gaps.extend(float(gap) for gap in w[2:])
                 elif w[0] == "MINWIDTH" and len(w) == 2:
                     minimum = float(w[1])

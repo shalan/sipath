@@ -93,6 +93,9 @@ flow:                               # steps in order; each continues from the pr
 - step: signoff                     # or single checks: - step: drc, - step: lvs, - step: timing, ...
 ```
 
+See [Power-grid geometry](pdn-geometry.md) for stripe spacing, automatic
+ring connections and the supply checks enforced at extraction.
+
 A `flow:` list runs exactly the steps it names. Leaving out `physical` leaves
 the design without a power grid, taps or endcaps; leaving out `fill` skips
 metal fill, so signoff's density check judges the routed metal alone. The

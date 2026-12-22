@@ -604,7 +604,7 @@ def pdn(d: Design, pdk: Pdk, straps: list | None = None) -> str:
     ext = "" if extent == "core" else f" -extend_to_{extent}"
     for s in (p.straps if straps is None else straps):
         out.append(f"add_pdn_stripe -grid grid -layer {s.layer} -width {s.width} -pitch {s.pitch} -offset {s.offset}{pair(s)}{ext}")
-    for a, b in p.connects:
+    for a, b in p.effective_connects(pdk):
         out.append(f"add_pdn_connect -grid grid -layers {{{a} {b}}}")
     for m in d.macros:
         g = q("mg_" + m.inst)
