@@ -482,7 +482,7 @@ class Importer:
             record("PL_TARGET_DENSITY_PCT", min(100, util + 5 * padding + 10),
                    "Classic estimate in percent, measured utilization can change it. "
                    "SiPath place.density defaults to 0.55. Verify after placement.", True)
-        record("RT_MAX_LAYER", "met5", "Embedded target limits signals to met4.", True)
+        record("RT_MAX_LAYER", LAYERS[-1], f"Embedded target limits signals to {PROFILE['signal_bounds'][1]}.", True)
         if "PL_TIMING_DRIVEN" not in self.keys:
             self.translate("PL_TIMING_DRIVEN", False)
             record("PL_TIMING_DRIVEN", False, "step_defaults.place.timing_driven = false")
