@@ -12,6 +12,29 @@ class LiveRtl(unittest.TestCase):
     """RTL to signoff: Yosys lint + synthesis, a floorplan from the utilization
     with pins placed by the flow, PDK straps scaled to the small core."""
 
+    def test_gcd8_ordered_edges(self):
+        from sipath import designfile
+        from sipath.harness import parse_def_pins
+        wd = _workdir("gcd8_edges")
+        if not KEEP:
+            self.addCleanup(_rmtree, wd)
+        d, spec = designfile.load(os.path.join(os.path.dirname(__file__), "..", "examples", "gcd8.yaml"))
+        groups = [dict(region=edge+":10-65", pins=[f"{bus}[{i}]" for i in range(8)])
+                  for edge, bus in (("top", "result"), ("bottom", "b"), ("left", "a"))]
+        groups.append(dict(region="right:10-65", pins=["clk", "rst_n", "start", "done"]))
+        d.pin_placement = dict(min_distance=3, in_tracks=True, groups=groups)
+        f = designfile.run(d, wd, RUNNER, flow_steps=spec)
+        self.addCleanup(f.close)
+        _, _, pins = parse_def_pins(f.result("signoff").outputs["def_"])
+        rects = {p["name"]: p["rect"] for p in pins}
+        for g in groups:
+            axis = int(g["region"].startswith(("left", "right")))
+            positions = [rects[n][axis] for n in g["pins"]]
+            self.assertEqual(positions, sorted(set(positions)), g)
+        d.pin_placement["annealing"] = True
+        with self.assertRaisesRegex(ValueError, "annealing"):
+            d.resolve(f.pdk)
+
     def test_gcd8_rtl_to_signoff(self):
         from sipath import designfile
         wd = _workdir("gcd8")

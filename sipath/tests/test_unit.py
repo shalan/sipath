@@ -1579,7 +1579,7 @@ class Layers(unittest.TestCase):
     """The layers (docs/modules.md): core knows no tool, tools know no step, nothing below flows imports a
     flow, and library code imports the moved modules from sipath.tools (not their compatibility aliases)."""
     ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    CORE = {"scheduler", "params", "scores", "registry", "config", "report", "recipes", "toolchain", "fingerprint",
+    CORE = {"corner_policy", "scheduler", "params", "scores", "registry", "config", "report", "recipes", "toolchain", "fingerprint",
             "verdict", "convergence", "precheck_inventory"}
     MODEL = {"design", "pdk", "netlist", "lef", "heatmap", "sdc", "decks"}
     FLOWS = {"designfile", "mcp_server", "__main__", ""}  # "": the package's __init__ (its public API)
@@ -4856,6 +4856,9 @@ class UartExamples(unittest.TestCase):
             self.assertIn(flag, cmd)
         with self.assertRaises(ValueError):
             params.check("cts", {"sink_clustering_size": 0})
+
+
+from .pin_constraints_cases import PinConstraints
 
 
 class DesignFiles(unittest.TestCase):
@@ -9690,6 +9693,9 @@ class SignoffSpefCoverage(unittest.TestCase):
             for bad in ({}, {"typ": view.name}, dict(good, slow=view.name + ".missing")):
                 with self.subTest(bad=bad), self.assertRaisesRegex(SignoffError, "slow"):
                     _signoff_spefs(corners, bad)
+
+
+from .test_corner_policy import CornerPolicy
 
 
 class SignoffConstraints(unittest.TestCase):

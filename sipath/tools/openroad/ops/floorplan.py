@@ -27,11 +27,27 @@ def harness_clip_pins(s, script: str) -> int:
 
 
 def floorplan_die(s, pdk, design):
+    rules = design.row_rules or {}
+    requested = set(rules.get("additional_sites", [])) | set(rules.get("flip_sites", []))
+    if requested:
+        loaded = tcl_words(s.value(
+            "set names {}; foreach lib [[ord::get_db] getLibs] { "
+            "foreach site [$lib getSites] { lappend names [$site getName] } }; set names"))
+        missing = requested - set(loaded)
+        if missing:
+            raise ValueError(f"row_rules: sites missing from loaded LEFs {sorted(missing)}")
     s.run(tcl.floorplan_die(pdk, design))
+    if rules.get("obstructions"):
+        from . import db
+        dbu, die = db.dbu(s), db.die_box(s)
+        for box in rules["obstructions"]:
+            x, y, u, v = (round(n * dbu) for n in box)
+            if not (die[0] <= x < u <= die[2] and die[1] <= y < v <= die[3]):
+                raise ValueError(f"row_rules.obstructions {box} outside realized die or empty in DBU")
 
 
-def place_pins(s, pdk, random: bool = False):
-    s.run(tcl.place_pins(pdk, random=True) if random else tcl.place_pins(pdk))
+def place_pins(s, pdk, random: bool = False, options=None):
+    s.run(tcl.place_pins(pdk, random=random, options=options))
 
 
 def prune_rows(s, width_dbu: int) -> int:

@@ -72,6 +72,12 @@ def write_timing_model(s, lib: str, library_name: str, cell: str, scene: str | N
           f"-cell_name {q(cell)} {q(lib)}")
 
 
+def signal_directions(s) -> dict:
+    words = tcl_words(s.value("set o {}; foreach b [[ord::get_db_block] getBTerms] "
+                               "{ if {![[$b getNet] isSpecial]} { lappend o [$b getName] [$b getIoType] } }; set o"))
+    return dict(zip(words[::2], words[1::2]))
+
+
 def signal_ports(s) -> set[str]:
     """Top-level ports not on a special (supply) net."""
     return set(tcl_words(s.value("set o {}; foreach b [[ord::get_db_block] getBTerms] "
