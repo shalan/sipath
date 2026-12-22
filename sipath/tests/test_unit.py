@@ -1431,6 +1431,9 @@ END NETS
         self.assertIn("clearGuides", t)
 
 
+from .test_digital_rules import DigitalRules
+
+
 class TclGen(unittest.TestCase):
     def test_repeated_macro_instances_load_and_count_one_library_view(self):
         from sipath import synth

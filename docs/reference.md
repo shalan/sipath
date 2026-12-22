@@ -70,6 +70,11 @@ YAML or JSON; relative paths are relative to the file. Keys not listed are error
 | `macro_channel` | number |  | space between facing macros (um) |
 | `macro_pin_clearance` | number |  | space in front of macro edges with signal pins (um) |
 | `analog_guard` | number |  | extra space around analog macros (um) |
+| `clock_min_layer` | str |  | Clock route floor, defaults to PDK within signal range |
+| `clock_max_layer` | str |  | Clock route ceiling, defaults to signal ceiling |
+| `routing_obstructions` | list[object] |  | Persistent blockages installed before digital routing |
+| `digital_ndrs` | list[object] |  | Non-default rules for digital nets |
+| `global_routing` | object |  | Global digital route settings |
 | `layer_adjustments` | dict |  | layer -> global-route capacity reduction (over the PDK's) |
 | `dont_use` | list[str] |  | more cell patterns never used |
 | `allow_excluded` | list[str] |  | PDK-excluded cells used on purpose (waivers) |
@@ -229,6 +234,31 @@ YAML or JSON; relative paths are relative to the file. Keys not listed are error
 | `origin` | point | yes | lower-left of the structure (um) |
 | `stage_gap` | int |  | sites between stage columns (slices) |
 | `rows_per_slice` | int |  | rows per slice (slices) |
+
+### routing_obstructions
+
+| key | type | required | description |
+|---|---|---|---|
+| `layer` | str | yes | Active routing layer |
+| `box` | box | yes | Rectangle (um) |
+
+### digital_ndrs
+
+| key | type | required | description |
+|---|---|---|---|
+| `name` | str | yes | Unique rule identifier |
+| `nets` | list[str] | yes | Net names, * matches any substring including bus indices |
+| `width` | dict |  | Layer to width (um) |
+| `spacing` | dict |  | Layer to spacing (um) |
+| `vias` | list[str] |  | Named vias |
+
+### global_routing
+
+| key | type | required | description |
+|---|---|---|---|
+| `macro_extension` | int |  | Extra macro blockage in GCells |
+| `congestion_iterations` | int |  | Overflow iterations (default 50) |
+| `allow_congestion` | bool |  | Continue global route on overflow, keep DRC gates |
 
 ### config
 

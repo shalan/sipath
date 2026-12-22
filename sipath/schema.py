@@ -264,6 +264,20 @@ DESIGN = {
     "macro_channel": F("number", "space between facing macros (um)"),
     "macro_pin_clearance": F("number", "space in front of macro edges with signal pins (um)"),
     "analog_guard": F("number", "extra space around analog macros (um)"),
+    "clock_min_layer": F("str", "Clock route floor, defaults to PDK within signal range"),
+    "clock_max_layer": F("str", "Clock route ceiling, defaults to signal ceiling"),
+    "routing_obstructions": F("list[object]", "Persistent blockages installed before digital routing", fields={
+        "layer": F("str", "Active routing layer", required=True),
+        "box": F("box", "Rectangle (um)", required=True)}),
+    "digital_ndrs": F("list[object]", "Non-default rules for digital nets", fields={
+        "name": F("str", "Unique rule identifier", required=True),
+        "nets": F("list[str]", "Net names, * matches any substring including bus indices", required=True),
+        "width": F("dict", "Layer to width (um)"), "spacing": F("dict", "Layer to spacing (um)"),
+        "vias": F("list[str]", "Named vias")}),
+    "global_routing": F("object", "Global digital route settings", fields={
+        "macro_extension": F("int", "Extra macro blockage in GCells"),
+        "congestion_iterations": F("int", "Overflow iterations (default 50)"),
+        "allow_congestion": F("bool", "Continue global route on overflow, keep DRC gates")}),
     "layer_adjustments": F("dict", "layer -> global-route capacity reduction (over the PDK's)"),
     "dont_use": F("list[str]", "more cell patterns never used"),
     "allow_excluded": F("list[str]", "PDK-excluded cells used on purpose (waivers)"),

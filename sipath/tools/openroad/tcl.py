@@ -744,6 +744,11 @@ def routing_layers(d: Design, pdk: Pdk | None = None, margin: float = 0.0) -> st
         lo = max(pdk.layer_index(cmin), pdk.layer_index(d.min_route_layer))
         if lo <= pdk.layer_index(d.max_route_layer):  # clock nets from the PDK's clock layer up
             clk = f"{pdk.layers[lo]}-{d.max_route_layer}"
+    if d.clock_min_layer is not None or d.clock_max_layer is not None:
+        if pdk is None:
+            raise ValueError("explicit clock bounds need a PDK")
+        low, high = d.route_limits(pdk)
+        clk = f"{low}-{high}"
     out = [f"set_routing_layers -signal {rng} -clock {clk}"]
     adj = dict(getattr(pdk, "layer_adjustments", {}) or {})
     adj.update(d.layer_adjustments)
@@ -799,10 +804,10 @@ foreach net [[ord::get_db_block] getNets] {
 """
 
 
-def global_route_digital(congestion_report: str) -> str:
+def global_route_digital(congestion_report: str, flags=" -congestion_iterations 50") -> str:
     """Global route of every non-special signal net, with a congestion report."""
     return (DIGITAL_NETS + "::flow_route_nets $::flow_digital\n"
-            f"global_route -congestion_iterations 50 -congestion_report_file {q(congestion_report)}")
+            f"global_route{flags} -congestion_report_file {q(congestion_report)}")
 
 
 def detailed_route_only(drc_report: str, iters: int = 64) -> str:

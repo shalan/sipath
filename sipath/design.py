@@ -211,6 +211,11 @@ class Design:
     extra_lefs: list[str] = field(default_factory=list)
     extra_libs: list[str] = field(default_factory=list)
     is_core: bool = False  # DESIGN_IS_CORE
+    clock_min_layer: str | None = field(default=None, kw_only=True)
+    clock_max_layer: str | None = field(default=None, kw_only=True)
+    routing_obstructions: list = field(default_factory=list, kw_only=True)
+    digital_ndrs: list = field(default_factory=list, kw_only=True)
+    global_routing: dict = field(default_factory=dict, kw_only=True)
     min_route_layer: str = ""
     max_route_layer: str = ""  # default: the PDK's core or embedded-macro top layer
     pdn: PdnSpec = field(default_factory=PdnSpec)
@@ -335,6 +340,8 @@ class Design:
             self.min_route_layer = pdk.min_layer
         if not self.max_route_layer:
             self.max_route_layer = pdk.max_layer_core if self.is_core else pdk.max_layer_macro
+        if self.clock_min_layer is not None or self.clock_max_layer is not None or self.routing_obstructions or self.digital_ndrs or self.global_routing:
+            self.route_limits(pdk)
         p = self.pdn
         if p.rail_layer is None:
             p.rail_layer = pd.get("rail_layer", pdk.layers[0])
@@ -401,6 +408,55 @@ class Design:
                 files.append(m.lib)
             files += [f for f in (m.gds, m.cdl) if f]
         return files
+
+    def route_limits(self, pdk):
+        """Resolve independent ranges. Digital shapes must respect signal routing bounds."""
+        from math import isfinite
+        layers = list(pdk.layers)
+        lo = self.min_route_layer
+        hi = self.max_route_layer
+        cmin = self.clock_min_layer
+        cmax = self.clock_max_layer if self.clock_max_layer is not None else hi
+        top = pdk.max_layer_core if self.is_core else pdk.max_layer_macro
+        if cmin is None:
+            preferred = getattr(pdk, "clock_min_layer", None)
+            cmin = lo
+            if preferred in layers and lo in layers and cmax in layers:
+                if layers.index(lo) <= layers.index(preferred) <= layers.index(cmax):
+                    cmin = preferred
+        for a, b in ((lo, hi), (cmin, cmax)):
+            if (a not in layers or b not in layers or not
+                    layers.index(pdk.min_layer) <= layers.index(a) <= layers.index(b) <= layers.index(top)):
+                raise ValueError(f"invalid routing range {a}-{b}, allowed {pdk.min_layer}-{top}")
+        signals = layers[layers.index(lo):layers.index(hi)+1]
+        clocks = layers[layers.index(cmin):layers.index(cmax)+1]
+        for obs in self.routing_obstructions:
+            rect = obs["box"]
+            if (obs["layer"] not in signals + clocks or len(rect) != 4
+                    or any(type(v) not in (float, int) or not isfinite(v) for v in rect)
+                    or rect[0] >= rect[2] or rect[1] >= rect[3]):
+                raise ValueError("routing_obstructions needs an active layer and an ordered box in microns")
+        names = {"ANALOG", "ASUPPLY"}
+        for rule in self.digital_ndrs:
+            name = rule["name"]
+            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) or name in names:
+                raise ValueError(f"bad or duplicate digital rule name {name}")
+            names.add(name)
+            if not rule["nets"] or any(not isinstance(n, str) or not n.strip() for n in rule["nets"]):
+                raise ValueError(f"{name} needs net selectors")
+            if not (rule.get("width") or rule.get("spacing")):
+                raise ValueError(f"{name} needs layer widths or spacings")
+            for arg in ("width", "spacing"):
+                for layer, v in rule.get(arg, {}).items():
+                    if layer not in signals or type(v) not in (int, float) or not isfinite(v) or v <= 0:
+                        raise ValueError(f"invalid digital_ndrs {arg} for {layer}")
+            if any(not isinstance(v, str) or not v.strip() for v in rule.get("vias", [])):
+                raise ValueError(f"invalid vias for {name}")
+        for k, minimum in (("macro_extension", 0), ("congestion_iterations", 1)):
+            x = self.global_routing.get(k, minimum)
+            if type(x) is not int or x < minimum:
+                raise ValueError(f"global_routing.{k} must be an integer >= {minimum}")
+        return cmin, cmax
 
     def net(self, name: str) -> str:
         """A supply net's name in this design (supply_names applied)."""
