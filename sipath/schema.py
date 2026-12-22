@@ -400,7 +400,7 @@ def validate(data: dict, required: bool = True) -> None:
         for k in ("floorplan_def", "die", "core_utilization"):
             if data.get(k) is not None:
                 errors.append(f"{k}: not allowed with harness (the frame's wrapper template sets it)")
-    if not errors and any(k in data for k in ("core_margins", "core_area", "row_rules")):
+    if not errors and any(k in data for k in ("core_margin", "core_margins", "core_area", "row_rules")):
         from .design import Design
         if sum(data.get(k) is not None for k in ("core_margin", "core_margins", "core_area")) > 1:
             errors.append("choose one of core_margin, core_margins and core_area")
@@ -408,8 +408,6 @@ def validate(data: dict, required: bool = True) -> None:
                 "floorplan_def", "harness", "row_rules")
         try:
             Design("", "", None, "", "macro", **{k: data[k] for k in keys if k in data}).core_geometry()
-            if not data.get("macros") and {"halo_x", "halo_y"} & set(data.get("row_rules") or {}):
-                errors.append("row_rules.halo_x and halo_y require macros")
         except (TypeError, ValueError) as e:
             errors.append(f"core geometry: {e}")
     for k, m in enumerate(data.get("macros") or []):

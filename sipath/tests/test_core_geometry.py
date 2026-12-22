@@ -77,7 +77,8 @@ class CoreGeometry(unittest.TestCase):
 
         for message, kw in [
             ("core_margins", dict(die=[0, 0, 10, 10], core_margins=self.m)),
-            ("require macros", dict(row_rules=dict(halo_x=2))),
+            ("core_margin: no positive", dict(core_margin=6, die=[0, 0, 10, 10])),
+            ("core_margin: no positive", dict(core_margin=6, die=[0, 0, 10, 10], row_rules={"min_width": 1})),
             ("obstructions", dict(core_utilization=0.35, row_rules=dict(obstructions=[[5, 8, 3, 4]]))),
         ]:
             with self.assertRaisesRegex(ValueError, message):
@@ -114,3 +115,28 @@ class CoreGeometry(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "removed all rows"):
                 floorplan(ctx)
             self.assertIn("< 35000", ctx.session.value.call_args.args[0])
+
+    def test_legacy_halos_warn_without_changing_floorplan(self):
+        data = dict(self.base, core_utilization=0.35, row_rules=dict(halo_x=4, halo_y=5))
+        schema.validate(data)
+        d = designfile.design_from_dict(data, ".")
+        with self.assertWarnsRegex(UserWarning, "halo_x.*halo_y.*no macros"):
+            d.resolve(self.pdk)
+        self.assertEqual(tcl.floorplan_die(self.pdk, d), self.emit(core_utilization=0.35))
+        with self.assertRaisesRegex(ValueError, "halo_y"):
+            schema.validate(dict(data, row_rules=dict(halo_y=-1)))
+
+    def test_mixed_case_site_declarations(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from sipath.lef import site_names
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "cells.lef"
+            path.write_text("Site CoreSite   # declaration\n  CLASS CORE ;\nEND CoreSite\n"
+                            "site OtherSite\nEND OtherSite\nSite reference ;\n")
+            self.assertEqual(site_names((path,)), {"CoreSite", "OtherSite"})
+            self.pdk.cell_lef = self.pdk.tech_lef = str(path)
+            d = designfile.design_from_dict(dict(self.base, core_utilization=0.35,
+                                                 row_rules=dict(additional_sites=["coresite"])), ".")
+            with self.assertRaisesRegex(ValueError, "unknown LEF sites.*coresite"):
+                d.resolve(self.pdk)
