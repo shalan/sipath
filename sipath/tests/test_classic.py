@@ -85,7 +85,6 @@ class ClassicImport(unittest.TestCase):
         self.assertEqual(r["design"]["macros"][0]["orient"], "MXR90")
 
     def test_stage_policy_and_physical_controls(self):
-        from sipath import params, schema
         from sipath.classic import PROFILE
         names = list(PROFILE["corners"])
         result = self.inspect(RSZ_CORNERS=names[:1], CTS_CORNERS=names, MAX_SLEW_VIOLATION_CORNERS=[""],
@@ -101,11 +100,12 @@ class ClassicImport(unittest.TestCase):
         self.assertEqual(d["pin_placement"]["min_distance"], 3)
         self.assertEqual(d["core_margins"]["left"], 5.98)
         self.assertIn("Grid connectivity", report_html(result))
-        if ({"core_margins", "global_routing", "pin_placement"} <= set(schema.DESIGN)
-                and "spacing" in schema.STRAP and "analysis_corners" in params.DECLARED["cts"]):
-            self.assertFalse(result["errors"])
-        else:
-            self.assertTrue(result["errors"])
+        self.assertEqual(d["pdn"]["straps"][0]["spacing"], 1.7)
+        self.assertEqual(d["global_routing"]["macro_extension"], 1)
+        # Translation is independent of the destination version. The target schema
+        # owns feature admission, including stages supplied by other changes.
+        self.assertEqual(d["clock_min_layer"], "met1")
+        self.assertEqual(d["clock_max_layer"], "met4")
 
     def test_multiclock_macro(self):
         (self.src / "ram.lef").touch()
@@ -122,3 +122,67 @@ class ClassicImport(unittest.TestCase):
                     dict(TIMING_VIOLATION_CORNERS=["no_match*"]), dict(PDN_MULTILAYER=False, PDN_VPITCH=1),
                     dict(RT_CLOCK_MIN_LAYER="met4", RT_CLOCK_MAX_LAYER="met3")]:
             self.assertTrue(self.inspect(**bad)["errors"], bad)
+
+    def test_classic_relative_defaults_and_grid_gate(self):
+        self.cfg.pop("FP_SIZING")
+        self.cfg.pop("FP_CORE_UTIL")
+        self.cfg.pop("PL_TIMING_DRIVEN")
+        r = self.inspect(DIE_AREA=[0, 0, 80, 80])
+        self.assertIn("LibreLane ignores DIE_AREA", str(r["errors"]))
+        self.assertNotIn("die", r["design"])
+        self.assertEqual(self.cli("--output", self.out), 1)
+        r = self.inspect()
+        self.assertEqual(r["errors"], [])
+        d = r["design"]
+        self.assertEqual(d["core_utilization"], 0.5)
+        self.assertEqual(d["core_margins"], dict(top=10.88, bottom=10.88, left=5.52, right=5.52))
+        self.assertFalse(d["step_defaults"]["place"]["timing_driven"])
+        self.assertTrue(d["step_defaults"]["extract"]["require_grid_connected"])
+        self.assertIn("PDN_MULTILAYER", {i["key"] for i in r["defaults"] if i["status"] == "different default"})
+        self.assertFalse(self.inspect(FP_SIZING="absolute", DIE_AREA=[0, 0, 80, 80])["errors"])
+        self.assertFalse(self.inspect(FP_PDN_CHECK_NODES=True)["errors"])
+
+    def test_mapping_needs_validation(self):
+        for bad, part in [
+            (dict(CLOCK_NET="ref::$CLOCK_PORT"), "resolve"),
+            (dict(VERILOG_DEFINES=["FOO=expr::2+2"]), "resolve"),
+            (dict(MACROS={"mem": {"lef": ["pdk_dir::mem.lef"]}}), "resolve"),
+            (dict(CLOCK_PORT=["refg::clk"]), "resolve"),
+            (dict(PL_TIMING_DRIVEN=0), "expected bool"),
+            (dict(PDN_CORE_RING=True, PDN_MULTILAYER=False), "requires PDN_MULTILAYER"),
+            (dict(RUN_ANTENNA_REPAIR=False), "diode"),
+            (dict(ERROR_ON_PDN_VIOLATIONS=False), "waived")]:
+            r = self.inspect(**bad)
+            self.assertIn(part, str(r["errors"]), bad)
+            self.assertNotIn("mapped", {item["status"] for item in r["settings"]})
+
+    def test_cli_preflight(self):
+        self.inspect()
+        unused = self.root / "unused.json"
+        self.out.touch()
+        self.assertEqual(self.cli("--report", unused, "--output", self.out), 2)
+        self.assertFalse(unused.exists())
+        self.assertEqual(self.cli("--report", unused, "--output", unused), 2)
+        self.assertEqual(self.cli("--output", self.root/"missing"/"d.yaml"), 2)
+        self.assertEqual(self.cli("--pdk", "unsupported"), 2)
+        self.path.write_text("DESIGN_NAME: d")
+        with self.assertRaisesRegex(ValueError, "only JSON"):
+            read(self.path)
+
+    def test_order_and_template_translation(self):
+        cfg = self.src / "io.cfg"
+        cfg.write_text("#N\nbus\\[1\\]\nbus\\[0\\]\n#E\nclk\n")
+        r = self.inspect(FP_PIN_ORDER_CFG="io.cfg", ERRORS_ON_UNMATCHED_IO="both")
+        pins = r["design"]["pin_placement"]
+        self.assertEqual(pins["groups"][0], dict(region="top:*", pins=["bus[1]", "bus[0]"]))
+        self.assertTrue(pins["require_all_ports"])
+        r = self.inspect(IO_PIN_ORDER_CFG="io.cfg", IO_PIN_PLACEMENT_MODE="annealing")
+        self.assertIn("reverse", str(r["errors"]))
+        cfg.write_text("#N\nbus.*")
+        self.assertIn("literal", str(self.inspect(FP_PIN_ORDER_CFG="io.cfg")["errors"]))
+        self.cfg.pop("FP_CORE_UTIL")
+        (self.src / "template.def").write_text("ROW row site 0 0 N DO 10 BY 1 STEP 460 0 ;\n")
+        r = self.inspect(FP_DEF_TEMPLATE="template.def", FP_TEMPLATE_MATCH_MODE="permissive",
+                         FP_TEMPLATE_COPY_POWER_PINS=True)
+        self.assertEqual(r["design"]["pin_placement"], dict(strict=False, copy_power_pins=True))
+        self.assertTrue(r["design"]["floorplan_def"].endswith("template.def"))

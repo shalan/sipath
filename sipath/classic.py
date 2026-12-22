@@ -22,7 +22,8 @@ from . import params, schema
 from .synth import clock_period_ps
 
 ALIASES = {"FP_PDN_MULTILAYER": "PDN_MULTILAYER", "ROUTING_CORES": "DRT_THREADS",
-           "DESIGN_IS_CORE": "PDN_MULTILAYER"}
+           "DESIGN_IS_CORE": "PDN_MULTILAYER", "FP_PIN_ORDER_CFG": "IO_PIN_ORDER_CFG",
+           "FP_PDN_CHECK_NODES": "ERROR_ON_PDN_VIOLATIONS", "QUIT_ON_PDN_VIOLATIONS": "ERROR_ON_PDN_VIOLATIONS"}
 FILES = {"VERILOG_FILES": "rtl", "VERILOG_INCLUDE_DIRS": "rtl_includes", "EXTRA_LEFS": "extra_lefs",
          "EXTRA_LIBS": "extra_libs", "PNR_SDC_FILE": "sdc", "SIGNOFF_SDC_FILE": "signoff_sdc"}
 PROFILE = json.loads((Path(__file__).parent / "pdks/imports/classic.json").read_text())
@@ -61,7 +62,10 @@ def read(path):
                 raise ValueError(f"duplicate JSON key {k}")
             obj[k] = v
         return obj
-    obj = json.loads(Path(path).read_text(encoding="utf-8"), object_pairs_hook=unique)
+    try:
+        obj = json.loads(Path(path).read_text(encoding="utf-8"), object_pairs_hook=unique)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"{path}: only JSON is supported, {exc}") from exc
     if not isinstance(obj, dict):
         raise ValueError(f"{path}: expected a JSON object")
     json.dumps(obj, allow_nan=False)
@@ -91,6 +95,42 @@ def rectangle(value):
     return values
 
 
+def reject_expressions(value):
+    if isinstance(value, str) and re.search(r"(?:refg?|expr|pdk_dir)::", value):
+        raise ValueError("resolve ref::, refg::, expr:: and pdk_dir:: before importing")
+    if isinstance(value, dict):
+        for k, v in value.items():
+            reject_expressions(k)
+            reject_expressions(v)
+    if isinstance(value, list):
+        for v in value:
+            reject_expressions(v)
+
+
+def order_groups(path):
+    """Accept only literal names and escaped numeric bus subscripts. Never run user regexps."""
+    sides = {"#N": "top", "#E": "right", "#S": "bottom", "#W": "left"}
+    groups, seen, edge = {}, set(), None
+    for line in Path(path).read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith("//"):
+            continue
+        if line in sides:
+            edge = sides[line]
+            groups.setdefault(edge, [])
+            continue
+        if not edge or not re.fullmatch(r"[A-Za-z_]\w*(?:\\\[\d+\\\])?", line):
+            raise ValueError(f"review pin-order syntax {line!r}, only literal names and escaped bus bits supported")
+        name = line.replace("\\", "")
+        if name in seen:
+            raise ValueError(f"duplicate IO pin {name}")
+        seen.add(name)
+        groups[edge].append(name)
+    if not seen:
+        raise ValueError("empty pin-order file")
+    return [dict(region=edge + ":*", pins=pins) for edge, pins in groups.items() if pins]
+
+
 class Importer:
     def __init__(self, source, output=None, resolved=None, pdk=None):
         self.base = Path(source).absolute().parent
@@ -101,6 +141,7 @@ class Importer:
         self.rows = {}
         self.errors = []
         self.notes = []
+        self.defaults = []
         self.data = {"mode": "macro", "pdk": pdk or self.raw.get("PDK") or self.resolved.get("PDK") or PROFILE["pdk"]}
         self.notes.append("Embedded block on the selected profile. Review the target PDK, boundary drive/load, "
                           "placement density, clock layers, grid fitting, optimization corners and signoff checks.")
@@ -217,6 +258,9 @@ class Importer:
             d["macros"] = self.macros(value)
             return "macros"
         if key in ("DIE_AREA", "CORE_AREA"):
+            if self.get("FP_SIZING", "relative") != "absolute":
+                raise ValueError(f"LibreLane ignores {key} with relative sizing (the default). "
+                                 "Remove the ignored value or explicitly choose FP_SIZING absolute.")
             field = "die" if key == "DIE_AREA" else "core_area"
             d[field] = rectangle(value)
             return field
@@ -243,6 +287,44 @@ class Importer:
                 raise ValueError("unknown routing layer")
             d[BOUNDS[key]] = value
             return BOUNDS[key]
+        if key == "RUN_ANTENNA_REPAIR" and value is not True:
+            raise ValueError("Classic retains detailed-route diode repair. Review repair stage scope.")
+        if key == "ERROR_ON_PDN_VIOLATIONS":
+            if value is not True:
+                raise ValueError("a disconnected grid cannot be waived on import")
+            return "step_defaults.extract.require_grid_connected"
+        if key == "PDN_CORE_RING" and value and self.get("PDN_MULTILAYER") is False:
+            raise ValueError("a core ring requires PDN_MULTILAYER")
+        if key == "FP_DEF_TEMPLATE":
+            path = self.paths(value, single=True)
+            if not re.search(r"(?m)^\s*ROW\s+", (self.dest / path).read_text()):
+                raise ValueError("supply a complete floorplan DEF with rows for SiPath")
+            d["floorplan_def"] = path
+            cfg = d.setdefault("pin_placement", {})
+            cfg["strict"] = self.get("FP_TEMPLATE_MATCH_MODE", "strict") == "strict"
+            cfg["copy_power_pins"] = self.get("FP_TEMPLATE_COPY_POWER_PINS", False)
+            return "floorplan_def, pin_placement"
+        if key in ("FP_TEMPLATE_COPY_POWER_PINS", "FP_TEMPLATE_MATCH_MODE"):
+            if "FP_DEF_TEMPLATE" not in self.keys:
+                raise ValueError("template controls require FP_DEF_TEMPLATE")
+            if key == "FP_TEMPLATE_MATCH_MODE" and value not in ("strict", "permissive"):
+                raise ValueError("use strict or permissive template matching")
+            return "pin_placement." + ("strict" if key.endswith("MODE") else "copy_power_pins")
+        if key == "ERRORS_ON_UNMATCHED_IO":
+            if "IO_PIN_ORDER_CFG" not in self.keys:
+                raise ValueError("requires a pin-order file")
+            return "pin_placement.strict, pin_placement.require_all_ports"
+        if key == "IO_PIN_ORDER_CFG":
+            if self.get("IO_PIN_PLACEMENT_MODE") == "annealing":
+                raise ValueError("annealing may reverse ordered pins")
+            policy = self.get("ERRORS_ON_UNMATCHED_IO", "unmatched_design")
+            if policy not in ("both", "none", "unmatched_cfg", "unmatched_design"):
+                raise ValueError("invalid unmatched IO policy")
+            cfg = d.setdefault("pin_placement", {})
+            cfg["groups"] = order_groups(self.dest / self.paths(value, single=True))
+            cfg["strict"] = policy in ("both", "unmatched_cfg")
+            cfg["require_all_ports"] = policy in ("both", "unmatched_design")
+            return "pin_placement.groups"
         if key in ("RUN_FILL_INSERTION", "RUN_DRT") and value is not True:
             raise ValueError("disabling fillers or detailed routing requires a reviewed custom flow")
         if key == "RUN_FILL_INSERTION":
@@ -324,6 +406,7 @@ class Importer:
                 value = number(value) / 100
             if arg == "threads":
                 self.notes.append("The thread budget covers the entire digital route step.")
+            params.check(step, {arg: value})
             d.setdefault("step_defaults", {}).setdefault(step, {})[arg] = value
             return f"step_defaults.{step}.{arg}"
         if key == "PDN_MULTILAYER":
@@ -344,6 +427,7 @@ class Importer:
         raise ValueError("no verified mapping, review this setting")
 
     def grid(self):
+        self.data.setdefault("step_defaults", {}).setdefault("extract", {})["require_grid_connected"] = True
         if "PDN_MULTILAYER" not in self.keys:
             return
         layers = [("V", "VERTICAL", *PROFILE["vertical"])]
@@ -361,21 +445,41 @@ class Importer:
             stripe = {"layer": layer}
             for attr, default in (("width", PROFILE["width"]), ("pitch", pitch), ("offset", offset), ("spacing", PROFILE["spacing"])):
                 key = "PDN_" + axis + attr.upper()
-                if attr == "spacing" and attr not in schema.STRAP:
-                    self.errors.append("pdn.straps.spacing is required to preserve the Classic grid")
                 stripe[attr] = number(self.get(key, default), zero=attr == "offset")
             if stripe["pitch"] <= 2 * stripe["width"] + stripe["spacing"]:
                 raise ValueError(f"{layer}: pitch cannot accommodate stripe pair and spacing")
             pdn["connects"].append([prev, layer])
             pdn["straps"].append(stripe)
             prev = layer
-        if "starts_with" in schema.PDN:
-            pdn["starts_with"] = "POWER"
-            pdn["pin_layers"] = [s["layer"] for s in pdn["straps"]] if self.get("PDN_ENABLE_PINS", True) else []
-        d = self.data
-        d.setdefault("step_defaults", {}).setdefault("extract", {})["require_grid_connected"] = True
+        pdn["starts_with"] = "POWER"
+        pdn["pin_layers"] = [s["layer"] for s in pdn["straps"]] if self.get("PDN_ENABLE_PINS", True) else []
         self.notes.append("The translated grid must pass the extraction connectivity check on every supply net.")
         self.notes.append("Profile defaults supplied for omitted stripe dimensions. Verify the realized grid in DEF.")
+
+    def apply_defaults(self):
+        d = self.data
+        def record(key, source, target, changed=False):
+            if key not in self.keys:
+                self.defaults.append(dict(key=key, value=source, status="different default" if changed else "defaulted",
+                                          detail=target))
+
+        if "floorplan_def" not in d:
+            record("FP_SIZING", "relative", "relative sizing")
+            if "die" not in d:
+                record("FP_CORE_UTIL", 50, "core_utilization = 0.5")
+            if not any(k in d for k in ("core_margin", "core_margins", "core_area")):
+                for key, side in MARGINS.items():
+                    mult = 4 if side in ("top", "bottom") else 12
+                    self.translate(key, mult)
+                    record(key, mult, f"core_margins.{side} = {d['core_margins'][side]} um")
+        if "PL_TIMING_DRIVEN" not in self.keys:
+            self.translate("PL_TIMING_DRIVEN", False)
+            record("PL_TIMING_DRIVEN", False, "step_defaults.place.timing_driven = false")
+        record("ERROR_ON_PDN_VIOLATIONS", True, "step_defaults.extract.require_grid_connected = true")
+        record("PDN_MULTILAYER", True, "Embedded target uses the single-layer PDK grid. Verify topology.", True)
+        for key in ("RSZ_CORNERS", "CTS_CORNERS"):
+            record(key, list(PROFILE["corners"]), "Target optimization subset " +
+                   ", ".join(PROFILE["optimize_corners"]) + ". Signoff retains all views.", True)
 
     def check(self):
         d = self.data
@@ -392,16 +496,17 @@ class Importer:
                 self.errors.append("supply all four site-based margins")
             elif len(set(margins.values())) == 1:
                 d["core_margin"] = next(iter(d.pop("core_margins").values()))
-            elif "core_margins" not in schema.DESIGN:
-                self.errors.append("independent core_margins required, refusing a scalar approximation")
         if "core_area" in d and (margins or "die" not in d):
             self.errors.append("CORE_AREA requires DIE_AREA and excludes margins")
-        if ("die" in d) == ("core_utilization" in d):
-            self.errors.append("specify exactly one of DIE_AREA and FP_CORE_UTIL")
-        if self.get("FP_SIZING", "absolute" if "die" in d else "relative") == "absolute" and "die" not in d:
-            self.errors.append("absolute sizing requires DIE_AREA")
-        if self.get("FP_SIZING") == "relative" and "die" in d:
-            self.errors.append("relative sizing conflicts with DIE_AREA")
+        if "floorplan_def" in d:
+            if any(key in d for key in ("die", "core_area", "core_utilization", "core_margin", "core_margins")):
+                self.errors.append("review sizing conflicts with the template-owned floorplan")
+        elif self.get("FP_SIZING", "relative") == "absolute":
+            if "die" not in d or "core_utilization" in d:
+                self.errors.append("absolute sizing requires DIE_AREA and excludes FP_CORE_UTIL")
+        else:
+            d.setdefault("core_utilization", 0.5)
+        self.apply_defaults()
         supplies = d.get("supply_names", {})
         if supplies.get("VDD", "VDD") == supplies.get("VSS", "VSS"):
             self.errors.append("power and ground must be distinct")
@@ -409,9 +514,8 @@ class Importer:
         low, high = d.get("min_route_layer", PROFILE["signal_bounds"][0]), d.get("max_route_layer", PROFILE["signal_bounds"][1])
         if LAYERS.index(low) > LAYERS.index(high):
             self.errors.append("reversed signal routing range")
-        if "clock_min_layer" in schema.DESIGN:
-            d.setdefault("clock_min_layer", low)
-            d.setdefault("clock_max_layer", high)
+        d.setdefault("clock_min_layer", low)
+        d.setdefault("clock_max_layer", high)
         if LAYERS.index(d.get("clock_min_layer", low)) > LAYERS.index(d.get("clock_max_layer", high)):
             self.errors.append("reversed clock routing range")
         if any(LAYERS.index(layer) > LAYERS.index(PROFILE["signal_bounds"][1])
@@ -459,7 +563,7 @@ class Importer:
         add("Routing ranges", list(BOUNDS), {k: d.get(k, "PDK default") for k in BOUNDS.values()})
         add("Power grid (um, verify realized stripes and vias)", ["PDN_MULTILAYER", "PDN_VSPACING",
             "PDN_HSPACING", "PDN_ENABLE_PINS", "PDN_VWIDTH", "PDN_HWIDTH"], grid or "PDK default")
-        add("Grid connectivity", ["PDN_CHECK_NODES"], steps.get("extract", {}).get("require_grid_connected", False))
+        add("Grid connectivity", ["ERROR_ON_PDN_VIOLATIONS", "FP_PDN_CHECK_NODES"], steps.get("extract", {}).get("require_grid_connected", False))
         add("Pin geometry (verify final LEF)", [k for k in source if k.startswith("IO_PIN_")],
             d.get("pin_placement", "PDK and tool defaults"))
         return rows
@@ -467,8 +571,9 @@ class Importer:
     def run(self):
         for name, row in self.rows.items():
             try:
+                reject_expressions(row["value"])
                 target = self.translate(row["canonical"], row["value"])
-                row.update(status="mapped", detail=target)
+                row.update(status="proposed", detail=target)
             except (ValueError, OSError, TypeError, OverflowError) as exc:
                 row.update(status="review", detail=str(exc))
                 self.errors.append(f"{name}: {exc}")
@@ -476,6 +581,9 @@ class Importer:
             self.check()
         except (ValueError, OSError, TypeError, OverflowError, KeyError) as exc:
             self.errors.append(str(exc))
+        if not self.errors:
+            for row in self.rows.values():
+                row["status"] = "mapped"
         for key, value in self.resolved.items():
             if key in self.keys:
                 self.rows[self.keys[key]]["resolved"] = value
@@ -483,7 +591,8 @@ class Importer:
                 self.rows[key] = dict(key=key, value=value, status="context",
                                       detail="Resolved snapshot only, no design override")
         return {"source": "LibreLane Classic", "settings": list(self.rows.values()),
-                "design": self.data, "errors": self.errors, "notes": self.notes, "comparison": self.comparison()}
+                "design": self.data, "errors": self.errors, "notes": self.notes, "defaults": self.defaults,
+                "comparison": self.comparison()}
 
 
 def report_html(result):
@@ -491,7 +600,7 @@ def report_html(result):
         return html.escape(str(val))
     table = "".join("<tr>" + "".join(f"<td>{escape(v)}</td>" for v in
                     (row["key"], json.dumps(row["value"]), row["status"], row["detail"])) + "</tr>"
-                    for row in result["settings"])
+                    for row in result["settings"] + result["defaults"])
     return ("<!doctype html><meta charset=utf-8><title>Classic migration</title>"
             "<style>body{font:15px system-ui;margin:3%}table{border-collapse:collapse;width:100%}"
             "td,th{border:1px solid #ccd5db;padding:8px;overflow-wrap:anywhere}th{background:#daeef4}</style>"
@@ -507,17 +616,27 @@ def report_html(result):
 def command(source, opts):
     output, report = opts.get("--output"), opts.get("--report")
     try:
+        if opts.get("--pdk", PROFILE["pdk"]) != PROFILE["pdk"]:
+            raise ValueError(f"only the {PROFILE['pdk']} / {PROFILE['scl']} import profile is supported")
+        destinations = [Path(p) for p in (report, output) if p is not None]
+        if len(set(p.resolve() for p in destinations)) != len(destinations):
+            raise ValueError("report and design need different output paths")
+        for path in destinations:
+            if not path.parent.is_dir():
+                raise ValueError(f"output directory does not exist: {path.parent}")
+            if os.path.lexists(path):
+                raise ValueError(f"output already exists: {path}")
         result = Importer(source, output, opts.get("--resolved"), opts.get("--pdk")).run()
         text = json.dumps(result, indent=2, ensure_ascii=False) + "\n"
+        if output and not result["errors"]:
+            with open(output, "x", encoding="utf-8") as stream:
+                yaml.safe_dump(result["design"], stream, sort_keys=False)
         if report:
             with open(report, "x", encoding="utf-8") as stream:
                 stream.write(report_html(result) if report.lower().endswith(".html") else text)
         print(text, end="")
         if result["errors"]:
             return 1 if output or "--strict" in opts else 0
-        if output:
-            with open(output, "x", encoding="utf-8") as stream:
-                yaml.safe_dump(result["design"], stream, sort_keys=False)
         return 0
     except (OSError, ValueError) as exc:
         print(f"sipath import: {exc}", file=sys.stderr)
