@@ -64,11 +64,13 @@ def read(path):
         return obj
     try:
         obj = json.loads(Path(path).read_text(encoding="utf-8"), object_pairs_hook=unique)
+        json.dumps(obj, allow_nan=False)
+    except RecursionError as exc:
+        raise ValueError(f"{path}: JSON nesting is too deep") from exc
     except json.JSONDecodeError as exc:
         raise ValueError(f"{path}: only JSON is supported, {exc}") from exc
     if not isinstance(obj, dict):
         raise ValueError(f"{path}: expected a JSON object")
-    json.dumps(obj, allow_nan=False)
     return obj
 
 
@@ -96,15 +98,16 @@ def rectangle(value):
 
 
 def reject_expressions(value):
-    if isinstance(value, str) and re.search(r"(?:refg?|expr|pdk_dir)::", value):
-        raise ValueError("resolve ref::, refg::, expr:: and pdk_dir:: before importing")
-    if isinstance(value, dict):
-        for k, v in value.items():
-            reject_expressions(k)
-            reject_expressions(v)
-    if isinstance(value, list):
-        for v in value:
-            reject_expressions(v)
+    pending = [value]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, str) and re.search(r"(?:refg?|expr|pdk_dir)::", item):
+            raise ValueError("resolve ref::, refg::, expr:: and pdk_dir:: before importing")
+        if isinstance(item, dict):
+            pending.extend(item)
+            pending.extend(item.values())
+        if isinstance(item, list):
+            pending.extend(item)
 
 
 def order_groups(path):
@@ -113,11 +116,13 @@ def order_groups(path):
     groups, seen, edge = {}, set(), None
     for line in Path(path).read_text().splitlines():
         line = line.strip()
-        if not line or line.startswith("//"):
+        if not line:
             continue
         if line in sides:
             edge = sides[line]
-            groups.setdefault(edge, [])
+            if edge in groups:
+                raise ValueError(f"repeated pin-order side {line}")
+            groups[edge] = []
             continue
         if not edge or not re.fullmatch(r"[A-Za-z_]\w*(?:\\\[\d+\\\])?", line):
             raise ValueError(f"review pin-order syntax {line!r}, only literal names and escaped bus bits supported")
@@ -272,13 +277,13 @@ class Importer:
             if key == "FP_CORE_UTIL":
                 if number(value) >= 100:
                     raise ValueError("expected a percentage below 100")
+                if self.get("FP_SIZING") == "absolute":
+                    return "Classic density estimate only. The die sets the floorplan."
                 d["core_utilization"] = value / 100
                 return "core_utilization"
             d["aspect_ratio"] = number(value)
             return "aspect_ratio"
         if key in MARGINS:
-            if type(value) is not int:
-                raise ValueError("expected a whole number of sites or rows")
             pitch = PROFILE["row_height" if MARGINS[key] in ("top", "bottom") else "site_width"]
             d.setdefault("core_margins", {})[MARGINS[key]] = round(pitch * number(value, zero=True), 8)
             return "core_margins." + MARGINS[key]
@@ -296,27 +301,24 @@ class Importer:
         if key == "PDN_CORE_RING" and value and self.get("PDN_MULTILAYER") is False:
             raise ValueError("a core ring requires PDN_MULTILAYER")
         if key == "FP_DEF_TEMPLATE":
-            path = self.paths(value, single=True)
-            if not re.search(r"(?m)^\s*ROW\s+", (self.dest / path).read_text()):
-                raise ValueError("supply a complete floorplan DEF with rows for SiPath")
-            d["floorplan_def"] = path
-            cfg = d.setdefault("pin_placement", {})
-            cfg["strict"] = self.get("FP_TEMPLATE_MATCH_MODE", "strict") == "strict"
-            cfg["copy_power_pins"] = self.get("FP_TEMPLATE_COPY_POWER_PINS", False)
-            return "floorplan_def, pin_placement"
+            path = self.dest / self.paths(value, single=True)
+            text = path.read_text()
+            missing = [token for token in ("DIEAREA", "PINS") if not re.search(rf"(?im)^\s*{token}\s+", text)]
+            if missing:
+                raise ValueError("incomplete template, missing " + ", ".join(missing))
+            raise ValueError("manual migration required: Classic copies pins only. SiPath floorplan_def "
+                             "would replace the die, core and rows. Verify pin geometry independently.")
         if key in ("FP_TEMPLATE_COPY_POWER_PINS", "FP_TEMPLATE_MATCH_MODE"):
             if "FP_DEF_TEMPLATE" not in self.keys:
                 raise ValueError("template controls require FP_DEF_TEMPLATE")
-            if key == "FP_TEMPLATE_MATCH_MODE" and value not in ("strict", "permissive"):
-                raise ValueError("use strict or permissive template matching")
-            return "pin_placement." + ("strict" if key.endswith("MODE") else "copy_power_pins")
+            if key == "FP_TEMPLATE_MATCH_MODE" and value == "permissive":
+                raise ValueError("Classic tolerates name differences only. Keep geometry checks required.")
+            raise ValueError("review with FP_DEF_TEMPLATE during manual pin migration")
         if key == "ERRORS_ON_UNMATCHED_IO":
             if "IO_PIN_ORDER_CFG" not in self.keys:
                 raise ValueError("requires a pin-order file")
             return "pin_placement.strict, pin_placement.require_all_ports"
         if key == "IO_PIN_ORDER_CFG":
-            if self.get("IO_PIN_PLACEMENT_MODE") == "annealing":
-                raise ValueError("annealing may reverse ordered pins")
             policy = self.get("ERRORS_ON_UNMATCHED_IO", "unmatched_design")
             if policy not in ("both", "none", "unmatched_cfg", "unmatched_design"):
                 raise ValueError("invalid unmatched IO policy")
@@ -324,7 +326,9 @@ class Importer:
             cfg["groups"] = order_groups(self.dest / self.paths(value, single=True))
             cfg["strict"] = policy in ("both", "unmatched_cfg")
             cfg["require_all_ports"] = policy in ("both", "unmatched_design")
-            return "pin_placement.groups"
+            detail = "pin_placement.groups preserves side and order. Spacing differs because SiPath groups pins together."
+            self.notes.append(detail)
+            return detail
         if key in ("RUN_FILL_INSERTION", "RUN_DRT") and value is not True:
             raise ValueError("disabling fillers or detailed routing requires a reviewed custom flow")
         if key == "RUN_FILL_INSERTION":
@@ -428,10 +432,10 @@ class Importer:
 
     def grid(self):
         self.data.setdefault("step_defaults", {}).setdefault("extract", {})["require_grid_connected"] = True
-        if "PDN_MULTILAYER" not in self.keys:
+        if "PDN_MULTILAYER" not in self.keys and not self.get("PDN_CORE_RING"):
             return
         layers = [("V", "VERTICAL", *PROFILE["vertical"])]
-        if self.get("PDN_MULTILAYER"):
+        if self.get("PDN_MULTILAYER", True):
             layers.append(("H", "HORIZONTAL", *PROFILE["horizontal"]))
         elif any(k.startswith("PDN_H") for k in self.keys):
             raise ValueError("horizontal stripe settings conflict with a single-layer grid")
@@ -463,15 +467,22 @@ class Importer:
                 self.defaults.append(dict(key=key, value=source, status="different default" if changed else "defaulted",
                                           detail=target))
 
-        if "floorplan_def" not in d:
-            record("FP_SIZING", "relative", "relative sizing")
-            if "die" not in d:
-                record("FP_CORE_UTIL", 50, "core_utilization = 0.5")
-            if not any(k in d for k in ("core_margin", "core_margins", "core_area")):
-                for key, side in MARGINS.items():
+        record("FP_SIZING", "relative", "relative sizing")
+        record("FP_CORE_UTIL", 50, "density estimate only" if "die" in d else "core_utilization = 0.5")
+        if "core_area" not in d:
+            for key, side in MARGINS.items():
+                if key not in self.keys:
                     mult = 4 if side in ("top", "bottom") else 12
                     self.translate(key, mult)
                     record(key, mult, f"core_margins.{side} = {d['core_margins'][side]} um")
+        if "PL_TARGET_DENSITY_PCT" not in self.keys:
+            # Classic prefers measured utilization, available only during placement.
+            util = number(self.get("FP_CORE_UTIL", 50))
+            padding = number(self.get("GPL_CELL_PADDING", 0), zero=True)
+            record("PL_TARGET_DENSITY_PCT", min(100, util + 5 * padding + 10),
+                   "Classic estimate in percent, measured utilization can change it. "
+                   "SiPath place.density defaults to 0.55. Verify after placement.", True)
+        record("RT_MAX_LAYER", "met5", "Embedded target limits signals to met4.", True)
         if "PL_TIMING_DRIVEN" not in self.keys:
             self.translate("PL_TIMING_DRIVEN", False)
             record("PL_TIMING_DRIVEN", False, "step_defaults.place.timing_driven = false")
@@ -490,23 +501,15 @@ class Importer:
                 expected = d["pdk"] if k == "PDK" else self.get(k)
                 if expected is not None and k in self.resolved and self.resolved[k] != expected:
                     self.errors.append(f"resolved snapshot disagrees with the project on {k}")
-        margins = d.get("core_margins")
-        if margins:
-            if set(margins) != set(MARGINS.values()):
-                self.errors.append("supply all four site-based margins")
-            elif len(set(margins.values())) == 1:
-                d["core_margin"] = next(iter(d.pop("core_margins").values()))
-        if "core_area" in d and (margins or "die" not in d):
-            self.errors.append("CORE_AREA requires DIE_AREA and excludes margins")
-        if "floorplan_def" in d:
-            if any(key in d for key in ("die", "core_area", "core_utilization", "core_margin", "core_margins")):
-                self.errors.append("review sizing conflicts with the template-owned floorplan")
-        elif self.get("FP_SIZING", "relative") == "absolute":
-            if "die" not in d or "core_utilization" in d:
-                self.errors.append("absolute sizing requires DIE_AREA and excludes FP_CORE_UTIL")
+        if self.get("FP_SIZING", "relative") == "absolute":
+            if "die" not in d:
+                self.errors.append("absolute sizing requires DIE_AREA")
         else:
             d.setdefault("core_utilization", 0.5)
         self.apply_defaults()
+        margins = d.get("core_margins")
+        if margins and len(margins) == 4 and len(set(margins.values())) == 1:
+            d["core_margin"] = next(iter(d.pop("core_margins").values()))
         supplies = d.get("supply_names", {})
         if supplies.get("VDD", "VDD") == supplies.get("VSS", "VSS"):
             self.errors.append("power and ground must be distinct")
@@ -568,12 +571,29 @@ class Importer:
             d.get("pin_placement", "PDK and tool defaults"))
         return rows
 
+    def ignored(self, key):
+        if "IO_PIN_ORDER_CFG" in self.keys and key in (
+                "IO_PIN_PLACEMENT_MODE", "IO_PIN_MIN_DISTANCE", "IO_PIN_MIN_DISTANCE_IN_TRACKS",
+                "IO_PIN_CORNER_AVOIDANCE", "IO_EXCLUDE_PIN_REGION"):
+            return "Classic skips automatic IO placement with IO_PIN_ORDER_CFG"
+        if self.get("FP_SIZING") == "absolute":
+            if key == "FP_ASPECT_RATIO":
+                return "Classic ignores aspect ratio with absolute sizing"
+            if key in MARGINS and "CORE_AREA" in self.keys:
+                return "Classic ignores margins with explicit CORE_AREA"
+
     def run(self):
         for name, row in self.rows.items():
             try:
                 reject_expressions(row["value"])
-                target = self.translate(row["canonical"], row["value"])
-                row.update(status="proposed", detail=target)
+                key = row["canonical"]
+                ignored = self.ignored(key)
+                if ignored:
+                    row.update(status="ignored", detail=ignored)
+                    continue
+                target = self.translate(key, row["value"])
+                partial = key == "IO_PIN_ORDER_CFG" or (key == "FP_CORE_UTIL" and self.get("FP_SIZING") == "absolute")
+                row.update(status="partial" if partial else "proposed", detail=target)
             except (ValueError, OSError, TypeError, OverflowError) as exc:
                 row.update(status="review", detail=str(exc))
                 self.errors.append(f"{name}: {exc}")
@@ -583,7 +603,8 @@ class Importer:
             self.errors.append(str(exc))
         if not self.errors:
             for row in self.rows.values():
-                row["status"] = "mapped"
+                if row["status"] == "proposed":
+                    row["status"] = "mapped"
         for key, value in self.resolved.items():
             if key in self.keys:
                 self.rows[self.keys[key]]["resolved"] = value
@@ -638,6 +659,9 @@ def command(source, opts):
         if result["errors"]:
             return 1 if output or "--strict" in opts else 0
         return 0
+    except RecursionError:
+        print("sipath import: JSON nesting is too deep", file=sys.stderr)
+        return 2
     except (OSError, ValueError) as exc:
         print(f"sipath import: {exc}", file=sys.stderr)
         return 2

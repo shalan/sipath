@@ -36,20 +36,38 @@ Resolve all nested `ref::`, `refg::`, `expr::` and `pdk_dir::` values first.
 Missing `FP_SIZING` means relative sizing. The default utilization is 50%.
 Classic ignores `DIE_AREA` in relative mode, so the importer requires review
 instead of inferring an absolute die. Use absolute sizing only if intended.
-Default margins are four rows vertically and twelve sites horizontally.
-Classic timing-driven placement defaults to off. The separate defaults
-table calls out differences in grid topology and optimization views.
-On a validation failure individual proposals remain provisional.
+Specify fractional or partial margin multipliers as needed. Each omitted
+side defaults to four rows vertically or twelve sites horizontally. Absolute
+sizing ignores aspect ratio and uses explicit core bounds in preference to
+margins. Utilization can still affect the Classic density estimate.
 
-A complete `FP_DEF_TEMPLATE` with rows maps to `floorplan_def`.
-`FP_TEMPLATE_MATCH_MODE` selects strict or permissive checks and
-`FP_TEMPLATE_COPY_POWER_PINS` defaults to false. Do not mix an owned
-floorplan with independent sizing. `IO_PIN_ORDER_CFG` and `FP_PIN_ORDER_CFG`
-accept edge headers (#N, #E, #S, #W), literal names and escaped numeric bus
-indices. Review regular expressions, per-side directives and custom slots
-manually. Ordered groups exclude annealing. The destination schema must
-support the requested pin and timing controls. The translation is independent
-of the installed schema and validation blocks unsupported exports.
+Classic timing-driven placement defaults to off. The defaults table compares
+grid topology, optimization views, the met5 versus met4 signal ceiling and
+placement density. Classic uses measured utilization when available, otherwise
+configured utilization, plus five percentage points per padding site and ten
+additional points, capped at 100%. SiPath defaults to 55%. Review the estimate
+before choosing an explicit target. A core ring uses the multilayer default
+even if `PDN_MULTILAYER` is omitted and requires review on this embedded profile.
+
+### Pin-order files and templates
+
+Classic uses `FP_DEF_TEMPLATE` to relocate pins on a separately sized design.
+SiPath's `floorplan_def` also owns the die, core and rows. Template migration
+therefore requires manual review and blocks export. Compare the intended die,
+core, rows, pin geometry and supply policy. Classic's permissive match mode
+allows unmatched names while retaining exact geometry checks.
+
+`IO_PIN_ORDER_CFG` and `FP_PIN_ORDER_CFG` accept each edge header (#N, #E,
+#S, #W) once, literal names and escaped numeric bus indices. Repeated headers,
+`//` lines, regular expressions and custom slots need manual translation.
+The report marks side and order as a partial mapping. Classic spreads pins
+along each edge and SiPath keeps ordered groups together. Check spacing in
+the final DEF. With an order file, Classic skips automatic IO placement.
+The report marks its mode, minimum distance, track units, corner avoidance
+and exclusion regions as ignored and omits them from the target.
+
+The destination schema must support the proposed pin and timing controls.
+Validation errors block export and leave proposals provisional.
 
 ## Review before accepting a migration
 

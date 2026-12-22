@@ -60,7 +60,7 @@ class ClassicImport(unittest.TestCase):
             self.assertFalse(self.out.exists())
 
     def test_conflicts_and_units(self):
-        for bad in [dict(DRT_THREADS=3), dict(CLOCK_PERIOD=11), dict(TOP_MARGIN_MULT=1),
+        for bad in [dict(DRT_THREADS=3), dict(CLOCK_PERIOD=11), dict(TOP_MARGIN_MULT=-1),
                     dict(VERILOG_FILES="expr::invalid"), dict(FP_CORE_UTIL=0),
                     dict(CLOCK_PORT="other"), dict(PDK="unknown"), dict(VERILOG_FILES="missing.v")]:
             with self.subTest(bad=bad):
@@ -92,6 +92,7 @@ class ClassicImport(unittest.TestCase):
                               IO_PIN_MIN_DISTANCE_IN_TRACKS=True, IO_PIN_MIN_DISTANCE=3,
                               ROUTING_OBSTRUCTIONS=[["met4", 0, 1, 3, 4]], FP_PDN_MULTILAYER=False,
                               BOTTOM_MARGIN_MULT=2, TOP_MARGIN_MULT=2, LEFT_MARGIN_MULT=13, RIGHT_MARGIN_MULT=13)
+        self.assertEqual(result["errors"], [])
         d = result["design"]
         self.assertTrue(d["step_defaults"]["extract"]["require_grid_connected"])
         self.assertEqual(d["step_defaults"]["signoff"]["timing_policy"]["slew"], [])
@@ -173,16 +174,70 @@ class ClassicImport(unittest.TestCase):
         cfg = self.src / "io.cfg"
         cfg.write_text("#N\nbus\\[1\\]\nbus\\[0\\]\n#E\nclk\n")
         r = self.inspect(FP_PIN_ORDER_CFG="io.cfg", ERRORS_ON_UNMATCHED_IO="both")
+        self.assertEqual(r["errors"], [])
+        self.assertEqual(next(x["status"] for x in r["settings"] if x["key"] == "FP_PIN_ORDER_CFG"), "partial")
+        self.assertIn("Spacing differs", str(r["notes"]))
         pins = r["design"]["pin_placement"]
         self.assertEqual(pins["groups"][0], dict(region="top:*", pins=["bus[1]", "bus[0]"]))
         self.assertTrue(pins["require_all_ports"])
-        r = self.inspect(IO_PIN_ORDER_CFG="io.cfg", IO_PIN_PLACEMENT_MODE="annealing")
-        self.assertIn("reverse", str(r["errors"]))
-        cfg.write_text("#N\nbus.*")
-        self.assertIn("literal", str(self.inspect(FP_PIN_ORDER_CFG="io.cfg")["errors"]))
+        ignored = dict(IO_PIN_PLACEMENT_MODE="annealing", IO_PIN_MIN_DISTANCE=3,
+                       IO_PIN_MIN_DISTANCE_IN_TRACKS=True, IO_PIN_CORNER_AVOIDANCE=4,
+                       IO_EXCLUDE_PIN_REGION=["top:0-5"])
+        r = self.inspect(IO_PIN_ORDER_CFG="io.cfg", **ignored)
+        self.assertEqual(r["errors"], [])
+        self.assertEqual({row["key"] for row in r["settings"] if row["status"] == "ignored"}, set(ignored))
+        self.assertEqual(set(r["design"]["pin_placement"]), {"groups", "strict", "require_all_ports"})
+        for text, error in [("#N\nbus.*", "literal"), ("// comment\n#E\nclk", "literal"),
+                            ("#N\nclk\n#S\nstart\n#N\nrst_n", "repeated")]:
+            cfg.write_text(text)
+            self.assertIn(error, str(self.inspect(FP_PIN_ORDER_CFG="io.cfg")["errors"]))
+
+    def test_pin_only_templates_preserve_sizing_and_require_review(self):
         self.cfg.pop("FP_CORE_UTIL")
-        (self.src / "template.def").write_text("ROW row site 0 0 N DO 10 BY 1 STEP 460 0 ;\n")
+        self.cfg.pop("FP_SIZING")
+        path = self.src / "template.def"
+        path.write_text("ROW row site 0 0 N DO 10 BY 1 STEP 460 0 ;\n")
+        r = self.inspect(FP_DEF_TEMPLATE="template.def")
+        self.assertIn("missing DIEAREA, PINS", str(r["errors"]))
+        path.write_text("DIEAREA ( 0 0 ) ( 80000 80000 ) ;\nPINS 1 ;\n- clk + NET clk ;\nEND PINS\n")
         r = self.inspect(FP_DEF_TEMPLATE="template.def", FP_TEMPLATE_MATCH_MODE="permissive",
                          FP_TEMPLATE_COPY_POWER_PINS=True)
-        self.assertEqual(r["design"]["pin_placement"], dict(strict=False, copy_power_pins=True))
-        self.assertTrue(r["design"]["floorplan_def"].endswith("template.def"))
+        self.assertIn("copies pins only", str(r["errors"]))
+        self.assertIn("geometry checks required", str(r["errors"]))
+        self.assertEqual(r["design"]["core_utilization"], 0.5)
+        self.assertEqual(r["design"]["core_margins"]["top"], 10.88)
+        self.assertNotIn("pin_placement", r["design"])
+        self.assertNotIn("floorplan_def", r["design"])
+        self.assertEqual(self.cli("--output", self.out), 1)
+        self.assertFalse(self.out.exists())
+        r = self.inspect(FP_DEF_TEMPLATE="template.def", FP_SIZING="absolute", DIE_AREA=[0, 0, 80, 80])
+        self.assertIn("copies pins only", str(r["errors"]))
+        self.assertEqual(r["design"]["die"], [0, 0, 80, 80])
+        self.assertNotIn("floorplan_def", r["design"])
+
+    def test_fractional_margin_density_and_absolute_sizing(self):
+        r = self.inspect(TOP_MARGIN_MULT=1.5)
+        self.assertEqual(r["errors"], [])
+        self.assertEqual(r["design"]["core_margins"], dict(top=4.08, bottom=10.88, left=5.52, right=5.52))
+        defaults = {row["key"]: row for row in r["defaults"]}
+        self.assertEqual(defaults["PL_TARGET_DENSITY_PCT"]["value"], 45)
+        self.assertIn("0.55", defaults["PL_TARGET_DENSITY_PCT"]["detail"])
+        self.assertEqual(defaults["RT_MAX_LAYER"]["value"], "met5")
+        self.assertNotIn("TOP_MARGIN_MULT", defaults)
+        r = self.inspect(FP_SIZING="absolute", DIE_AREA=[0, 0, 80, 80], FP_ASPECT_RATIO=2,
+                         CORE_AREA=[5, 5, 75, 75], TOP_MARGIN_MULT=2)
+        self.assertEqual(r["errors"], [])
+        self.assertTrue({"core_utilization", "core_margins", "aspect_ratio"}.isdisjoint(r["design"]))
+        rows = {row["key"]: row["status"] for row in r["settings"]}
+        self.assertEqual(rows["FP_ASPECT_RATIO"], "ignored")
+        self.assertEqual(rows["TOP_MARGIN_MULT"], "ignored")
+        self.assertEqual(rows["FP_CORE_UTIL"], "partial")
+
+    def test_ring_top_metal_and_deep_input(self):
+        for cfg in ({}, {"PDN_MULTILAYER": True}):
+            r = self.inspect(PDN_CORE_RING=True, **cfg)
+            self.assertIn("top metal", str(r["errors"]))
+        self.path.write_text('{"deep":' + "[" * 1200 + '"x"' + "]" * 1200 + "}")
+        # Some Python versions can parse this depth. Others reject it in json.loads.
+        self.assertIn(self.cli("--output", self.out), (1, 2))
+        self.assertFalse(self.out.exists())
