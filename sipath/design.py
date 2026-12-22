@@ -206,6 +206,7 @@ class Design:
     netlist: str | None  # gate-level Verilog; None with rtl (the synth step writes it)
     sdc: str
     mode: str  # "macro" | "die"
+    pin_placement: dict = field(default_factory=dict, kw_only=True)
     floorplan_def: str | None = None
     die: tuple[float, float, float, float] | None = None
     core_margin: float = 0.0
@@ -337,6 +338,9 @@ class Design:
         x, y, u, v = self.die
         b, t, l, r = insets
         core = self.core_area if self.core_area is not None else (x+l, y+b, u-r, v-t)
+        if self.core_area is None and (self.core_margins is not None or rules):
+            if x+l >= u-r or y+b >= v-t:
+                raise ValueError("core_margins leave no positive core inside die")
         if self.core_area is not None or self.core_margins is not None or rules:
             box(core, "core_area")
         return insets, core
@@ -344,7 +348,24 @@ class Design:
     def resolve(self, pdk) -> "Design":
         """Fill every field left unset from the PDK's defaults (idempotent)."""
         import copy
+        if self.pin_placement:
+            check_pin_placement(self.pin_placement, self.floorplan_def, self.harness, self.mode, self.die, pdk)
+            if self.netlist and os.path.isfile(self.netlist):
+                self.check_pin_names(self.netlist)
         self.core_geometry(pdk.site)
+        if self.row_rules:
+            rules = self.row_rules
+            if not self.macros and ("halo_x" in rules or "halo_y" in rules):
+                raise ValueError("row_rules.halo_x and halo_y require macros")
+            requested = set(rules.get("additional_sites", [])) | set(rules.get("flip_sites", []))
+            if requested:
+                from .lef import site_names
+                paths = [pdk.tech_lef, *pdk.cell_lefs, *self.extra_lefs, *(m.lef for m in self.macros)]
+                # Runner-only LEFs are checked against the linked database below.
+                if all(p and os.path.isfile(p) for p in paths):
+                    unknown = requested - site_names(tuple(paths))
+                    if unknown:
+                        raise ValueError(f"row_rules: unknown LEF sites {sorted(unknown)}")
         pd, an = pdk.pdn_defaults, pdk.analog_defaults
         if not self.min_route_layer:
             self.min_route_layer = pdk.min_layer
@@ -390,6 +411,20 @@ class Design:
                 if lef and lef not in self.extra_lefs:
                     self.extra_lefs.append(lef)
         return self
+
+    def check_pin_names(self, netlist):
+        cfg = self.pin_placement
+        if not cfg or not cfg.get("groups") or not (cfg.get("strict", True) or cfg.get("require_all_ports")):
+            return
+        from .netlist import read_verilog
+        ports = read_verilog(netlist, self.top).port_bits()
+        if ports:  # ANSI or generated declarations may only be visible after linking.
+            selected = {p for g in cfg["groups"] for p in g["pins"]}
+            missing = selected - ports.keys()
+            if cfg.get("require_all_ports") and ports.keys() - selected:
+                raise ValueError(f"ports without a pin group: {sorted(ports.keys() - selected)}")
+            if missing and cfg.get("strict", True):
+                raise ValueError(f"unmatched pin constraints: {sorted(missing)}")
 
     def root_capabilities(self) -> set:
         """What the design itself gives the first step: its netlist (instead of RTL), and with a ``layout`` (a
@@ -515,6 +550,8 @@ class Design:
             m.verify_views()
             if m.lvs not in (None, "blackbox"):
                 problems.append(f"macro {m.inst}: lvs must be 'blackbox' or absent, not {m.lvs!r}")
+        if self.pin_placement:
+            check_pin_placement(self.pin_placement, self.floorplan_def, self.harness, self.mode)
         if self.mode not in ("macro", "die"):
             problems.append(f"unknown mode {self.mode!r}")
         if self.mode == "macro" and not (self.floorplan_def or self.die or self.core_utilization or self.harness):
@@ -571,3 +608,81 @@ class Design:
             problems.append("missing input files:\n  " + "\n  ".join(str(m) for m in missing))
         if problems:
             raise MissingInput("; ".join(problems))
+
+
+def check_pin_placement(cfg, template=None, harness=None, mode="macro", die=None, pdk=None):
+    from math import isfinite
+
+    if harness or mode != "macro":
+        raise ValueError("pin_placement requires a soft macro without harness-owned pins")
+    if template:
+        if set(cfg) - {"strict", "copy_power_pins"}:
+            raise ValueError("floorplan_def owns placement, only strict and copy_power_pins apply")
+        return
+    if "copy_power_pins" in cfg:
+        raise ValueError("copy_power_pins needs a floorplan_def")
+    if cfg.get("in_tracks") and type(cfg.get("min_distance")) is not int:
+        raise ValueError("in_tracks requires min_distance in whole tracks")
+    for k in ("min_distance", "corner_avoidance", "length", "extension", "thickness"):
+        if k not in cfg:
+            continue
+        values = cfg[k] if k in ("length", "extension", "thickness") else [cfg[k]]
+        for n in values:
+            if (type(n) not in (float, int) or not isfinite(n) or n < 0
+                    or (n == 0 and k not in ("extension", "corner_avoidance"))
+                    or (k == "thickness" and int(n) != n)):
+                raise ValueError(f"invalid pin_placement.{k}")
+    if cfg.get("require_all_ports") and not cfg.get("groups"):
+        raise ValueError("require_all_ports requires pin groups")
+    if cfg.get("annealing") and cfg.get("groups"):
+        raise ValueError("annealing does not preserve ordered pin groups")
+    seen = set()
+    regions = list(cfg.get("exclude", []))
+    for group in cfg.get("groups", []):
+        pins = group["pins"]
+        if not pins or any(not isinstance(n, str) or not n.strip() for n in pins):
+            raise ValueError("pin group requires non-empty literal names")
+        if len(set(pins)) != len(pins) or seen.intersection(pins):
+            raise ValueError("pin assigned more than once")
+        seen.update(pins)
+        regions.append(group["region"])
+    for region in regions:
+        m = re.fullmatch(r"(?:left|right|top|bottom):(?:\*|(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?))", region)
+        if not m or (m[1] and not (float(m[1]) < float(m[2]) and isfinite(float(m[2])))):
+            raise ValueError(f"invalid pin region {region!r}")
+
+    def interval(region):
+        edge, coords = region.split(":")
+        axis = int(edge in ("left", "right"))
+        bounds = (die[axis], die[axis+2]) if die else (0, float("inf"))
+        start, end = bounds if coords == "*" else map(float, coords.split("-"))
+        if start < bounds[0] or end > bounds[1]:
+            raise ValueError(f"pin region {region} lies outside die")
+        return edge, start, end
+
+    blocked = [interval(x) for x in cfg.get("exclude", [])]
+    taken = []
+    for group in cfg.get("groups", []):
+        region = group["region"]
+        edge, start, end = interval(region)
+        if any(e == edge and max(lo, start) < min(hi, end) for e, lo, hi in taken):
+            raise ValueError(f"overlapping pin groups at {region}")
+        taken.append((edge, start, end))
+        gap = cfg.get("min_distance", 0)
+        if cfg.get("in_tracks"):
+            gap = 0
+            if pdk and len(pdk.pin_layers) == 2:
+                horizontal = edge in ("left", "right")
+                layer = pdk.pin_layers[0 if horizontal else 1]
+                axis = "y" if horizontal else "x"
+                match = re.search(rf"(?m)^make_tracks\s+{re.escape(layer)}\s+.*?-{axis}_pitch\s+([\d.]+)",
+                                  pdk.tracks_script)
+                if match:
+                    gap = cfg["min_distance"] * float(match[1])
+        # Count an upper bound on contiguous slots. The placer checks actual track alignment.
+        free = [(start, end)]
+        for e, lo, hi in blocked:
+            if e == edge:
+                free = [(a, b) for x, y in free for a, b in ((x, min(y, lo)), (max(x, hi), y)) if b > a]
+        if not any(b-a + 1e-9 >= gap*(len(group["pins"])-1) for a, b in free):
+            raise ValueError(f"pin group cannot fit available interval {region}")

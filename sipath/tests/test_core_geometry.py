@@ -45,3 +45,72 @@ class CoreGeometry(unittest.TestCase):
                 schema.validate(dict(self.base, **bad))
         with self.assertRaises(ValueError):
             self.emit(row_rules=dict(flip_sites=["unknown"]), core_utilization=0.3)
+
+    def test_site_definitions_and_loaded_sites(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import Mock
+        from sipath.tools.openroad.ops import floorplan as fp
+
+        with tempfile.TemporaryDirectory() as tmp:
+            lef = Path(tmp) / "sites.lef"
+            lef.write_text("SITE known\n  CLASS CORE ;\nEND known\n  SITE referenced ;\n")
+            self.pdk.tech_lef = self.pdk.cell_lef = str(lef)
+            d = designfile.design_from_dict(dict(self.base, core_utilization=0.35,
+                                                 row_rules=dict(additional_sites=["referenced"])), ".")
+            with self.assertRaisesRegex(ValueError, "unknown LEF sites.*referenced"):
+                d.resolve(self.pdk)
+            d.row_rules = dict(additional_sites=["known"], flip_sites=["known"])
+            d.resolve(self.pdk)
+            s = Mock()
+            s.value.return_value = self.pdk.site
+            with self.assertRaisesRegex(ValueError, "missing from loaded LEFs.*known"):
+                fp.floorplan_die(s, self.pdk, d)
+            s.run.assert_not_called()
+            s.value.return_value += " known"
+            fp.floorplan_die(s, self.pdk, d)
+            s.run.assert_called_once()
+
+    def test_relative_blockages_and_unused_settings(self):
+        from unittest.mock import Mock
+        from sipath.tools.openroad.ops import floorplan as fp
+
+        for message, kw in [
+            ("core_margins", dict(die=[0, 0, 10, 10], core_margins=self.m)),
+            ("require macros", dict(row_rules=dict(halo_x=2))),
+            ("obstructions", dict(core_utilization=0.35, row_rules=dict(obstructions=[[5, 8, 3, 4]]))),
+        ]:
+            with self.assertRaisesRegex(ValueError, message):
+                schema.validate(dict(self.base, **kw))
+        d = designfile.design_from_dict(dict(self.base, core_utilization=0.35,
+                                             row_rules=dict(obstructions=[[5, 8, 102, 20]])), ".")
+        s = Mock()
+        s.value.side_effect = ["1000", "0 0 100000 80000"]
+        with self.assertRaisesRegex(ValueError, "realized die"):
+            fp.floorplan_die(s, self.pdk, d)
+
+    def test_row_pruning_in_floorplan(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+        from sipath.steps.floorplan import floorplan
+        from sipath.tools.openroad.ops import db, floorplan as fp
+
+        d = designfile.design_from_dict(dict(self.base, die=[0, 0, 100, 90],
+                                             row_rules=dict(min_width=20)), ".")
+        ctx = SimpleNamespace(design=d, pdk=self.pdk, session=Mock(), outputs={}, metrics={})
+        ctx.session.value.return_value = "4"
+        with (patch.object(fp, "floorplan_die"), patch.object(fp, "place_pins"),
+              patch("sipath.macroplace.row_min_width", return_value=29.22),
+              patch.object(db, "dbu", return_value=1000),
+              patch.object(db, "row_count", return_value=26) as rows,
+              patch.object(fp, "core_box", return_value=["0", "0", "99000", "87000"])):
+            floorplan(ctx)
+            self.assertIn("< 29220", ctx.session.value.call_args.args[0])
+            self.assertEqual(ctx.metrics, dict(rows=26, rows_pruned=4))
+            self.assertEqual(ctx.outputs["row_prune_min_um"], 29.22)
+            self.assertEqual(ctx.outputs["core_geometry"]["core_dbu"], [0, 0, 99000, 87000])
+            rows.return_value = 0
+            d.row_rules["min_width"] = 35
+            with self.assertRaisesRegex(ValueError, "removed all rows"):
+                floorplan(ctx)
+            self.assertIn("< 35000", ctx.session.value.call_args.args[0])
