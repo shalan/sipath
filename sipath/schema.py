@@ -386,6 +386,8 @@ def validate(data: dict, required: bool = True) -> None:
                 "floorplan_def", "harness", "row_rules")
         try:
             Design("", "", None, "", "macro", **{k: data[k] for k in keys if k in data}).core_geometry()
+            if not data.get("macros") and {"halo_x", "halo_y"} & set(data.get("row_rules") or {}):
+                errors.append("row_rules.halo_x and halo_y require macros")
         except (TypeError, ValueError) as e:
             errors.append(f"core geometry: {e}")
     for k, m in enumerate(data.get("macros") or []):
