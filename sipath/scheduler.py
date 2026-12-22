@@ -222,7 +222,11 @@ def resolve_step_params(fn, name: str, params, pdk=None, design=None) -> dict:
     decl = declared_name(fn, name)
     # resolve already passes through undeclared steps. Invalid declared parameters
     # must reach the caller, otherwise a typo discards every default for this step.
-    return params_mod.resolve(decl, params or {}, pdk, design)
+    try:
+        return params_mod.resolve(decl, params or {}, pdk, design)
+    except ValueError as exc:
+        label = name if decl == name else f"{name} ({decl})"
+        raise ValueError(f"step {label}: {exc}") from exc
 
 
 def _layout_caps(have, fn, profiles):

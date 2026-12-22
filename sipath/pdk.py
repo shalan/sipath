@@ -92,6 +92,13 @@ class Pdk:
     synth_buffer: tuple = ()  # (cell, input pin, output pin) for synthesis
     fill_max_density: dict = field(default_factory=dict)  # {layer: most of the die the cells may cover}
 
+    explore_only: bool = False  # run-local, never set by a PDK description
+
+    def for_exploration(self) -> "Pdk":
+        """Use a private typical-only optimization set. Keep all signoff corners."""
+        from dataclasses import replace
+        return replace(self, optimize_corners=[self.typical().name], explore_only=True)
+
     @property
     def cell_lefs(self) -> list[str]:
         return list(self.cell_lef) if isinstance(self.cell_lef, (list, tuple)) else [self.cell_lef]
