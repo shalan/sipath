@@ -12,6 +12,7 @@ defaults or deciding whether to resume it.
 | Prepare a design | [Design files](design-files.md) · [Examples](examples.md) · [Parameter reference](reference.md) |
 | Interpret a result | [Flow](flow.md) · [Signoff](signoff.md) · [Limits](limits.md) · [Workarounds](workarounds.md) |
 | Compare revisions | [Change and migration notes](../CHANGELOG.md) · [Benchmarks](benchmarks.md) · [Tests](testing.md) |
+| Configure supply rails, stripes and rings | [Power-grid geometry](pdn-geometry.md) |
 
 ## Match a checkout or saved run
 

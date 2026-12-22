@@ -516,7 +516,7 @@ def extract(ctx):
     ctx.outputs.update(spef=spef, def_=deff, spef_corners=corner_spefs)
     reports(ctx, "signoff")
     power_checks(ctx)
-    if ctx.params.get("require_grid_connected") and not ctx.metrics["grid_connected"]:
+    if (ctx.params.get("require_grid_connected") or ctx.design.pdn.requires_connectivity()) and not ctx.metrics["grid_connected"]:
         raise RuntimeError(f"power grid not connected: {ctx.outputs['power_grid']}")
     with open(spef) as f:
         text = f.read()

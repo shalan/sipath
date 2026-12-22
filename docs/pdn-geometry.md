@@ -1,4 +1,3 @@
-
 # Power-grid geometry
 
 A strap's `spacing` is the edge gap in a power/ground pair. It is independent of the
@@ -17,18 +16,32 @@ pdn:
 ```
 
 A stripe can override `starts_with`, including on an explicit macro grid.
-An empty `pin_layers` suppresses exported PDN pins. Omitting the key keeps the
-tool default. Set `extend_to` to `core`, `boundary` or `core_ring`. The last
+An empty or omitted `pin_layers` leaves `-pins` unset. In either case pdngen
+creates no new grid pins. Set `extend_to` to `core`, `boundary` or `core_ring`. The last
 requires enabled rings. Paired `ring_widths`, `ring_spacings` and `ring_offsets`
-replace their scalar counterparts in layer order. Use `macro_halo: [x, y]` for
-boundary grids. Distances are in microns.
+replace their scalar counterparts in layer order. For example, `ring_layers: [met3, met4]`
+with `ring_offsets: [2, 3.5]` on SKY130A gives 2 µm above and below the core
+and 3.5 µm at left and right. SiPath uses the loaded routing direction to
+convert to OpenROAD's axis order. Use `macro_halo: [x, y]` for boundary grids.
+Distances are in microns.
 
 Only automatic PDK straps are eligible for pitch scaling. Inspect `pdn_grid`,
 `pdn_straps_scaled` and `pdn_straps_aligned` in the physical attempt, then check
 the final DEF for actual metal and vias. Obstructions here last only during PDN
-generation. `skip_trim` and `allow_out_of_die` are opt-in. Disabling rails
-requires an explicit connection graph without the followpin layer and a design
-with an alternate supply path. Check connectivity at signoff.
+generation. `skip_trim` and `allow_out_of_die` are opt-in. Every grid layer
+must reach the cell supply layer. With `enable_rails: false`, provide alternate
+metal there and explicit connections. A met4–met5 pair alone cannot feed met1
+cells. Extraction requires a connected grid whenever rails are disabled,
+obstructions are present or `skip_trim` is true, even with a false step override.
+
+SiPath adds a connection between the two ring layers if the grid does
+not already specify that pair. Inspect `pdn_grid.connects` for the full list
+sent to OpenROAD. A ring still needs a path to the cell supply layer.
+
+When the technology LEF is available locally, validation checks minimum widths
+and basic spacing, including the gap to the next stripe pair. Width-dependent,
+end-of-line and other detailed geometry rules still require signoff DRC.
+A warning identifies unavailable local LEF geometry and skipped minimum checks.
 
 SiPath generates a single CORE domain. Rename its two distinct nets with
 `supply_names` and map macro supplies with their pin patterns. Independent

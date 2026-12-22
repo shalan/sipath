@@ -30,11 +30,14 @@ class Strap:
         from math import isfinite
         if self.starts_with not in (None, "POWER", "GROUND"):
             raise ValueError("invalid stripe starts_with")
-        if self.spacing is not None:
-            vals = (self.spacing, self.width, self.pitch, self.offset)
-            if (any(type(x) not in (float, int) or not isfinite(x) for x in vals)
-                    or min(vals[:3]) <= 0 or self.offset < 0 or self.pitch <= 2*self.width+self.spacing):
-                raise ValueError("PDN pitch must leave a gap after two positive widths and their spacing")
+        vals = (self.width, self.pitch, self.offset)
+        if (any(type(x) not in (float, int) or not isfinite(x) for x in vals)
+                or self.width <= 0 or self.pitch <= 2*self.width or self.offset < 0):
+            raise ValueError("PDN stripe needs a positive width, sufficient pitch and non-negative offset")
+        if self.spacing is not None and (
+                type(self.spacing) not in (float, int) or not isfinite(self.spacing)
+                or self.spacing <= 0 or self.pitch <= 2*self.width+self.spacing):
+            raise ValueError("PDN pitch must leave a gap after two positive widths and their spacing")
 
 
 @dataclass
@@ -64,6 +67,86 @@ class PdnSpec:
     extend_to: str | None = None
     macro_halo: tuple | None = None
     obstructions: list = field(default_factory=list)
+    connects_from_pdk: bool = field(default=False, init=False)
+
+    def requires_connectivity(self):
+        return not self.enable_rails or bool(self.obstructions) or self.skip_trim
+
+    def effective_connects(self, pdk):
+        """Validate and emit the same edges, including explicit ring-corner vias."""
+        pairs = list(self.connects or [])
+        if self.rings and not any(set(c) == set(self.ring_layers) for c in pairs):
+            pairs.append(tuple(sorted(self.ring_layers, key=pdk.layers.index)))
+        return pairs
+
+    def _check_connections(self, pdk, active):
+        if self.enable_rails and not self.straps and not self.rings and not self.connects:
+            return  # a followpin-only grid
+        cell = getattr(pdk, "pdn_defaults", {}).get("rail_layer", self.rail_layer)
+        label = "pdn.connects (inherited from PDK)" if self.connects_from_pdk else "pdn.connects"
+        edges = self.effective_connects(pdk)
+        if not edges or cell not in active:
+            raise ValueError(f"{label} needs a grid path to the cell supply layer {cell}")
+        adjacent = {layer: set() for layer in active}
+        for pair in edges:
+            if len(pair) != 2 or pair[0] == pair[1] or set(pair) - active:
+                raise ValueError(f"{label} requires two distinct active layers, got {pair}")
+            a, b = pair
+            adjacent[a].add(b)
+            adjacent[b].add(a)
+        seen, todo = set(), [cell]
+        while todo:
+            current = todo.pop()
+            seen.add(current)
+            todo.extend(adjacent[current] - seen)
+        if active - seen:
+            raise ValueError(f"{label} cannot reach {sorted(active - seen)} from cell layer {cell}")
+
+    def _check_dimensions(self, d, pdk):
+        from math import isfinite
+        from .pdk import tech_lef_geometry
+        import warnings
+        path = getattr(pdk, "tech_lef", None)
+        rules = tech_lef_geometry(path)
+        if not rules:
+            warnings.warn(f"PDN minimum width and spacing checks skipped: no local technology "
+                          f"LEF geometry ({path or 'unspecified'})", stacklevel=2)
+
+        def check(label, layer, width, *gaps):
+            if hasattr(pdk, 'layers') and layer not in pdk.layers:
+                raise ValueError(f"{label}: unknown PDN layer {layer}")
+            min_width, min_gap = rules.get(layer, (0, 0))
+            if not isfinite(width) or width <= 0 or width < min_width:
+                raise ValueError(f"{label}: {layer} width {width} violates minimum {min_width} um")
+            for gap in gaps:
+                if not isfinite(gap) or gap <= 0 or gap + 1e-9 < min_gap:
+                    raise ValueError(f"{label}: {layer} spacing {gap:g} violates minimum {min_gap} um")
+
+        def stripe(label, st):
+            try:
+                st.validate_pair()
+            except ValueError as exc:
+                raise ValueError(f"{label} ({st.layer}): {exc}") from exc
+            if st.spacing is None:
+                check(f"{label} (gap derived from pitch {st.pitch:g} and width {st.width:g})",
+                      st.layer, st.width, st.pitch / 2 - st.width)
+                return
+            gap = st.spacing
+            check(label, st.layer, st.width, gap, st.pitch - 2*st.width - gap)
+
+        if self.enable_rails:
+            check("pdn.rail_width", self.rail_layer, self.rail_width)
+        for st in self.straps:
+            stripe("pdn.straps", st)
+        for m in d.macros:
+            for st in m.grid_stripes or []:
+                stripe(f"{m.inst}.grid_stripes", st)
+        if self.rings:
+            if len(self.ring_layers) != 2 or len(set(self.ring_layers)) != 2:
+                raise ValueError("pdn.ring_layers requires two distinct layers")
+            for i, layer in enumerate(self.ring_layers):
+                check("pdn.rings", layer, self.ring_widths[i] if self.ring_widths else self.ring_width,
+                      self.ring_spacings[i] if self.ring_spacings else self.ring_spacing)
 
     def check_grid(self, d, pdk):
         from math import isfinite
@@ -86,19 +169,17 @@ class PdnSpec:
                 raise ValueError(f"pdn.{key} requires two non-negative lengths")
             if key in ("ring_widths", "ring_spacings") and min(v) == 0:
                 raise ValueError(f"pdn.{key} must be positive")
-        for s in self.straps or []:
-            s.validate_pair()
+        self._check_dimensions(d, pdk)
+        active = {s.layer for s in self.straps}
+        if self.enable_rails:
+            active.add(self.rail_layer)
+        if self.rings:
+            active.update(self.ring_layers)
+        self._check_connections(pdk, active)
         if self.pin_layers is not None:
-            active = {s.layer for s in self.straps}
-            if self.enable_rails:
-                active.add(self.rail_layer)
-            if self.rings:
-                active.update(self.ring_layers)
             pins = self.pin_layers
             if len(pins) != len(set(pins)) or set(pins) - (active & set(pdk.layers)):
                 raise ValueError("pdn.pin_layers must select distinct active grid layers")
-        if not self.enable_rails and any(self.rail_layer in c for c in self.connects):
-            raise ValueError("disabled rails require explicit connects without the rail layer")
         for obs in self.obstructions:
             box = obs["box"]
             if (obs["layer"] not in pdk.layers or len(box) != 4
@@ -379,6 +460,7 @@ class Design:
         if p.connects is None:
             key = "connects_macro" if macro and "connects_macro" in pd else "connects"
             p.connects = [tuple(c) for c in pd.get(key, [])]
+            p.connects_from_pdk = True
         for f, default in (("ring_width", 2.0), ("ring_spacing", 1.6), ("ring_core_offset", 2.0)):
             if getattr(p, f) is None:
                 setattr(p, f, pd.get(f, default))

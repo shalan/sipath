@@ -280,6 +280,52 @@ def tracks_from_info(path: str) -> str:
     return "\n".join(out) + "\n"
 
 
+def tech_lef_geometry(path: str | None) -> dict:
+    """Minimum wire sizes in microns from routing layers of a technology LEF.
+
+    Respect MINWIDTH when WIDTH is a wider default. Take the smallest
+    entry of a parallel-run-length table as a lower bound on any spacing.
+    Width-dependent and end-of-line checks remain the DRC deck's job.
+    """
+    if not path or not os.path.isfile(path):
+        return {}  # a runner-only PDK
+    rules = {}
+    layer = None
+    with open(path, errors="replace") as stream:
+        for raw in stream:
+            line = raw.partition("#")[0].strip()
+            w = line.rstrip(" ;").split()
+            if not w:
+                continue
+            w[0] = w[0].upper()  # preserve layer names, fold keywords only
+            if w[0] == "LAYER" and len(w) == 2 and not line.endswith(";"):
+                layer, routing, table = w[1], False, False
+                default = minimum = 0.0
+                gaps = []
+            elif layer is None:
+                continue
+            elif w == ["END", layer]:
+                if routing:
+                    rules[layer] = (minimum or default, min(gaps, default=0.0))
+                layer = None
+            elif len(w) == 2 and w[0] == "TYPE" and w[1].upper() == "ROUTING":
+                routing = True
+            elif routing:
+                if w[0] == "SPACINGTABLE":
+                    table = True
+                elif table and w[0] == "WIDTH" and len(w) >= 3 and w[2].upper() != "PRL":
+                    gaps.extend(float(gap) for gap in w[2:])
+                elif w[0] == "MINWIDTH" and len(w) == 2:
+                    minimum = float(w[1])
+                elif w[0] == "WIDTH" and len(w) == 2:
+                    default = float(w[1])
+                elif w[0] == "SPACING" and len(w) == 2:
+                    gaps.append(float(w[1]))
+                if line.endswith(";"):
+                    table = False
+    return rules
+
+
 def tech_lef_rc(path: str) -> dict:
     """Per routing layer (R ohm/sq, C per area, edge C, default width) and per
     cut layer (resistance) from a tech LEF."""

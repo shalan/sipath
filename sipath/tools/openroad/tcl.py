@@ -589,7 +589,13 @@ def pdn(d: Design, pdk: Pdk, straps: list | None = None) -> str:
                 pads += f" -connect_to_pad_layers {{{' '.join(p.ring_pad_layers)}}}"
         widths = qlist(p.ring_widths) if p.ring_widths else p.ring_width
         spaces = qlist(p.ring_spacings) if p.ring_spacings else p.ring_spacing
-        offsets = qlist(p.ring_offsets) if p.ring_offsets else p.ring_core_offset
+        offsets = p.ring_core_offset
+        if p.ring_offsets:
+            # The user specifies offsets in layer order. OpenROAD takes X then Y.
+            out.append(f"set __ring_offsets {qlist(p.ring_offsets)}")
+            out.append(f'if {{[[[ord::get_db_tech] findLayer {q(h)}] getDirection] eq "HORIZONTAL"}} '
+                       '{ set __ring_offsets [lreverse $__ring_offsets] }')
+            offsets = "$__ring_offsets"
         if p.allow_out_of_die:
             pads += " -allow_out_of_die"
         out.append(f"add_pdn_ring -grid grid -layers {{{h} {v}}} -widths {widths} -spacings {spaces} "
@@ -598,7 +604,7 @@ def pdn(d: Design, pdk: Pdk, straps: list | None = None) -> str:
     ext = "" if extent == "core" else f" -extend_to_{extent}"
     for s in (p.straps if straps is None else straps):
         out.append(f"add_pdn_stripe -grid grid -layer {s.layer} -width {s.width} -pitch {s.pitch} -offset {s.offset}{pair(s)}{ext}")
-    for a, b in p.connects:
+    for a, b in p.effective_connects(pdk):
         out.append(f"add_pdn_connect -grid grid -layers {{{a} {b}}}")
     for m in d.macros:
         g = q("mg_" + m.inst)
@@ -623,8 +629,6 @@ def pdn(d: Design, pdk: Pdk, straps: list | None = None) -> str:
         for a, b in connects:
             out.append(f"add_pdn_connect -grid {g} -layers {{{a} {b}}}")
     generate = "pdngen" + (" -skip_trim" if p.skip_trim else "")
-    if p.pin_layers == []:
-        generate += " -dont_add_pins"
     if p.obstructions:
         out.extend(["set __pdn_obs {}", "try {"])
         for obs in p.obstructions:
