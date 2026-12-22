@@ -42,14 +42,15 @@ def repair_on_global_routes(s, pdk):
     s.run(global_route_repair_script(pdk))
 
 
-def global_route_digital(report: str) -> str:
+def global_route_digital(report: str, options=None) -> str:
     """The script that routes the digital nets globally (run through run_global_route)."""
-    return tcl.global_route_digital(report)
+    return tcl.global_route_digital(report, grt_options(options or {}))
 
 
-def end_incremental_global_route(report: str) -> str:
+def end_incremental_global_route(report: str, options=None) -> str:
     """The script that ends the incremental global route (run through run_global_route)."""
-    return f"global_route -end_incremental -congestion_report_file {q(report)}"
+    flags = grt_options(options) if options else ""
+    return f"global_route -end_incremental{flags} -congestion_report_file {q(report)}"
 
 
 def global_route_parasitics(s):
@@ -146,3 +147,81 @@ foreach __n {qlist(names)} {{
   }}
 }}
 set __made"""))
+
+
+def expand_rules(rules, nets):
+    """Only * is special. In particular a[3] is a literal bus bit."""
+    from fnmatch import fnmatchcase
+    result, used = {}, set()
+    for rule in rules:
+        selected = set()
+        for selector in rule["nets"]:
+            pattern = selector.replace("[", "[[]").replace("?", "[?]")
+            hits = {n for n in nets if fnmatchcase(n, pattern)}
+            if not hits:
+                raise ValueError(f"no eligible digital nets match {selector!r}")
+            selected.update(hits)
+        if used & selected:
+            raise ValueError(f"multiple non-default rules on {sorted(used & selected)[:5]}")
+        used.update(selected)
+        result[rule["name"]] = sorted(selected)
+    return result
+
+
+def rule_targets(s, design):
+    if not design.digital_ndrs:
+        return {}
+    eligible = tcl_words(s.value(tcl.DIGITAL_NETS + "set ::flow_digital"))
+    return expand_rules(design.digital_ndrs, eligible)
+
+
+def install_constraints(s, design, pdk):
+    """Install ODB objects once when entering the digital route stage."""
+    design.route_limits(pdk)
+    targets = rule_targets(s, design)
+    commands = []
+    for obs in design.routing_obstructions:
+        commands.append(f"create_obstruction -region {qlist(obs['box'])} -layer {q(obs['layer'])}")
+    for rule in design.digital_ndrs:
+        name = rule["name"]
+        create = f"create_ndr -name {q(name)}"
+        for k in ("width", "spacing"):
+            if rule.get(k):
+                create += f" -{k} " + qlist([x for pair in rule[k].items() for x in pair])
+        if rule.get("vias"):
+            create += " -via " + qlist(rule["vias"])
+        commands.append(create)
+        for net in targets[name]:
+            commands.extend([f"set __n [::flow_net {q(net)}]",
+                             'if {[$__n getNonDefaultRule] ne "NULL"} { error "net already has a rule: [$__n getName]" }',
+                             f"assign_ndr -ndr {q(name)} -net {q(net)}"])
+    if commands:
+        s.run("\n".join(commands))
+    verify_rules(s, targets)
+    return targets
+
+
+def verify_rules(s, targets):
+    """Check the original expansion even if repair renamed or removed nets."""
+    lines = []
+    for name, nets in targets.items():
+        for net in nets:
+            lines.extend([f"set __r [[::flow_net {q(net)}] getNonDefaultRule]",
+                          f'if {{$__r eq "NULL" || [$__r getName] ne {tcl.qe(name)}}} '
+                          f'{{ error "lost {name} on digital net" }}'])
+    if lines:
+        s.run("\n".join(lines))
+
+
+def grt_options(options):
+    return (f" -congestion_iterations {options.get('congestion_iterations', 50)}"
+            + (" -allow_congestion" if options.get("allow_congestion") else ""))
+
+
+def write_guides(s, path):
+    s.run(f"write_guides {q(path)}")
+
+
+def set_extension(s, options):
+    if "macro_extension" in options:
+        s.run(f"set_macro_extension {int(options['macro_extension'])}")

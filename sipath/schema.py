@@ -29,8 +29,22 @@ STRAP = {
     "width": F("number", "strap width (um)", required=True),
     "pitch": F("number", "strap pitch (um)", required=True),
     "offset": F("number", "offset of the first strap from the grid origin (um)"),
+    "spacing": F("number", "Pair edge gap (um), defaults to tool spacing"),
+    "starts_with": F("str", "First stripe polarity", choices=("POWER", "GROUND")),
 }
 PDN = {
+    "starts_with": F("str", "First grid stripe", choices=("POWER", "GROUND")),
+    "pin_layers": F("list[str]", "Grid pin layers, empty disables PDN pins"),
+    "ring_widths": F("point", "Widths (um) in ring_layers order"),
+    "ring_spacings": F("point", "Spacings (um) in ring_layers order"),
+    "ring_offsets": F("point", "Offsets (um) in ring_layers order"),
+    "allow_out_of_die": F("bool", "Allow rings outside the die"),
+    "enable_rails": F("bool", "Add followpin rails (default true)"),
+    "skip_trim": F("bool", "Keep untrimmed PDN geometry"),
+    "extend_to": F("str", "Stripe extent", choices=("core", "core_ring", "boundary")),
+    "macro_halo": F("point", "Horizontal and vertical clearance (um) for boundary macro grids"),
+    "obstructions": F("list[object]", "Block only during grid generation", fields={
+        "layer": F("str", "PDK layer name", required=True), "box": F("box", "Rectangle (um)", required=True)}),
     "rail_layer": F("str", "standard-cell rail layer; default: the PDK's"),
     "rail_width": F("number", "rail width (um); default: the PDK's"),
     "straps": F("list[object]", "core straps, bottom to top; default: the PDK's", fields=STRAP),
@@ -206,6 +220,16 @@ DESIGN = {
     "floorplan_def": F("path", "macro mode: die, rows and pins (else die or core_utilization, pins placed "
                                 "by the flow)"),
     "die": F("box", "die area (um); die mode, or macro mode without floorplan_def"),
+    "core_margins": F("object", "Independent die insets (um), replaces core_margin", fields={
+        k: F("number", f"{k} inset (um)", required=True) for k in ("bottom", "top", "left", "right")}),
+    "core_area": F("box", "Absolute core rectangle (um) within die, replaces insets"),
+    "row_rules": F("object", "Generated rows only", fields={
+        "additional_sites": F("list[str]", "Additional LEF sites"),
+        "flip_sites": F("list[str]", "Sites starting with the opposite row orientation"),
+        "halo_x": F("number", "Horizontal macro row-cut halo (um)"),
+        "halo_y": F("number", "Vertical macro row-cut halo (um)"),
+        "min_width": F("number", "Minimum row fragment after cuts (um), subject to tap safety"),
+        "obstructions": F("list[box]", "Permanent hard placement blockages (um)")}),
     "core_margin": F("number", "core inset from the die (um)"),
     "core_utilization": F("number", "macro mode without floorplan_def or die: target core utilization (0..1)"),
     "aspect_ratio": F("number", "core height / width with core_utilization (default 1)"),
@@ -240,6 +264,20 @@ DESIGN = {
     "macro_channel": F("number", "space between facing macros (um)"),
     "macro_pin_clearance": F("number", "space in front of macro edges with signal pins (um)"),
     "analog_guard": F("number", "extra space around analog macros (um)"),
+    "clock_min_layer": F("str", "Clock route floor, defaults to PDK within signal range"),
+    "clock_max_layer": F("str", "Clock route ceiling, defaults to signal ceiling"),
+    "routing_obstructions": F("list[object]", "Persistent blockages installed before digital routing", fields={
+        "layer": F("str", "Active routing layer", required=True),
+        "box": F("box", "Rectangle (um)", required=True)}),
+    "digital_ndrs": F("list[object]", "Non-default rules for digital nets", fields={
+        "name": F("str", "Unique rule identifier", required=True),
+        "nets": F("list[str]", "Net names, * matches any substring including bus indices", required=True),
+        "width": F("dict", "Layer to width (um)"), "spacing": F("dict", "Layer to spacing (um)"),
+        "vias": F("list[str]", "Named vias")}),
+    "global_routing": F("object", "Global digital route settings", fields={
+        "macro_extension": F("int", "Extra macro blockage in GCells"),
+        "congestion_iterations": F("int", "Overflow iterations (default 50)"),
+        "allow_congestion": F("bool", "Continue global route on overflow, keep DRC gates")}),
     "layer_adjustments": F("dict", "layer -> global-route capacity reduction (over the PDK's)"),
     "dont_use": F("list[str]", "more cell patterns never used"),
     "allow_excluded": F("list[str]", "PDK-excluded cells used on purpose (waivers)"),
@@ -340,6 +378,16 @@ def validate(data: dict, required: bool = True) -> None:
         for k in ("floorplan_def", "die", "core_utilization"):
             if data.get(k) is not None:
                 errors.append(f"{k}: not allowed with harness (the frame's wrapper template sets it)")
+    if not errors and any(k in data for k in ("core_margins", "core_area", "row_rules")):
+        from .design import Design
+        if sum(data.get(k) is not None for k in ("core_margin", "core_margins", "core_area")) > 1:
+            errors.append("choose one of core_margin, core_margins and core_area")
+        keys = ("die", "core_margin", "core_margins", "core_area", "core_utilization",
+                "floorplan_def", "harness", "row_rules")
+        try:
+            Design("", "", None, "", "macro", **{k: data[k] for k in keys if k in data}).core_geometry()
+        except (TypeError, ValueError) as e:
+            errors.append(f"core geometry: {e}")
     for k, m in enumerate(data.get("macros") or []):
         if isinstance(m, dict) and not m.get("lef") and not m.get("views") and not m.get("sram"):
             errors.append(f"macros[{k}]: lef, views or sram is required")
