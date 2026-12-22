@@ -231,13 +231,62 @@ class ClassicImport(unittest.TestCase):
         rows = {row["key"]: row["status"] for row in r["settings"]}
         self.assertEqual(rows["FP_ASPECT_RATIO"], "ignored")
         self.assertEqual(rows["TOP_MARGIN_MULT"], "ignored")
-        self.assertEqual(rows["FP_CORE_UTIL"], "partial")
+        self.assertEqual(rows["FP_CORE_UTIL"], "ignored")
+        density = next(row for row in r["defaults"] if row["key"] == "PL_TARGET_DENSITY_PCT")
+        self.assertIn("measured utilization + 10", density["value"])
+        self.assertNotIn("45", str(density))
 
     def test_ring_top_metal_and_deep_input(self):
         for cfg in ({}, {"PDN_MULTILAYER": True}):
             r = self.inspect(PDN_CORE_RING=True, **cfg)
             self.assertIn("top metal", str(r["errors"]))
         self.path.write_text('{"deep":' + "[" * 1200 + '"x"' + "]" * 1200 + "}")
-        # Some Python versions can parse this depth. Others reject it in json.loads.
-        self.assertIn(self.cli("--output", self.out), (1, 2))
+        self.assertEqual(self.cli("--output", self.out), 2)
         self.assertFalse(self.out.exists())
+
+    def test_depth_limit_before_decode_and_report(self):
+        from sipath.classic import MAX_JSON_DEPTH
+        def nested(n):
+            return '{"a":' + "[" * (n-1) + json.dumps('["\\' * 90) + "]" * (n-1) + "}"
+        self.path.write_text(nested(MAX_JSON_DEPTH))
+        self.assertIn("a", read(self.path))
+        snapshot = self.root / "nested.json"
+        snapshot.write_text(nested(MAX_JSON_DEPTH+1))
+        report = self.root / "oversize.json"
+        with patch("sipath.classic.json.loads", side_effect=AssertionError("decoded")):
+            with self.assertRaisesRegex(ValueError, "nesting exceeds"):
+                read(snapshot)
+        self.inspect()
+        self.assertEqual(self.cli("--analyze", "--resolved", snapshot, "--report", report), 2)
+        self.assertFalse(report.exists())
+        self.path.write_text(nested(3000))
+        self.assertEqual(self.cli("--output", self.out, "--report", report), 2)
+        self.assertFalse(report.exists())
+        self.assertFalse(self.out.exists())
+
+    def test_thickness_axes_and_ignored_types(self):
+        (self.src / "order.cfg").write_text("#E\nclk\n")
+        pair = dict(IO_PIN_H_THICKNESS_MULT=4, IO_PIN_V_THICKNESS_MULT=2)
+        for order, expected in (({}, [4, 2]), ({"FP_PIN_ORDER_CFG": "order.cfg"}, [2, 4])):
+            r = self.inspect(**pair, **order)
+            self.assertEqual(r["errors"], [])
+            self.assertEqual(r["design"]["pin_placement"]["thickness"], expected)
+            self.assertEqual("V thickness" in str(r["notes"]), bool(order))
+        for key, value in [("IO_PIN_MIN_DISTANCE", "x"), ("IO_PIN_PLACEMENT_MODE", "bogus"),
+                           ("IO_PIN_MIN_DISTANCE_IN_TRACKS", 1), ("IO_PIN_CORNER_AVOIDANCE", True),
+                           ("IO_EXCLUDE_PIN_REGION", [1])]:
+            r = self.inspect(IO_PIN_ORDER_CFG="order.cfg", **{key: value})
+            self.assertIn(key, str(r["errors"]))
+        r = self.inspect(FP_SIZING="absolute", DIE_AREA=[0, 0, 80, 80], FP_ASPECT_RATIO="wide")
+        self.assertIn("FP_ASPECT_RATIO", str(r["errors"]))
+
+    def test_comment_keys_old_mode_and_single_util_error(self):
+        r = self.inspect(IO_PIN_PLACEMENT_MODE="random_equidistant", **{"# comment": 1, "//note": "ref::x"})
+        self.assertEqual(r["errors"], [])
+        self.assertFalse(r["design"]["pin_placement"]["annealing"])
+        self.assertIn("random_equidistant", str(r["notes"]))
+        self.assertEqual(sum(x["status"] == "ignored" for x in r["settings"]), 2)
+        for bad in ("wide", -1, 100):
+            r = self.inspect(FP_CORE_UTIL=bad)
+            self.assertEqual(len(r["errors"]), 1, r["errors"])
+            self.assertIn("FP_CORE_UTIL", r["errors"][0])

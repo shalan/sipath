@@ -54,6 +54,31 @@ BOUNDS = {"RT_MIN_LAYER": "min_route_layer", "RT_MAX_LAYER": "max_route_layer",
           "RT_CLOCK_MIN_LAYER": "clock_min_layer", "RT_CLOCK_MAX_LAYER": "clock_max_layer"}
 
 
+MAX_JSON_DEPTH = 32  # includes the root object and applies to snapshots too
+
+
+def check_depth(text):
+    """Bound nesting before decoding or indenting a report. JSON syntax belongs to json.loads."""
+    depth = 0
+    quoted = escaped = False
+    for ch in text:
+        if quoted:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                quoted = False
+        elif ch == '"':
+            quoted = True
+        elif ch in "[{":
+            depth += 1
+            if depth > MAX_JSON_DEPTH:
+                raise ValueError(f"JSON nesting exceeds {MAX_JSON_DEPTH} levels")
+        elif ch in "]}":
+            depth -= 1
+
+
 def read(path):
     def unique(pairs):
         obj = {}
@@ -63,7 +88,9 @@ def read(path):
             obj[k] = v
         return obj
     try:
-        obj = json.loads(Path(path).read_text(encoding="utf-8"), object_pairs_hook=unique)
+        text = Path(path).read_text(encoding="utf-8")
+        check_depth(text)
+        obj = json.loads(text, object_pairs_hook=unique)
         json.dumps(obj, allow_nan=False)
     except RecursionError as exc:
         raise ValueError(f"{path}: JSON nesting is too deep") from exc
@@ -277,8 +304,6 @@ class Importer:
             if key == "FP_CORE_UTIL":
                 if number(value) >= 100:
                     raise ValueError("expected a percentage below 100")
-                if self.get("FP_SIZING") == "absolute":
-                    return "Classic density estimate only. The die sets the floorplan."
                 d["core_utilization"] = value / 100
                 return "core_utilization"
             d["aspect_ratio"] = number(value)
@@ -384,8 +409,6 @@ class Importer:
             d["routing_obstructions"] = boxes
             return "routing_obstructions"
         if key == "IO_PIN_PLACEMENT_MODE":
-            if value not in ("matching", "annealing"):
-                raise ValueError("unknown pin placement mode")
             d.setdefault("pin_placement", {})["annealing"] = value == "annealing"
             return "pin_placement.annealing"
         match = re.fullmatch("IO_PIN_[HV]_(LENGTH|EXTENSION|THICKNESS_MULT|LAYER)", key)
@@ -398,6 +421,11 @@ class Importer:
             both = [self.get(f"IO_PIN_{axis}_{attr}") for axis in "HV"]
             if None in both:
                 raise ValueError("specify both horizontal and vertical values")
+            # LibreLane 3.0.16 CustomIOPlacement passes V as --hor-width-mult.
+            if attr == "THICKNESS_MULT" and "IO_PIN_ORDER_CFG" in self.keys:
+                both.reverse()
+                if both[0] != both[1] and key == "IO_PIN_H_THICKNESS_MULT":
+                    self.notes.append("Custom pin order uses V thickness on east/west pins and H on north/south pins.")
             d.setdefault("pin_placement", {})[PIN_PAIRS[attr]] = both
             return "pin_placement." + PIN_PAIRS[attr]
         if key == "PDN_ENABLE_PINS":
@@ -468,7 +496,9 @@ class Importer:
                                           detail=target))
 
         record("FP_SIZING", "relative", "relative sizing")
-        record("FP_CORE_UTIL", 50, "density estimate only" if "die" in d else "core_utilization = 0.5")
+        absolute = self.get("FP_SIZING") == "absolute"
+        if not absolute:
+            record("FP_CORE_UTIL", 50, "core_utilization = 0.5")
         if "core_area" not in d:
             for key, side in MARGINS.items():
                 if key not in self.keys:
@@ -476,12 +506,15 @@ class Importer:
                     self.translate(key, mult)
                     record(key, mult, f"core_margins.{side} = {d['core_margins'][side]} um")
         if "PL_TARGET_DENSITY_PCT" not in self.keys:
-            # Classic prefers measured utilization, available only during placement.
-            util = number(self.get("FP_CORE_UTIL", 50))
-            padding = number(self.get("GPL_CELL_PADDING", 0), zero=True)
-            record("PL_TARGET_DENSITY_PCT", min(100, util + 5 * padding + 10),
-                   "Classic estimate in percent, measured utilization can change it. "
-                   "SiPath place.density defaults to 0.55. Verify after placement.", True)
+            target = "SiPath place.density defaults to 0.55. Verify after placement."
+            if absolute:
+                record("PL_TARGET_DENSITY_PCT", "measured utilization + 10 percentage points",
+                       "Classic uses measured utilization, plus 5 points per padding site, capped at 100%. "
+                       + target, True)
+            elif "FP_CORE_UTIL" not in self.keys or self.rows[self.keys["FP_CORE_UTIL"]]["status"] != "review":
+                padding = number(self.get("GPL_CELL_PADDING", 0), zero=True)
+                record("PL_TARGET_DENSITY_PCT", min(100, self.get("FP_CORE_UTIL", 50) + 5 * padding + 10),
+                       "Classic estimate in percent, measured utilization can change it. " + target, True)
         record("RT_MAX_LAYER", LAYERS[-1], f"Embedded target limits signals to {PROFILE['signal_bounds'][1]}.", True)
         if "PL_TIMING_DRIVEN" not in self.keys:
             self.translate("PL_TIMING_DRIVEN", False)
@@ -577,23 +610,48 @@ class Importer:
                 "IO_PIN_CORNER_AVOIDANCE", "IO_EXCLUDE_PIN_REGION"):
             return "Classic skips automatic IO placement with IO_PIN_ORDER_CFG"
         if self.get("FP_SIZING") == "absolute":
-            if key == "FP_ASPECT_RATIO":
-                return "Classic ignores aspect ratio with absolute sizing"
+            if key in ("FP_ASPECT_RATIO", "FP_CORE_UTIL"):
+                return "Classic ignores this value with absolute sizing"
             if key in MARGINS and "CORE_AREA" in self.keys:
                 return "Classic ignores margins with explicit CORE_AREA"
+
+    def validate_ignored(self, key, value):
+        """The source loader checks types even for controls a later step ignores."""
+        if key == "IO_PIN_PLACEMENT_MODE":
+            return  # already checked during normalization
+        if value is None and key.startswith("IO_"):
+            return  # optional IO parameters
+        if key == "IO_PIN_MIN_DISTANCE_IN_TRACKS":
+            if type(value) is not bool:
+                raise ValueError("expected a boolean")
+        elif key == "IO_EXCLUDE_PIN_REGION":
+            if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+                raise ValueError("expected a list of region strings")
+        elif type(value) not in (int, float) or not math.isfinite(value):
+            raise ValueError("expected a finite number")
 
     def run(self):
         for name, row in self.rows.items():
             try:
-                reject_expressions(row["value"])
                 key = row["canonical"]
+                if key.startswith(("//", "#")):
+                    row.update(status="ignored", detail="Classic comment key")
+                    continue
+                value = row["value"]
+                reject_expressions(value)
+                if key == "IO_PIN_PLACEMENT_MODE":
+                    if value == "random_equidistant":
+                        self.notes.append("Classic treats the deprecated random_equidistant mode as matching.")
+                        value = "matching"
+                    if value not in ("matching", "annealing"):
+                        raise ValueError("unknown pin placement mode")
                 ignored = self.ignored(key)
                 if ignored:
+                    self.validate_ignored(key, value)
                     row.update(status="ignored", detail=ignored)
                     continue
-                target = self.translate(key, row["value"])
-                partial = key == "IO_PIN_ORDER_CFG" or (key == "FP_CORE_UTIL" and self.get("FP_SIZING") == "absolute")
-                row.update(status="partial" if partial else "proposed", detail=target)
+                target = self.translate(key, value)
+                row.update(status="partial" if key == "IO_PIN_ORDER_CFG" else "proposed", detail=target)
             except (ValueError, OSError, TypeError, OverflowError) as exc:
                 row.update(status="review", detail=str(exc))
                 self.errors.append(f"{name}: {exc}")
