@@ -735,10 +735,28 @@ class Design:
             raise MissingInput("; ".join(problems))
 
 
-def pin_settings(cfg):
-    """A commented-out optional YAML field inherits its default. Keep explicit false and zero."""
+def pin_settings(cfg, errors=None):
+    """Validate the shape for Python and file callers. Optional nulls inherit defaults."""
+    from .fields import PIN_PLACEMENT, check_object
     if cfg is None:
         return {}
+    if not isinstance(cfg, dict):
+        raise ValueError(f"pin_placement: expected a mapping, got {type(cfg).__name__}")
+    if not cfg:
+        return cfg
+    structural = []
+    check_object("pin_placement", PIN_PLACEMENT, cfg, structural)
+    if structural:
+        if errors is None:
+            raise ValueError("\n".join(structural))
+        errors.extend(structural)
+        # Keep independent semantic checks, but suppress consequences of a malformed input.
+        invalid = {e.split(":", 1)[0].split("[")[0] for e in structural}
+        if "pin_placement.groups" in invalid:
+            invalid.add("pin_placement.require_all_ports")
+        if "pin_placement.min_distance" in invalid:
+            invalid.add("pin_placement.in_tracks")
+        cfg = {k: v for k, v in cfg.items() if f"pin_placement.{k}" not in invalid}
     if any(v is None for v in cfg.values()):
         return {k: v for k, v in cfg.items() if v is not None}
     return cfg
@@ -747,12 +765,15 @@ def pin_settings(cfg):
 def check_pin_placement(cfg, template=None, harness=None, mode="macro", die=None, pdk=None):
     from math import isfinite
 
-    cfg = pin_settings(cfg)
+    structural = []
+    cfg = pin_settings(cfg, structural)
     if not cfg:
+        if structural:
+            raise ValueError("\n".join(structural))
         return
     errors = []
     if harness or mode == "die":  # schema.validate diagnoses an unknown mode itself
-        errors.append("pin_placement requires a soft macro without harness-owned pins")
+        errors.append("requires a soft macro without harness-owned pins")
     if template and set(cfg) - {"strict", "copy_power_pins"}:
         errors.append("floorplan_def owns placement, only strict and copy_power_pins apply")
     if not template and "copy_power_pins" in cfg:
@@ -769,7 +790,7 @@ def check_pin_placement(cfg, template=None, harness=None, mode="macro", die=None
             if (type(n) not in (float, int) or not isfinite(n) or n < 0
                     or (n == 0 and k not in ("extension", "corner_avoidance"))
                     or (k == "thickness" and int(n) != n)):
-                errors.append(f"invalid pin_placement.{k}")
+                errors.append(f"invalid {k}")
                 if k == "min_distance":
                     distance = None
                 break
@@ -839,5 +860,5 @@ def check_pin_placement(cfg, template=None, harness=None, mode="macro", die=None
                 free = [(a, b) for x, y in free for a, b in ((x, min(y, lo)), (max(x, hi), y)) if b > a]
         if not any(b-a + 1e-9 >= gap*(len(pins)-1) for a, b in free):
             errors.append(f"pin group cannot fit available interval {region}")
-    if errors:
-        raise ValueError("\n".join(f"pin_placement: {msg}" for msg in errors))
+    if structural or errors:
+        raise ValueError("\n".join(structural + [f"pin_placement: {msg}" for msg in errors]))

@@ -8,20 +8,7 @@ A test keeps the declarations in step with the dataclasses they fill
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
-
-
-@dataclass(frozen=True)
-class Field:
-    type: str  # str int number bool path box point dict object list[...] lib
-    doc: str
-    required: bool = False
-    fields: dict | None = None  # for object / list[object]
-    choices: tuple = ()
-
-
-def F(type_, doc, **kw):
-    return Field(type_, doc, **kw)
+from .fields import F, PIN_PLACEMENT, Field, check_object
 
 
 STRAP = {
@@ -296,21 +283,7 @@ DESIGN = {
                               "signoff checks, harnesses and extension keys (sipath.registry)"),
     "extensions": F("dict", "plugin namespace -> its settings, checked against the keys the plugin registered"),
     "config": F("object", "run configuration (also SIPATH_* environment, --config)", fields=CONFIG),
-    "pin_placement": F("object", "Macro pin placement or DEF interface checks", fields={
-        "strict": F("bool", "Fail on unmatched pins (default true)"),
-        "require_all_ports": F("bool", "Require groups to cover every signal port (default false)"),
-        "copy_power_pins": F("bool", "Include power and ground pins from floorplan_def (default true)"),
-        "annealing": F("bool", "Use simulated annealing"),
-        "groups": F("list[object]", "Ordered pin groups", fields={
-            "pins": F("list[str]", "Literal port names in order", required=True),
-            "region": F("str", "Edge and interval, for example left:5-40 or top:*", required=True)}),
-        "exclude": F("list[str]", "Forbidden edge intervals (um)"),
-        "min_distance": F("number", "Minimum pin spacing (um unless in_tracks)"),
-        "in_tracks": F("bool", "Express minimum distance as an integer track count"),
-        "corner_avoidance": F("number", "Minimum distance to a corner (um)"),
-        "length": F("point", "Horizontal and vertical pin lengths (um)"),
-        "extension": F("point", "Horizontal and vertical extensions (um)"),
-        "thickness": F("point", "Horizontal and vertical thickness multipliers")}),
+    "pin_placement": F("object", "Macro pin placement or DEF interface checks", fields=PIN_PLACEMENT),
     "inputs": F("object", "generated inputs", fields={"generate": F("str", "module:function that writes them")}),
     "flow": F("list[object]", "steps in order; default: the standard chain", fields=FLOW_STEP),
 }
@@ -320,90 +293,22 @@ FILE_ONLY = {"description", "config", "inputs", "flow", "views", "allow_failed_s
 INTERNAL = {"view_digests", "straps_from_pdk", "connects_from_pdk", "rtl_generator", "generator_inputs", "generator_tool"}  # resolved by the flow
 
 
-def _num(v):
-    return isinstance(v, (int, float)) and not isinstance(v, bool)
-
-
-def _check_value(path: str, f: Field, v, errors: list):  # noqa: C901
-    if v is None:
-        return
-    t = f.type
-    ok = True
-    if t in ("str", "path"):
-        ok = isinstance(v, str)
-    elif t == "int":
-        ok = isinstance(v, int) and not isinstance(v, bool)
-    elif t == "number":
-        ok = _num(v)
-    elif t == "bool":
-        ok = isinstance(v, bool)
-    elif t == "dict":
-        ok = isinstance(v, dict)
-    elif t == "box":
-        ok = isinstance(v, (list, tuple)) and len(v) == 4 and all(_num(x) for x in v)
-    elif t == "point":
-        ok = isinstance(v, (list, tuple)) and len(v) == 2 and all(_num(x) for x in v)
-    elif t == "lib":
-        ok = isinstance(v, str) or (isinstance(v, dict) and all(isinstance(x, str) for x in v.values()))
-    elif t == "object":
-        if not isinstance(v, dict):
-            ok = False
-        else:
-            check_object(path, f.fields or {}, v, errors)
-    elif t.startswith("list"):
-        if not isinstance(v, list):
-            ok = False
-        else:
-            item = t[5:-1] if "[" in t else ""
-            for k, x in enumerate(v):
-                sub = f"{path}[{k}]"
-                if item == "object":
-                    if not isinstance(x, dict):
-                        errors.append(f"{sub}: expected a mapping, got {type(x).__name__}")
-                    else:
-                        check_object(sub, f.fields or {}, x, errors)
-                elif item == "pair":
-                    if not (isinstance(x, (list, tuple)) and len(x) == 2 and all(isinstance(y, str) for y in x)):
-                        errors.append(f"{sub}: expected a pair of layer names, got {x!r}")
-                elif item:
-                    _check_value(sub, Field(item, ""), x, errors)
-    if not ok:
-        errors.append(f"{path}: expected {t}, got {type(v).__name__} ({str(v)[:40]})")
-    elif f.choices and isinstance(v, str) and v not in f.choices:
-        errors.append(f"{path}: {v!r} is not one of {list(f.choices)}")
-
-
-def check_object(path: str, spec: dict, data: dict, errors: list):
-    for k in data:
-        if k not in spec:
-            errors.append(f"{path + '.' if path else ''}{k}: unknown key; known: {sorted(spec)}")
-    for k, f in spec.items():
-        if f.required and data.get(k) is None:
-            errors.append(f"{path + '.' if path else ''}{k}: required")
-        if k in data:
-            _check_value(f"{path + '.' if path else ''}{k}", f, data[k], errors)
-
-
 def validate(data: dict, required: bool = True) -> None:
     """Raise ValueError listing every unknown key and wrong type."""
     errors: list = []
     spec = DESIGN if required else {k: Field(f.type, f.doc, False, f.fields, f.choices) for k, f in DESIGN.items()}
-    check_object("", spec, data, errors)
-    if isinstance(data.get("pin_placement"), dict) and data["pin_placement"]:
+    # The Python API and design files share the pin shape and semantic checks.
+    check_object("", spec, {k: v for k, v in data.items() if k != "pin_placement"}, errors)
+    if data.get("pin_placement") is not None:
         from .design import check_pin_placement
-        # Keep semantic checks on independently well-typed fields.
-        invalid = {e.split(":", 1)[0].split("[")[0] for e in errors}
-        pins = {k: v for k, v in data["pin_placement"].items() if f"pin_placement.{k}" not in invalid}
-        if "pin_placement.groups" in invalid:
-            pins.pop("require_all_ports", None)
-        if "pin_placement.min_distance" in invalid:
-            pins.pop("in_tracks", None)
+        die = None if any(e.startswith("die:") for e in errors) else data.get("die")
         try:
-            check_pin_placement(pins, data.get("floorplan_def"), data.get("harness"),
-                                data.get("mode", "macro"), None if "die" in invalid else data.get("die"))
-        except (TypeError, ValueError) as exc:
-            errors.extend(line if line.startswith("pin_placement:") else f"pin_placement: {line}"
-                          for line in str(exc).splitlines())
+            check_pin_placement(data["pin_placement"], data.get("floorplan_def"), data.get("harness"),
+                                data.get("mode", "macro"), die)
+        except ValueError as exc:
+            errors.extend(str(exc).splitlines())
+        except TypeError as exc:
+            errors.append(f"pin_placement: {exc}")
     if data.get("harness"):  # the harness gives the floorplan: a die or floorplan here would be ignored
         for k in ("floorplan_def", "die", "core_utilization"):
             if data.get(k) is not None:
