@@ -286,7 +286,12 @@ def place(ctx) -> dict:  # noqa: C901
     if d.macros:
         # a row piece must hold a well tap between its endcaps, or its n-well
         # floats (mcu8: 40 untapped wells beside the SRAM, found by LVS)
-        ops.cut_rows(s, halo, min_row)
+        cfg = d.row_rules or {}
+        x, y = cfg.get("halo_x", halo), cfg.get("halo_y", halo)
+        width = max(min_row, cfg.get("min_width", 0))
+        ops.cut_rows(s, x, width, y)
+        if cfg:
+            ctx.outputs["row_cut_um"] = dict(halo_x=x, halo_y=y, min_width=width)
     ctx.metrics["macro_hpwl_um"] = ops.macro_hpwl(s, [m.inst for m in d.macros]) if d.macros else 0.0
     ctx.metrics["macro_hpwl_unplaced_terms"] = ops.macro_hpwl_skipped(s) if d.macros else 0
     ctx.metrics["analog_hpwl_um"] = ops.nets_hpwl(s, analog_nets) if analog_nets else 0.0

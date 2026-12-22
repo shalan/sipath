@@ -512,6 +512,9 @@ class Packing(unittest.TestCase):
             datapath.check_internal([a, b])
 
 
+from .test_core_geometry import CoreGeometry
+
+
 class MacroRules(unittest.TestCase):
     """sipath.macroplace geometry: orientation of pin sides and placement rules."""
 
@@ -1426,6 +1429,9 @@ END NETS
         self.assertIn("setSpecial", t)
         self.assertIn("set_dont_touch", t)
         self.assertIn("clearGuides", t)
+
+
+from .test_digital_rules import DigitalRules
 
 
 class TclGen(unittest.TestCase):
@@ -10995,6 +11001,9 @@ class PadPlan(unittest.TestCase):
                          "analog pad a0 next to output o0", "north: analog pads but no VDDA/VSSA pair",
                          "core supply (VCCD/VSSD) pairs on 1 edge(s)"):
             self.assertIn(expected, msg)
+
+
+from .test_pdn_geometry import PdnGeometry
 
 
 class PowerStrap(unittest.TestCase):

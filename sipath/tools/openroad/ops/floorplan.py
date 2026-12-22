@@ -34,6 +34,20 @@ def place_pins(s, pdk, random: bool = False):
     s.run(tcl.place_pins(pdk, random=True) if random else tcl.place_pins(pdk))
 
 
+def prune_rows(s, width_dbu: int) -> int:
+    """initialize_floorplan cuts around blockages before cut_rows sees macros."""
+    return int(s.value(f"""
+set pruned 0
+foreach row [[ord::get_db_block] getRows] {{
+  set rect [$row getBBox]
+  if {{[$rect xMax] - [$rect xMin] < {int(width_dbu)}}} {{
+    odb::dbRow_destroy $row
+    incr pruned
+  }}
+}}
+set pruned"""))
+
+
 def core_box(s) -> list[str]:
     return tcl_words(s.value(
         "set b [[ord::get_db_block] getCoreArea]; list [$b xMin] [$b yMin] [$b xMax] [$b yMax]"))
