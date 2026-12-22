@@ -38,6 +38,13 @@ SiPath adds a connection between the two ring layers if the grid does
 not already specify that pair. Inspect `pdn_grid.connects` for the full list
 sent to OpenROAD. A ring still needs a path to the cell supply layer.
 
+For an embedded macro (`is_core: false`), both ring layers must be at or
+below the PDK's `max_layer_macro`, including when the PDK supplies the pair.
+For example, the default SKY130A ring uses met5, which the parent needs.
+Specify `pdn.ring_layers: [met3, met4]` with a path to met1. On IHP use
+`[Metal3, Metal4]` with a path to Metal1. SiPath rejects an out-of-range
+ring before generating metal or exporting blockages in the macro abstract.
+
 When the technology LEF is available locally, validation checks minimum widths
 and basic spacing, including the gap to the next stripe pair. Width-dependent,
 end-of-line and other detailed geometry rules still require signoff DRC.

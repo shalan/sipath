@@ -161,7 +161,23 @@ END met3
             script = tcl.pdn(self.d, SimpleNamespace(power_pins=[]))
         self.assertIn("-layer metal1 -width 0.2 -followpins", script)
 
+    def test_embedded_ring_respects_parent_layers(self):
+        from sipath.pdk import load
+        for pdk, lo, hi, reserved in (
+                (self.pdk, "met3", "met4", "met5"),
+                (load("ihp-sg13g2-orfs", platforms="/p"), "Metal3", "Metal4", "TopMetal1")):
+            self.d = Design("top", "top", "n.v", "c.sdc", "macro")
+            for pair in (None, [reserved, hi], [hi, reserved]):
+                with self.subTest(layers=pair, top=hi):
+                    self.d.pdn = PdnSpec(rings=True, ring_layers=pair)
+                    with self.assertRaisesRegex(ValueError, f"ring_layers: embedded macro.*{reserved}.*{hi}"):
+                        self.d.resolve(pdk)
+            self.d.pdn = PdnSpec(rings=True, ring_layers=[lo, hi])
+            self.d.resolve(pdk)
+            self.assertIn((lo, hi), self.d.pdn.effective_connects(pdk))
+
     def test_connect_each_ring_once(self):
+        self.d.is_core = True
         p = self.d.pdn
         p.rings, p.ring_layers = True, ["met5", "met4"]
         line = "add_pdn_connect -grid grid -layers {met4 met5}"
@@ -182,7 +198,10 @@ END met3
         self.d.pdn.connects = None
         self.pdk.pdn_defaults["connects"] = [["met1", "met4"], ["met4", "met5"]]
         self.d.is_core = True
-        with self.assertRaisesRegex(ValueError, "inherited from PDK"):
+        with self.assertRaisesRegex(ValueError, "inherited from PDK.*inactive grid layers.*met5"):
+            self.script()
+        self.d.pdn = PdnSpec(connects=[("met1", "met1")])
+        with self.assertRaisesRegex(ValueError, "repeats layer met1"):
             self.script()
         self.d.pdn.connects = [("met1", "met4")]
         self.d.pdn.straps = [Strap("met4", 1.6, 3.3)]
@@ -192,3 +211,7 @@ END met3
             self.pdk.tech_lef = str(path)
             with self.assertRaisesRegex(ValueError, "derived from pitch 3.3"):
                 self.script()
+            self.d.pdn.straps = [Strap("met4", 0.1, 3.3)]
+            with self.assertRaisesRegex(ValueError, "met4 width") as caught:
+                self.script()
+            self.assertNotIn("derived from pitch", str(caught.exception))

@@ -99,9 +99,15 @@ class PdnSpec:
             raise ValueError(f"{label} needs a grid path to the cell supply layer {cell}")
         adjacent = {layer: set() for layer in active}
         for pair in edges:
-            if len(pair) != 2 or pair[0] == pair[1] or set(pair) - active:
-                raise ValueError(f"{label} requires two distinct active layers, got {pair}")
+            if len(pair) != 2:
+                raise ValueError(f"{label} requires a pair of layers, got {pair}")
             a, b = pair
+            if a == b:
+                raise ValueError(f"{label} repeats layer {a} in {pair}, expected distinct endpoints")
+            inactive = set(pair) - active
+            if inactive:
+                raise ValueError(f"{label} {pair} uses inactive grid layers {sorted(inactive)}. "
+                                 f"Active layers are {sorted(active)}")
             adjacent[a].add(b)
             adjacent[b].add(a)
         seen, todo = set(), [cell]
@@ -122,7 +128,7 @@ class PdnSpec:
             warnings.warn(f"PDN minimum width and spacing checks skipped: no local technology "
                           f"LEF geometry ({path or 'unspecified'})", stacklevel=2)
 
-        def check(label, layer, width, *gaps):
+        def check(label, layer, width, *gaps, gap_source=""):
             if hasattr(pdk, 'layers') and layer not in pdk.layers:
                 raise ValueError(f"{label}: unknown PDN layer {layer}")
             min_width, min_gap = rules.get(layer, (0, 0))
@@ -130,7 +136,7 @@ class PdnSpec:
                 raise ValueError(f"{label}: {layer} width {width} violates minimum {min_width} um")
             for gap in gaps:
                 if not isfinite(gap) or gap <= 0 or gap + 1e-9 < min_gap:
-                    raise ValueError(f"{label}: {layer} spacing {gap:g} violates minimum {min_gap} um")
+                    raise ValueError(f"{label}: {layer} spacing {gap:g} violates minimum {min_gap} um{gap_source}")
 
         def stripe(label, st):
             try:
@@ -138,8 +144,8 @@ class PdnSpec:
             except ValueError as exc:
                 raise ValueError(f"{label} ({st.layer}): {exc}") from exc
             if st.spacing is None:
-                check(f"{label} (gap derived from pitch {st.pitch:g} and width {st.width:g})",
-                      st.layer, st.width, st.pitch / 2 - st.width)
+                check(label, st.layer, st.width, st.pitch / 2 - st.width,
+                      gap_source=f" (gap derived from pitch {st.pitch:g} and width {st.width:g})")
                 return
             gap = st.spacing
             check(label, st.layer, st.width, gap, st.pitch - 2*st.width - gap)
@@ -155,6 +161,10 @@ class PdnSpec:
             if len(self.ring_layers) != 2 or len(set(self.ring_layers)) != 2:
                 raise ValueError("pdn.ring_layers requires two distinct layers")
             for i, layer in enumerate(self.ring_layers):
+                if (not d.is_core and layer in pdk.layers
+                        and pdk.layer_index(layer) > pdk.layer_index(pdk.max_layer_macro)):
+                    raise ValueError(f"pdn.ring_layers: embedded macro cannot use {layer} rings "
+                                     f"(top layer {pdk.max_layer_macro}). Choose layers within the macro stack.")
                 check("pdn.rings", layer, self.ring_widths[i] if self.ring_widths else self.ring_width,
                       self.ring_spacings[i] if self.ring_spacings else self.ring_spacing)
 

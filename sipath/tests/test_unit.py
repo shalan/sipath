@@ -1479,6 +1479,7 @@ class TclGen(unittest.TestCase):
         self.assertIn("-followpins", tcl.pdn(d, pdk))
         self.assertIn("add_pdn_stripe -grid grid -layer met4", tcl.pdn(d, pdk))  # PDK default strap
         self.assertIn("-pin_pattern {^VPWR$} -power", tcl.pdn(d, pdk))  # supply pins from the PDK
+        d.is_core = True
         d.pdn = PdnSpec(rings=True)
         d.resolve(pdk)
         self.assertIn("add_pdn_ring -grid grid -layers {met4 met5}", tcl.pdn(d, pdk))
