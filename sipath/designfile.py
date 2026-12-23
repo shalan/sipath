@@ -260,11 +260,15 @@ def expand_sweep(item: dict) -> dict:
 EXPLORE_VIEWS = "Optimization uses only the typical corner. Stage analysis_corners selections are ignored."
 
 
-def _overrides_views(pdk, items, resolve):
-    """Inspect retained variants with the same defaults and aliases as execution."""
+def overrides_views(pdk, resolve, fn, name, variants):
+    """Whether exploration overrides a corner selection for this step, including defaults."""
     return getattr(pdk, "explore_only", False) and any(
         resolve(fn, name, variant).get("analysis_corners") is not None
-        for name, _, fn, item in items for variant in item.get("variants") or [{}])
+        for variant in variants or [{}])
+
+
+def _overrides_views(pdk, items, resolve):
+    return any(overrides_views(pdk, resolve, fn, name, item.get("variants")) for name, _, fn, item in items)
 
 
 def explore_flow(spec: list[dict], *, root=(), notes=None) -> list[dict]:

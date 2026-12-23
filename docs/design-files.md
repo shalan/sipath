@@ -11,6 +11,10 @@ ways to run it:
   `sipath.design.Design` and pass `flow_steps=[...]`.
 - MCP: `open_run` with the file's path.
 
+If `--fresh` stops before writing a new graph, SiPath leaves the previous
+`graph.json` in place and exits with status 1 without reporting the old
+verdict. A refused `--resume` still reports the existing graph and verdict.
+
 Every design-file key and step parameter is declared with its type, default
 and doc (`sipath/schema.py`, `sipath/params.py`). A design file is checked
 before anything runs: unknown keys, wrong types, values out of range and
