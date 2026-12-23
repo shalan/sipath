@@ -324,6 +324,38 @@ class ClassicImport(unittest.TestCase):
                 self.assertNotIn("min_distance", r["design"]["pin_placement"])
         self.assertEqual(self.cli("--output", self.out), 0)
 
+    def test_dir_strings_are_path_lists_before_type_checking(self):
+        folder = self.src / "my dir"
+        folder.mkdir()
+        for name in ("b.v", "a.v", "m.lef", "m.lib"):
+            (folder / name).touch()
+        paths = dict(VERILOG_FILES="dir::my dir/*.v", VERILOG_INCLUDE_DIRS="dir::my dir",
+                     EXTRA_LEFS="dir::my dir/*.lef", EXTRA_LIBS="dir::my dir/*.lib")
+        for meta in ({}, {"version": 1}, {"version": 2}, {"version": 3}):
+            with self.subTest(meta=meta):
+                result = self.inspect(meta=meta, **paths)
+                self.assertEqual(result["errors"], [])
+                design = result["design"]
+                self.assertEqual(design["rtl"], ["input/my dir/a.v", "input/my dir/b.v"])
+                self.assertEqual(design["rtl_includes"], ["input/my dir"])
+                self.assertEqual(design["extra_lefs"], ["input/my dir/m.lef"])
+                self.assertEqual(design["extra_libs"], ["input/my dir/m.lib"])
+        self.assertEqual(self.cli("--output", self.out, "--strict"), 0)
+        for path, problem in [("d.v", "expected a JSON array"), ("dir::missing/*.v", "input missing")]:
+            result = self.inspect(meta={"version": 2}, VERILOG_FILES=path)
+            self.assertIn(problem, str(result["errors"]))
+
+    def test_comments_distinguish_expression_prefixes_from_prose(self):
+        for prefix in ("ref::", "refg::", "expr::", "pdk_dir::"):
+            for key in ("//note", "#plan"):
+                with self.subTest(key=key, prefix=prefix):
+                    note = f"see {prefix}x in the docs"
+                    r = self.inspect(**{key: [note, {"nested": note}]})
+                    self.assertEqual(r["errors"], [])
+                    self.assertEqual(r["settings"][-1]["status"], "ignored")
+                    r = self.inspect(**{key: [note, {"nested": prefix + "x"}]})
+                    self.assertIn(key + ": resolve", str(r["errors"]))
+
     def test_strict_json_and_legacy_lists(self):
         (self.src / "order.cfg").write_text("#E\nclk\n")
         strict = dict(meta={"version": 2}, VERILOG_FILES=["dir::d.v"], IO_PIN_ORDER_CFG="order.cfg")

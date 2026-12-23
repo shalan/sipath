@@ -109,6 +109,10 @@ def classic_value(key, value, permissive):
                 return False
         raise ValueError("expected a boolean")
     if key in LISTS:
+        # Classic expands dir:: to a list before type checking. Keep the path
+        # intact until Importer.paths can expand it relative to the source.
+        if key in FILES and isinstance(value, str) and value.startswith("dir::"):
+            return [value]
         return classic_list(value, permissive)
     if key in ("DIE_AREA", "CORE_AREA"):
         return [classic_number(v, permissive) for v in classic_list(value, permissive)]
@@ -191,14 +195,18 @@ def rectangle(value):
     return values
 
 
-def reject_expressions(value):
+def reject_expressions(value, *, comment=False):
+    # Classic preprocesses string values before discarding comment keys.
+    # Mentions in prose are harmless. Keep the stricter check for settings.
+    match = re.match if comment else re.search
     pending = [value]
     while pending:
         item = pending.pop()
-        if isinstance(item, str) and re.search(r"(?:refg?|expr|pdk_dir)::", item):
+        if isinstance(item, str) and match(r"(?:refg?|expr|pdk_dir)::", item):
             raise ValueError("resolve ref::, refg::, expr:: and pdk_dir:: before importing")
         if isinstance(item, dict):
-            pending.extend(item)
+            if not comment:
+                pending.extend(item)
             pending.extend(item.values())
         if isinstance(item, list):
             pending.extend(item)
@@ -719,8 +727,9 @@ class Importer:
             try:
                 key = row["canonical"]
                 value = row["value"]
-                reject_expressions(value)
-                if key.startswith(("//", "#")):
+                comment = key.startswith(("//", "#"))
+                reject_expressions(value, comment=comment)
+                if comment:
                     row.update(status="ignored", detail="Classic comment key")
                     continue
                 value = classic_value(key, value, self.permissive)

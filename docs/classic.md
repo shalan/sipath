@@ -25,8 +25,11 @@ JSON without `meta.version` uses Classic's legacy typing (version 1).
 For supported settings, numeric strings such as `"45"` become numbers,
 `"true"` and `"0"` can supply booleans, and list settings accept strings
 separated by commas, semicolons or whitespace. Version 2 and later require
-typed inputs. Use JSON arrays for lists and coordinates. Classic accepts
-booleans as numeric 0 or 1 even in version 2. Prefer actual numbers.
+typed inputs. Use JSON arrays for lists and coordinates. In every version,
+`VERILOG_FILES`, `VERILOG_INCLUDE_DIRS`, `EXTRA_LEFS` and `EXTRA_LIBS`
+also accept a single `dir::` string such as `"dir::my sources/*.v"`.
+Classic expands the path to a list before checking types, preserving spaces.
+Classic accepts booleans as numeric 0 or 1 even in version 2. Prefer actual numbers.
 These conversions also apply to settings ignored by a later step.
 The migration report keeps the original JSON values.
 
@@ -50,6 +53,9 @@ The importer supports only JSON and the SKY130A HD profile. Use the optional
 `--pdk sky130A` to select that profile explicitly. Keep all output paths
 distinct and choose existing directories. Existing files are preserved.
 Resolve all nested `ref::`, `refg::`, `expr::` and `pdk_dir::` values first.
+Comments (keys beginning with `#` or `//`) may mention those prefixes in
+prose. A comment value that starts with a prefix, even inside a list or
+object, still requires resolution because Classic preprocesses it.
 
 Missing `FP_SIZING` means relative sizing. The default utilization is 50%.
 Classic ignores `DIE_AREA` in relative mode, so the importer requires review
