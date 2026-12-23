@@ -9,6 +9,11 @@ development snapshots. The dates below refer to merges on `main`.
 The following changes are recorded by commit until a tagged release
 includes them.
 
+- **IHP transistor-layer fill** — The Activ and GatPoly filler no longer
+  always starts its raster at (0, 0). It uses KLayout's `auto_origin` where
+  that fits more squares. Small dies that missed the 35% Activ minimum
+  (`AFil.g`) by a point or two can now pass. Signoff GDS files and measured
+  densities on `ihp-sg13g2` change.
 - **Core geometry** — SiPath now rejects a scalar `core_margin` that leaves
   zero or negative core width or height inside an explicit die, even when
   `row_rules` is absent. For a 10 µm square die the margin must be below

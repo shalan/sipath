@@ -1648,9 +1648,27 @@ class LiveIhpSignoff(unittest.TestCase):
         v = _read_json(os.path.join(self.wd, "run", "graph.json"))["verification"]
         self.assertEqual((v["execution"], v["verification"]), ("completed", "passed"), v)
 
-    def test_activ_and_gatpoly_fill_meet_the_pdk_s_filler_rules(self):
+    def _klayout(self, name, *args, mount=()):
+        """KLayout with the flow's runner in its own directory; its output."""
         from sipath.tools import process
         from sipath.tools.run import command
+        wd = os.path.join(self.wd, name)
+        os.makedirs(wd, exist_ok=True)
+        runner = self.flow.runner
+        if hasattr(runner, "mount"):
+            runner.mount(wd, *mount)
+        return process.run(command(runner, wd, ["klayout", "-b", *args]), os.path.join(wd, "klayout.log"), cwd=wd).output
+
+    def _check_filler_shape_rules(self, name, gds):
+        """The width, space and end-cap rules of the filler are only in the PDK's maximal deck."""
+        deck = os.path.join(os.path.dirname(self.flow.pdk.signoff["drc_deck"]), "rule_decks", "sg13g2_maximal.drc")
+        out = self._klayout(name, "-r", deck, "-rd", f"input={gds}", "-rd", "topcell=gcd8",
+                            "-rd", f"report={os.path.join(self.wd, name, 'max.lyrdb')}",
+                            mount=(os.path.dirname(gds), os.path.dirname(deck)))
+        for rule in ("AFil.a", "AFil.a1", "AFil.b", "AFil.i", "GFil.a", "GFil.b", "GFil.c", "GFil.f", "GFil.j"):
+            self.assertIn(f"Rule {rule}: 0 error(s)", out)
+
+    def test_activ_and_gatpoly_fill_meet_the_pdk_s_filler_rules(self):
         a = self.flow.steps["signoff"].selected
         s = _read_json(a.outputs["signoff"])
         shapes = s["feol_fill"]["shapes"]
@@ -1661,18 +1679,54 @@ class LiveIhpSignoff(unittest.TestCase):
             log = fh.read()
         for rule in ("AFil.c1", "AFil.c", "AFil.d", "AFil.e", "GFil.d", "GFil.e"):  # the main table's filler rules
             self.assertIn(f"Executing rule {rule}\n", log)
-        # the width, space and end-cap rules are only in the PDK's maximal deck
-        deck = os.path.join(os.path.dirname(self.flow.pdk.signoff["drc_deck"]), "rule_decks", "sg13g2_maximal.drc")
-        wd = os.path.join(self.wd, "maximal")
+        self._check_filler_shape_rules("maximal", s["gds"]["file"])
+
+    def test_small_core_ring_die_meets_activ_density(self):
+        """From a raster fixed at (0, 0) this die is 12 um2 of Activ short of AFil.g (#545)."""
+        from sipath import designfile
+        rtl = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "examples", "rtl"))
+        d = Design("gcd8", "gcd8", None, os.path.join(rtl, "gcd8.sdc"), "macro", pdk="ihp-sg13g2",
+                   rtl=[os.path.join(rtl, "gcd8.v")], die=(0, 0, 136, 136), core_margin=16, is_core=True,
+                   pdn=PdnSpec(rings=True, ring_width=2.0, ring_spacing=2.0, ring_core_offset=2.0,
+                               straps=[Strap("Metal4", 2.2, 25.2, 12.6)],
+                               connects=[("Metal1", "Metal4"), ("Metal4", "TopMetal2")]))
+        f = designfile.run(d, os.path.join(self.wd, "small_ring"), RUNNER)
+        self.addCleanup(f.close)
+        a = f.steps["signoff"].selected
+        s = _read_json(a.outputs["signoff"])
+        self.assertTrue(s["pass"], s["failures"])
+        self.assertEqual((s["drc"]["count"], s["lvs"]["match"], s["antenna"]["violations"]), (0, True, 0))
+        self.assertEqual((s["density"]["scope"], s["density"]["count"]), ("top level", 0))
+        self.assertGreater(s["density"]["metal_density"]["Activ"], 0.35)
+        with open(os.path.join(a.dir, "feol_fill.log")) as fh:
+            fixed, auto = map(int, re.search(r"squares: (\d+) from \(0, 0\), (\d+) with auto_origin", fh.read()).groups())
+        self.assertGreater(auto, fixed)
+        self.assertEqual(s["feol_fill"]["shapes"], {"1/22": auto, "5/22": auto})
+        self._check_filler_shape_rules("small_ring_maximal", s["gds"]["file"])
+
+    def test_filler_keeps_the_fixed_raster_where_it_fits_more(self):
+        """A 90 um frame on which auto_origin alone would place fewer squares than the raster from (0, 0)."""
+        wd = os.path.join(self.wd, "frame")
         os.makedirs(wd, exist_ok=True)
-        runner = self.flow.runner
-        if hasattr(runner, "mount"):
-            runner.mount(wd, a.dir, os.path.dirname(deck))
-        out = process.run(command(runner, wd, ["klayout", "-b", "-r", deck, "-rd", f"input={s['gds']['file']}",
-                                               "-rd", "topcell=gcd8", "-rd", f"report={wd}/max.lyrdb"]),
-                          os.path.join(wd, "max.log"), cwd=wd).output
-        for rule in ("AFil.a", "AFil.a1", "AFil.b", "AFil.i", "GFil.a", "GFil.b", "GFil.c", "GFil.f", "GFil.j"):
-            self.assertIn(f"Rule {rule}: 0 error(s)", out)
+        with open(os.path.join(wd, "layout.py"), "w") as fh:
+            fh.write("import pya\n"
+                     "ly = pya.Layout()\n"
+                     "if task == 'write':\n"
+                     "    ly.create_cell('t').shapes(ly.layer(1, 0)).insert(pya.DBox(0.2, 0.2, 0.6, 0.6))\n"
+                     "    ly.write(gds)\n"
+                     "else:\n"
+                     "    ly.read(gds)\n"
+                     "    n = [pya.Region(ly.top_cell().begin_shapes_rec(ly.layer(x, 22))).count() for x in (1, 5)]\n"
+                     "    print('shapes', *n)\n")
+        script, gds, out = (os.path.join(wd, n) for n in ("layout.py", "t.gds", "fill.gds"))
+        self._klayout("frame", "-r", script, "-rd", "task=write", "-rd", f"gds={gds}")
+        deck = self.flow.pdk.signoff["feol_fill_deck"]
+        log = self._klayout("frame", "-r", deck, "-rd", f"input={gds}", "-rd", "topcell=t", "-rd", f"output={out}",
+                            "-rd", "region=0 0 90 90", "-rd", "exclude=10.9 10.9 79.1 79.1", mount=(os.path.dirname(deck),))
+        fixed, auto = map(int, re.search(r"squares: (\d+) from \(0, 0\), (\d+) with auto_origin", log).groups())
+        self.assertGreater(fixed, auto)  # else this frame no longer covers the choice
+        counted = self._klayout("frame", "-r", script, "-rd", "task=count", "-rd", f"gds={out}")
+        self.assertIn(f"shapes {fixed} {fixed}\n", counted)
 
     def test_the_pdk_s_lvs_finds_one_gate_rewired(self):
         from sipath import lvs_full
