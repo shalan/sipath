@@ -213,6 +213,34 @@ END DESIGN
                                 for line in lines))
             self.assertNotIn("cannot fit", str(err.exception))
 
+    def test_pin_tuples_preserve_order_and_constraints(self):
+        from sipath import schema
+        group = self.cfg["groups"][0]
+        for groups, pins, exclude in [(tuple, list, list), (list, tuple, list),
+                                      (list, list, tuple), (tuple, tuple, tuple)]:
+            with self.subTest(groups=groups, pins=pins, exclude=exclude):
+                cfg = dict(self.cfg, groups=groups([dict(group, pins=pins(group["pins"]))]),
+                           exclude=exclude(self.cfg["exclude"]))
+                check_pin_placement(cfg)
+                schema.validate({"pin_placement": cfg}, required=False)
+                d = Design("x", "x", None, "c.sdc", "macro", pin_placement=cfg)
+                d.resolve(self.pdk)
+                for random in (True, False):
+                    self.assertEqual(tcl.place_pins(self.pdk, random=random, options=d.pin_placement),
+                                     tcl.place_pins(self.pdk, random=random, options=self.cfg))
+
+    def test_pin_tuple_items_and_unrelated_list_fields_still_checked(self):
+        from sipath import schema
+        for cfg, path in [
+                (dict(groups=(None,)), "pin_placement.groups[0]: expected a mapping"),
+                (dict(groups=(dict(pins=("a", 1), region="left:*"),)), "pin_placement.groups[0].pins[1]"),
+                (dict(exclude=(False,)), "pin_placement.exclude[0]")]:
+            with self.subTest(cfg=cfg), self.assertRaises(ValueError) as err:
+                check_pin_placement(cfg)
+            self.assertIn(path, str(err.exception))
+        with self.assertRaisesRegex(ValueError, "rtl: expected list"):
+            schema.validate({"rtl": ("a.v",)}, required=False)
+
     def test_malformed_api_inputs_name_the_field(self):
         from sipath import schema
         for cfg, path in [

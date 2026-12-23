@@ -11,6 +11,7 @@ class Field:
     required: bool = False
     fields: dict | None = None  # for object / list[object]
     choices: tuple = ()
+    allow_tuple: bool = False  # Python callers of selected list fields
 
 
 def F(type_, doc, **kw):
@@ -22,10 +23,10 @@ PIN_PLACEMENT = {
     "require_all_ports": F("bool", "Require groups to cover every signal port (default false)"),
     "copy_power_pins": F("bool", "Include power and ground pins from floorplan_def (default true)"),
     "annealing": F("bool", "Use simulated annealing"),
-    "groups": F("list[object]", "Ordered pin groups", fields={
-        "pins": F("list[str]", "Literal port names in order", required=True),
+    "groups": F("list[object]", "Ordered pin groups", allow_tuple=True, fields={
+        "pins": F("list[str]", "Literal port names in order", required=True, allow_tuple=True),
         "region": F("str", "Edge and interval, for example left:5-40 or top:*", required=True)}),
-    "exclude": F("list[str]", "Forbidden edge intervals (um)"),
+    "exclude": F("list[str]", "Forbidden edge intervals (um)", allow_tuple=True),
     "min_distance": F("number", "Minimum pin spacing (um unless in_tracks)"),
     "in_tracks": F("bool", "Express minimum distance as an integer track count"),
     "corner_avoidance": F("number", "Minimum distance to a corner (um)"),
@@ -66,7 +67,7 @@ def _check_value(path: str, f: Field, v, errors: list):  # noqa: C901
         else:
             check_object(path, f.fields or {}, v, errors)
     elif t.startswith("list"):
-        if not isinstance(v, list):
+        if not isinstance(v, list) and not (f.allow_tuple and isinstance(v, tuple)):
             ok = False
         else:
             item = t[5:-1] if "[" in t else ""
