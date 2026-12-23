@@ -11,13 +11,31 @@ sipath import librelane config.json --output design.yaml --strict --report migra
 The importer prints JSON and creates new files only. An HTML report escapes the input.
 Source and snapshot JSON accept at most 32 nested objects and arrays,
 including the root. Deeper inputs stop before decoding and report generation.
-Classic ignores top-level keys beginning with `#` or `//`. The report records
-them as ignored. Analysis runs without a PDK, plugin loading or execution of Tcl. Exit codes are 0 for a
+The error identifies the file. Classic preprocesses values even under keys
+beginning with `#` or `//`. The importer flags unresolved expressions there
+and ignores ordinary annotations. Analysis runs without a PDK, plugin loading
+or execution of Tcl. Exit codes are 0 for a
 completed analysis or export, 1 for an unresolved strict check or blocked export and 2
 for a bad invocation or unreadable file. Review source files before running the exported design.
 After export, `sipath run design.yaml --plan` checks prerequisites. It cannot establish physical or timing equivalence.
 
 ## Supported starting point
+
+JSON without `meta.version` uses Classic's legacy typing (version 1).
+For supported settings, numeric strings such as `"45"` become numbers,
+`"true"` and `"0"` can supply booleans, and list settings accept strings
+separated by commas, semicolons or whitespace. Version 2 and later require
+typed inputs. Use JSON arrays for lists and coordinates. In every version,
+`VERILOG_FILES`, `VERILOG_INCLUDE_DIRS`, `EXTRA_LEFS` and `EXTRA_LIBS`
+also accept a single `dir::` string such as `"dir::my sources/*.v"`.
+Classic expands the path to a list before checking types, preserving spaces.
+Classic accepts booleans as numeric 0 or 1 even in version 2. Prefer actual numbers.
+These conversions also apply to settings ignored by a later step.
+The migration report keeps the original JSON values.
+
+SiPath checks ranges after conversion. Invalid `GPL_CELL_PADDING` suppresses
+the relative density estimate only. Valid padding informs that estimate
+but still needs review because the importer cannot apply cell padding.
 
 Use a SKY130A HD embedded block with a supplied implementation SDC. Numeric clock periods
 are in ns. The importer checks the stated ports and period against literal SDC clock definitions
@@ -35,6 +53,9 @@ The importer supports only JSON and the SKY130A HD profile. Use the optional
 `--pdk sky130A` to select that profile explicitly. Keep all output paths
 distinct and choose existing directories. Existing files are preserved.
 Resolve all nested `ref::`, `refg::`, `expr::` and `pdk_dir::` values first.
+Comments (keys beginning with `#` or `//`) may mention those prefixes in
+prose. A comment value that starts with a prefix, even inside a list or
+object, still requires resolution because Classic preprocesses it.
 
 Missing `FP_SIZING` means relative sizing. The default utilization is 50%.
 Classic ignores `DIE_AREA` in relative mode, so the importer requires review

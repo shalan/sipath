@@ -149,7 +149,7 @@ class ClassicImport(unittest.TestCase):
             (dict(VERILOG_DEFINES=["FOO=expr::2+2"]), "resolve"),
             (dict(MACROS={"mem": {"lef": ["pdk_dir::mem.lef"]}}), "resolve"),
             (dict(CLOCK_PORT=["refg::clk"]), "resolve"),
-            (dict(PL_TIMING_DRIVEN=0), "expected bool"),
+            (dict(PL_TIMING_DRIVEN="yes"), "expected a boolean"),
             (dict(PDN_CORE_RING=True, PDN_MULTILAYER=False), "requires PDN_MULTILAYER"),
             (dict(RUN_ANTENNA_REPAIR=False), "diode"),
             (dict(ERROR_ON_PDN_VIOLATIONS=False), "waived")]:
@@ -254,12 +254,14 @@ class ClassicImport(unittest.TestCase):
         snapshot.write_text(nested(MAX_JSON_DEPTH+1))
         report = self.root / "oversize.json"
         with patch("sipath.classic.json.loads", side_effect=AssertionError("decoded")):
-            with self.assertRaisesRegex(ValueError, "nesting exceeds"):
+            with self.assertRaisesRegex(ValueError, "nested.json: JSON nesting exceeds"):
                 read(snapshot)
         self.inspect()
         self.assertEqual(self.cli("--analyze", "--resolved", snapshot, "--report", report), 2)
         self.assertFalse(report.exists())
         self.path.write_text(nested(3000))
+        with self.assertRaisesRegex(ValueError, "config.json: JSON nesting exceeds"):
+            read(self.path)
         self.assertEqual(self.cli("--output", self.out, "--report", report), 2)
         self.assertFalse(report.exists())
         self.assertFalse(self.out.exists())
@@ -273,7 +275,7 @@ class ClassicImport(unittest.TestCase):
             self.assertEqual(r["design"]["pin_placement"]["thickness"], expected)
             self.assertEqual("V thickness" in str(r["notes"]), bool(order))
         for key, value in [("IO_PIN_MIN_DISTANCE", "x"), ("IO_PIN_PLACEMENT_MODE", "bogus"),
-                           ("IO_PIN_MIN_DISTANCE_IN_TRACKS", 1), ("IO_PIN_CORNER_AVOIDANCE", True),
+                           ("IO_PIN_MIN_DISTANCE_IN_TRACKS", "bad"), ("IO_PIN_CORNER_AVOIDANCE", "wide"),
                            ("IO_EXCLUDE_PIN_REGION", [1])]:
             r = self.inspect(IO_PIN_ORDER_CFG="order.cfg", **{key: value})
             self.assertIn(key, str(r["errors"]))
@@ -281,12 +283,105 @@ class ClassicImport(unittest.TestCase):
         self.assertIn("FP_ASPECT_RATIO", str(r["errors"]))
 
     def test_comment_keys_old_mode_and_single_util_error(self):
-        r = self.inspect(IO_PIN_PLACEMENT_MODE="random_equidistant", **{"# comment": 1, "//note": "ref::x"})
+        r = self.inspect(IO_PIN_PLACEMENT_MODE="random_equidistant", **{"# comment": 1, "//note": "plain"})
         self.assertEqual(r["errors"], [])
         self.assertFalse(r["design"]["pin_placement"]["annealing"])
         self.assertIn("random_equidistant", str(r["notes"]))
         self.assertEqual(sum(x["status"] == "ignored" for x in r["settings"]), 2)
+        for key, raw in [("//note", "ref::x"), ("#plan", [{"hidden": "expr::1"}])]:
+            r = self.inspect(**{key: raw})
+            self.assertIn(key + ": resolve", str(r["errors"]))
+            self.assertEqual(self.cli("--output", self.out), 1)
+            self.assertFalse(self.out.exists())
         for bad in ("wide", -1, 100):
             r = self.inspect(FP_CORE_UTIL=bad)
             self.assertEqual(len(r["errors"]), 1, r["errors"])
             self.assertIn("FP_CORE_UTIL", r["errors"][0])
+
+    def test_json_version_normalizes_before_cross_field_checks(self):
+        (self.src / "order.cfg").write_text("#E\nclk\n")
+        for meta in ({}, {"meta": {"version": 1}}, {"meta": {"flow": "Classic"}}):
+            with self.subTest(meta=meta):
+                source = dict(FP_CORE_UTIL="45", TOP_MARGIN_MULT="1.5", CLOCK_PERIOD="10",
+                              ROUTING_CORES="2", PL_TIMING_DRIVEN="false", VERILOG_DEFINES="A B=2",
+                              IO_PIN_MIN_DISTANCE="2", IO_PIN_MIN_DISTANCE_IN_TRACKS="true",
+                              IO_EXCLUDE_PIN_REGION="top:0-2 bottom:0-2")
+                r = self.inspect(**meta, **source)
+                self.assertEqual(r["errors"], [])
+                d = r["design"]
+                self.assertEqual(d["core_utilization"], 0.45)
+                self.assertEqual(d["rtl_defines"], {"A": "", "B": "2"})
+                self.assertIs(d["step_defaults"]["place"]["timing_driven"], False)
+                self.assertEqual(d["pin_placement"]["min_distance"], 2)
+                self.assertEqual(d["pin_placement"]["exclude"], ["top:0-2", "bottom:0-2"])
+                self.assertIs(d["pin_placement"]["in_tracks"], True)
+                self.assertEqual(d["step_defaults"]["route_digital"]["threads"], 2)
+                self.assertEqual(next(x for x in r["defaults"] if x["key"] == "PL_TARGET_DENSITY_PCT")["value"], 55)
+                rows = {x["key"]: x for x in r["settings"]}
+                self.assertEqual(rows["FP_CORE_UTIL"]["value"], "45")
+                r = self.inspect(**meta, **source, FP_PIN_ORDER_CFG="order.cfg")
+                self.assertEqual(r["errors"], [])
+                self.assertNotIn("min_distance", r["design"]["pin_placement"])
+        self.assertEqual(self.cli("--output", self.out), 0)
+
+    def test_dir_strings_are_path_lists_before_type_checking(self):
+        folder = self.src / "my dir"
+        folder.mkdir()
+        for name in ("b.v", "a.v", "m.lef", "m.lib"):
+            (folder / name).touch()
+        paths = dict(VERILOG_FILES="dir::my dir/*.v", VERILOG_INCLUDE_DIRS="dir::my dir",
+                     EXTRA_LEFS="dir::my dir/*.lef", EXTRA_LIBS="dir::my dir/*.lib")
+        for meta in ({}, {"version": 1}, {"version": 2}, {"version": 3}):
+            with self.subTest(meta=meta):
+                result = self.inspect(meta=meta, **paths)
+                self.assertEqual(result["errors"], [])
+                design = result["design"]
+                self.assertEqual(design["rtl"], ["input/my dir/a.v", "input/my dir/b.v"])
+                self.assertEqual(design["rtl_includes"], ["input/my dir"])
+                self.assertEqual(design["extra_lefs"], ["input/my dir/m.lef"])
+                self.assertEqual(design["extra_libs"], ["input/my dir/m.lib"])
+        self.assertEqual(self.cli("--output", self.out, "--strict"), 0)
+        for path, problem in [("d.v", "expected a JSON array"), ("dir::missing/*.v", "input missing")]:
+            result = self.inspect(meta={"version": 2}, VERILOG_FILES=path)
+            self.assertIn(problem, str(result["errors"]))
+
+    def test_comments_distinguish_expression_prefixes_from_prose(self):
+        for prefix in ("ref::", "refg::", "expr::", "pdk_dir::"):
+            for key in ("//note", "#plan"):
+                with self.subTest(key=key, prefix=prefix):
+                    note = f"see {prefix}x in the docs"
+                    r = self.inspect(**{key: [note, {"nested": note}]})
+                    self.assertEqual(r["errors"], [])
+                    self.assertEqual(r["settings"][-1]["status"], "ignored")
+                    r = self.inspect(**{key: [note, {"nested": prefix + "x"}]})
+                    self.assertIn(key + ": resolve", str(r["errors"]))
+
+    def test_strict_json_and_legacy_lists(self):
+        (self.src / "order.cfg").write_text("#E\nclk\n")
+        strict = dict(meta={"version": 2}, VERILOG_FILES=["dir::d.v"], IO_PIN_ORDER_CFG="order.cfg")
+        self.assertEqual(self.inspect(**strict, IO_PIN_CORNER_AVOIDANCE=True)["errors"], [])
+        for key, value in [("IO_PIN_MIN_DISTANCE", "2"), ("IO_PIN_MIN_DISTANCE_IN_TRACKS", 1),
+                           ("IO_EXCLUDE_PIN_REGION", "top:1-3"), ("FP_CORE_UTIL", "45"),
+                           ("PL_TIMING_DRIVEN", "true")]:
+            r = self.inspect(**strict, **{key: value})
+            self.assertEqual(len(r["errors"]), 1, r["errors"])
+            self.assertIn(key, r["errors"][0])
+        for sep in (",", ";", " "):
+            r = self.inspect(VERILOG_DEFINES=sep.join(["A", "B", ""]), DIE_AREA="0 0 80 80",
+                             FP_SIZING="absolute", PL_TIMING_DRIVEN=0)
+            self.assertEqual(r["errors"], [])
+            self.assertEqual(r["design"]["rtl_defines"], {"A": "", "B": ""})
+        for key, value in (("FP_CORE_UTIL", "NaN"), ("FP_CORE_UTIL", "inf"), ("meta", {"version": "1"})):
+            self.assertIn(key, str(self.inspect(**{key: value})["errors"]))
+
+    def test_bad_padding_keeps_independent_default_rows(self):
+        for value in ("wide", -1, None, "2.5"):
+            r = self.inspect(GPL_CELL_PADDING=value)
+            self.assertEqual(len(r["errors"]), 1, r["errors"])
+            self.assertIn("GPL_CELL_PADDING", r["errors"][0])
+            keys = {x["key"] for x in r["defaults"]}
+            self.assertNotIn("PL_TARGET_DENSITY_PCT", keys)
+            self.assertTrue({"PDN_MULTILAYER", "RT_MAX_LAYER", "ERROR_ON_PDN_VIOLATIONS"} <= keys)
+        r = self.inspect(GPL_CELL_PADDING="2")
+        self.assertEqual(next(x for x in r["defaults"] if x["key"] == "PL_TARGET_DENSITY_PCT")["value"], 55)
+        self.assertIn("Review cell padding", str(r["errors"]))
