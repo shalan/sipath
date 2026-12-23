@@ -7,7 +7,9 @@ An empty optional YAML value, such as `exclude:` above a commented-out list,
 uses the same default as an omitted field. An enabled `require_all_ports`
 still needs groups, and each group needs both `pins` and `region`.
 The Python `Design` constructor and `check_pin_placement` use the same
-field checks as design files. Pass a mapping with a list of group mappings.
+field checks as design files. In Python, `groups`, each group's `pins`
+and `exclude` accept lists or tuples in the supplied order. Each group
+must be a mapping. Use arrays in JSON and sequences in YAML.
 Malformed entries raise `ValueError` with the field path, such as
 `pin_placement.groups[0].pins`.
 

@@ -8,6 +8,8 @@ A test keeps the declarations in step with the dataclasses they fill
 """
 from __future__ import annotations
 
+from dataclasses import replace
+
 from .fields import F, PIN_PLACEMENT, Field, check_object
 
 
@@ -296,7 +298,7 @@ INTERNAL = {"view_digests", "straps_from_pdk", "connects_from_pdk", "rtl_generat
 def validate(data: dict, required: bool = True) -> None:
     """Raise ValueError listing every unknown key and wrong type."""
     errors: list = []
-    spec = DESIGN if required else {k: Field(f.type, f.doc, False, f.fields, f.choices) for k, f in DESIGN.items()}
+    spec = DESIGN if required else {k: replace(f, required=False) for k, f in DESIGN.items()}
     # The Python API and design files share the pin shape and semantic checks.
     check_object("", spec, {k: v for k, v in data.items() if k != "pin_placement"}, errors)
     if data.get("pin_placement") is not None:
