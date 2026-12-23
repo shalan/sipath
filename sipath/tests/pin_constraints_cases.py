@@ -209,5 +209,37 @@ END DESIGN
                 check_pin_placement(dict(groups=self.cfg["groups"], min_distance=distance, exclude=["bad"]))
             lines = str(err.exception).splitlines()
             self.assertEqual(len(lines), 2)
-            self.assertTrue(all(line.startswith("pin_placement: ") for line in lines))
+            self.assertTrue(all(line.startswith("pin_placement") and line.count("pin_placement") == 1
+                                for line in lines))
             self.assertNotIn("cannot fit", str(err.exception))
+
+    def test_malformed_api_inputs_name_the_field(self):
+        from sipath import schema
+        for cfg, path in [
+                ([], "pin_placement: expected a mapping"),
+                ({"groups": [None]}, "pin_placement.groups[0]: expected a mapping"),
+                ({"groups": [{"region": "left:*"}]}, "pin_placement.groups[0].pins: required"),
+                ({"groups": [{"pins": ["a"]}]}, "pin_placement.groups[0].region: required"),
+                ({"groups": [{"pins": None, "region": "left:*"}]}, "pin_placement.groups[0].pins: required"),
+                ({"groups": 1}, "pin_placement.groups: expected list"),
+                ({"exclude": True}, "pin_placement.exclude: expected list"),
+                ({"length": 1}, "pin_placement.length: expected point")]:
+            for call in (lambda: check_pin_placement(cfg),
+                         lambda: Design("d", "d", None, "d.sdc", "macro", pin_placement=cfg),
+                         lambda: schema.validate({"pin_placement": cfg}, required=False)):
+                with self.subTest(cfg=cfg), self.assertRaises(ValueError) as err:
+                    call()
+                self.assertIn(path, str(err.exception))
+
+    def test_diagnostics_identify_placement_once(self):
+        from sipath import schema
+        cfg = dict(min_distance=-1, thickness=[0, 1])
+        for call in (lambda: check_pin_placement(cfg, mode="die"),
+                     lambda: schema.validate(dict(mode="die", pin_placement=cfg), required=False)):
+            with self.assertRaises(ValueError) as err:
+                call()
+            lines = [m.strip() for m in str(err.exception).splitlines() if "pin_placement" in m]
+            self.assertEqual(len(lines), 3)
+            self.assertTrue(all(m.count("pin_placement") == 1 for m in lines))
+            self.assertIn("pin_placement: invalid min_distance", lines)
+            self.assertIn("pin_placement: requires a soft macro without harness-owned pins", lines)
