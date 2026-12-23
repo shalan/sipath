@@ -102,6 +102,9 @@ class PdnSpec:
             if len(pair) != 2:
                 raise ValueError(f"{label} requires a pair of layers, got {pair}")
             a, b = pair
+            unknown = set(pair) - set(pdk.layers)
+            if unknown:
+                raise ValueError(f"{label} {pair} uses unknown PDN layers {sorted(unknown)}")
             if a == b:
                 raise ValueError(f"{label} repeats layer {a} in {pair}, expected distinct endpoints")
             inactive = set(pair) - active
@@ -160,11 +163,13 @@ class PdnSpec:
         if self.rings:
             if len(self.ring_layers) != 2 or len(set(self.ring_layers)) != 2:
                 raise ValueError("pdn.ring_layers requires two distinct layers")
-            for i, layer in enumerate(self.ring_layers):
-                if (not d.is_core and layer in pdk.layers
-                        and pdk.layer_index(layer) > pdk.layer_index(pdk.max_layer_macro)):
+            for layer in self.ring_layers:
+                if layer not in pdk.layers:
+                    raise ValueError(f"pdn.ring_layers: unknown PDN layer {layer}")
+                if not d.is_core and pdk.layer_index(layer) > pdk.layer_index(pdk.max_layer_macro):
                     raise ValueError(f"pdn.ring_layers: embedded macro cannot use {layer} rings "
                                      f"(top layer {pdk.max_layer_macro}). Choose layers within the macro stack.")
+            for i, layer in enumerate(self.ring_layers):
                 check("pdn.rings", layer, self.ring_widths[i] if self.ring_widths else self.ring_width,
                       self.ring_spacings[i] if self.ring_spacings else self.ring_spacing)
 
@@ -478,6 +483,11 @@ class Design:
         if self.clock_min_layer is not None or self.clock_max_layer is not None or self.routing_obstructions or self.digital_ndrs or self.global_routing:
             self.route_limits(pdk)
         p = self.pdn
+        # Some PDKs need a wider mesh and extra vias to reach their core ring.
+        # Apply these defaults only to that pair. Explicit grid choices still win.
+        if (self.is_core and p.rings and pd.get("ring_grid") and
+                (p.ring_layers is None or set(p.ring_layers) == set(pd["ring_layers"]))):
+            pd = {**pd, **pd["ring_grid"]}
         if p.rail_layer is None:
             p.rail_layer = pd.get("rail_layer", pdk.layers[0])
         if p.rail_width is None:
