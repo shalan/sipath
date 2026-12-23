@@ -902,7 +902,7 @@ def plan(path_or_design, workdir: str | None = None, config=None, flow_steps=Non
             notes.append(EXPLORE_VIEWS)
         notes.extend(_check_fill(d, pdk, items, resolve))
     except ValueError as e:
-        return {"design": d.name, "steps": [], "attempts": 0, "notes": [],
+        return {"design": d.name, "steps": [], "attempts": 0, "notes": notes,
                 "budget": {k: getattr(cfg, k) for k in ("threads", "parallel_cap", "budget_s", "step_budget_s",
                                                         "max_attempts", "memory_gb")},
                 "problems": [str(e)] + [f"input file missing: {f}" for f in missing]}
