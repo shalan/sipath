@@ -33,8 +33,10 @@ resource settings stay outside the search.
 Use an empty directory. Each `trial-NNNN/` holds its own graph and reports.
 `tuning.json` records the specification, trial parameters, measurements on
 the selected chain, verification state, failures and winning trial ID.
-Use `min` or `max`. The first trial wins a tie. Missing or non-finite
-measurements and failed or inconclusive required checks cannot win. The
+Use `min` or `max`. The first trial wins a tie. If a successful evaluation lacks an objective or constraint key, the
+campaign stops and lists the available measurements for that step. A
+non-finite measurement disqualifies the individual trial. Failed and
+inconclusive required checks cannot win. The
 winner inherits the design's verification scope. A flow ending at placement
 does not confer signoff.
 
@@ -65,6 +67,12 @@ no stride is continuous and needs a sampling backend. Discrete endpoints
 are inclusive and the stride must divide the interval exactly. The default
 `grid` enumerates lazily, even for very large integer ranges. `random`
 samples independently with replacement using a local seed (default 0).
+Every proposal counts toward `max_trials`. For repeated parameter sets
+the campaign reuses successful measurements at the same stage, links the
+row to the original `directory` and records `reused_from`. Each proposal
+still receives sampler feedback. Failures are retried. A replay starts
+with an empty observation cache and validates checkpoints normally.
+
 A fixed seed and axis order reproduce the parameter sequence. A fixed
 parameter sequence does not guarantee identical EDA measurements.
 
@@ -101,6 +109,7 @@ The tuning bounds filter measured results. They never edit the design SDC.
 
 [Install the Optuna plugin](../plugins/optuna/README.md) for `backend: optuna`.
 Its seeded TPE sampler learns from measured objectives and constraints.
+A single staged Optuna batch draws every proposal before feedback. The CLI, MCP and report warn when this happens. Set `batch_size` below `max_trials` to let later groups learn from earlier ones.
 The core package needs only PyYAML for grid and random search.
 A plugin can call `registry.register_tuner(name, factory)` through a
 `sipath.plugins` entry point. The factory receives `(axes, goals, seed)`.

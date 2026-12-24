@@ -439,3 +439,67 @@ class LiveProgressTests(Fixture):
             again = server.start_tuning("gcd8", spec, str(self.wd), resume=True, background=False)
             self.assertEqual(first["winner"], again["winner"])
             self.assertEqual(server.tuning_results(jid)["count"], 2)
+
+
+class FeedbackTests(Fixture):
+    def test_unknown_metric_stops_after_first_successful_candidate(self):
+        for key in ("objectives", "constraints", "stages"):
+            self.wd = self.root / key
+            bad = {"place.wsn": "max"}
+            spec = search(**{key: {"objectives": bad, "constraints": {"place.wsn": {"min": 0}},
+                                   "stages": [{"through": "place", "keep": 1, "objectives": bad}]}[key]})
+            flow = Mock()
+            flow.result.return_value.metrics = {"wns": 2.0}
+            flow.verification.return_value = dict(execution="completed", verification="passed")
+            with patch.object(designfile, "prepare", return_value=(flow, [("place",), ("extract",)], flow.config)), \
+                    patch.object(designfile, "run_items") as run, \
+                    self.assertRaisesRegex(ValueError, r"place.wsn.*place.wns"):
+                self.job(spec).run()
+            self.assertEqual(run.call_count, 1)
+            self.assertEqual(self.report()["status"], "error")
+        tune.goals.check_names({"extract.wns": None}, self.job().goals)
+
+    def test_duplicates_cost_one_evaluation_but_each_gets_feedback(self):
+        job = self.job(search(backend="random", max_trials=4, space={"place.density": [0.5]}))
+        sampler = Mock(version="test")
+        sampler.ask.return_value = {"place.density": 0.5}
+        job.sampler = lambda: sampler
+        job.evaluate = Mock(side_effect=lambda r, resume: dict(r, metrics={"extract.wns": 1}, status="feasible"))
+        for resume in (False, True):
+            report = job.run(resume)
+            self.assertEqual(report["pareto"], [1, 2, 3, 4])
+            self.assertEqual(report["trials"][3]["reused_from"], 1)
+            self.assertEqual(report["trials"][3]["directory"], "trial-0001")
+        self.assertEqual(job.evaluate.call_count, 2)
+        self.assertEqual(sampler.tell.call_count, 8)
+
+    def test_duplicate_stages_never_supply_final_measurements(self):
+        job = self.job(search(backend="random", space={"place.density": [0.5]},
+                              stages=[dict(through="place", objectives={"place.wns": "max"}, keep=2)]))
+        calls = []
+        def evaluate(r, resume, stage=None):
+            calls.append(bool(stage))
+            return dict(r, metrics={"place.wns": 2} if stage else {"extract.wns": 3}, status="feasible")
+        job.evaluate = evaluate
+        trial = job.run()["trials"][1]
+        self.assertEqual(calls, [True, False])
+        self.assertEqual(trial["stages"][0]["metrics"], {"place.wns": 2})
+        self.assertEqual(trial["metrics"], {"extract.wns": 3})
+        self.assertEqual(trial["stages"][0]["reused_from"], 1)
+
+    def test_no_reuse_of_failure(self):
+        job = self.job(search(backend="random", space={"place.density": [0.5]}))
+        def evaluate(r, resume):
+            if r["id"] == 1:
+                raise StepFailed("first failed")
+            return dict(r, status="feasible", metrics={"extract.wns": 2})
+        job.evaluate = evaluate
+        self.assertEqual(job.run()["winner"], 2)
+
+    def test_warn_only_for_single_batch_optuna(self):
+        stages = [dict(through="place", objectives={"place.wns": "max"}, keep=1)]
+        with patch.dict(tune.registry.TUNERS, {"optuna": Mock()}), patch.object(tune.registry, "load_entry_points"):
+            self.assertIn("batch_size", self.job(search(backend="optuna", stages=stages)).warnings[0])
+            self.assertFalse(self.job(search(backend="optuna", stages=stages, batch_size=1)).warnings)
+            self.assertFalse(self.job(search(backend="grid", stages=stages)).warnings)
+            self.assertFalse(self.job(search(backend="optuna")).warnings)

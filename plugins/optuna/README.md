@@ -13,7 +13,9 @@ Choose `backend: optuna` in a [tuning file](../../docs/tuning.md).
 The plugin registers through `sipath.plugins`. Optuna is imported only
 for an Optuna campaign. Seeded TPE starts with three observations, then
 uses prior measurements to suggest discrete or continuous settings. Short
-campaigns may end during startup. Repeated points are possible.
+campaigns may end during startup. Repeated points count against the trial budget. SiPath reuses successful
+measurements for identical settings at the same stage during one campaign.
+When staging, set `batch_size` below `max_trials` for feedback between batches.
 
 Each experiment owns an in-memory study. Resume recreates it from the seed
 and replays the proposals with scheduler-validated measurements. There is

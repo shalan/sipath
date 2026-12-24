@@ -1,6 +1,7 @@
 """Run one bounded experiment, preserving each trial's ordinary SiPath graph."""
 from __future__ import annotations
 
+import copy
 import json
 import os
 from pathlib import Path
@@ -101,6 +102,10 @@ class Campaign:
         self.space = space.parse(spec.get("space"), self.steps, self.backend)
         self.goals = goals.parse(spec, self.steps)
         self.stages, self.batch = tune_stages.parse(spec, self.steps, self.limit)
+        self.warnings = []
+        if self.backend == "optuna" and self.stages and self.batch == self.limit:
+            self.warnings.append("Optuna receives no feedback before the last proposal in a single staged batch. "
+                                 "Use batch_size below max_trials and keep within the batch size.")
         self.identity = {"design": self.design, "spec": spec}
         self.identity["axes"] = list(self.space)
         self.identity["priorities"] = list(self.goals.directions)
@@ -144,7 +149,9 @@ class Campaign:
                        scope=_scope(v))
             if verdict.exit_code(v):
                 return dict(row, status="failed", reason=f'{v["execution"]}, verification {v["verification"]}')
-            return goals.assess(row, stage.goals if stage else self.goals)
+            objective = stage.goals if stage else self.goals
+            goals.check_names(row["metrics"], objective)
+            return goals.assess(row, objective)
         except KeyboardInterrupt:
             self.cancel()
             raise
@@ -172,6 +179,22 @@ class Campaign:
         if self.stopped.is_set():
             raise StepCancelled("tuning cancelled")
 
+    def _measure(self, row, resume, stage):
+        """Reuse successful measurements only within this run and endpoint.
+        The first observation always goes through scheduler validation on replay."""
+        key = (stage.through if stage else None, tuple(sorted(row["params"].items())))
+        if key in self._observations:
+            origin, evidence = self._observations[key]
+            return dict(row, **copy.deepcopy(evidence), reused_from=origin)
+        if stage:
+            result = self.evaluate(dict(row), resume, stage=stage)
+        else:
+            result = self.evaluate(row, resume)
+        if result["status"] in ("feasible", "ineligible"):
+            keys = ("directory", "metrics", "execution", "verification", "scope", "status", "reason")
+            self._observations[key] = (row["id"], copy.deepcopy({k: result[k] for k in keys if k in result}))
+        return result
+
     def _batch(self, batch, resume, save):
         candidates = batch
         for stage in [*self.stages, None]:
@@ -183,10 +206,7 @@ class Campaign:
                 try:
                     # A promoted trial reopens its own graph. Resume the entire
                     # prefix so normal input and checkpoint validation applies.
-                    if stage:
-                        result = self.evaluate(dict(row), resume, stage=stage)
-                    else:
-                        result = self.evaluate(row, resume)
+                    result = self._measure(row, resume, stage)
                 except (BudgetExceeded, StepCancelled):
                     raise
                 except StepFailed as exc:
@@ -197,7 +217,7 @@ class Campaign:
                     measured.append(result)
                     status = "failed" if result["status"] == "failed" else "awaiting promotion"
                     record = stage.observation(result, status)
-                    row.update(status=status, stages=[*row.get("stages", []), record])
+                    row.update(status=status, directory=result["directory"], stages=[*row.get("stages", []), record])
                     if status == "failed":
                         row["reason"] = result.get("reason")
                 else:
@@ -217,8 +237,9 @@ class Campaign:
     def _run(self, target, resume):
         # Replay proposals through Flow's normal fingerprint and checkpoint checks.
         # Cached summary scores alone cannot establish that an RTL input is unchanged.
+        self._observations = {}
         rows = []
-        report = dict(campaign=self.identity, trials=rows, status="running", winner=None)
+        report = dict(campaign=self.identity, trials=rows, status="running", winner=None, warnings=self.warnings)
         _write(target, report)
         try:
             sampler = self.sampler()
@@ -271,6 +292,8 @@ class Campaign:
 def command(design, search, workdir, resume=False):
     try:
         job = Campaign(design, read_spec(search), workdir)
+        for warning in job.warnings:
+            print(f"sipath tune: warning: {warning}", file=sys.stderr)
         result = job.run(resume=resume)
     except (OSError, TypeError, ValueError, RuntimeError) as exc:
         print(f"sipath tune: {exc}", file=sys.stderr)
