@@ -179,22 +179,6 @@ class Campaign:
         if self.stopped.is_set():
             raise StepCancelled("tuning cancelled")
 
-    def _measure(self, row, resume, stage):
-        """Reuse successful measurements only within this run and endpoint.
-        The first observation always goes through scheduler validation on replay."""
-        key = (stage.through if stage else None, tuple(sorted(row["params"].items())))
-        if key in self._observations:
-            origin, evidence = self._observations[key]
-            return dict(row, **copy.deepcopy(evidence), reused_from=origin)
-        if stage:
-            result = self.evaluate(dict(row), resume, stage=stage)
-        else:
-            result = self.evaluate(row, resume)
-        if result["status"] in ("feasible", "ineligible"):
-            keys = ("directory", "metrics", "execution", "verification", "scope", "status", "reason")
-            self._observations[key] = (row["id"], copy.deepcopy({k: result[k] for k in keys if k in result}))
-        return result
-
     def _batch(self, batch, resume, save):
         candidates = batch
         for stage in [*self.stages, None]:
@@ -203,14 +187,25 @@ class Campaign:
                 self._check_stop()
                 row.update(status="running", through=stage.through if stage else None)
                 save()
+                key = (row["through"], tuple(sorted(row["params"].items())))
                 try:
                     # A promoted trial reopens its own graph. Resume the entire
                     # prefix so normal input and checkpoint validation applies.
-                    result = self._measure(row, resume, stage)
+                    if key in self._observations:
+                        origin, evidence = self._observations[key]
+                        result = dict(row, **copy.deepcopy(evidence), reused_from=origin)
+                    elif stage:
+                        result = self.evaluate(dict(row), resume, stage=stage)
+                    else:
+                        result = self.evaluate(row, resume)
                 except (BudgetExceeded, StepCancelled):
                     raise
                 except StepFailed as exc:
                     result = dict(row, status="failed", reason=str(exc))
+                if key not in self._observations and result["status"] in ("feasible", "ineligible"):
+                    fields = ("directory", "metrics", "execution", "verification", "scope", "status", "reason")
+                    evidence = {k: result[k] for k in fields if k in result}
+                    self._observations[key] = (row["id"], copy.deepcopy(evidence))
                 if stage:
                     # Make this measurement durable before evaluating another
                     # candidate. Promotion replaces the provisional record.

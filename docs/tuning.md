@@ -91,8 +91,8 @@ constraints:
 ```
 
 Only trials satisfying every inclusive bound and the design's required
-checks can qualify. Unknown or non-finite measurements disqualify the
-trial. The report explains each exclusion. `pareto` lists all feasible
+checks can qualify. Missing keys stop the study after a successful evaluation. A
+non-finite value disqualifies that trial. The report explains each exclusion. `pareto` lists all feasible
 trial IDs for which no other feasible trial is at least as good on every
 objective and strictly better on one. Tied points stay visible. The winner
 is selected lexicographically in objective order, then by lowest
