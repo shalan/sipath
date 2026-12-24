@@ -204,6 +204,7 @@ the [synthesis sweep on `synth_flow` designs](docs/benchmarks.md#synthesis-bench
 
 | Goal | Where to start |
 |---|---|
+| Tune implementation parameters | [Campaigns, objectives and resume](docs/tuning.md) |
 | Choose a synthesis strategy and interpret equivalence | [Synthesis and proof methods](docs/synthesis.md) |
 | Compare placements, inspect congestion or make an ECO | [Heatmaps](docs/flow.md#heatmaps), [adaptive rounds](docs/flow.md#adaptive-rounds), [sweeps and ECOs](docs/flow.md#sweeps-and-ecos) |
 | Place hard macros and route sensitive analog nets | [Macro placement](docs/examples.md#5-hard-macros-comparing-placers), [analog routing and shields](docs/examples.md#6-analog-nets-guard-shields-coupling-limits) |

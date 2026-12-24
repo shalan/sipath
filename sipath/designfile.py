@@ -457,6 +457,14 @@ def run(path_or_design, workdir: str, runner=None, overrides: dict | None = None
     step -> dict of {variants, score, parallel} replacing the file's. With
     ``resume`` steps already recorded in ``workdir`` are not run again. With
     ``explore`` the flow is a fast first cut at PPA (``explore_flow``)."""
+    flow, items, cfg = prepare(path_or_design, workdir, runner, overrides, flow_steps, config, resume, progress, explore)
+    return run_items(flow, items, cfg)
+
+
+def prepare(path_or_design, workdir: str, runner=None, overrides: dict | None = None, flow_steps=None,
+            config=None, resume: bool = False, progress=None, explore: bool = False):
+    """Build and preflight the same flow as run(), before starting the scheduler.
+    Callers own the live Flow and can attach cancellation before the first step."""
     from .config import Config
     from .tools.openroad.session import find_openroad
     if isinstance(path_or_design, Design):
@@ -485,7 +493,7 @@ def run(path_or_design, workdir: str, runner=None, overrides: dict | None = None
         from .scheduler import MissingPrerequisite
         raise MissingPrerequisite("the flow cannot run as listed:\n  " + "\n  ".join(problems))
     _check_fill(d, flow.pdk, items, flow._resolve)
-    return run_items(flow, items, cfg)
+    return flow, items, cfg
 
 
 def _check_fill(d, pdk, items, resolve):
