@@ -236,6 +236,7 @@ the checks it actually runs.
 | [SiFT](https://github.com/shalan/sift-dft) | Scan, ATPG, routed pattern replay and the `openframe_sift` starter |
 | [Bambu](plugins/bambu/README.md) | C-to-RTL synthesis with a CRC-8 example |
 | [FABulous](plugins/fabulous/README.md) | Hardened eFPGA tiles, fabric assembly and grid checks |
+| [Optuna](plugins/optuna/README.md) | Seeded parameter tuning with feedback from measured trials |
 | [DFFRAM](plugins/dffram/README.md) | Build or import 1RW and 1RW1R RAMs for SKY130 HD and IHP SG13G2 |
 
 Install a plugin into the same Python environment as SiPath, for example

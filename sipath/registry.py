@@ -63,6 +63,7 @@ CHECKS: dict[str, Callable] = {}  # signoff check name -> fn(ctx, summary) -> {"
 # step name -> fn(flow, attempt, cfg) -> [(params, reason)]: the next attempts an adaptive round tries, from what
 # the attempt measured (e.g. its heatmaps' hotspots); [] when there is nothing to answer. The built-ins fill it.
 ADAPTERS: dict[str, Callable] = {}
+TUNERS: dict[str, Callable] = {}
 HARNESSES: dict[str, type] = {}  # harness name -> Harness subclass
 EXTENSIONS: dict[str, dict] = {}  # design-file extensions namespace -> {key: schema.Field}
 
@@ -130,6 +131,13 @@ def eco_runner() -> Callable:
 
 def set_eco_runner(fn: Callable):
     _DEFAULTS["eco"] = fn
+
+
+def register_tuner(name: str, factory: Callable):
+    """factory(axes, goals, seed) returns a backend with ask(id) and tell(row)."""
+    if name in ("grid", "random") or name in TUNERS:
+        raise RegistryError(f"tuner {name!r} is already registered")
+    TUNERS[name] = factory
 
 
 def register_adapter(step: str, fn: Callable, replace: bool = False):
@@ -416,6 +424,6 @@ def loaded() -> dict:
     steps = builtin_steps()
     builtin = {"synth", "floorplan", "macros", "physical", "place", "cts", "route_analog", "route_digital",
                "route_repair", "fill", "extract", "signoff", "views", "integrate", "ppa"}
-    return {"plugins": sorted(_LOADED), "steps": sorted(set(steps) - builtin),
+    return {**({"tuners": sorted(TUNERS)} if TUNERS else {}), "plugins": sorted(_LOADED), "steps": sorted(set(steps) - builtin),
             "checks": sorted(CHECKS), "harnesses": sorted(HARNESSES), "extensions": sorted(EXTENSIONS),
             "templates": sorted(TEMPLATES), "supply_adapters": sorted(SUPPLY_ADAPTERS)}

@@ -130,3 +130,24 @@ def overrides(point, steps):
         base = (steps[step].get("variants") or [{}])[0]
         out.setdefault(step, {"variants": [dict(base)]})["variants"][0][key] = value
     return out
+
+
+def validate_point(axes, point):
+    """Plugins can propose only values from the user's validated space."""
+    if not isinstance(point, dict) or point.keys() != axes.keys():
+        raise ValueError("backend returned a different set of parameters")
+    for name, axis in axes.items():
+        v = point[name]
+        if axis.choices:
+            ok = any(type(v) is type(c) and v == c for c in axis.choices)
+        elif axis.kind == "int":
+            ok = type(v) is int and axis.low <= v <= axis.high and (v - axis.low) % axis.step == 0
+        else:
+            ok = type(v) in (int, float) and math.isfinite(v) and axis.low <= v <= axis.high
+            if ok and axis.step is not None:
+                i = round((v - axis.low) / axis.step)
+                ok = math.isclose(axis.at(i), v, rel_tol=1e-12, abs_tol=1e-15)
+                if ok:
+                    point[name] = axis.at(i)
+        if not ok:
+            raise ValueError(f"{name}: backend proposed {v!r} outside the search space")

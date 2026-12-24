@@ -1,0 +1,12 @@
+backend: optuna
+seed: 23
+max_trials: 6
+space:
+  place.density: {low: 0.50, high: 0.75, step: 0.05}
+  place.seed: {low: 1, high: 8}
+  place.timing_driven: [true, false]
+objectives:
+  extract.wns: max
+  place.hpwl_um: min
+constraints:
+  extract.wns: {min: 0}
