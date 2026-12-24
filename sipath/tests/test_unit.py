@@ -12356,7 +12356,7 @@ class McpProtocol(unittest.TestCase):
         names = {t["name"] for t in c.rpc("tools/list")["result"]["tools"]}
         self.assertEqual(names, {"list_designs", "list_scores", "describe_step", "open_run", "run_step", "run_eco", "list_attempts",
                                  "get_outputs", "query_checkpoint", "query_heatmap", "adapt_step", "draw_checkpoint", "render_checkpoint",
-                                 "job_status", "cancel_job", "list_jobs", "fork_run", "start_tuning", "tuning_results"})
+                                 "job_status", "cancel_job", "list_jobs", "fork_run", "start_tuning", "tuning_results", "close_run"})
         self.assertIn("resources", init["result"]["capabilities"])
         self.assertEqual(c.rpc("resources/list")["result"], {"resources": []})
         err, out, _ = c.call("list_designs")

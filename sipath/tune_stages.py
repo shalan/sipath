@@ -18,18 +18,22 @@ class Stage:
                 return items[:i+1]
         raise ValueError(f"stage endpoint {self.through!r} missing from resolved flow")
 
+    def observation(self, row, decision):
+        return dict(through=self.through, decision=decision, reason=row.get("reason"),
+                    metrics=row.get("metrics", {}), scope=row.get("scope"),
+                    execution=row.get("execution"), verification=row.get("verification"))
+
     def promote(self, candidates):
         promoted = {r["id"] for r in tune_goals.ranked(candidates, self.goals)[:self.keep]}
         for r in candidates:
             # Stage measurements cannot double as final measurements.
-            record = {"through": self.through, "metrics": r.pop("metrics", {}), "scope": r.pop("scope", None),
-                      "verification": r.pop("verification", None), "execution": r.pop("execution", None)}
             if r["id"] in promoted:
                 r.update(status="promoted")
             elif r["status"] != "failed":
                 r.update(status="pruned", reason=r.get("reason", f"outside top {self.keep} at {self.through}"))
-            record.update(decision=r["status"], reason=r.get("reason"))
-            r.setdefault("stages", []).append(record)
+            r.setdefault("stages", []).append(self.observation(r, r["status"]))
+            for key in ("metrics", "scope", "execution", "verification"):
+                r.pop(key, None)
 
 
 def parse(spec, steps, limit):

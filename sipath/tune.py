@@ -110,6 +110,7 @@ class Campaign:
         self.stopped = threading.Event()
         self.active = None
         self.on_trial = None
+        self.on_update = None
 
     def priorities(self):
         return {"objectives": self.goals.priorities(),
@@ -177,7 +178,7 @@ class Campaign:
             measured = []
             for row in candidates:
                 self._check_stop()
-                row.update(status="running")
+                row.update(status="running", through=stage.through if stage else None)
                 save()
                 try:
                     # A promoted trial reopens its own graph. Resume the entire
@@ -190,16 +191,25 @@ class Campaign:
                     raise
                 except StepFailed as exc:
                     result = dict(row, status="failed", reason=str(exc))
-                self._check_stop()
                 if stage:
+                    # Make this measurement durable before evaluating another
+                    # candidate. Promotion replaces the provisional record.
                     measured.append(result)
-                    row.update(status="awaiting promotion")
+                    status = "failed" if result["status"] == "failed" else "awaiting promotion"
+                    record = stage.observation(result, status)
+                    row.update(status=status, stages=[*row.get("stages", []), record])
+                    if status == "failed":
+                        row["reason"] = result.get("reason")
                 else:
                     row.update(result)
+                row.pop("through", None)
+                save()
+                self._check_stop()
             if stage:
                 stage.promote(measured)
                 for row, result in zip(candidates, measured):
                     row.update(result)
+                    row.pop("through", None)
                 candidates = [r for r in candidates if r["status"] == "promoted"]
                 save()
                 resume = True
@@ -215,6 +225,8 @@ class Campaign:
             report["backend"] = {"name": self.backend, "version": getattr(sampler, "version", None)}
             def save():
                 _write(target, report)
+                if self.on_update:
+                    self.on_update(rows)
 
             while len(rows) < self.limit:
                 batch = []
@@ -250,7 +262,7 @@ class Campaign:
             if report["status"] == "completed":
                 report["winner_scope"] = next((r.get("scope") for r in rows if r["id"] == report["winner"]), None)
             for row in rows:
-                if row["status"] in ("pending", "running", "promoted", "awaiting promotion"):
+                if row["status"] == "running":
                     row.update(status=report["status"], reason=report.get("reason", "stopped"))
             _write(target, report)
         return report

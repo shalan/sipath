@@ -28,6 +28,7 @@ attempt graph is also written to ``<workdir>/graph.json``.
 from __future__ import annotations
 
 import base64
+import copy
 import json
 import os
 from pathlib import Path
@@ -135,6 +136,9 @@ TOOLS = [
                           "max_patch_nets": {"type": "integer", "minimum": 0},
                           "background": {"type": "boolean"}},
                          ["run_id", "parent", "ops"])},
+    {"name": "close_run", "description": "Release an idle run and its workspace without deleting artifacts. "
+     "After inspecting a trial, close it before resuming the parent campaign.",
+     "inputSchema": _obj({"run_id": {"type": "string"}}, ["run_id"])},
     {"name": "start_tuning",
      "description": "Tune a design file or example using the sipath tune specification. Background by default. "
                     "Use job_status, tuning_results and cancel_job with the returned job_id. Supply the same "
@@ -457,6 +461,16 @@ class Server:
             return {"attempt": self._summary(a), "outputs": a.outputs}
         return self._job(run_id, f"run_eco {name}", body, 1, background)
 
+    def close_run(self, run_id):
+        with self._lock:
+            run = self._run(run_id)
+            job = self.jobs.get(run.get("job"))
+            if job and job["status"] == "running":
+                raise ToolError(f"run {run_id} is busy with job {job['id']}")
+            run["flow"].close()
+            del self.runs[run_id]
+        return {"run_id": run_id, "closed": True}
+
     def _check_campaign_path(self, directory, include_runs=False):
         path = Path(directory).resolve()
         with self._lock:
@@ -501,9 +515,10 @@ class Server:
     # ----------------------------------------------------------------- jobs
     def _job(self, run_id, kind, body, total, background, campaign=None):
         background = self._bool(background, "background")
-        run = None if campaign else self._run(run_id)
-        flow = campaign or run["flow"]
         with self._lock:
+            # Admission and close_run are mutually exclusive.
+            run = None if campaign else self._run(run_id)
+            flow = campaign or run["flow"]
             if self.closing:
                 raise ToolError("server is shutting down")
             if campaign:
@@ -530,17 +545,41 @@ class Server:
                            "params": {"progressToken": token, "progress": done, "total": total,
                                       "message": f"{a.id} {event}: {a.status}"}})
 
+        def snapshot(rows):
+            # Publish one consistent page source. Never hand out a live
+            # object that promotion or a later replay can mutate.
+            previous = job["_rows"]
+            current = copy.deepcopy(rows)
+            job["_rows"] = current
+            for row in current:
+                i = row["id"] - 1
+                old = previous[i] if i < len(previous) else {}
+                if row["status"] == old.get("status"):
+                    continue
+                if row["status"] == "running":
+                    job["events"].append(dict(event="start", trial=row["id"], status="running",
+                                              through=row["through"], t=time.time()))
+                elif row.get("stages") and row["status"] in ("awaiting promotion", "promoted", "pruned", "failed"):
+                    stage = row["stages"][-1]
+                    if stage["decision"] == row["status"]:
+                        job["events"].append(dict(event="stage", trial=row["id"], status=row["status"],
+                                                  through=stage["through"], t=time.time()))
+
+        completed = 0
+
         def trial_done(row):
-            job["_rows"].append(row)
+            nonlocal completed
+            completed += 1
             job["events"].append({"event": "end", "trial": row["id"], "status": row["status"], "t": time.time()})
             if token is not None:
                 self.emit({"jsonrpc": "2.0", "method": "notifications/progress",
-                           "params": {"progressToken": token, "progress": len(job["_rows"]), "total": total,
+                           "params": {"progressToken": token, "progress": completed, "total": total,
                                       "message": f"Trial {row['id']} {row['status']}"}})
 
         def run_job():
             if campaign:
                 campaign.on_trial = trial_done
+                campaign.on_update = snapshot
             else:
                 flow.progress = progress
             try:
@@ -563,7 +602,7 @@ class Server:
                 job["status"], job["error"] = "failed", f"{type(e).__name__}: {e}\n{traceback.format_exc()[-1500:]}"
             finally:
                 if campaign:
-                    campaign.on_trial = None
+                    campaign.on_trial = campaign.on_update = None
                 else:
                     flow.progress = None
                     flow.reset_cancel()
