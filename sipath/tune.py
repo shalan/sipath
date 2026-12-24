@@ -47,8 +47,14 @@ def _write(path, report):
 def _metrics(flow, items):
     # A rejected placement may also have been routed. Only the winning chain counts.
     out = {}
-    for name, *_ in items:
+    names = {name for name, *_ in items}
+    for name, *rest in items:
         attempt = flow.result(name)
+        if rest and rest[0] == "route_repair":
+            # drv_passes records repeated repair as <step>_2, <step>_3. The last pass is the step's result.
+            n = 2
+            while attempt and f"{name}_{n}" not in names and (later := flow.result(f"{name}_{n}")):
+                attempt, n = later, n + 1
         if attempt:
             for key, value in attempt.metrics.items():
                 if type(value) in (int, float):
