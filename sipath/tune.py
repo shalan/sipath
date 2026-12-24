@@ -66,7 +66,7 @@ class Campaign:
     def __init__(self, design, spec, workdir):
         if not isinstance(spec, dict):
             raise ValueError("expected a tuning specification mapping")
-        extra = spec.keys() - {"max_trials", "space", "objectives", "backend", "seed"}
+        extra = spec.keys() - {"max_trials", "space", "objectives", "constraints", "backend", "seed"}
         if extra:
             raise ValueError(f"unknown tuning options: {sorted(extra)}")
         self.limit = spec.get("max_trials")
@@ -88,6 +88,7 @@ class Campaign:
         self.goals = goals.parse(spec, self.steps)
         self.identity = {"design": self.design, "spec": spec}
         self.identity["axes"] = list(self.space)
+        self.identity["priorities"] = list(self.goals.directions)
         json.dumps(self.identity, allow_nan=False)
         self.stopped = threading.Event()
         self.active = None

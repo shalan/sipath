@@ -175,3 +175,37 @@ class SpaceTests(Fixture):
         changed = tune.space.overrides({"place.density": 0.5}, base)
         self.assertEqual(changed["place"]["variants"], [{"seed": 3, "density": 0.5}])
         self.assertEqual(base["place"]["variants"][0]["density"], 0.6)
+
+
+class ObjectiveTests(Fixture):
+    spec = search(objectives={"extract.wns": "max", "place.hpwl_um": "min"},
+                  constraints={"extract.wns": {"min": 0}, "cts.wns": {"min": 0, "max": 5}})
+
+    def test_constraints_and_partial_order(self):
+        goal = self.job(self.spec).goals
+        def trial(i, slack, wire, clock=0):
+            row = dict(id=i, metrics={"extract.wns": slack, "place.hpwl_um": wire, "cts.wns": clock})
+            return tune.goals.assess(row, goal)
+        rows = [trial(1, 1, 20), trial(2, 0, 10), trial(3, 1, 21), trial(4, 3, 1, 6),
+                trial(5, -1, 4), trial(6, 1, 20, 5), trial(7, 8, float("inf")), trial(8, 2, 4, None)]
+        self.assertIn("violates max", rows[3]["reason"])
+        self.assertEqual(tune.goals.select(rows[::-1], goal), {"winner": 1, "pareto": [1, 6, 2]})
+        self.assertEqual(tune.goals.select(rows[6:], goal), {"winner": None, "pareto": []})
+        reversed_goals = self.job(dict(self.spec, objectives={"place.hpwl_um": "min", "extract.wns": "max"}))
+        self.assertEqual(tune.goals.select(rows, reversed_goals.goals)["winner"], 2)
+
+    def test_bad_goals(self):
+        for limits in ({"min": True}, {"max": float("nan")}, {"min": 2, "max": 1}, {}, {"gt": 0}):
+            with self.assertRaises(ValueError):
+                self.job(search(constraints={"extract.wns": limits}))
+        for obj in ({}, {"absent.metric": "min"}, {"place.wns": "better"}):
+            with self.assertRaises(ValueError):
+                self.job(search(objectives=obj))
+
+    def test_priority_change_rejects_resume(self):
+        job = self.job(self.spec)
+        job.cancel()
+        job.run()
+        spec = dict(self.spec, objectives=dict(reversed(list(self.spec["objectives"].items()))))
+        with self.assertRaisesRegex(ValueError, "original"):
+            self.job(spec).run(resume=True)
