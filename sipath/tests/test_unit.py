@@ -1603,7 +1603,7 @@ class Layers(unittest.TestCase):
     CORE = {"corner_policy", "scheduler", "params", "scores", "registry", "config", "report", "recipes", "toolchain", "fingerprint",
             "verdict", "convergence", "precheck_inventory"}
     MODEL = {"design", "fields", "pdk", "netlist", "lef", "heatmap", "sdc", "decks"}
-    FLOWS = {"designfile", "tune", "tune_space", "tune_goals", "mcp_server", "__main__", ""}  # "": the package's __init__ (its public API)
+    FLOWS = {"designfile", "tune", "tune_space", "tune_goals", "tune_stages", "mcp_server", "__main__", ""}  # "": the package's __init__ (its public API)
     ALIASES = {"session", "tcl", "tclquote", "nativetools"}  # = sipath.tools.openroad.*, sipath.tools.native
     FORBIDDEN = {("synth", "signoff")}  # synthesis reaches its tools through sipath.tools
 

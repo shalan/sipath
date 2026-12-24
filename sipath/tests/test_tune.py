@@ -205,3 +205,68 @@ class BackendTests(Fixture):
         for point in ({"place.density": 0.91}, {"signoff.require": []}, {}):
             with self.assertRaises(ValueError):
                 tune.space.validate_point(job.space, point)
+
+
+class StageTests(Fixture):
+    spec = search(max_trials=3, stages=[{"through": "place", "objectives": {"place.wns": "max"}, "keep": 2},
+                                        {"through": "extract", "objectives": {"extract.wns": "max"}, "keep": 1}])
+
+    def test_checkpoint_promotion_and_replay(self):
+        from sipath import Design, Flow, demo
+        from sipath.tests.common import sky130hd
+        def prepare(design, wd, overrides, resume):
+            d = Design("fake", "fake", "x.v", "x.sdc", "macro", floorplan_def="x.def")
+            flow = Flow(d, sky130hd("/p"), wd, demo.fake_factory(), validate_inputs=False, resume=resume)
+            items = [(s, s, demo.fake_step(delay=0), dict(step=s, **overrides.get(s, {})))
+                     for s in ("place", "extract", "last")]
+            return flow, items, flow.config
+        with patch.object(designfile, "prepare", side_effect=prepare):
+            result = self.job(self.spec).run()
+            self.assertIsNotNone(result["winner"])
+            trial_dirs = [self.wd / row["directory"] for row in result["trials"]]
+            def attempts():
+                return [[(a["step"], a["finished_at"]) for a in json.loads((wd / "graph.json").read_text())["attempts"]]
+                        for wd in trial_dirs]
+            before = attempts()
+            self.assertEqual(sorted(len(v) for v in before), [1, 2, 3])
+            self.assertEqual(self.job(self.spec).run(resume=True)["winner"], result["winner"])
+            self.assertEqual(attempts(), before)
+        self.assertEqual(sum(r["status"] == "pruned" for r in result["trials"]), 2)
+        for row in result["trials"]:
+            if row["status"] == "pruned":
+                self.assertNotIn("metrics", row)
+                self.assertTrue(row["stages"][-1]["reason"])
+
+    def test_failed_finalist_and_budget(self):
+        job = self.job(self.spec)
+        def evaluate(row, resume, stage=None):
+            if stage:
+                row["metrics"] = {stage.through + ".wns": row["id"]}
+                return tune.goals.assess(row, stage.goals)
+            self.assertTrue(resume)
+            raise StepFailed("required check")
+        job.evaluate = evaluate
+        result = job.run()
+        self.assertIsNone(result["winner"])
+        self.assertEqual(result["trials"][2]["reason"], "required check")
+        self.assertEqual(result["pareto"], [])
+
+    def test_stage_validation(self):
+        stage = self.spec["stages"][0]
+        for stages in ([stage, stage], [dict(stage, through="signoff")], [dict(stage, keep=0)],
+                       [dict(stage, objectives={"extract.wns": "max"})], [dict(stage, unknown=True)]):
+            with self.assertRaises(ValueError):
+                self.job(search(stages=stages))
+
+    def test_feedback_between_batches(self):
+        job = self.job(search(max_trials=3, stages=[dict(self.spec["stages"][0], keep=1)], batch_size=2))
+        sampler = Mock(version="test")
+        sampler.ask.side_effect = lambda i: {"place.density": [0.5, 0.7, 0.8][i-1]}
+        job.sampler = lambda: sampler
+        def evaluate(row, resume, stage=None):
+            row["metrics"] = {"place.wns": row["id"], "extract.wns": -row["id"]}
+            return tune.goals.assess(row, stage.goals if stage else job.goals)
+        job.evaluate = evaluate
+        result = job.run()
+        self.assertEqual(result["winner"], 2)
+        self.assertEqual([c[0] for c in sampler.method_calls], ["ask", "ask", "tell", "tell", "ask", "tell"])

@@ -102,3 +102,41 @@ Its `ask(trial_id)` supplies a complete parameter mapping or `None` to
 stop. Its `tell(row)` receives the evaluated trial with status, metrics
 when available and any failure reason. SiPath validates proposals before
 running tools. A resumed run uses a fresh sampler and replays the sequence.
+
+## Stage promotion and early pruning
+
+```sh
+sipath tune sipath/examples/gcd8.yaml bench/tuning/staged.yaml runs/shortlist
+```
+
+The [staged example](../bench/tuning/staged.yaml) starts with three densities.
+It promotes at most two placements to routing, then at most one extracted
+result to signoff. Add the following stages to the first example.
+
+```yaml
+stages:
+  - through: place
+    keep: 2
+    objectives: {place.wns: max}
+  - through: extract
+    keep: 1
+    objectives: {extract.wns: max}
+```
+
+Each stage uses a prefix of the real design flow and its own objectives
+and optional constraints. It ranks eligible trials in objective order and
+records each decision under `stages`. A boundary must precede the last
+step, advance beyond the prior boundary and leave any existing bounded
+search intact. The engine applies the same scheduler resume checks to
+promoted trials as on an interrupted run. A stale checkpoint can force
+recomputation. Scheduler budgets apply to each invocation.
+
+Only candidates completing the remaining flow compete on the campaign
+objectives. A poor early estimate can prune the eventual best design.
+If every finalist fails required checks, there is no winner.
+
+By default a staged campaign shortlists across `max_trials`. Set
+`batch_size` to run several smaller groups. The `keep` count applies per
+group, including a short final group. Samplers receive outcomes after
+each group. Use multiple groups for feedback-driven sampling. Without
+stages the sampler gets feedback after each trial.
