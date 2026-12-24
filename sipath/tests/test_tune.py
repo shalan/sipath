@@ -209,3 +209,16 @@ class ObjectiveTests(Fixture):
         spec = dict(self.spec, objectives=dict(reversed(list(self.spec["objectives"].items()))))
         with self.assertRaisesRegex(ValueError, "original"):
             self.job(spec).run(resume=True)
+
+
+class BackendTests(Fixture):
+    def test_missing_optuna_plugin(self):
+        with patch.dict(tune.registry.TUNERS, clear=True), patch.object(tune.registry, "load_entry_points"):
+            with self.assertRaisesRegex(ValueError, "install ./plugins/optuna"):
+                self.job(search(backend="optuna"))
+
+    def test_reject_out_of_domain_proposals(self):
+        job = self.job()
+        for point in ({"place.density": 0.91}, {"signoff.require": []}, {}):
+            with self.assertRaises(ValueError):
+                tune.space.validate_point(job.space, point)

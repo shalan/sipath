@@ -91,3 +91,15 @@ objective and strictly better on one. Tied points stay visible. The winner
 is selected lexicographically in the YAML objective order, then by lowest
 trial ID. No feasible trial yields `pareto: []` and `winner: null`.
 The tuning bounds filter measured results. They never edit the design SDC.
+
+## Optional samplers
+
+[Install the Optuna plugin](../plugins/optuna/README.md) for `backend: optuna`.
+Its seeded TPE sampler learns from measured objectives and constraints.
+The core package needs only PyYAML for grid and random search.
+A plugin can call `registry.register_tuner(name, factory)` through a
+`sipath.plugins` entry point. The factory receives `(axes, goals, seed)`.
+Its `ask(trial_id)` supplies a complete parameter mapping or `None` to
+stop. Its `tell(row)` receives the evaluated trial with status, metrics
+when available and any failure reason. SiPath validates proposals before
+running tools. A resumed run uses a fresh sampler and replays the sequence.

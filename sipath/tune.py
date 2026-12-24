@@ -1,7 +1,6 @@
 """Run one bounded experiment, preserving each trial's ordinary SiPath graph."""
 from __future__ import annotations
 
-import itertools
 import json
 import os
 from pathlib import Path
@@ -9,7 +8,7 @@ import sys
 import tempfile
 import threading
 
-from . import designfile, scores, verdict
+from . import designfile, registry, scores, verdict
 from . import tune_goals as goals
 from . import tune_space as space
 from .scheduler import BudgetExceeded, StepCancelled, StepFailed
@@ -62,6 +61,18 @@ def _metrics(flow, items):
     return out
 
 
+class Builtin:
+    """Fixed proposals need no feedback."""
+    def __init__(self, points):
+        self.points = points
+
+    def ask(self, trial_id):
+        return next(self.points, None)
+
+    def tell(self, row):
+        pass
+
+
 class Campaign:
     def __init__(self, design, spec, workdir):
         if not isinstance(spec, dict):
@@ -80,8 +91,9 @@ class Campaign:
             raise ValueError("tuning needs distinct step names")
         self.backend = spec.get("backend", "grid")
         self.seed = spec.get("seed", 0)
-        if self.backend not in ("grid", "random"):
-            raise ValueError("backend must be grid or random")
+        if not isinstance(self.backend, str) or self.backend not in ("grid", "random", *registry.TUNERS):
+            hint = " (install with python -m pip install ./plugins/optuna)" if self.backend == "optuna" else ""
+            raise ValueError(f"unknown tuning backend {self.backend!r}{hint}")
         if type(self.seed) is not int or not 0 <= self.seed < 2**32:
             raise ValueError("seed must be an unsigned 32-bit integer")
         self.space = space.parse(spec.get("space"), self.steps, self.backend)
@@ -92,6 +104,11 @@ class Campaign:
         json.dumps(self.identity, allow_nan=False)
         self.stopped = threading.Event()
         self.active = None
+
+    def sampler(self):
+        if self.backend in registry.TUNERS:
+            return registry.TUNERS[self.backend](self.space, self.goals, self.seed)
+        return Builtin(space.grid(self.space) if self.backend == "grid" else space.sampled(self.space, self.seed))
 
     def cancel(self):
         self.stopped.set()
@@ -144,12 +161,15 @@ class Campaign:
         report = dict(campaign=self.identity, trials=rows, status="running", winner=None)
         _write(target, report)
         try:
-            proposals = (space.grid(self.space) if self.backend == "grid"
-                         else space.sampled(self.space, self.seed))
-            points = itertools.islice(proposals, self.limit)
-            for i, point in enumerate(points, 1):
+            sampler = self.sampler()
+            report["backend"] = {"name": self.backend, "version": getattr(sampler, "version", None)}
+            for i in range(1, self.limit + 1):
                 if self.stopped.is_set():
                     raise StepCancelled("tuning cancelled")
+                point = sampler.ask(i)
+                if point is None:
+                    break
+                space.validate_point(self.space, point)
                 row = dict(id=i, directory=f"trial-{i:04d}", params=point, status="running")
                 rows.append(row)
                 _write(target, report)
@@ -161,6 +181,7 @@ class Campaign:
                     rows[-1] = dict(row, status="failed", reason=str(exc))
                 if self.stopped.is_set():
                     raise StepCancelled("tuning cancelled")
+                sampler.tell(rows[-1])
                 _write(target, report)
             report.update(goals.select(rows, self.goals), status="completed")
         except (KeyboardInterrupt, StepCancelled, BudgetExceeded) as exc:
