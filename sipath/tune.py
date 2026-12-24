@@ -157,7 +157,16 @@ class Campaign:
                     raise ValueError("resume needs the original design path and tuning specification")
             elif any(p.name != ".tune.lock" for p in self.path.iterdir()):
                 raise ValueError("tuning needs an empty workdir or --resume")
-            return self._run(target, resume)
+            if not resume:
+                return self._run(target, False)
+            # A replay touches the scheduler's live graphs but never publishes
+            # a partial replacement for the last report. Keep its diagnostics
+            # alongside that report if a tool is missing or the user stops it.
+            replay = self.path / "tuning.replay.json"
+            report = self._run(replay, True)
+            if report["status"] == "completed":
+                os.replace(replay, target)
+            return report
 
     def _check_stop(self):
         if self.stopped.is_set():
@@ -178,8 +187,11 @@ class Campaign:
                         result = self.evaluate(dict(row), resume, stage=stage)
                     else:
                         result = self.evaluate(row, resume)
-                except (BudgetExceeded, StepCancelled):
+                except StepCancelled:
                     raise
+                except BudgetExceeded as exc:
+                    # This scheduler invocation belongs to one candidate.
+                    result = dict(row, status="failed", execution="budget", reason=str(exc))
                 except StepFailed as exc:
                     result = dict(row, status="failed", reason=str(exc))
                 self._check_stop()
@@ -230,9 +242,9 @@ class Campaign:
                     break
             self._check_stop()
             report.update(goals.select(rows, self.goals), status="completed")
-        except (KeyboardInterrupt, StepCancelled, BudgetExceeded) as exc:
+        except (KeyboardInterrupt, StepCancelled) as exc:
             reason = str(exc) or "interrupted"
-            report.update(status="budget" if isinstance(exc, BudgetExceeded) else "cancelled", reason=reason)
+            report.update(status="cancelled", reason=reason)
         except Exception as exc:
             report.update(status="error", reason=str(exc))
             raise
@@ -252,7 +264,7 @@ def command(design, search, workdir, resume=False):
         print(f"sipath tune: {exc}", file=sys.stderr)
         return 2
     print(f'{result["status"]}, {len(result["trials"])} trials, winner {result["winner"]}')
-    print(job.path / "tuning.json")
+    print(job.path / ("tuning.replay.json" if resume and result["status"] != "completed" else "tuning.json"))
     if result["status"] != "completed":
         return 3
     return 0 if result["winner"] else 1
