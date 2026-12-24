@@ -66,6 +66,7 @@ on any import that crosses these rules.
 | `design.py`, `pdk.py`, `pdks/` | design spec (unset fields from the PDK); PDK descriptions and their loader (`read_file`: YAML or JSON) |
 | `fields.py` | Field declarations and structural checks shared by the Python design API and file schema |
 | `netlist.py`, `lef.py`, `sdc.py`, `decks.py` | Verilog netlist model; LEF macros, pins and touching pins; an SDC's clock ports and the files it sources; the files a KLayout rule deck includes |
+| `density.py` | a density deck's log read into each layer's density, limits, area and headroom |
 | `heatmap.py` | heatmap CSVs (`gui::dump_heatmap`): read, summarised (peak, p95, hot share, hot regions), queried by box, drawn as SVG |
 
 ## Tools (`tools/`)

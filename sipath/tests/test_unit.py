@@ -1602,7 +1602,7 @@ class Layers(unittest.TestCase):
     ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     CORE = {"corner_policy", "scheduler", "params", "scores", "registry", "config", "report", "recipes", "toolchain", "fingerprint",
             "verdict", "convergence", "precheck_inventory"}
-    MODEL = {"design", "fields", "pdk", "netlist", "lef", "heatmap", "sdc", "decks"}
+    MODEL = {"design", "fields", "pdk", "netlist", "lef", "heatmap", "sdc", "decks", "density"}
     FLOWS = {"designfile", "tune", "tune_space", "tune_goals", "mcp_server", "__main__", ""}  # "": the package's __init__ (its public API)
     ALIASES = {"session", "tcl", "tclquote", "nativetools"}  # = sipath.tools.openroad.*, sipath.tools.native
     FORBIDDEN = {("synth", "signoff")}  # synthesis reaches its tools through sipath.tools
@@ -1809,6 +1809,118 @@ class SignoffPdkDecks(unittest.TestCase):
                 res = signoff.density(self.ctx({"density_deck": "dens.drc"}, d), "g.gds")
             self.assertEqual(res["metal_density"], want)
 
+    # the density report of a gcd8 die on ihp-sg13g2, as the PDK's deck logged it (four of its ten layers)
+    IHP_DENSITY = "".join(f"2026-12-22 08:54:26 +0000: Memory Usage (133064K) : {x}\n" for x in (
+        "Total area of the design is 9805.952 um^2.", "Total Area     = 9805.95 um^2", "",
+        "Activ      Area      = 3169.73 µm²", "Activ      Density % = 32.32%  [Min = 35.00%,  Max = 55.00%]", "",
+        "GatPoly    Area      = 2176.04 µm²", "GatPoly    Density % = 22.19%  [Min = 15.00%]", "",
+        "Metal3     Area      = 3528.65 µm²", "Metal3     Density % = 35.98%  [Min = 35.00%,  Max = 60.00%]", "",
+        "LBE        Area      =  0.00 µm²", "LBE        Density % =  0.00%  [Max = 20.00%]"))
+    # an OpenFrame wrapper on sky130A, as open_pdks' deck logged it (two of its six layers)
+    SKY_DENSITY = ('"area" in: met_min_ca_density.lydrc:59\n    Elapsed: 0.010s\n'
+                   "li1_ca_density is 0.9946934724694526\nm5_ca_density is 0.9698122853804078\n")
+
+    def test_density_layers_from_the_ihp_log(self):
+        from sipath.density import density_headroom, density_layers, density_outside
+        total, layers = density_layers(self.IHP_DENSITY)
+        self.assertEqual(total, 9805.95)
+        self.assertEqual(layers, {
+            "Activ": {"density": 0.323246, "min": 0.35, "max": 0.55, "area_um2": 3169.73, "missing_um2": 262.35},
+            "GatPoly": {"density": 0.22191, "min": 0.15, "area_um2": 2176.04},
+            "Metal3": {"density": 0.359848, "min": 0.35, "max": 0.6, "area_um2": 3528.65},
+            "LBE": {"density": 0.0, "max": 0.2, "area_um2": 0.0}})
+        self.assertEqual({k: density_headroom(v, total) for k, v in layers.items()}, {
+            "Activ": (False, "262.4 um2 (2.68 points) short"),
+            "GatPoly": (True, "705.1 um2 (7.19 points) above the minimum"),
+            "Metal3": (True, "96.6 um2 (0.98 points) above the minimum"),
+            "LBE": (True, "1961.2 um2 (20.00 points) below the maximum")})
+        self.assertEqual(density_outside({"layers": layers, "total_area_um2": total}),
+                         ["Activ 32.32%, minimum 35%, 262.4 um2 (2.68 points) short"])
+        # a limit the deck logs wins over the PDK description's; one it leaves out is filled in
+        _, both = density_layers(self.IHP_DENSITY, {"GatPoly": {"min": 0.5, "max": 0.9}})
+        self.assertEqual((both["GatPoly"]["min"], both["GatPoly"]["max"]), (0.15, 0.9))
+
+    def test_a_near_miss_is_measured_on_the_areas(self):
+        from sipath.density import density_layers, density_outside
+        log = ("Total Area     = {} um^2\nTopMetal1  Area      = {} µm²\n"
+               "TopMetal1  Density % = {}%  [Min = 25.00%,  Max = 70.00%]\n")
+        for args, key, want in (  # the die of #547; 5 um2 on a 100 mm2 die, 25.00% in the log; and too full
+                ((12100, 3018.44, 24.95), ("missing_um2", 6.56), "24.95%, minimum 25%, 6.6 um2 (0.05 points) short"),
+                ((1e8, 24999995, 25.0), ("missing_um2", 5.0), "25.00%, minimum 25%, 5.0 um2 (0.00 points) short"),
+                ((12100, 8482.5, 70.1), ("excess_um2", 12.5), "70.10%, maximum 70%, 12.5 um2 (0.10 points) over")):
+            total, layers = density_layers(log.format(*(f"{x:.2f}" for x in args)))
+            self.assertEqual(layers["TopMetal1"][key[0]], key[1])
+            self.assertEqual(density_outside({"layers": layers, "total_area_um2": total}), ["TopMetal1 " + want])
+
+    def test_density_layers_from_the_sky130_log(self):
+        from sipath.density import density_headroom, density_layers, density_outside
+        total, layers = density_layers(self.SKY_DENSITY)  # no limits given: none invented, and no areas
+        self.assertEqual((total, layers), (None, {"li1": {"density": 0.005306528}, "m5": {"density": 0.030187715}}))
+        self.assertEqual([density_headroom(v) for v in layers.values()], [None, None])
+        self.assertEqual(density_outside({"layers": layers}), [])
+        limits = {"li1": {"max": 0.6}, "m5": {"max": 0.76}, "m1": {"max": 0.6}}
+        _, layers = density_layers(self.SKY_DENSITY, limits)
+        self.assertEqual([density_headroom(v) for v in layers.values()],
+                         [(True, "59.47 points below the maximum"), (True, "72.98 points below the maximum")])
+        self.assertNotIn("m1", layers)  # a limit without a measured density is not a result
+        _, layers = density_layers("li1_ca_density is 0.382\n", limits)
+        self.assertEqual(density_outside({"layers": layers}), ["li1 61.80%, maximum 60%, 1.80 points over"])
+
+    def test_the_report_shows_each_layer_s_headroom(self):
+        from sipath import report
+        from sipath.density import density_layers
+        total, layers = density_layers(self.IHP_DENSITY)
+        top = {"scope": "top level", "total_area_um2": total, "layers": {**layers, "X": {"density": 0.5}}}
+        md = "\n".join(report._density_section(top))
+        for row in ("| Activ | 32.32% | 35% to 55% | **262.4 um2 (2.68 points) short** |",
+                    "| GatPoly | 22.19% | at least 15% | 705.1 um2 (7.19 points) above the minimum |",
+                    "| LBE | 0.00% | at most 20% | 1961.2 um2 (20.00 points) below the maximum |",
+                    "| X | 50.00% | - | - |"):
+            self.assertIn(row, md)
+        self.assertNotIn("embedded", md)
+        self.assertIn("reported only", "\n".join(report._density_section(
+            {**top, "scope": "embedded macro: informational"})))
+        for old in (None, {}, {"count": 0, "metal_density": {"Metal1": 0.4}}, {"pass": False, "reason": "no deck"}):
+            self.assertEqual(report._density_section(old), [])  # reports from before the layers were kept
+
+    def test_the_report_of_a_failed_signoff_shows_its_layers(self):
+        """A failed signoff is not on the result's chain, and it is the one whose headroom matters."""
+        from sipath import report
+        from sipath.density import density_layers
+        total, layers = density_layers(self.IHP_DENSITY)
+        with tempfile.TemporaryDirectory() as d:
+            def attempt(n, status, layers):
+                path = os.path.join(d, f"signoff{n}.json")
+                ok = status != "failed"
+                _write_json(path, {"pass": ok, "checks": ["density"], "required": ["density"],
+                                   "failures": [] if ok else ["density: 1 violations {'AFil.g': 1}"],
+                                   "density": {"scope": "top level", "total_area_um2": total, "layers": layers}})
+                return {"id": f"signoff.{n}", "step": "signoff", "index": n, "parent": None, "status": status,
+                        "error": None if ok else "SignoffError: signoff failed", "metrics": {},
+                        "params": {}, "outputs": {"signoff": path}}
+            def md(selected, *attempts):
+                g = {"design": {"name": "t"}, "pdk": "p", "attempts": list(attempts),
+                     "steps": {"signoff": {"selected": selected}}}
+                return report.markdown(d, report.collect(d, g))
+            first = attempt(0, "failed", {"Old": {"density": 0.1}})
+            text = md(None, first, attempt(1, "failed", layers))
+            self.assertIn("## Layer density (signoff.1, failed)", text)
+            self.assertIn("| Activ | 32.32% | 35% to 55% | **262.4 um2 (2.68 points) short** |", text)
+            self.assertEqual(text.count("## Layer density"), 1)  # the latest failed one only
+            text = md("signoff.1", first, attempt(1, "selected", layers))  # a signoff that stands is the one shown
+            self.assertIn("## Layer density\n", text)
+            self.assertNotIn("| Old |", text)
+            os.unlink(first["outputs"]["signoff"])
+            self.assertNotIn("Layer density", md(None, first))
+
+    def test_density_limits_of_a_pdk_description_are_checked(self):
+        from sipath.pdk import _density_limits
+        _density_limits("p", None)
+        _density_limits("p", {"m1": {"max": 0.6}, "m2": {"min": 0.3, "max": 0.6}})
+        for bad in (0.6, {}, {"maximum": 0.6}, {"max": 60}, {"max": True}, {"max": "0.6"}, {"min": 0.7, "max": 0.6}):
+            with self.assertRaisesRegex(ValueError, "PDK p: signoff.density_limits.m1"):
+                _density_limits("p", {"m1": bad})
+
 
 class FeolFill(unittest.TestCase):
     """Transistor-layer fill (IHP Activ, GatPoly): asked for by the fill step, run by signoff with the PDK's
@@ -1952,6 +2064,15 @@ class Sky130Fidelity(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.p = load_pdk("sky130A", platforms="/p")
+
+    def test_density_limits_are_the_density_deck_s(self):
+        """The deck logs no limits, so the description repeats them: a PDK whose deck changes them fails here."""
+        import html
+        with open(self.p.signoff["density_deck"]) as f:
+            rules = re.findall(r"if (\w+)_ca_density < ([\d.]+)", html.unescape(f.read()))
+        self.assertEqual({k: {"max": round(1 - float(v), 6)} for k, v in rules}, self.p.signoff["density_limits"])
+        self.assertEqual(load_pdk("sky130B", platforms="/p").signoff["density_limits"],
+                         self.p.signoff["density_limits"])
 
     def test_views_and_corners(self):
         p = self.p
