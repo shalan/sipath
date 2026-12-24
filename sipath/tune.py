@@ -294,6 +294,8 @@ class Campaign:
             report.update(status="error", reason=str(exc))
             raise
         finally:
+            self._prefix_source = None
+            self._observations.clear()
             if report["status"] == "completed":
                 report["winner_scope"] = next((r.get("scope") for r in rows if r["id"] == report["winner"]), None)
             for row in rows:
