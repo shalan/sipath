@@ -240,7 +240,6 @@ class Campaign:
                     break
             self._check_stop()
             report.update(goals.select(rows, self.goals), status="completed")
-            report["winner_scope"] = next((r.get("scope") for r in rows if r["id"] == report["winner"]), None)
         except (KeyboardInterrupt, StepCancelled, BudgetExceeded) as exc:
             reason = str(exc) or "interrupted"
             report.update(status="budget" if isinstance(exc, BudgetExceeded) else "cancelled", reason=reason)
@@ -248,6 +247,8 @@ class Campaign:
             report.update(status="error", reason=str(exc))
             raise
         finally:
+            if report["status"] == "completed":
+                report["winner_scope"] = next((r.get("scope") for r in rows if r["id"] == report["winner"]), None)
             for row in rows:
                 if row["status"] in ("pending", "running", "promoted", "awaiting promotion"):
                     row.update(status=report["status"], reason=report.get("reason", "stopped"))
