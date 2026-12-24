@@ -4,6 +4,8 @@
     python3 -m sipath gen-inputs        (re)write sipath/examples/inputs
     python3 -m sipath import librelane config.json [--analyze | --output design.yaml] [--strict]
                                       [--resolved resolved.json] [--report report.json|report.html] [--pdk name]
+    python3 -m sipath tune <design.yaml> <search.yaml> <workdir> [--resume]
+                                      optimize step parameters and write tuning.json
     python3 -m sipath run <design.yaml|dp8|mcu8|ihp_add8> [workdir] [--resume|--fresh] [--explore]
                                       [--snapshots[=all]] [--plan] [--config file] [-v]
                                       real OpenROAD run -> routed DEF + SPEF; --resume continues the
@@ -336,6 +338,12 @@ def _main(argv) -> int:
             if isinstance(v, str) and os.path.isfile(v):
                 print(v)
         return 0
+    if cmd == "tune":
+        from .tune import command
+        args, opts = options(argv[1:], flags=("--resume",))
+        if len(args) != 3:
+            raise Usage("expected design file, tuning file and workdir")
+        return command(*args, resume="--resume" in opts)
     if cmd == "run":
         import logging
         from . import designfile
