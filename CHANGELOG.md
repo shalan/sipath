@@ -9,6 +9,12 @@ development snapshots. The dates below refer to merges on `main`.
 The following changes are recorded by commit until a tagged release
 includes them.
 
+- **Density headroom** — Signoff now gives each layer's density limits and,
+  outside them, the missing or excess area (`density.layers` in
+  `signoff.json`). The run report shows the headroom, also for a failed
+  signoff, and a density failure names the layers that caused it. SKY130
+  limits come from the PDK description's new `signoff.density_limits`.
+  `metal_density` is unchanged.
 - **IHP TopMetal fill** — TopMetal1 and TopMetal2 fill now also uses the
   5 × 10 µm rectangle turned and 5 µm squares where the first shape does not
   fit. Small dies with a core ring that missed the 25% TopMetal1 minimum

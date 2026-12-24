@@ -36,7 +36,8 @@ the selected chain, verification state, failures and winning trial ID.
 Use `min` or `max`. The first trial wins a tie. Missing or non-finite
 measurements and failed or inconclusive required checks cannot win. The
 winner inherits the design's verification scope. A flow ending at placement
-does not confer signoff.
+does not confer signoff. When driver repair takes several passes, the
+`route_repair` metrics are those of the last pass.
 
 Add `--resume` with the same design path and search specification to recover
 from interruption. SiPath replays proposals and validates the trial graphs

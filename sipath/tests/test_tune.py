@@ -58,6 +58,23 @@ class CampaignTests(Fixture):
                           for c in prep.call_args_list], [0.5, 0.7])
         self.assertNotEqual(prep.call_args_list[0].args[1], prep.call_args_list[1].args[1])
 
+    def test_repeated_repair_reports_its_last_pass(self):
+        from types import SimpleNamespace as NS
+        from sipath.scheduler import Flow
+        def measured(steps, items):
+            head = None
+            for step, slew in steps:
+                head = NS(step=step, metrics={"drv_slew": slew}, parent=head)
+            flow = NS(head=head)
+            flow.result = lambda step=None: Flow.result(flow, step)
+            return tune._metrics(flow, [(name, name.removesuffix("_2"), None, {}) for name in items])
+        chain = [("place", 9), ("route_repair", 6), ("route_repair_2", 13), ("route_repair_3", 0), ("extract", 0)]
+        self.assertEqual(measured(chain, ["place", "route_repair", "extract"]),
+                         {"place.drv_slew": 9, "route_repair.drv_slew": 0, "extract.drv_slew": 0})
+        # a design's own step of that name keeps its measurements apart
+        self.assertEqual(measured(chain[:3], ["place", "route_repair", "route_repair_2"]),
+                         {"place.drv_slew": 9, "route_repair.drv_slew": 6, "route_repair_2.drv_slew": 13})
+
     def test_failure_and_missing_metrics_are_ineligible(self):
         def run(density):
             if density == 0.5:

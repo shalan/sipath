@@ -21,6 +21,7 @@ import json
 import os
 
 from . import heatmap, convergence, verdict
+from .density import density_headroom
 
 KEY_METRICS = ("synth_cells", "synth_area_um2", "equiv", "insts", "utilization", "hpwl_um", "wns", "tns", "whs",
                "drc", "wirelength_um", "vias", "antenna_violations", "fill_shapes", "drc_signoff",
@@ -69,6 +70,17 @@ def collect(workdir: str, g: dict | None = None) -> dict:
         if summary is not None:
             signoff = {"path": outputs.get("signoff"), "summary": summary}
             break
+    failed_density = None  # no signoff stands: the latest failed one's layers, which say how far off it was
+    for a in reversed(attempts) if signoff is None else ():
+        if a.get("status") != "failed":
+            continue
+        try:
+            summary = verdict.signoff_evidence(a.get("outputs") or {}, a.get("metrics") or {})
+        except ValueError:  # its error is listed with the failures
+            continue
+        if summary and (summary.get("density") or {}).get("layers"):
+            failed_density = {"attempt": a["id"], "density": summary["density"]}
+            break
     files = []
     for s in steps:
         for a in s["attempts"]:
@@ -103,7 +115,7 @@ def collect(workdir: str, g: dict | None = None) -> dict:
             "steps": steps, "signoff": signoff, "ppa": ppa, "files": files, "pictures": pictures,
             "heatmaps": heatmaps, "stale": g.get("stale") or [], "verification": verdict.verify(g, require_digests=True),
             "head": chain[-1]["id"] if chain else None, "decisions": g.get("decisions") or [],
-            "workdir": workdir, "chain": chain,
+            "workdir": workdir, "chain": chain, "failed_density": failed_density,
             "convergence": convergence.analyze(g)}
 
 
@@ -168,6 +180,8 @@ def markdown(workdir: str, r: dict) -> str:
             err = (a["error"] or "").strip().splitlines()
             out.append(f"- **{a['id']}** ({a.get('status')}), params {a.get('params') or {}}: "
                        f"{' / '.join(err[:3])[:500]}")
+    if r.get("failed_density"):
+        out += _density_section(r["failed_density"]["density"], r["failed_density"]["attempt"])
     pp = r.get("ppa")
     if pp:
         ar, tm, pw = pp["area"], pp["timing"], pp.get("power") or {}
@@ -220,6 +234,7 @@ def markdown(workdir: str, r: dict) -> str:
             out.append(f"| {c} ({mark}) | {res} |")
         for f in s.get("failures", []):
             out.append(f"\n- {f[:400]}")
+        out += _density_section(s.get("density"))
     if r.get("heatmaps"):
         out += ["", "## Heatmaps", "", "Selected attempts; each map scaled to its own peak (blue low, red high).",
                 "", "| attempt | map | unit | peak | p95 | hot share (threshold) | top hotspot |", "|---|---|---|---|---|---|---|"]
@@ -243,6 +258,25 @@ def markdown(workdir: str, r: dict) -> str:
         out += ["", "## Files", ""] + [f"- {aid} {k}: [{os.path.basename(p)}]({_rel(p, workdir)})"
                                        for aid, k, p in r["files"]]
     return "\n".join(out) + "\n"
+
+
+def _density_section(d, attempt: str = "") -> list[str]:
+    """Each layer's density over the die, its limits and how far it is from the nearer one (``attempt``: the
+    failed one it was measured on)."""
+    if not isinstance(d, dict) or not d.get("layers"):  # an older report, or a deck that logs no densities
+        return []
+    note = "Over the whole die, from the PDK's density deck. Rules on smaller windows of the die are not in this table."
+    if str(d.get("scope", "")).startswith("embedded"):
+        note += " An embedded macro's density is reported only: its parent's counts."
+    out = ["", "## Layer density" + (f" ({attempt}, failed)" if attempt else ""), "", note,
+           "", "| layer | density | allowed | headroom |", "|---|---|---|---|"]
+    for layer, v in d["layers"].items():
+        lo, hi = (f"{v[k] * 100:g}%" if k in v else None for k in ("min", "max"))
+        allowed = f"{lo} to {hi}" if lo and hi else f"at least {lo}" if lo else f"at most {hi}" if hi else "-"
+        room = density_headroom(v, d.get("total_area_um2"))
+        text = "-" if room is None else room[1] if room[0] else f"**{room[1]}**"
+        out.append(f"| {layer} | {v['density']:.2%} | {allowed} | {text} |")
+    return out
 
 
 def _sections(r: dict) -> list[str]:
