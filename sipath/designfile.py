@@ -457,8 +457,8 @@ def run(path_or_design, workdir: str, runner=None, overrides: dict | None = None
     step -> dict of {variants, score, parallel} replacing the file's. With
     ``resume`` steps already recorded in ``workdir`` are not run again. With
     ``explore`` the flow is a fast first cut at PPA (``explore_flow``)."""
-    flow, items = prepare(path_or_design, workdir, runner, overrides, flow_steps, config, resume, progress, explore)
-    return run_items(flow, items, flow.config)
+    flow, items, cfg = prepare(path_or_design, workdir, runner, overrides, flow_steps, config, resume, progress, explore)
+    return run_items(flow, items, cfg)
 
 
 def prepare(path_or_design, workdir: str, runner=None, overrides: dict | None = None, flow_steps=None,
@@ -493,7 +493,7 @@ def prepare(path_or_design, workdir: str, runner=None, overrides: dict | None = 
         from .scheduler import MissingPrerequisite
         raise MissingPrerequisite("the flow cannot run as listed:\n  " + "\n  ".join(problems))
     _check_fill(d, flow.pdk, items, flow._resolve)
-    return flow, items
+    return flow, items, cfg
 
 
 def _check_fill(d, pdk, items, resolve):

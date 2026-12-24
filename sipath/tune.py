@@ -88,13 +88,13 @@ class Campaign:
     def evaluate(self, row, resume):
         wd = self.path / row["directory"]
         changes = space.overrides(row["params"], self.steps)
-        flow, items = designfile.prepare(self.design, str(wd), overrides=changes,
+        flow, items, cfg = designfile.prepare(self.design, str(wd), overrides=changes,
                                          resume=resume and (wd / "graph.json").is_file())
         self.active = flow
         try:
             if self.stopped.is_set():
                 raise StepCancelled("tuning cancelled")
-            designfile.run_items(flow, items, flow.config)
+            designfile.run_items(flow, items, cfg)
             v = flow.verification()
             row.update(metrics=_metrics(flow, items), execution=v["execution"], verification=v["verification"])
             if verdict.exit_code(v):

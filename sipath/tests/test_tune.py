@@ -47,7 +47,7 @@ class CampaignTests(Fixture):
         flow = Mock()
         flow.verification.return_value = dict(execution="completed", verification="passed")
         flow.result.side_effect = [Mock(metrics={"wns": 1}), Mock(metrics={"wns": 2})]
-        with patch.object(designfile, "prepare", return_value=(flow, [("extract",)])) as prep, \
+        with patch.object(designfile, "prepare", return_value=(flow, [("extract",)], flow.config)) as prep, \
                 patch.object(designfile, "run_items") as run, contextlib.redirect_stdout(io.StringIO()):
             rc = __main__.main(["tune", DESIGN, str(spec), str(self.wd)])
         self.assertEqual(rc, 0)
@@ -71,7 +71,7 @@ class CampaignTests(Fixture):
         flow = Mock()
         flow.verification.return_value = dict(execution="completed", verification="failed")
         flow.result.return_value.metrics = {"wns": 2}
-        with patch.object(designfile, "prepare", return_value=(flow, [("extract",)])), \
+        with patch.object(designfile, "prepare", return_value=(flow, [("extract",)], flow.config)), \
                 patch.object(designfile, "run_items"):
             self.assertIsNone(self.job().run()["winner"])
         self.assertEqual(self.report()["trials"][0]["verification"], "failed")
