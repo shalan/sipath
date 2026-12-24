@@ -45,3 +45,25 @@ The campaign uses a POSIX advisory lock and atomic report replacement.
 A fresh run refuses an existing campaign. Exit codes are 0 for a winner,
 1 for no eligible trial, 2 for an input or execution error and 3 for
 interruption or an exhausted scheduler budget.
+
+## Ranges and sampling
+
+```yaml
+backend: random
+seed: 23
+max_trials: 12
+space:
+  place.seed: {low: 1, high: 8}
+  place.density: {low: 0.45, high: 0.75, step: 0.05}
+  place.timing_driven: [true, false]
+objectives: {extract.wns: max}
+```
+
+Each axis is a list of distinct values or a range. The step parameter
+determines its type. Integer ranges default to stride 1. A real range with
+no stride is continuous and needs a sampling backend. Discrete endpoints
+are inclusive and the stride must divide the interval exactly. The default
+`grid` enumerates lazily, even for very large integer ranges. `random`
+samples independently with replacement using a local seed (default 0).
+A fixed seed and axis order reproduce the parameter sequence. A fixed
+parameter sequence does not guarantee identical EDA measurements.

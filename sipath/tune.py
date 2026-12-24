@@ -60,7 +60,7 @@ class Campaign:
     def __init__(self, design, spec, workdir):
         if not isinstance(spec, dict):
             raise ValueError("expected a tuning specification mapping")
-        extra = spec.keys() - {"max_trials", "space", "objectives"}
+        extra = spec.keys() - {"max_trials", "space", "objectives", "backend", "seed"}
         if extra:
             raise ValueError(f"unknown tuning options: {sorted(extra)}")
         self.limit = spec.get("max_trials")
@@ -72,9 +72,16 @@ class Campaign:
         self.steps = {item["step"]: item for item in items}
         if len(items) != len(self.steps):
             raise ValueError("tuning needs distinct step names")
-        self.space = space.parse(spec.get("space"), self.steps)
+        self.backend = spec.get("backend", "grid")
+        self.seed = spec.get("seed", 0)
+        if self.backend not in ("grid", "random"):
+            raise ValueError("backend must be grid or random")
+        if type(self.seed) is not int or not 0 <= self.seed < 2**32:
+            raise ValueError("seed must be an unsigned 32-bit integer")
+        self.space = space.parse(spec.get("space"), self.steps, self.backend)
         self.goals = goals.parse(spec, self.steps)
         self.identity = {"design": self.design, "spec": spec}
+        self.identity["axes"] = list(self.space)
         json.dumps(self.identity, allow_nan=False)
         self.stopped = threading.Event()
         self.active = None
@@ -130,7 +137,9 @@ class Campaign:
         report = dict(campaign=self.identity, trials=rows, status="running", winner=None)
         _write(target, report)
         try:
-            points = itertools.islice(space.grid(self.space), self.limit)
+            proposals = (space.grid(self.space) if self.backend == "grid"
+                         else space.sampled(self.space, self.seed))
+            points = itertools.islice(proposals, self.limit)
             for i, point in enumerate(points, 1):
                 if self.stopped.is_set():
                     raise StepCancelled("tuning cancelled")

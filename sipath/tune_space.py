@@ -1,7 +1,9 @@
 """A bounded grid of implementation parameters. Check every axis before tool startup."""
 from __future__ import annotations
 
-import itertools
+from dataclasses import dataclass
+from fractions import Fraction
+import random
 import math
 
 from . import params
@@ -33,23 +35,91 @@ def parameter(name, steps):
     return params.DECLARED[ref][key]
 
 
-def parse(space, steps):
-    if not isinstance(space, dict) or not space:
-        raise ValueError("space needs at least one step.parameter")
-    for name, values in space.items():
-        p = parameter(name, steps)
-        if not isinstance(values, list) or not values:
-            raise ValueError(f"{name}: expected a nonempty list of choices")
-        for value in values:
+@dataclass(frozen=True)
+class Axis:
+    kind: str
+    choices: tuple = ()
+    low: int | float | None = None
+    high: int | float | None = None
+    step: int | float | None = None
+
+    @property
+    def count(self):
+        if self.choices:
+            return len(self.choices)
+        if self.step is not None:
+            return 1 + (Fraction(str(self.high)) - Fraction(str(self.low))) // Fraction(str(self.step))
+        return None
+
+    def at(self, index):
+        if self.choices:
+            return self.choices[index]
+        if self.kind == "int":
+            return self.low + index * self.step
+        return float(Fraction(str(self.low)) + index * Fraction(str(self.step)))
+
+
+def _axis(name, spec, steps):
+    p = parameter(name, steps)
+    step = name.rpartition(".")[0]
+    if isinstance(spec, list):
+        if not spec:
+            raise ValueError(f"{name}: empty set of choices")
+        for value in spec:
             if value is None or isinstance(value, float) and not math.isfinite(value):
                 raise ValueError(f"{name}: expected a finite value")
-            p.check(name.rpartition(".")[0], value)
-    return space
+            p.check(step, value)
+        if len(set(spec)) != len(spec):
+            raise ValueError(f"{name}: duplicate choices")
+        return Axis("categorical", tuple(spec))
+    if (not isinstance(spec, dict) or set(spec) - {"low", "high", "step"} or
+            not {"low", "high"} <= spec.keys() or p.type not in ("float", "int")):
+        raise ValueError(f"{name}: expected a list or numeric range with low, high and optional step")
+    lo, hi = spec["low"], spec["high"]
+    stride = spec.get("step", 1 if p.type == "int" else None)
+    for key, x in spec.items():
+        if type(x) not in (int, float) or not math.isfinite(x) or (p.type == "int" and type(x) != int):
+            raise ValueError(f"{name}.{key}: expected a finite {p.type}")
+    for x in (lo, hi):
+        p.check(step, x)
+    if lo >= hi or (stride is not None and stride <= 0):
+        raise ValueError(f"{name}: require low < high and positive step")
+    axis = Axis(p.type, low=lo, high=hi, step=stride)
+    if stride is not None and (axis.at(axis.count - 1) != hi or axis.at(1) == lo):
+        raise ValueError(f"{name}: step must divide the range into distinct values")
+    return axis
 
 
-def grid(space):
-    for point in itertools.product(*space.values()):
-        yield dict(zip(space, point))
+def parse(space, steps, backend="grid"):
+    if not isinstance(space, dict) or not space or not all(isinstance(n, str) for n in space):
+        raise ValueError("space needs at least one step.parameter")
+    axes = {name: _axis(name, spec, steps) for name, spec in space.items()}
+    for name, axis in axes.items():
+        if backend == "grid" and axis.count is None:
+            raise ValueError(f"{name}: continuous range needs a step for grid search")
+        step, _, key = name.rpartition(".")
+        if key == "abc_sweep" and (f"{step}.abc" in axes or
+                                   (steps[step].get("variants") or [{}])[0].get("abc")):
+            raise ValueError(f"{name}: explicit abc overrides abc_sweep")
+    return axes
+
+
+def grid(axes):
+    """Mixed-radix enumeration, without materializing even a single large axis."""
+    counts = [axis.count for axis in axes.values()]
+    for index in range(math.prod(counts)):
+        indices = []
+        for count in reversed(counts):
+            index, digit = divmod(index, count)
+            indices.append(digit)
+        yield {name: axis.at(i) for (name, axis), i in zip(axes.items(), reversed(indices))}
+
+
+def sampled(axes, seed):
+    rng = random.Random(seed)
+    while True:
+        yield {name: axis.at(rng.randrange(axis.count)) if axis.count is not None
+               else rng.uniform(axis.low, axis.high) for name, axis in axes.items()}
 
 
 def overrides(point, steps):
