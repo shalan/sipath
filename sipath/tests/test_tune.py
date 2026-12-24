@@ -132,3 +132,46 @@ class CampaignTests(Fixture):
         file.write_text("space:\n  place.seed: [1]\n  place.seed: [2]\n")
         with self.assertRaisesRegex(ValueError, "unique"):
             tune.read_spec(file)
+
+
+class SpaceTests(Fixture):
+    def test_precision_and_order(self):
+        j = self.job(search(space={"place.density": {"low": 0.5, "high": 0.7, "step": 0.1},
+                                   "place.timing_driven": [True, False]}))
+        self.assertEqual(list(tune.space.grid(j.space)),
+                         [{"place.density": d, "place.timing_driven": t}
+                          for d in (0.5, 0.6, 0.7) for t in (True, False)])
+
+    def test_lazy_and_seeded(self):
+        job = self.job(search(space={"place.seed": {"low": 1, "high": 10**12}}))
+        self.assertEqual(next(tune.space.grid(job.space)), {"place.seed": 1})
+        j = self.job(search(backend="random", space={"place.density": {"low": 0.4, "high": 0.9}}))
+        def draws(seed):
+            sampler = tune.space.sampled(j.space, seed)
+            return [next(sampler)["place.density"] for _ in range(10)]
+        self.assertEqual(draws(42), draws(42))
+        self.assertNotEqual(draws(42), draws(43))
+        self.assertTrue(all(0.4 <= v <= 0.9 for v in draws(42)))
+
+    def test_invalid_ranges(self):
+        for key, spec in [
+            ("place.density", {"low": 0.1, "high": 0.8}),
+            ("place.density", {"low": 0.5, "high": 0.8, "step": 0.2}),
+            ("place.density", {"low": 0.3, "high": 1.1, "step": 0.2}),
+            ("place.density", {"low": 0.3, "high": float("nan"), "step": 0.2}),
+            ("place.seed", {"low": 1, "high": 4, "step": 1.5}),
+            ("place.seed", {"low": 4, "high": 1}),
+            ("place.seed", {"low": 1, "high": 4, "step": 0}),
+            ("place.seed", [True]), ("place.seed", [1, 1]), ("place.seed", []),
+            ("place.timing_driven", {"low": 1, "high": 4})
+        ]:
+            with self.subTest(key=key, spec=spec), self.assertRaises(ValueError):
+                self.job(search(space={key: spec}))
+        with self.assertRaisesRegex(ValueError, "overrides"):
+            self.job(search(space={"synth.abc": ["delay"], "synth.abc_sweep": ["auto"]}))
+
+    def test_preserve_baseline(self):
+        base = {"place": {"variants": [{"seed": 3, "density": 0.6}]}}
+        changed = tune.space.overrides({"place.density": 0.5}, base)
+        self.assertEqual(changed["place"]["variants"], [{"seed": 3, "density": 0.5}])
+        self.assertEqual(base["place"]["variants"][0]["density"], 0.6)
