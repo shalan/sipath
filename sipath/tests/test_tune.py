@@ -127,6 +127,18 @@ class CampaignTests(Fixture):
                 self.job(search(max_trials=n))
         self.assertFalse(self.wd.exists())
 
+    def test_policy_is_fixed_even_for_step_aliases(self):
+        for step, knob, value in (("macros", "placer_budget", "time"), ("macros", "placer_seconds", 40),
+                                  ("route_repair", "antenna_repair", False),
+                                  ("route_digital", "antenna_repair", False)):
+            for name in (step, "alternative"):
+                with self.subTest(step=step, knob=knob, name=name), self.assertRaisesRegex(ValueError, "not a tunable"):
+                    tune.space.parse({name + "." + knob: [value]}, {name: {"fn": step}})
+        steps = {"route": {"fn": "route_digital", "variants": [{"antenna_repair": True}]}}
+        point = next(tune.space.grid(tune.space.parse({"route.antenna_rounds": [2]}, steps)))
+        applied = tune.space.overrides(point, steps)
+        self.assertEqual(applied["route"]["variants"], [{"antenna_repair": True, "antenna_rounds": 2}])
+
     def test_no_silent_duplicate_keys(self):
         file = self.root / "spec.yaml"
         file.write_text("space:\n  place.seed: [1]\n  place.seed: [2]\n")

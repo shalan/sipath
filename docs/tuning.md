@@ -26,7 +26,10 @@ parallelism and per-run budgets. A tuned step needs one baseline variant
 without its own sweep or adaptation. Its other parameters survive unchanged.
 [Allowed knobs](../sipath/tune_space.py) cover synthesis, macros, placement,
 CTS, digital routing and repair. Constraints, verification policies and
-resource settings stay outside the search.
+resource settings stay outside the search. Set `antenna_repair` in the
+design because disabling it also relaxes the routing antenna limit.
+`macros.placer_seconds` and `macros.placer_budget` also belong in the design.
+You can still vary `antenna_rounds` or the macro placement method.
 
 ## Results and restart
 
