@@ -4545,6 +4545,12 @@ class HardenedViewsAndFill(unittest.TestCase):
             self.assertGreaterEqual(min(gap["space_to_fill"], gap["space_to_non_fill"], big["space_to_non_fill"]),
                                     0.42)  # MnFil.b, MnFil.c
             self.assertGreaterEqual(min(gap["width"] + gap["height"]), 1.0)  # MnFil.a1
+        for n, first in (("TopMetal1", (5, 10)), ("TopMetal2", (10, 5))):
+            big = rules[n]["non-opc"]
+            self.assertEqual((big["width"][0], big["height"][0]), first)  # sg13g2_filler_TopMetal.lym: 5 x 10 um
+            self.assertEqual(len(big["width"]), len(big["height"]))  # density_fill reads them as pairs
+            self.assertTrue(all(5 <= v <= 10 for v in big["width"] + big["height"]))  # TMnFil.a, TMnFil.a1
+            self.assertGreaterEqual(min(big["space_to_fill"], big["space_to_non_fill"]), 3)  # TMnFil.b, TMnFil.c
 
 
 class ExploreMode(unittest.TestCase):

@@ -1665,7 +1665,8 @@ class LiveIhpSignoff(unittest.TestCase):
         out = self._klayout(name, "-r", deck, "-rd", f"input={gds}", "-rd", "topcell=gcd8",
                             "-rd", f"report={os.path.join(self.wd, name, 'max.lyrdb')}",
                             mount=(os.path.dirname(gds), os.path.dirname(deck)))
-        for rule in ("AFil.a", "AFil.a1", "AFil.b", "AFil.i", "GFil.a", "GFil.b", "GFil.c", "GFil.f", "GFil.j"):
+        for rule in ("AFil.a", "AFil.a1", "AFil.b", "AFil.i", "GFil.a", "GFil.b", "GFil.c", "GFil.f", "GFil.j",
+                     "TM1Fil.a", "TM1Fil.b", "TM1Fil.d", "TM2Fil.a", "TM2Fil.b", "TM2Fil.d"):
             self.assertIn(f"Rule {rule}: 0 error(s)", out)
 
     def test_activ_and_gatpoly_fill_meet_the_pdk_s_filler_rules(self):
@@ -1681,12 +1682,13 @@ class LiveIhpSignoff(unittest.TestCase):
             self.assertIn(f"Executing rule {rule}\n", log)
         self._check_filler_shape_rules("maximal", s["gds"]["file"])
 
-    def test_small_core_ring_die_meets_activ_density(self):
-        """From a raster fixed at (0, 0) this die is 12 um2 of Activ short of AFil.g (#545)."""
+    def test_small_core_ring_die_meets_density(self):
+        """This die is short of Activ (AFil.g) with the raster fixed at (0, 0) (#545), and short of TopMetal1
+        (TM1.c) with only 5 x 10 um fill beside the ring (#547)."""
         from sipath import designfile
         rtl = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "examples", "rtl"))
         d = Design("gcd8", "gcd8", None, os.path.join(rtl, "gcd8.sdc"), "macro", pdk="ihp-sg13g2",
-                   rtl=[os.path.join(rtl, "gcd8.v")], die=(0, 0, 136, 136), core_margin=16, is_core=True,
+                   rtl=[os.path.join(rtl, "gcd8.v")], die=(0, 0, 110, 110), core_margin=16, is_core=True,
                    pdn=PdnSpec(rings=True, ring_width=2.0, ring_spacing=2.0, ring_core_offset=2.0,
                                straps=[Strap("Metal4", 2.2, 25.2, 12.6)],
                                connects=[("Metal1", "Metal4"), ("Metal4", "TopMetal2")]))
@@ -1698,6 +1700,7 @@ class LiveIhpSignoff(unittest.TestCase):
         self.assertEqual((s["drc"]["count"], s["lvs"]["match"], s["antenna"]["violations"]), (0, True, 0))
         self.assertEqual((s["density"]["scope"], s["density"]["count"]), ("top level", 0))
         self.assertGreater(s["density"]["metal_density"]["Activ"], 0.35)
+        self.assertGreater(s["density"]["metal_density"]["TopMetal1"], 0.25)
         with open(os.path.join(a.dir, "feol_fill.log")) as fh:
             fixed, auto = map(int, re.search(r"squares: (\d+) from \(0, 0\), (\d+) with auto_origin", fh.read()).groups())
         self.assertGreater(auto, fixed)
