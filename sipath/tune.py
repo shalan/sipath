@@ -55,6 +55,14 @@ def _metrics(flow, items):
     return out
 
 
+def _scope(v):
+    """Include what the selected chain established, including omissions."""
+    checks = {name: {"status": detail["status"], "required": detail["required"]}
+              for name, detail in v.get("checks", {}).items()}
+    return dict(execution=v["execution"], verification=v["verification"], checks=checks,
+                omitted=v.get("omitted", []), notes=v.get("notes", []))
+
+
 class Builtin:
     """Fixed proposals need no feedback."""
     def __init__(self, points):
@@ -103,6 +111,10 @@ class Campaign:
         self.active = None
         self.on_trial = None
 
+    def priorities(self):
+        return {"objectives": self.goals.priorities(),
+                "stages": [dict(through=s.through, objectives=s.goals.priorities()) for s in self.stages]}
+
     def sampler(self):
         if self.backend in registry.TUNERS:
             return registry.TUNERS[self.backend](self.space, self.goals, self.seed)
@@ -127,7 +139,8 @@ class Campaign:
                 items = stage.prefix(items)
             designfile.run_items(flow, items, cfg)
             v = flow.verification()
-            row.update(metrics=_metrics(flow, items), execution=v["execution"], verification=v["verification"])
+            row.update(metrics=_metrics(flow, items), execution=v["execution"], verification=v["verification"],
+                       scope=_scope(v))
             if verdict.exit_code(v):
                 return dict(row, status="failed", reason=f'{v["execution"]}, verification {v["verification"]}')
             return goals.assess(row, stage.goals if stage else self.goals)
@@ -227,6 +240,7 @@ class Campaign:
                     break
             self._check_stop()
             report.update(goals.select(rows, self.goals), status="completed")
+            report["winner_scope"] = next((r.get("scope") for r in rows if r["id"] == report["winner"]), None)
         except (KeyboardInterrupt, StepCancelled, BudgetExceeded) as exc:
             reason = str(exc) or "interrupted"
             report.update(status="budget" if isinstance(exc, BudgetExceeded) else "cancelled", reason=reason)

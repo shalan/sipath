@@ -334,3 +334,45 @@ class MCPTests(Fixture):
         self.assertTrue(self.call("start_tuning", **args)["isError"])
         self.assertTrue(self.call("tuning_results", job_id="unknown")["isError"])
         self.assertFalse(self.wd.exists())
+
+
+class PriorityTests(Fixture):
+    def test_order_survives_sorted_json_at_both_levels(self):
+        priorities = [{"metric": "place.wns", "goal": "max"}, {"metric": "place.hpwl_um", "goal": "min"}]
+        spec = search(objectives=priorities, stages=[dict(through="place", keep=1, objectives=priorities)])
+        job = self.job(json.loads(json.dumps(spec, sort_keys=True)))
+        self.assertEqual(job.priorities()["objectives"], priorities)
+        self.assertEqual(job.priorities()["stages"][0]["objectives"], priorities)
+        rows = [dict(id=i, status="feasible", metrics={"place.wns": i, "place.hpwl_um": i}) for i in [1, 2]]
+        for goal in (job.goals, job.stages[0].goals):
+            self.assertEqual(tune.goals.select(rows, goal)["winner"], 2)
+        for bad in ([], ["place.wns"], priorities * 2, [{"metric": "place.wns", "goal": "wrong"}],
+                    [{"metric": "place.wns"}], [{"metric": "place.wns", "goal": "min", "extra": 1}]):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                self.job(search(objectives=bad))
+
+    def test_mcp_reports_selected_scope_and_priorities(self):
+        from sipath.mcp_server import Server
+        service = Server()
+        flow = Mock()
+        flow.verification.side_effect = [
+            dict(execution="completed", verification="omitted", checks={"setup": dict(status="passed", required=True)},
+                 omitted=["signoff (not run)"]), dict(execution="completed", verification="failed")]
+        flow.result.side_effect = [Mock(metrics={"wns": 1}), Mock(metrics={"wns": 3})]
+        priorities = [{"metric": "extract.wns", "goal": "max"}]
+        with patch.object(designfile, "prepare", return_value=(flow, [("extract",)], flow.config)), \
+                patch.object(designfile, "run_items"):
+            result = service.start_tuning("gcd8", search(objectives=priorities), str(self.wd), background=False)
+        self.assertEqual(result["priorities"]["objectives"], priorities)
+        self.assertEqual(result["winner"], 1)
+        scope = result["winner_scope"]
+        self.assertEqual(scope["verification"], "omitted")
+        self.assertEqual(scope["checks"]["setup"], {"status": "passed", "required": True})
+        self.assertEqual(scope["omitted"], ["signoff (not run)"])
+        self.assertEqual(service.job_status(result["job_id"])["result"]["winner_scope"], scope)
+        self.assertEqual(service.tuning_results(result["job_id"])["winner_scope"], scope)
+        self.assertEqual(self.report()["winner_scope"], scope)
+
+    def test_no_scope_without_winner(self):
+        job = self.simulate(lambda _: {"extract.wns": None})
+        self.assertIsNone(job.run()["winner_scope"])

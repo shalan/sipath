@@ -68,6 +68,13 @@ def _obj(props: dict, required=()) -> dict:
     return {"type": "object", "properties": props, "required": list(required), "additionalProperties": False}
 
 
+_OBJECTIVES = {"oneOf": [
+    {"type": "object", "minProperties": 1, "additionalProperties": {"enum": ["min", "max"]}},
+    {"type": "array", "minItems": 1, "items": _obj({"metric": {"type": "string"},
+                                                  "goal": {"enum": ["min", "max"]}}, ["metric", "goal"])}
+], "description": "Prefer an array of {metric, goal} objects in priority order. Mappings use received order."}
+
+
 TOOLS = [
     {"name": "list_designs", "description": "List the example designs and the step names each uses.",
      "inputSchema": _obj({}), "annotations": {"readOnlyHint": True}},
@@ -133,7 +140,7 @@ TOOLS = [
                     "Use job_status, tuning_results and cancel_job with the returned job_id. Supply the same "
                     "design, spec and workdir with resume=true to revalidate and continue a study.",
      "inputSchema": _obj({"design": {"type": "string"}, "workdir": {"type": "string"},
-                          "spec": _obj({"space": {"type": "object"}, "objectives": {"type": "object"},
+                          "spec": _obj({"space": {"type": "object"}, "objectives": _OBJECTIVES,
                                         "constraints": {"type": "object"}, "backend": {"type": "string"},
                                         "seed": {"type": "integer", "minimum": 0},
                                         "stages": {"type": "array", "items": {"type": "object"}},
@@ -472,7 +479,8 @@ class Server:
             campaign = Campaign(path, spec, workdir)
         except (OSError, TypeError, ValueError, RuntimeError) as exc:
             raise ToolError(str(exc)) from exc
-        return self._job(None, "tune", lambda: campaign.run(resume), campaign.limit, background, campaign)
+        result = self._job(None, "tune", lambda: campaign.run(resume), campaign.limit, background, campaign)
+        return dict(result, priorities=campaign.priorities())
 
     def tuning_results(self, job_id, offset=0, limit=20):
         job = self.jobs.get(job_id)
@@ -486,7 +494,8 @@ class Server:
         out = dict(job_id=job_id, status=job["status"], workdir=str(job["_campaign"].path),
                    count=len(rows), offset=offset, trials=rows[offset:offset+limit], error=job["error"])
         if job["status"] == "done":
-            out.update(winner=job["result"]["winner"], pareto=job["result"]["pareto"])
+            out.update(winner=job["result"]["winner"], pareto=job["result"]["pareto"],
+                       winner_scope=job["result"]["winner_scope"])
         return out
 
     # ----------------------------------------------------------------- jobs
@@ -543,7 +552,7 @@ class Server:
                     if result["status"] != "completed":
                         raise ToolError(result.get("reason", result["status"]))
                     result = dict(winner=result["winner"], pareto=result["pareto"], count=len(result["trials"]),
-                                  workdir=str(campaign.path))
+                                  workdir=str(campaign.path), winner_scope=result["winner_scope"])
                 job["result"] = result
                 job["status"] = "done"
             except StepCancelled as e:
