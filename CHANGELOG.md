@@ -9,6 +9,10 @@ development snapshots. The dates below refer to merges on `main`.
 The following changes are recorded by commit until a tagged release
 includes them.
 
+- **IHP TopMetal fill** — TopMetal1 and TopMetal2 fill now also uses the
+  5 × 10 µm rectangle turned and 5 µm squares where the first shape does not
+  fit. Small dies with a core ring that missed the 25% TopMetal1 minimum
+  (`TM1.c`) can now pass. Signoff GDS files on `ihp-sg13g2` change.
 - **IHP transistor-layer fill** — The Activ and GatPoly filler no longer
   always starts its raster at (0, 0). It uses KLayout's `auto_origin` where
   that fits more squares. Small dies that missed the 35% Activ minimum

@@ -104,6 +104,8 @@ from metal, TopMetal 3 µm) over the whole die (`signoff.fill_area: die`;
 `density_fill` alone fills only the core rows), every layer for a top-level
 design. Narrow gaps between routes, where the PDK's squares do not fit, get
 1 µm bars and squares 0.5 µm apart (density_fill's second, "opc", class).
+TopMetal1/2 start with the PDK's 5 × 10 µm rectangle. The same rectangle turned,
+then 5 µm squares, fill what it leaves, such as the strips beside a core ring.
 
 The fill step also asks for Activ and GatPoly fill, which signoff adds to the
 streamed GDS with `sipath/pdks/ihp/feol_fill.drc`: the OpenROAD database has no
@@ -125,7 +127,7 @@ Measured on gcd8 with `is_core: true` (PDK density deck; the minimums are
 
 | Core margin | Activ | GatPoly | Metal1 | Metal2 | Metal3 | Metal4 | Metal5 | TopMetal1 | TopMetal2 |
 |---|---|---|---|---|---|---|---|---|---|
-| 40 µm | 40.9 | 25.6 | 46.4 | 42.9 | 41.3 | 44.5 | 44.8 | 40.3 | 43.0 |
+| 40 µm | 40.9 | 25.6 | 46.4 | 42.9 | 41.3 | 44.5 | 44.8 | 40.6 | 43.0 |
 | 6 µm | 33.6 | 23.0 | 42.8 | 34.9 | 36.6 | 41.8 | 42.7 | 35.7 | 39.3 |
 
 With the 40 µm margin the die meets every density rule and signs off: DRC 0
