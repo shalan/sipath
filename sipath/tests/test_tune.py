@@ -503,3 +503,55 @@ class FeedbackTests(Fixture):
             self.assertFalse(self.job(search(backend="optuna", stages=stages, batch_size=1)).warnings)
             self.assertFalse(self.job(search(backend="grid", stages=stages)).warnings)
             self.assertFalse(self.job(search(backend="optuna")).warnings)
+
+
+class SharedPrefixTests(Fixture):
+    def prepare(self, design, wd, overrides, resume):
+        from sipath import Design, Flow, demo
+        from sipath.config import Config
+        from sipath.tests.common import sky130hd
+        d = Design("fake", "fake", str(self.root/"x.v"), "x.sdc", "macro", floorplan_def="x.def")
+        flow = Flow(d, sky130hd("/p"), wd, demo.fake_factory(), validate_inputs=False, resume=resume,
+                    config=Config(strict_reproducibility=getattr(self, "strict", False)))
+        items = [(s, s, demo.fake_step(delay=0), dict(step=s, **overrides.get(s, {})))
+                 for s in ("initial", "common", "place", "extract")]
+        return flow, items, flow.config
+
+    def graph(self, trial):
+        return json.loads((self.wd / f"trial-{trial:04d}" / "graph.json").read_text())["attempts"]
+
+    def test_prefix_reused_and_revalidated_on_resume(self):
+        rtl = self.root / "x.v"
+        rtl.write_text("version one")
+        with patch.object(designfile, "prepare", self.prepare):
+            report = self.job().run()
+            self.assertEqual(report["trials"][1]["shared_steps"], ["initial", "common"])
+            first, second = self.graph(1), self.graph(2)
+            self.assertEqual(first[1]["checkpoint"], second[1]["checkpoint"])
+            self.assertNotEqual(first[2]["checkpoint"], second[2]["checkpoint"])
+            self.assertNotIn("forked_from", first[0])
+            self.assertEqual(second[0]["finished_at"], first[0]["finished_at"])
+            self.job().run(resume=True)
+            self.assertEqual([a["finished_at"] for a in self.graph(2)], [a["finished_at"] for a in second])
+            rtl.write_text("version two")
+            self.job().run(resume=True)
+            self.assertNotEqual(self.graph(2)[-1]["finished_at"], second[-1]["finished_at"])
+            self.assertNotEqual(self.graph(2)[-1]["input_digest"], second[-1]["input_digest"])
+
+    def test_damage_disables_sharing(self):
+        job = self.job()
+        def damage(row):
+            if row["id"] == 1:
+                Path(self.graph(1)[1]["checkpoint"]).write_text("changed")
+        job.on_trial = damage
+        with patch.object(designfile, "prepare", self.prepare):
+            job.run()
+        self.assertTrue(all("forked_from" not in a for a in self.graph(2)))
+
+    def test_strict_reproducibility_runs_each_candidate(self):
+        self.strict = True
+        with patch.object(designfile, "prepare", self.prepare):
+            job = self.job()
+            job.run()
+            job.run(resume=True)
+        self.assertTrue(all("forked_from" not in a for a in self.graph(2)))

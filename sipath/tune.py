@@ -12,7 +12,7 @@ import threading
 from . import designfile, registry, scores, tune_stages, verdict
 from . import tune_goals as goals
 from . import tune_space as space
-from .scheduler import BudgetExceeded, StepCancelled, StepFailed
+from .scheduler import BudgetExceeded, Flow, StepCancelled, StepFailed
 
 
 def read_spec(path):
@@ -114,6 +114,7 @@ class Campaign:
         json.dumps(self.identity, allow_nan=False)
         self.stopped = threading.Event()
         self.active = None
+        self._prefix_source = None
         self.on_trial = None
         self.on_update = None
 
@@ -143,7 +144,24 @@ class Campaign:
                 raise StepCancelled("tuning cancelled")
             if stage:
                 items = stage.prefix(items)
+            if isinstance(flow, Flow):
+                # A resumed fork reads its recorded ancestor files from the
+                # source trial, including on promotion to a later endpoint.
+                if flow.runner is not None and any(a.forked_from for a in flow.attempts):
+                    flow.runner.mount(str(self.path))
+                if self._prefix_source is not None:
+                    names = []
+                    for name, _, _, item in items:
+                        if name in changes or item.get("keep", 1) > 1 or item.get("adapt"):
+                            break
+                        names.append(name)
+                    flow.seed_prefix(self._prefix_source, names)
             designfile.run_items(flow, items, cfg)
+            if isinstance(flow, Flow):
+                if self._prefix_source is None or flow.workdir == self._prefix_source.workdir:
+                    self._prefix_source = flow
+                row["shared_steps"] = [name for name, *_ in items
+                                       if (a := flow.result(name)) and a.forked_from]
             v = flow.verification()
             row.update(metrics=_metrics(flow, items), execution=v["execution"], verification=v["verification"],
                        scope=_scope(v))
@@ -203,7 +221,7 @@ class Campaign:
                 except StepFailed as exc:
                     result = dict(row, status="failed", reason=str(exc))
                 if key not in self._observations and result["status"] in ("feasible", "ineligible"):
-                    fields = ("directory", "metrics", "execution", "verification", "scope", "status", "reason")
+                    fields = ("directory", "metrics", "execution", "verification", "scope", "status", "reason", "shared_steps")
                     evidence = {k: result[k] for k in fields if k in result}
                     self._observations[key] = (row["id"], copy.deepcopy(evidence))
                 if stage:
@@ -232,6 +250,7 @@ class Campaign:
     def _run(self, target, resume):
         # Replay proposals through Flow's normal fingerprint and checkpoint checks.
         # Cached summary scores alone cannot establish that an RTL input is unchanged.
+        self._prefix_source = None
         self._observations = {}
         rows = []
         report = dict(campaign=self.identity, trials=rows, status="running", winner=None, warnings=self.warnings)
