@@ -7,6 +7,16 @@ repository root with the same EDA tools and PDK as for `sipath run`.
 sipath tune sipath/examples/gcd8.yaml bench/tuning/gcd8.yaml runs/gcd-tune
 ```
 
+You can use an example name instead of the path. For example,
+`sipath tune gcd8 bench/tuning/gcd8.yaml runs/gcd-tune --config runner.yaml`
+reads runtime settings from your `runner.yaml`. The same precedence as
+`sipath run` applies. Environment variables override file settings and
+the design's `config` section has final precedence.
+
+Progress goes to stderr as each trial or stage finishes. The final
+stdout summary includes winning parameters, verification status, checks
+and omissions. Inspect `tuning.json` for all measurements.
+
 [This search](../bench/tuning/gcd8.yaml) varies placement density and
 maximizes setup slack after extraction. Keys use the step name in the design
 file and a parameter or metric name. Inspect `metrics.json` and the selected

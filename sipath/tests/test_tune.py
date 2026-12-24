@@ -555,3 +555,43 @@ class SharedPrefixTests(Fixture):
             job.run()
             job.run(resume=True)
         self.assertTrue(all("forked_from" not in a for a in self.graph(2)))
+
+
+class CommandTests(Fixture):
+    def test_example_name_config_priority_and_progress(self):
+        import os
+        cfg = self.root / "runner.yaml"
+        cfg.write_text("threads: 2\nparallel_cap: 5\nbudget_s: 24\n")
+        study = self.root / "search.json"
+        study.write_text(json.dumps(search()))
+        flow = Mock()
+        flow.verification.return_value = dict(execution="completed", verification="omitted",
+                                              checks={"setup": dict(status="passed", required=True)},
+                                              omitted=["signoff (not run)"])
+        flow.result.side_effect = [Mock(metrics={"wns": 1}), Mock(metrics={"wns": 2})]
+        out, err = io.StringIO(), io.StringIO()
+        def prepare(design, wd, overrides, resume, config):
+            self.assertEqual(Path(design), Path(DESIGN))
+            self.assertEqual(config.threads, 4)       # environment beats the file
+            self.assertEqual(config.parallel_cap, 3)  # design beats the environment
+            self.assertEqual(config.budget_s, 24)
+            if "trial-0002" in wd:
+                self.assertIn("trial 1 feasible", err.getvalue())
+            return flow, [("extract",)], config
+        with patch.dict(os.environ, {"SIPATH_THREADS": "4", "SIPATH_PARALLEL_CAP": "6", "SIPATH_BUDGET": ""}), \
+                patch.object(designfile, "file_config", return_value={"parallel_cap": 3}), \
+                patch.object(designfile, "prepare", prepare), patch.object(designfile, "run_items"), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = __main__.main(["tune", "gcd8", str(study), str(self.wd), "--config", str(cfg)])
+        self.assertEqual(rc, 0, err.getvalue())
+        self.assertIn("trial 2 feasible", err.getvalue())
+        self.assertIn('"place.density": 0.7', out.getvalue())
+        self.assertIn("setup passed", out.getvalue())
+        self.assertIn("omitted signoff (not run)", out.getvalue())
+
+    def test_unknown_example_is_an_input_error(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(__main__.main(["tune", "missing-example", "spec", str(self.wd)]), 2)
+        self.assertIn("unknown design", err.getvalue())
+        self.assertFalse(self.wd.exists())

@@ -9,6 +9,11 @@ development snapshots. The dates below refer to merges on `main`.
 The following changes are recorded by commit until a tagged release
 includes them.
 
+- **Implementation tuning** — [`sipath tune`](docs/tuning.md) runs bounded
+  grids and seeded searches with hard measurement bounds and ordered
+  objectives. The [Optuna plugin](plugins/optuna/README.md) adds TPE sampling.
+  Promote candidates in stages and [manage campaigns through MCP](docs/agents.md#running-a-tuning-campaign).
+  The winner retains the verification scope of its design flow.
 - **IHP TopMetal fill** — TopMetal1 and TopMetal2 fill now also uses the
   5 × 10 µm rectangle turned and 5 µm squares where the first shape does not
   fit. Small dies with a core ring that missed the 25% TopMetal1 minimum
