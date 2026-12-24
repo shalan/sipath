@@ -101,6 +101,7 @@ class Campaign:
         json.dumps(self.identity, allow_nan=False)
         self.stopped = threading.Event()
         self.active = None
+        self.on_trial = None
 
     def sampler(self):
         if self.backend in registry.TUNERS:
@@ -219,6 +220,8 @@ class Campaign:
                 self._batch(batch, resume, save)
                 for row in batch:
                     sampler.tell(row)
+                    if self.on_trial:
+                        self.on_trial(row)
                 save()
                 if len(batch) < self.batch:
                     break

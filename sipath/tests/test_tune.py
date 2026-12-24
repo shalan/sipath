@@ -270,3 +270,67 @@ class StageTests(Fixture):
         result = job.run()
         self.assertEqual(result["winner"], 2)
         self.assertEqual([c[0] for c in sampler.method_calls], ["ask", "ask", "tell", "tell", "ask", "tell"])
+
+
+class MCPTests(Fixture):
+    def setUp(self):
+        super().setUp()
+        from sipath.mcp_server import Server
+        self.notes = []
+        self.server = Server(emit=self.notes.append)
+        self.args = dict(design="gcd8", spec=search(), workdir=str(self.wd))
+
+    def call(self, name, **args):
+        request = {"jsonrpc": "2.0", "method": "tools/call", "id": 31,
+                   "params": {"name": name, "arguments": args, "_meta": {"progressToken": "test"}}}
+        reply = self.server.handle(request)
+        self.assertNotIn("error", reply)
+        json.dumps(reply, allow_nan=False)
+        return reply["result"]
+
+    def test_paged_results_and_replay(self):
+        def measurements(job, row, resume):
+            row["metrics"] = {"extract.wns": row["id"] * (-1 if resume else 1)}
+            return tune.goals.assess(row, job.goals)
+        with patch.object(tune.Campaign, "evaluate", measurements):
+            reply = self.call("start_tuning", **self.args, background=False)
+            self.assertFalse(reply["isError"], reply)
+            result = reply["structuredContent"]
+            self.assertEqual(result["winner"], 2)
+            old_id = result["job_id"]
+            self.assertEqual([n["params"]["progress"] for n in self.notes], [1, 2])
+            self.assertTrue(self.call("start_tuning", **self.args, background=False)["isError"])
+            new = self.call("start_tuning", **self.args, resume=True, background=False)
+            self.assertEqual(new["structuredContent"]["winner"], 1)
+        page = self.call("tuning_results", job_id=old_id, offset=1, limit=1)["structuredContent"]
+        self.assertEqual((page["count"], page["winner"], page["trials"][0]["id"]), (2, 2, 2))
+        view = self.call("job_status", job_id=old_id)["structuredContent"]
+        self.assertEqual(view["status"], "done")
+        self.assertNotIn("_rows", view)
+        self.assertTrue(self.call("tuning_results", job_id=old_id, limit=-1)["isError"])
+
+    def test_background_cancellation_and_ownership(self):
+        import threading
+        entered = threading.Event()
+        def wait(job, row, resume):
+            entered.set()
+            self.assertTrue(job.stopped.wait(5))
+            return dict(row, status="feasible")
+        with patch.object(tune.Campaign, "evaluate", wait):
+            first = self.call("start_tuning", **self.args)
+            jid = first["structuredContent"]["job_id"]
+            self.assertTrue(entered.wait(5))
+            self.assertTrue(self.call("start_tuning", **self.args, resume=True)["isError"])
+            collision = self.call("open_run", design="gcd8", workdir=str(self.wd / "trial-0001"))
+            self.assertTrue(collision["isError"])
+            self.assertIn("overlaps", collision["content"][0]["text"])
+            res = self.call("cancel_job", job_id=jid)["structuredContent"]
+        self.assertEqual(res["status"], "cancelled")
+        self.assertIsNone(self.report()["winner"])
+        self.assertNotIn("winner", self.call("tuning_results", job_id=jid)["structuredContent"])
+
+    def test_errors_are_tool_errors(self):
+        args = dict(self.args, spec=search(space={"signoff.require": [False]}))
+        self.assertTrue(self.call("start_tuning", **args)["isError"])
+        self.assertTrue(self.call("tuning_results", job_id="unknown")["isError"])
+        self.assertFalse(self.wd.exists())

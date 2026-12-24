@@ -116,3 +116,39 @@ it.
   a step that already ran (see [adaptive rounds](flow.md#adaptive-rounds)): the selected attempt's hotspots
   become new attempts of the step, which selects again; returns the rounds, why they stopped, and the
   attempts (`adapted_from`, `adapt_reason`).
+
+## Running a tuning campaign
+
+Use `start_tuning` for a complete study. It takes an example name or file,
+a dedicated work directory, and the same [search specification](tuning.md)
+as the CLI. For example, send these arguments.
+
+```json
+{
+  "design": "gcd8",
+  "workdir": "runs/gcd-mcp-tune",
+  "spec": {
+    "max_trials": 3,
+    "space": {"place.density": [0.55, 0.65, 0.75]},
+    "stages": [{"through": "place", "keep": 2, "objectives": {"place.wns": "max"}}],
+    "objectives": {"extract.wns": "max"},
+    "constraints": {"extract.wns": {"min": 0}}
+  }
+}
+```
+
+- By default the call returns a `job_id` immediately. Poll `job_status`
+  or list active jobs with `list_jobs`. `background: false` waits and
+  returns a compact summary and the job ID. Progress counts evaluated trials.
+- Call `tuning_results` with that `job_id` and optional `offset` and
+  `limit` (default 20, maximum 100) for trial parameters, metrics, verification
+  and pruning decisions. A finished campaign with no eligible result reports
+  a null winner. Each job retains its own observations through later resumes.
+- Use `cancel_job` with the job ID. The current flow stops its tools.
+  To resume, repeat `start_tuning` with the original arguments and
+  `resume: true`. This returns a new job ID. After restarting the server,
+  the work directory and `tuning.json` persist. Job IDs are session-local.
+- Keep this directory separate from open runs. Review the selected trial's
+  verification scope and graph before treating a result as signed off.
+  The model can refine the next study using observed metrics. Selection,
+  budget enforcement and required checks remain in SiPath.

@@ -140,3 +140,8 @@ By default a staged campaign shortlists across `max_trials`. Set
 group, including a short final group. Samplers receive outcomes after
 each group. Use multiple groups for feedback-driven sampling. Without
 stages the sampler gets feedback after each trial.
+
+## Agent control
+
+[Run the same experiment over MCP](agents.md#running-a-tuning-campaign)
+with `start_tuning`, `job_status`, `tuning_results` and `cancel_job`.
