@@ -456,6 +456,19 @@ def _fill_max_density(name, caps) -> dict:
     return out
 
 
+def _density_limits(name, limits) -> None:
+    """signoff.density_limits: {layer as the density deck logs it: {min, max: a share of the die in [0, 1]}}."""
+    for layer, v in (limits or {}).items():
+        where = f"PDK {name}: signoff.density_limits.{layer}"
+        if not isinstance(v, dict) or not v or set(v) - {"min", "max"}:
+            raise ValueError(f"{where} must give min, max or both, not {v!r}")
+        for k, x in v.items():
+            if isinstance(x, bool) or not isinstance(x, (int, float)) or not 0 <= x <= 1:
+                raise ValueError(f"{where}.{k} must be a share in [0, 1], not {x!r}")
+        if v.get("min", 0) > v.get("max", 1):
+            raise ValueError(f"{where}: min {v['min']} is above max {v['max']}")
+
+
 def from_dict(data: dict, env: dict, source: str = "") -> Pdk:  # noqa: C901
     unknown = sorted(set(data) - PDK_KEYS)
     if unknown:
@@ -555,6 +568,7 @@ def from_dict(data: dict, env: dict, source: str = "") -> Pdk:  # noqa: C901
         synth_buffer=tuple(cells.get("synth_buffer") or ()),
         fill_max_density=_fill_max_density(data.get("name"), cells.get("fill_max_density")),
     )
+    _density_limits(pdk.name, pdk.signoff.get("density_limits"))
     from . import params
     params.check_defaults(f"PDK {pdk.name}", pdk.step_defaults)
     special = [*pdk.fill_cells, pdk.tap_cell, pdk.endcap_cell, *pdk.cts_buffers, pdk.cts_root_buffer,

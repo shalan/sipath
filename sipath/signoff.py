@@ -33,6 +33,7 @@ import re
 import time
 import xml.etree.ElementTree as ET
 
+from .density import density_layers, density_outside
 from .lef import lef_macro, lef_macros, lef_pin_shorts  # noqa: F401 (re-exported)
 from .tools import klayout, magic
 from .tools.openroad import tcl
@@ -508,7 +509,8 @@ def density(ctx, gds: str) -> dict:
     """The PDK's metal density deck (signoff.density_deck) on the GDS: its
     markers fail the check for a top-level layout (die, harness wrapper,
     is_core); for an embedded macro they are reported only (the rule is the
-    chip's). The per-layer densities it logs are reported."""
+    chip's). The per-layer densities it logs are reported, with each layer's
+    limits and areas where they are known (density_layers)."""
     so = _cfg(ctx)
     rpt = ctx.path("density.lyrdb")
     log = run_tool(ctx, ["klayout", "-b", "-r", so["density_deck"], "-rd", f"input={gds}",
@@ -523,7 +525,9 @@ def density(ctx, gds: str) -> dict:
     # IHP's deck: "<layer>  Density % = <percent>%  [Min = ..., Max = ...]"
     dens.update({m.group(1): round(float(m.group(2)) / 100, 4)
                  for m in re.finditer(r"(\w+)\s+Density % =\s*(-?[\d.]+)%", text)})
-    return {**parse_lyrdb(rpt, None, ctx.design.top), "report": rpt, "metal_density": dens}
+    total, layers = density_layers(text, so.get("density_limits"))
+    return {**parse_lyrdb(rpt, None, ctx.design.top), "report": rpt, "metal_density": dens,
+            **({"total_area_um2": total} if total else {}), "layers": layers}
 
 
 # ----------------------------------------------------------------- Magic
@@ -1447,8 +1451,9 @@ def run(ctx) -> dict:
         summary["density"] = results["density"]
         summary["density"]["scope"] = "top level" if top_level else "embedded macro: informational"
         if summary["density"]["count"] and top_level:
-            failures.append(f"density: {summary['density']['count']} violations {summary['density']['by_rule']} "
-                            f"(metal density {summary['density']['metal_density']})")
+            off = "; ".join(density_outside(summary["density"]))  # empty: a rule on windows of the die, not all of it
+            failures.append(f"density: {summary['density']['count']} violations {summary['density']['by_rule']}"
+                            + (f": {off}" if off else "") + f" (metal density {summary['density']['metal_density']})")
     if "lvs" in results:
         summary["lvs"] = results["lvs"]
     if "lvs" in summary and not summary["lvs"].get("match"):
