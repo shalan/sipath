@@ -67,3 +67,26 @@ are inclusive and the stride must divide the interval exactly. The default
 samples independently with replacement using a local seed (default 0).
 A fixed seed and axis order reproduce the parameter sequence. A fixed
 parameter sequence does not guarantee identical EDA measurements.
+
+## Hard constraints and multiple objectives
+
+```yaml
+max_trials: 4
+space:
+  place.density: [0.55, 0.65]
+  place.timing_driven: [true, false]
+objectives:
+  extract.wns: max
+  place.hpwl_um: min
+constraints:
+  extract.wns: {min: 0}
+```
+
+Only trials satisfying every inclusive bound and the design's required
+checks can qualify. Unknown or non-finite measurements disqualify the
+trial. The report explains each exclusion. `pareto` lists all feasible
+trial IDs for which no other feasible trial is at least as good on every
+objective and strictly better on one. Tied points stay visible. The winner
+is selected lexicographically in the YAML objective order, then by lowest
+trial ID. No feasible trial yields `pareto: []` and `winner: null`.
+The tuning bounds filter measured results. They never edit the design SDC.
