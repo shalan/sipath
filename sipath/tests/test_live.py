@@ -87,6 +87,9 @@ class LiveRtl(unittest.TestCase):
         s = _read_json(f.steps["signoff"].selected.outputs["signoff"])
         self.assertTrue(s["pass"], s["failures"])
         self.assertEqual((s["drc"]["count"], s["lvs"]["match"], s["antenna"]["violations"]), (0, True, 0))
+        # the PDK description's limits are under the names the deck logs, for every layer it logs (#548)
+        self.assertEqual({k: {"max": x.get("max")} for k, x in s["density"]["layers"].items()},
+                         f.pdk.signoff["density_limits"])
         v = _read_json(os.path.join(wd, "graph.json"))["verification"]  # B1.3: what the run established
         self.assertEqual((v["execution"], v["verification"], v["omitted"]), ("completed", "passed", []), v)
         self.assertEqual(v["checks"]["equivalence"]["status"], "passed")
@@ -1701,6 +1704,10 @@ class LiveIhpSignoff(unittest.TestCase):
         self.assertEqual((s["density"]["scope"], s["density"]["count"]), ("top level", 0))
         self.assertGreater(s["density"]["metal_density"]["Activ"], 0.35)
         self.assertGreater(s["density"]["metal_density"]["TopMetal1"], 0.25)
+        tm1 = s["density"]["layers"]["TopMetal1"]  # the limits and areas the deck logs (#548)
+        self.assertEqual((s["density"]["total_area_um2"], tm1["min"], tm1["max"]), (12100, 0.25, 0.7))
+        self.assertGreater(tm1["area_um2"], 0.25 * 12100)
+        self.assertEqual([k for k, v in s["density"]["layers"].items() if {"missing_um2", "excess_um2"} & set(v)], [])
         with open(os.path.join(a.dir, "feol_fill.log")) as fh:
             fixed, auto = map(int, re.search(r"squares: (\d+) from \(0, 0\), (\d+) with auto_origin", fh.read()).groups())
         self.assertGreater(auto, fixed)

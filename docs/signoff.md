@@ -22,11 +22,21 @@ uses its own full-device LVS deck and three timing corners.
   malformed results stop signoff before any group totals are combined.
 - **DRC.** open_pdks `sky130A_mr.drc`, its rule groups in parallel processes
   (`drc_split`; aes 209 s to 156 s); every marker counts, also by owner (`top`
-  or the macro or library whose cell it is in). Metal density with the PDK's
-  deck: gating for top-level layouts, reported for embedded macros. A
-  top-level layout whose PDK gives no `density_deck` fails the check (it
-  names the missing deck); for an embedded macro it is skipped. A resume
-  fingerprints each rule deck (DRC, LVS, density) and what it pulls in:
+  or the macro or library whose cell it is in).
+- **Density.** Metal density with the PDK's deck: gating for top-level
+  layouts, reported for embedded macros. A top-level layout whose PDK gives
+  no `density_deck` fails the check (it names the missing deck); for an
+  embedded macro it is skipped. For each layer the deck logs,
+  `density.layers` in `signoff.json` gives the density over the whole die,
+  the limits, and the area below the minimum (`missing_um2`) or above the
+  maximum (`excess_um2`). The run report lists each layer's headroom, also
+  for a failed signoff, for example `8.9 um2 (0.07 points) short`. IHP's deck
+  logs the areas and limits. SKY130's deck logs neither, so its limits come
+  from the PDK description (`signoff.density_limits`) and its headroom is in
+  points only. A limit that neither gives is left out. Rules on smaller
+  windows of the die, such as IHP's `AFil.g2` and `AFil.g3`, can still fail
+  the check, but have no headroom here.
+- **Rule decks.** A resume fingerprints each rule deck (DRC, LVS, density) and what it pulls in:
   `# %include` (relative to the including file, transitively),
   `require_relative`, and `load` of an absolute path. A deck with a computed
   include, a load-path or working-directory dependent `require`/`load`, or
