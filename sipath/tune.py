@@ -12,7 +12,7 @@ import threading
 from . import designfile, registry, scores, tune_stages, verdict
 from . import tune_goals as goals
 from . import tune_space as space
-from .scheduler import BudgetExceeded, StepCancelled, StepFailed
+from .scheduler import BudgetExceeded, Flow, StepCancelled, StepFailed
 
 
 def read_spec(path):
@@ -60,6 +60,25 @@ def _metrics(flow, items):
                 if value is None or type(value) in (int, float):  # null: measured, without a usable value
                     out[f"{name}.{key}"] = scores.json_metrics(value)
     return out
+
+
+def _verification(flow, items, plan):
+    """The verdict on ``items``. A resumed trial's graph also holds the steps after a stage's endpoint.
+    Whether those were stopped, failed or passed says nothing about the stage."""
+    names = {name for name, *_ in items}
+    later = {name for name, *_ in plan} - names
+    if not later or not isinstance(flow, Flow):
+        return flow.verification()
+
+    def mine(step):
+        base = step.partition("@")[0]  # a search branch; drv_passes records <step>_2, _3
+        return base not in later and (base in names or base.rpartition("_")[0] in names)
+
+    g = flow.graph()
+    g["attempts"] = [a for a in g["attempts"] if a.get("external") or mine(a["step"])]
+    g["steps"] = {name: s for name, s in g["steps"].items() if mine(name)}
+    g["decisions"] = [d for d in g.get("decisions") or [] if mine(d["at"])]
+    return verdict.verify(g)
 
 
 def _scope(v):
@@ -120,6 +139,7 @@ class Campaign:
         json.dumps(self.identity, allow_nan=False)
         self.stopped = threading.Event()
         self.active = None
+        self._prefix_source = None
         self.on_trial = None
         self.on_update = None
 
@@ -147,10 +167,24 @@ class Campaign:
         try:
             if self.stopped.is_set():
                 raise StepCancelled("tuning cancelled")
+            plan = items
             if stage:
                 items = stage.prefix(items)
+            if isinstance(flow, Flow):
+                if self._prefix_source is not None:
+                    names = []
+                    for name, _, _, item in items:
+                        if name in changes or item.get("keep", 1) > 1 or item.get("adapt"):
+                            break
+                        names.append(name)
+                    flow.seed_prefix(self._prefix_source, names)
             designfile.run_items(flow, items, cfg)
-            v = flow.verification()
+            if isinstance(flow, Flow):
+                if self._prefix_source is None or flow.workdir == self._prefix_source.workdir:
+                    self._prefix_source = flow
+                row["shared_steps"] = [name for name, *_ in items
+                                       if (a := flow.result(name)) and a.forked_from]
+            v = _verification(flow, items, plan)
             row.update(metrics=_metrics(flow, items), execution=v["execution"], verification=v["verification"],
                        scope=_scope(v))
             # Steps record some metrics only when they apply (diodes a repair added). A name that an
@@ -225,7 +259,7 @@ class Campaign:
                 except StepFailed as exc:
                     result = dict(row, status="failed", reason=str(exc))
                 if key not in self._observations and result["status"] in ("feasible", "ineligible"):
-                    fields = ("directory", "metrics", "execution", "verification", "scope", "status", "reason")
+                    fields = ("directory", "metrics", "execution", "verification", "scope", "status", "reason", "shared_steps")
                     evidence = {k: result[k] for k in fields if k in result}
                     self._observations[key] = (row["id"], copy.deepcopy(evidence))
                 if stage:
@@ -254,6 +288,7 @@ class Campaign:
     def _run(self, target, resume):
         # Replay proposals through Flow's normal fingerprint and checkpoint checks.
         # Cached summary scores alone cannot establish that an RTL input is unchanged.
+        self._prefix_source = None
         self._observations = {}
         self._measured = {}  # endpoint -> metric names recorded by any trial so far
         rows = []
@@ -298,6 +333,8 @@ class Campaign:
             report.update(status="error", reason=str(exc))
             raise
         finally:
+            self._prefix_source = None
+            self._observations.clear()
             if report["status"] == "completed":
                 report["winner_scope"] = next((r.get("scope") for r in rows if r["id"] == report["winner"]), None)
             for row in rows:

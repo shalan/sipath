@@ -303,6 +303,61 @@ class StageTests(Fixture):
                 self.assertNotIn("metrics", row)
                 self.assertTrue(row["stages"][-1]["reason"])
 
+    def staged_flow(self, broken):
+        """A real scheduler with fake steps. ``broken`` maps (trial, step) to what stops that attempt."""
+        from sipath import Design, Flow, demo
+        from sipath.tests.common import sky130hd
+        base = demo.fake_step(delay=0)
+
+        def step(name):
+            def fn(ctx):
+                trial = int(Path(self.flow.workdir).name[-1])
+                how = broken.get((trial, name))
+                if how == "cancel":
+                    self.study.cancel()
+                if how == "budget":
+                    self.flow._budget_stopped.add(f"{name}.0")
+                if how:
+                    raise RuntimeError("the tool stopped")
+                base(ctx)
+                if name == "place":
+                    ctx.metrics["wns"] = float(10 - trial)  # trial 1 leads at the stage
+                if name == "extract":
+                    ctx.metrics["wns"] = float(trial)  # the last trial leads at the end
+            return fn
+
+        steps = {s: step(s) for s in ("place", "cts", "extract")}
+
+        def prepare(design, wd, overrides, resume):
+            d = Design("fake", "fake", "x.v", "x.sdc", "macro", floorplan_def="x.def")
+            self.flow = Flow(d, sky130hd("/p"), wd, demo.fake_factory(), validate_inputs=False, resume=resume)
+            return self.flow, [(s, s, fn, dict(step=s, **overrides.get(s, {}))) for s, fn in steps.items()], self.flow.config
+
+        return patch.object(designfile, "prepare", side_effect=prepare)
+
+    def study_run(self, keep, resume=False):
+        self.study = self.job(search(stages=[dict(through="place", keep=keep, objectives={"place.wns": "max"})]))
+        return self.study.run(resume=resume)
+
+    def test_trial_stopped_after_its_stage_continues_on_resume(self):
+        for how in ("cancel", "budget", "crash"):
+            with self.subTest(how):
+                self.wd, broken = self.root / how, {(2, "cts"): how}
+                with self.staged_flow(broken):
+                    self.assertNotEqual(self.study_run(keep=2)["winner"], 2)
+                    broken.clear()
+                    result = self.study_run(keep=2, resume=True)
+                self.assertEqual([r["status"] for r in result["trials"]], ["feasible", "feasible"])
+                self.assertEqual(result["winner"], 2)
+
+    def test_later_failure_does_not_change_promotion_on_resume(self):
+        with self.staged_flow({(1, "extract"): "crash"}):
+            first = self.study_run(keep=1)
+            again = self.study_run(keep=1, resume=True)
+        self.assertIsNone(first["winner"])
+        self.assertEqual([r["status"] for r in first["trials"]], ["failed", "pruned"])
+        self.assertEqual(again, first)
+
     def test_failed_finalist_and_budget(self):
         job = self.job(self.spec)
         def evaluate(row, resume, stage=None):
@@ -599,3 +654,71 @@ class FeedbackTests(Fixture):
             self.assertFalse(self.job(search(backend="optuna", stages=stages, batch_size=1)).warnings)
             self.assertFalse(self.job(search(backend="grid", stages=stages)).warnings)
             self.assertFalse(self.job(search(backend="optuna")).warnings)
+
+
+class SharedPrefixTests(Fixture):
+    def prepare(self, design, wd, overrides, resume):
+        from sipath import Design, Flow, demo
+        from sipath.config import Config
+        from sipath.tests.common import sky130hd
+        d = Design("fake", "fake", str(self.root/"x.v"), "x.sdc", "macro", floorplan_def="x.def")
+        flow = Flow(d, sky130hd("/p"), wd, demo.fake_factory(), validate_inputs=False, resume=resume,
+                    config=Config(strict_reproducibility=getattr(self, "strict", False)))
+        items = [(s, s, demo.fake_step(delay=0), dict(step=s, **overrides.get(s, {})))
+                 for s in ("initial", "common", "place", "extract")]
+        return flow, items, flow.config
+
+    def graph(self, trial):
+        return json.loads((self.wd / f"trial-{trial:04d}" / "graph.json").read_text())["attempts"]
+
+    def test_prefix_reused_and_revalidated_on_resume(self):
+        rtl = self.root / "x.v"
+        rtl.write_text("version one")
+        with patch.object(designfile, "prepare", self.prepare):
+            report = self.job().run()
+            self.assertEqual(report["trials"][1]["shared_steps"], ["initial", "common"])
+            first, second = self.graph(1), self.graph(2)
+            self.assertEqual(first[1]["checkpoint"], second[1]["checkpoint"])
+            self.assertNotEqual(first[2]["checkpoint"], second[2]["checkpoint"])
+            self.assertNotIn("forked_from", first[0])
+            self.assertEqual(second[0]["finished_at"], first[0]["finished_at"])
+            self.job().run(resume=True)
+            self.assertEqual([a["finished_at"] for a in self.graph(2)], [a["finished_at"] for a in second])
+            rtl.write_text("version two")
+            self.job().run(resume=True)
+            self.assertNotEqual(self.graph(2)[-1]["finished_at"], second[-1]["finished_at"])
+            self.assertNotEqual(self.graph(2)[-1]["input_digest"], second[-1]["input_digest"])
+
+    def test_trial_with_shared_steps_opens_on_its_own(self):
+        with patch.object(designfile, "prepare", self.prepare):
+            self.job().run()
+        from sipath import Design, Flow, demo
+        from sipath.tests.common import sky130hd
+        runner = Mock(threads=1)
+        d = Design("fake", "fake", str(self.root/"x.v"), "x.sdc", "macro", floorplan_def="x.def")
+        flow = Flow(d, sky130hd("/p"), str(self.wd / "trial-0002"), demo.fake_factory(), validate_inputs=False,
+                    resume=True, runner=runner)
+        self.addCleanup(flow.close)
+        mounted = [Path(p).resolve() for call in runner.mount.call_args_list for p in call.args]
+        for step in ("initial", "common"):
+            checkpoint = Path(flow.steps[step].selected.checkpoint).resolve()
+            self.assertIn((self.wd / "trial-0001").resolve(), checkpoint.parents)
+            self.assertTrue(any(p in checkpoint.parents for p in mounted), (checkpoint, mounted))
+
+    def test_damage_disables_sharing(self):
+        job = self.job()
+        def damage(row):
+            if row["id"] == 1:
+                Path(self.graph(1)[1]["checkpoint"]).write_text("changed")
+        job.on_trial = damage
+        with patch.object(designfile, "prepare", self.prepare):
+            job.run()
+        self.assertTrue(all("forked_from" not in a for a in self.graph(2)))
+
+    def test_strict_reproducibility_runs_each_candidate(self):
+        self.strict = True
+        with patch.object(designfile, "prepare", self.prepare):
+            job = self.job()
+            job.run()
+            job.run(resume=True)
+        self.assertTrue(all("forked_from" not in a for a in self.graph(2)))

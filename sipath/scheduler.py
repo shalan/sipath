@@ -615,6 +615,9 @@ class Flow:
         self._unchecked: set = set()  # steps that declare no prerequisites, warned about once
         if resume:
             self._load_graph()
+            forked = [a.dir for a in self.attempts if a.forked_from]
+            if forked and runner is not None and hasattr(runner, "mount"):
+                runner.mount(*forked)  # their checkpoints stay in the run that made them
 
     def _claim_workdir(self):
         """One run writes a workdir at a time: another process holding it is refused (an advisory lock on
@@ -1478,6 +1481,52 @@ class Flow:
         except (OSError, ValueError) as exc:
             log.warning("cannot establish attempt inputs for checkpoint reuse: %s", exc)
             return None
+
+    def seed_prefix(self, source: "Flow", names: list[str]) -> None:
+        """Offer an independent trial the source's single-selection prefix.
+
+        Unlike fork(), this imports the recorded step fingerprints. The
+        caller replays the normal plan from its root, so _recorded still
+        checks the implementation, options, parent and scoring policy.
+        Existing runs always resume their own graphs.
+        """
+        from copy import deepcopy
+
+        self._check_owner()
+        if (self.attempts or self.steps or self._external or self.config.strict_reproducibility
+                or source.workdir == self.workdir or source.inputs["digest"] != self.inputs["digest"]
+                or any(self.inputs.get(k) for k in ("unverified_rtl", "unverified_sdc", "unverified_decks"))):
+            return
+        prefix, parent = [], None
+        for name in names:
+            run = source.steps.get(name)
+            if (not run or len(run.attempts) != 1 or not run.fingerprint or run.rounds or run.kept
+                    or run.selected is not run.attempts[0]):
+                break
+            a = run.selected
+            if (a.parent is not parent or a.status != "selected" or a.forked_from or a.retry_of
+                    or not a.fingerprint or not a.artifacts):
+                break
+            prefix.append(run)
+            parent = a
+        if not prefix:
+            return
+        try:
+            self.verify_active_inputs(parent, publishing=True)
+        except StepFailed as exc:
+            log.warning("cannot share prefix from %s: %s", source.workdir, exc)
+            return
+        if self.runner is not None:
+            self.runner.mount(source.workdir)
+        # One copy preserves identity across parent links. No mutable
+        # metadata or selection state is shared with the producing run.
+        for run in deepcopy(prefix):
+            run.resumed, run.reused = True, False
+            a = run.selected
+            a.forked_from = f"{source.workdir}:{a.id}"
+            a.resumed = True
+            self.steps[run.name] = run
+            self.attempts.append(a)
 
     def fork(self, attempt, workdir: str) -> "Flow":
         """A new run in ``workdir`` that continues from ``attempt`` (an id or an Attempt): any finished attempt of

@@ -180,3 +180,18 @@ stages the sampler gets feedback after each trial.
 
 [Run the same experiment over MCP](agents.md#running-a-tuning-campaign)
 with `start_tuning`, `job_status`, `tuning_results` and `cancel_job`.
+
+## Sharing work across different candidates
+
+When only placement settings vary, a new trial can read the first trial's
+synthesis, floorplan and physical checkpoints. Each trial owns its own
+selection state and writes the changed steps in its own directory. See
+`shared_steps` in the trial report and `forked_from` on each reused attempt
+in `graph.json`. Keep the campaign directory together because the other
+graphs may still reference the first trial's artifacts.
+
+Sharing stops before the earliest tuned step and at a sweep, retry,
+adaptive round or bounded branch. The scheduler checks input identities
+and artifact contents, then applies normal step fingerprint validation
+to the prefix. Strict reproducibility and unverified dependencies disable
+sharing. Existing trials resume from their own recorded graphs.
