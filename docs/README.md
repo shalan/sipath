@@ -11,6 +11,7 @@ defaults or deciding whether to resume it.
 | Place or verify macro pins | [Pin placement and template checks](pin-placement.md) |
 | Prepare a design | [Design files](design-files.md) · [Examples](examples.md) · [Parameter reference](reference.md) |
 | Set layer ranges, blockages and net rules | [Digital routing controls](digital-routing.md) |
+| Tune implementation parameters | [Tuning guide](tuning.md) · [Optuna plugin](../plugins/optuna/README.md) · [MCP campaigns](agents.md#running-a-tuning-campaign) |
 | Interpret a result | [Flow](flow.md) · [Signoff](signoff.md) · [Limits](limits.md) · [Workarounds](workarounds.md) |
 | Compare revisions | [Change and migration notes](../CHANGELOG.md) · [Benchmarks](benchmarks.md) · [Tests](testing.md) |
 | Configure supply rails, stripes and rings | [Power-grid geometry](pdn-geometry.md) |

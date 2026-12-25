@@ -4,7 +4,7 @@
     python3 -m sipath gen-inputs        (re)write sipath/examples/inputs
     python3 -m sipath import librelane config.json [--analyze | --output design.yaml] [--strict]
                                       [--resolved resolved.json] [--report report.json|report.html] [--pdk name]
-    python3 -m sipath tune <design.yaml> <search.yaml> <workdir> [--resume]
+    python3 -m sipath tune <design.yaml|example> <search.yaml> <workdir> [--config file] [--resume]
                                       optimize step parameters and write tuning.json
     python3 -m sipath run <design.yaml|dp8|mcu8|ihp_add8> [workdir] [--resume|--fresh] [--explore]
                                       [--snapshots[=all]] [--plan] [--config file] [-v]
@@ -340,10 +340,10 @@ def _main(argv) -> int:
         return 0
     if cmd == "tune":
         from .tune import command
-        args, opts = options(argv[1:], flags=("--resume",))
+        args, opts = options(argv[1:], flags=("--resume",), values=("--config",))
         if len(args) != 3:
-            raise Usage("expected design file, tuning file and workdir")
-        return command(*args, resume="--resume" in opts)
+            raise Usage("expected a design file or example name, tuning file and workdir")
+        return command(*args, config_path=opts.get("--config"), resume="--resume" in opts)
     if cmd == "run":
         import logging
         from . import designfile

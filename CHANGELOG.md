@@ -19,6 +19,11 @@ includes them.
   5 × 10 µm rectangle turned and 5 µm squares where the first shape does not
   fit. Small dies with a core ring that missed the 25% TopMetal1 minimum
   (`TM1.c`) can now pass. Signoff GDS files on `ihp-sg13g2` change.
+- **Implementation tuning** — [`sipath tune`](docs/tuning.md) runs bounded
+  grids and seeded searches with hard measurement bounds and ordered
+  objectives. The [Optuna plugin](plugins/optuna/README.md) adds TPE sampling.
+  Promote candidates in stages and [manage campaigns through MCP](docs/agents.md#running-a-tuning-campaign).
+  The winner retains the verification scope of its design flow.
 - **IHP transistor-layer fill** — The Activ and GatPoly filler no longer
   always starts its raster at (0, 0). It uses KLayout's `auto_origin` where
   that fits more squares. Small dies that missed the 35% Activ minimum

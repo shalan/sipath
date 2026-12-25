@@ -102,7 +102,8 @@ class Builtin:
 
 
 class Campaign:
-    def __init__(self, design, spec, workdir):
+    def __init__(self, design, spec, workdir, *, config=None):
+        self.config = config
         if not isinstance(spec, dict):
             raise ValueError("expected a tuning specification mapping")
         extra = spec.keys() - {"max_trials", "space", "objectives", "constraints", "backend", "seed", "stages", "batch_size"}
@@ -161,8 +162,9 @@ class Campaign:
     def evaluate(self, row, resume, *, stage=None):
         wd = self.path / row["directory"]
         changes = space.overrides(row["params"], self.steps)
+        options = {"config": self.config} if self.config is not None else {}
         flow, items, cfg = designfile.prepare(self.design, str(wd), overrides=changes,
-                                              resume=resume and (wd / "graph.json").is_file())
+                                              resume=resume and (wd / "graph.json").is_file(), **options)
         self.active = flow
         try:
             if self.stopped.is_set():
@@ -346,15 +348,59 @@ class Campaign:
         return report
 
 
-def command(design, search, workdir, resume=False):
+def _progress():
+    seen = {}
+
+    def update(rows):
+        for row in rows:
+            trial, state = row["id"], row["status"]
+            if state == "pending" or seen.get(trial) == state:
+                continue
+            seen[trial] = state
+            endpoint = row.get("through")
+            if state in ("pruned", "promoted", "awaiting promotion"):
+                endpoint = row["stages"][-1]["through"]
+            detail = f" through {endpoint}" if endpoint else ""
+            if row.get("reused_from"):
+                detail += f" (measurements from trial {row['reused_from']})"
+            if row.get("reason"):
+                detail += f" — {row['reason']}"
+            print(f"trial {trial} {state}{detail}", file=sys.stderr, flush=True)
+
+    return update
+
+
+def _show_winner(result):
+    if not result["winner"]:
+        return
+    row = next(r for r in result["trials"] if r["id"] == result["winner"])
+    print("parameters", json.dumps(row["params"], sort_keys=True))
+    scope = result.get("winner_scope") or {}
+    print("verification", scope.get("verification", "unknown"))
+    for key, check in scope.get("checks", {}).items():
+        print(f"  {key} {check['status']}")
+    for omitted in scope.get("omitted", []):
+        print("  omitted", omitted)
+
+
+def command(design, search, workdir, resume=False, config_path=None):
+    from .config import Config
     try:
-        job = Campaign(design, read_spec(search), workdir)
+        if not os.path.isfile(design):
+            example = Path(__file__).parent / "examples" / f"{design}.yaml"
+            if not example.is_file():
+                raise ValueError(f"unknown design file or example {design!r}")
+            design = str(example)
+        config = Config.load(config_path, **designfile.file_config(design))
+        job = Campaign(design, read_spec(search), workdir, config=config)
+        job.on_update = _progress()
         for warning in job.warnings:
             print(f"sipath tune: warning: {warning}", file=sys.stderr)
         result = job.run(resume=resume)
     except (OSError, TypeError, ValueError, RuntimeError) as exc:
         print(f"sipath tune: {exc}", file=sys.stderr)
         return 2
+    _show_winner(result)
     print(f'{result["status"]}, {len(result["trials"])} trials, winner {result["winner"]}')
     print(job.path / ("tuning.replay.json" if resume and result["status"] != "completed" else "tuning.json"))
     if result["status"] != "completed":
