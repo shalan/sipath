@@ -172,20 +172,24 @@ class Campaign:
             plan = items
             if stage:
                 items = stage.prefix(items)
-            if isinstance(flow, Flow):
-                if self._prefix_source is not None:
-                    names = []
-                    for name, _, _, item in items:
-                        if name in changes or item.get("keep", 1) > 1 or item.get("adapt"):
-                            break
-                        names.append(name)
-                    flow.seed_prefix(self._prefix_source, names)
+            skipped = "no earlier source trial"
+            if isinstance(flow, Flow) and self._prefix_source is not None:
+                names = []
+                for name, _, _, item in items:
+                    if name in changes or item.get("keep", 1) > 1 or item.get("adapt"):
+                        break
+                    names.append(name)
+                skipped = flow.seed_prefix(self._prefix_source, names)
             designfile.run_items(flow, items, cfg)
             if isinstance(flow, Flow):
                 if self._prefix_source is None or flow.workdir == self._prefix_source.workdir:
                     self._prefix_source = flow
                 row["shared_steps"] = [name for name, *_ in items
                                        if (a := flow.result(name)) and a.forked_from]
+                if row["shared_steps"]:
+                    row.pop("sharing_skipped", None)
+                else:
+                    row.setdefault("sharing_skipped", skipped or "step revalidation required a rerun")
             v = _verification(flow, items, plan)
             row.update(metrics=_metrics(flow, items), execution=v["execution"], verification=v["verification"],
                        scope=_scope(v))
@@ -249,6 +253,8 @@ class Campaign:
                     if key in self._observations:
                         origin, evidence = self._observations[key]
                         result = dict(row, **copy.deepcopy(evidence), reused_from=origin)
+                        if not result.get("shared_steps"):
+                            result["sharing_skipped"] = f"reused measurements from trial {origin}"
                     elif stage:
                         result = self.evaluate(dict(row), resume, stage=stage)
                     else:

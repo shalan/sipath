@@ -203,5 +203,15 @@ graphs may still reference the first trial's artifacts.
 Sharing stops before the earliest tuned step and at a sweep, retry,
 adaptive round or bounded branch. The scheduler checks input identities
 and artifact contents, then applies normal step fingerprint validation
-to the prefix. Strict reproducibility and unverified dependencies disable
-sharing. Existing trials resume from their own recorded graphs.
+to the prefix. Existing trials resume from their own recorded graphs.
+When a trial reuses no steps, `sharing_skipped` explains why.
+
+SiPath compares generated harness DEFs and black-box Liberty models by
+content and path relative to the work directory. Two OpenFrame trials can
+therefore share checkpoints when their prepared files match. User-supplied
+inputs keep their absolute paths. Changes to a prepared file invalidate reuse.
+
+Strict reproducibility or unresolved RTL or SDC dependencies disable
+sharing. When rule deck dependencies cannot be fully determined, as on
+IHP SG13G2, sharing stops before the first signoff check. Each trial runs
+that check and every subsequent step itself.
