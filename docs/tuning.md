@@ -193,12 +193,15 @@ with `start_tuning`, `job_status`, `tuning_results` and `cancel_job`.
 
 ## Sharing work across different candidates
 
-When only placement settings vary, a new trial can read the first trial's
-synthesis, floorplan and physical checkpoints. Each trial owns its own
-selection state and writes the changed steps in its own directory. See
+When only placement settings vary, a new trial can read an earlier trial's
+synthesis, floorplan and physical checkpoints. If that trial failed or ran
+out of time, its completed steps can still be reused after validation. Its
+failure stays in the report. If it produced no usable checkpoints, a later
+trial can supply them. Each trial keeps its own selection state and writes
+the changed steps in its own directory. See
 `shared_steps` in the trial report and `forked_from` on each reused attempt
 in `graph.json`. Keep the campaign directory together because the other
-graphs may still reference the first trial's artifacts.
+graphs may still reference an earlier trial's artifacts.
 
 Sharing stops before the earliest tuned step and at a sweep, retry,
 adaptive round or bounded branch. The scheduler checks input identities

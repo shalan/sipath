@@ -705,6 +705,63 @@ class SharedPrefixTests(Fixture):
             self.assertIn((self.wd / "trial-0001").resolve(), checkpoint.parents)
             self.assertTrue(any(p in checkpoint.parents for p in mounted), (checkpoint, mounted))
 
+    def interrupt_first(self, step, error):
+        original = designfile.run_items
+        def run(flow, items, cfg):
+            if Path(flow.workdir).name == "trial-0001":
+                stop = next(i for i, item in enumerate(items) if item[0] == step)
+                if stop:
+                    original(flow, items[:stop], cfg)
+                raise error("first trial stopped")
+            return original(flow, items, cfg)
+        return patch.object(designfile, "run_items", run)
+
+    def test_failed_first_trial_can_still_supply_selected_steps(self):
+        with patch.object(designfile, "prepare", self.prepare):
+            for step, exc, expected in (("extract", StepFailed, ["initial", "common"]),
+                                        ("place", BudgetExceeded, ["initial", "common"]),
+                                        ("common", StepFailed, ["initial"])):
+                with self.subTest(step=step), self.interrupt_first(step, exc):
+                    self.wd = self.root / step
+                    for resume in (False, True):
+                        report = self.job().run(resume)
+                        failed, winner = report["trials"]
+                        self.assertEqual(failed["status"], "failed")
+                        self.assertIn("first trial stopped", failed["reason"])
+                        self.assertEqual(report["winner"], 2)
+                        self.assertEqual(winner["shared_steps"], expected)
+                        self.assertEqual([a["step"] for a in self.graph(2) if a.get("forked_from")], expected)
+
+    def test_scheduler_budget_preserves_prefix_for_the_next_trial(self):
+        def limited(*args, **kwargs):
+            flow, items, cfg = self.prepare(*args, **kwargs)
+            cfg.max_attempts = 3
+            return flow, items, cfg
+
+        with patch.object(designfile, "prepare", limited):
+            report = self.job().run()
+        first, second = report["trials"]
+        self.assertEqual((first["status"], first["execution"]), ("failed", "budget"))
+        self.assertEqual(self.graph(1)[-1]["status"], "budget")
+        self.assertEqual(second["shared_steps"], ["initial", "common"])
+        self.assertEqual(report["winner"], 2)
+
+    def test_empty_or_damaged_prefix_allows_a_later_source(self):
+        for step in ("initial", "place"):
+            with self.subTest(step=step), patch.object(designfile, "prepare", self.prepare), \
+                    self.interrupt_first(step, StepFailed):
+                self.wd = self.root / step
+                job = self.job(search(max_trials=3))
+                def damage(row):
+                    if step == "place" and row["id"] == 1:
+                        Path(self.graph(1)[0]["checkpoint"]).write_text("corrupt")
+                job.on_trial = damage
+                first, second, third = job.run()["trials"]
+                self.assertEqual(first["status"], "failed")
+                self.assertEqual(second["shared_steps"], [])
+                self.assertEqual(third["shared_steps"], ["initial", "common"])
+                self.assertEqual(self.graph(2)[0]["checkpoint"], self.graph(3)[0]["checkpoint"])
+
     def test_damage_disables_sharing(self):
         job = self.job()
         def damage(row):

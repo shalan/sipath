@@ -182,8 +182,6 @@ class Campaign:
                     flow.seed_prefix(self._prefix_source, names)
             designfile.run_items(flow, items, cfg)
             if isinstance(flow, Flow):
-                if self._prefix_source is None or flow.workdir == self._prefix_source.workdir:
-                    self._prefix_source = flow
                 row["shared_steps"] = [name for name, *_ in items
                                        if (a := flow.result(name)) and a.forked_from]
             v = _verification(flow, items, plan)
@@ -204,6 +202,12 @@ class Campaign:
         finally:
             self.active = None
             flow.close()
+            # A timeout or step failure leaves earlier selections intact.
+            # A trial that had to rebuild the prefix can replace a damaged
+            # source. Never chain borrowed attempts through another trial.
+            if (isinstance(flow, Flow) and flow.head is not None and not self.stopped.is_set()
+                    and not any(a.forked_from for a in flow.attempts)):
+                self._prefix_source = flow
 
     def run(self, resume=False):
         import fcntl
