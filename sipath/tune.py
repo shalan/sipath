@@ -56,6 +56,25 @@ def _metrics(flow, items):
     return out
 
 
+def _verification(flow, items, plan):
+    """The verdict on ``items``. A resumed trial's graph also holds the steps after a stage's endpoint.
+    Whether those were stopped, failed or passed says nothing about the stage."""
+    names = {name for name, *_ in items}
+    later = {name for name, *_ in plan} - names
+    if not later or not isinstance(flow, Flow):
+        return flow.verification()
+
+    def mine(step):
+        base = step.partition("@")[0]  # a search branch; drv_passes records <step>_2, _3
+        return base not in later and (base in names or base.rpartition("_")[0] in names)
+
+    g = flow.graph()
+    g["attempts"] = [a for a in g["attempts"] if a.get("external") or mine(a["step"])]
+    g["steps"] = {name: s for name, s in g["steps"].items() if mine(name)}
+    g["decisions"] = [d for d in g.get("decisions") or [] if mine(d["at"])]
+    return verdict.verify(g)
+
+
 def _scope(v):
     """Include what the selected chain established, including omissions."""
     checks = {name: {"status": detail["status"], "required": detail["required"]}
@@ -142,13 +161,10 @@ class Campaign:
         try:
             if self.stopped.is_set():
                 raise StepCancelled("tuning cancelled")
+            plan = items
             if stage:
                 items = stage.prefix(items)
             if isinstance(flow, Flow):
-                # A resumed fork reads its recorded ancestor files from the
-                # source trial, including on promotion to a later endpoint.
-                if flow.runner is not None and any(a.forked_from for a in flow.attempts):
-                    flow.runner.mount(str(self.path))
                 if self._prefix_source is not None:
                     names = []
                     for name, _, _, item in items:
@@ -162,7 +178,7 @@ class Campaign:
                     self._prefix_source = flow
                 row["shared_steps"] = [name for name, *_ in items
                                        if (a := flow.result(name)) and a.forked_from]
-            v = flow.verification()
+            v = _verification(flow, items, plan)
             row.update(metrics=_metrics(flow, items), execution=v["execution"], verification=v["verification"],
                        scope=_scope(v))
             if verdict.exit_code(v):

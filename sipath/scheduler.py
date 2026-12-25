@@ -615,6 +615,9 @@ class Flow:
         self._unchecked: set = set()  # steps that declare no prerequisites, warned about once
         if resume:
             self._load_graph()
+            forked = [a.dir for a in self.attempts if a.forked_from]
+            if forked and runner is not None and hasattr(runner, "mount"):
+                runner.mount(*forked)  # their checkpoints stay in the run that made them
 
     def _claim_workdir(self):
         """One run writes a workdir at a time: another process holding it is refused (an advisory lock on
