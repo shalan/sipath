@@ -8,7 +8,7 @@ import sys
 import tempfile
 import threading
 
-from . import designfile, registry, scores, verdict
+from . import designfile, registry, scores, tune_stages, verdict
 from . import tune_goals as goals
 from . import tune_space as space
 from .scheduler import BudgetExceeded, StepCancelled, StepFailed
@@ -77,7 +77,7 @@ class Campaign:
     def __init__(self, design, spec, workdir):
         if not isinstance(spec, dict):
             raise ValueError("expected a tuning specification mapping")
-        extra = spec.keys() - {"max_trials", "space", "objectives", "constraints", "backend", "seed"}
+        extra = spec.keys() - {"max_trials", "space", "objectives", "constraints", "backend", "seed", "stages", "batch_size"}
         if extra:
             raise ValueError(f"unknown tuning options: {sorted(extra)}")
         self.limit = spec.get("max_trials")
@@ -98,9 +98,12 @@ class Campaign:
             raise ValueError("seed must be an unsigned 32-bit integer")
         self.space = space.parse(spec.get("space"), self.steps, self.backend)
         self.goals = goals.parse(spec, self.steps)
+        self.stages, self.batch = tune_stages.parse(spec, self.steps, self.limit)
         self.identity = {"design": self.design, "spec": spec}
         self.identity["axes"] = list(self.space)
         self.identity["priorities"] = list(self.goals.directions)
+        if self.stages:
+            self.identity["stage_priorities"] = [list(s.goals.directions) for s in self.stages]
         json.dumps(self.identity, allow_nan=False)
         self.stopped = threading.Event()
         self.active = None
@@ -116,21 +119,23 @@ class Campaign:
         if flow is not None:
             flow.cancel()
 
-    def evaluate(self, row, resume):
+    def evaluate(self, row, resume, *, stage=None):
         wd = self.path / row["directory"]
         changes = space.overrides(row["params"], self.steps)
         flow, items, cfg = designfile.prepare(self.design, str(wd), overrides=changes,
-                                         resume=resume and (wd / "graph.json").is_file())
+                                              resume=resume and (wd / "graph.json").is_file())
         self.active = flow
         try:
             if self.stopped.is_set():
                 raise StepCancelled("tuning cancelled")
+            if stage:
+                items = stage.prefix(items)
             designfile.run_items(flow, items, cfg)
             v = flow.verification()
             row.update(metrics=_metrics(flow, items), execution=v["execution"], verification=v["verification"])
             if verdict.exit_code(v):
                 return dict(row, status="failed", reason=f'{v["execution"]}, verification {v["verification"]}')
-            return goals.assess(row, self.goals)
+            return goals.assess(row, stage.goals if stage else self.goals)
         except KeyboardInterrupt:
             self.cancel()
             raise
@@ -154,6 +159,43 @@ class Campaign:
                 raise ValueError("tuning needs an empty workdir or --resume")
             return self._run(target, resume)
 
+    def _check_stop(self):
+        if self.stopped.is_set():
+            raise StepCancelled("tuning cancelled")
+
+    def _batch(self, batch, resume, save):
+        candidates = batch
+        for stage in [*self.stages, None]:
+            measured = []
+            for row in candidates:
+                self._check_stop()
+                row.update(status="running")
+                save()
+                try:
+                    # A promoted trial reopens its own graph. Resume the entire
+                    # prefix so normal input and checkpoint validation applies.
+                    if stage:
+                        result = self.evaluate(dict(row), resume, stage=stage)
+                    else:
+                        result = self.evaluate(row, resume)
+                except (BudgetExceeded, StepCancelled):
+                    raise
+                except StepFailed as exc:
+                    result = dict(row, status="failed", reason=str(exc))
+                self._check_stop()
+                if stage:
+                    measured.append(result)
+                    row.update(status="awaiting promotion")
+                else:
+                    row.update(result)
+            if stage:
+                stage.promote(measured)
+                for row, result in zip(candidates, measured):
+                    row.update(result)
+                candidates = [r for r in candidates if r["status"] == "promoted"]
+                save()
+                resume = True
+
     def _run(self, target, resume):
         # Replay proposals through Flow's normal fingerprint and checkpoint checks.
         # Cached summary scores alone cannot establish that an RTL input is unchanged.
@@ -163,26 +205,30 @@ class Campaign:
         try:
             sampler = self.sampler()
             report["backend"] = {"name": self.backend, "version": getattr(sampler, "version", None)}
-            for i in range(1, self.limit + 1):
-                if self.stopped.is_set():
-                    raise StepCancelled("tuning cancelled")
-                point = sampler.ask(i)
-                if point is None:
+            def save():
+                _write(target, report)
+
+            while len(rows) < self.limit:
+                batch = []
+                for _ in range(min(self.batch, self.limit - len(rows))):
+                    self._check_stop()
+                    i = len(rows) + 1
+                    point = sampler.ask(i)
+                    if point is None:
+                        break
+                    space.validate_point(self.space, point)
+                    row = dict(id=i, directory=f"trial-{i:04d}", params=point, status="pending")
+                    rows.append(row)
+                    batch.append(row)
+                if not batch:
                     break
-                space.validate_point(self.space, point)
-                row = dict(id=i, directory=f"trial-{i:04d}", params=point, status="running")
-                rows.append(row)
-                _write(target, report)
-                try:
-                    rows[-1] = self.evaluate(row, resume)
-                except (BudgetExceeded, StepCancelled):
-                    raise
-                except StepFailed as exc:
-                    rows[-1] = dict(row, status="failed", reason=str(exc))
-                if self.stopped.is_set():
-                    raise StepCancelled("tuning cancelled")
-                sampler.tell(rows[-1])
-                _write(target, report)
+                self._batch(batch, resume, save)
+                for row in batch:
+                    sampler.tell(row)
+                save()
+                if len(batch) < self.batch:
+                    break
+            self._check_stop()
             report.update(goals.select(rows, self.goals), status="completed")
         except (KeyboardInterrupt, StepCancelled, BudgetExceeded) as exc:
             reason = str(exc) or "interrupted"
@@ -192,7 +238,7 @@ class Campaign:
             raise
         finally:
             for row in rows:
-                if row["status"] == "running":
+                if row["status"] in ("pending", "running", "promoted", "awaiting promotion"):
                     row.update(status=report["status"], reason=report.get("reason", "stopped"))
             _write(target, report)
         return report

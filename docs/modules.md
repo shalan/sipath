@@ -14,7 +14,7 @@ on any import that crosses these rules.
 | model | `design`, `fields`, `pdk`, `netlist`, `lef`, `heatmap`, `sdc`, `decks` | core, model |
 | tools | `tools/` | core, model, tools |
 | steps | `steps/` and the libraries they use (everything not listed elsewhere) | core, model, tools, steps |
-| flows | `designfile`, `tune`, `tune_space`, `tune_goals`, `mcp_server`, `__main__`, the package's `__init__` | everything |
+| flows | `designfile`, `tune`, `tune_space`, `tune_goals`, `tune_stages`, `mcp_server`, `__main__`, the package's `__init__` | everything |
 
 - **Core: no tool knowledge.** The scheduler runs attempts, keeps the graph,
   scores and resumes. A checkpoint is an opaque path to it. The checkpoint
