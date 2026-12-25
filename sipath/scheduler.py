@@ -1515,7 +1515,7 @@ class Flow:
                     or run.selected is not run.attempts[0]):
                 break
             a = run.selected
-            if (a.parent is not parent or a.status != "selected" or a.forked_from or a.retry_of
+            if (a.parent is not parent or a.status != "selected" or a.retry_of
                     or not a.fingerprint or not a.artifacts):
                 break
             # Match resume: the deck may read more files than we traced.
@@ -1535,13 +1535,14 @@ class Flow:
             log.warning("cannot share prefix from %s: %s", source.workdir, exc)
             return str(exc)
         if self.runner is not None:
-            self.runner.mount(source.workdir)
+            # The source may itself have borrowed its first steps: mount those too.
+            self.runner.mount(source.workdir, *[r.selected.dir for r in prefix if r.selected.forked_from])
         # One copy preserves identity across parent links. No mutable
         # metadata or selection state is shared with the producing run.
         for run in deepcopy(prefix):
             run.resumed, run.reused = True, False
             a = run.selected
-            a.forked_from = f"{source.workdir}:{a.id}"
+            a.forked_from = a.forked_from or f"{source.workdir}:{a.id}"  # always the run that made it
             a.resumed = True
             self.steps[run.name] = run
             self.attempts.append(a)
