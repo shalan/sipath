@@ -33,10 +33,12 @@ resource settings stay outside the search.
 Use an empty directory. Each `trial-NNNN/` holds its own graph and reports.
 `tuning.json` records the specification, trial parameters, measurements on
 the selected chain, verification state, failures and winning trial ID.
-Use `min` or `max`. The first trial wins a tie. If a successful evaluation lacks an objective or constraint key, the
-campaign stops and lists the available measurements for that step. A
-non-finite measurement disqualifies the individual trial. Failed and
-inconclusive required checks cannot win. The
+Use `min` or `max`. The first trial wins a tie. If a successful evaluation
+lacks an objective or constraint key that no earlier trial recorded, the
+campaign stops and lists the available measurements for that step. Some steps
+record a metric only when it applies. Once one trial has it, a later trial
+without it is disqualified on its own, as is one with a null or non-finite
+value. Failed and inconclusive required checks cannot win. The
 winner inherits the design's verification scope. A flow ending at placement
 does not confer signoff.
 
@@ -91,8 +93,8 @@ constraints:
 ```
 
 Only trials satisfying every inclusive bound and the design's required
-checks can qualify. Missing keys stop the study after a successful evaluation. A
-non-finite value disqualifies that trial. The report explains each exclusion. `pareto` lists all feasible
+checks can qualify. A key that no trial has recorded stops the study after a
+successful evaluation. Otherwise a missing or non-finite value disqualifies that trial. The report explains each exclusion. `pareto` lists all feasible
 trial IDs for which no other feasible trial is at least as good on every
 objective and strictly better on one. Tied points stay visible. The winner
 is selected lexicographically in objective order, then by lowest

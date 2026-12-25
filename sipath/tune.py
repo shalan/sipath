@@ -51,7 +51,7 @@ def _metrics(flow, items):
         attempt = flow.result(name)
         if attempt:
             for key, value in attempt.metrics.items():
-                if type(value) in (int, float):
+                if value is None or type(value) in (int, float):  # null: measured, without a usable value
                     out[f"{name}.{key}"] = scores.json_metrics(value)
     return out
 
@@ -147,10 +147,14 @@ class Campaign:
             v = flow.verification()
             row.update(metrics=_metrics(flow, items), execution=v["execution"], verification=v["verification"],
                        scope=_scope(v))
+            # Steps record some metrics only when they apply (diodes a repair added). A name that an
+            # earlier trial measured is valid: a later trial without it is rejected on its own.
+            measured = self._measured.setdefault(stage.through if stage else None, set())
+            measured.update(row["metrics"])
             if verdict.exit_code(v):
                 return dict(row, status="failed", reason=f'{v["execution"]}, verification {v["verification"]}')
             objective = stage.goals if stage else self.goals
-            goals.check_names(row["metrics"], objective)
+            goals.check_names(measured, objective)
             return goals.assess(row, objective)
         except KeyboardInterrupt:
             self.cancel()
@@ -233,6 +237,7 @@ class Campaign:
         # Replay proposals through Flow's normal fingerprint and checkpoint checks.
         # Cached summary scores alone cannot establish that an RTL input is unchanged.
         self._observations = {}
+        self._measured = {}  # endpoint -> metric names recorded by any trial so far
         rows = []
         report = dict(campaign=self.identity, trials=rows, status="running", winner=None, warnings=self.warnings)
         _write(target, report)

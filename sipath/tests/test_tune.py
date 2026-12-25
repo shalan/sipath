@@ -459,6 +459,21 @@ class FeedbackTests(Fixture):
             self.assertEqual(self.report()["status"], "error")
         tune.goals.check_names({"extract.wns": None}, self.job().goals)
 
+    def test_metric_missing_from_a_later_trial_rejects_only_that_trial(self):
+        for second in ({"wns": 3.0}, {"wns": 3.0, "diodes": None}):
+            self.wd = self.root / f"optional-{len(second)}"
+            spec = search(constraints={"extract.diodes": {"max": 5}})
+            for resume in (False, True):
+                flow = Mock()
+                flow.result.side_effect = [Mock(metrics={"wns": 2.0, "diodes": 2}), Mock(metrics=second)]
+                flow.verification.return_value = dict(execution="completed", verification="passed")
+                with patch.object(designfile, "prepare", return_value=(flow, [("extract",)], flow.config)), \
+                        patch.object(designfile, "run_items"):
+                    report = self.job(spec).run(resume=resume)
+                self.assertEqual((report["status"], report["winner"]), ("completed", 1))
+                self.assertEqual([t["status"] for t in report["trials"]], ["feasible", "ineligible"])
+                self.assertIn("missing or non-finite extract.diodes", report["trials"][1]["reason"])
+
     def test_duplicates_cost_one_evaluation_but_each_gets_feedback(self):
         job = self.job(search(backend="random", max_trials=4, space={"place.density": [0.5]}))
         sampler = Mock(version="test")
