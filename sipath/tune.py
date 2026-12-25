@@ -1,6 +1,7 @@
 """Run one bounded experiment, preserving each trial's ordinary SiPath graph."""
 from __future__ import annotations
 
+import copy
 import json
 import os
 from pathlib import Path
@@ -56,7 +57,7 @@ def _metrics(flow, items):
                 attempt, n = later, n + 1
         if attempt:
             for key, value in attempt.metrics.items():
-                if type(value) in (int, float):
+                if value is None or type(value) in (int, float):  # null: measured, without a usable value
                     out[f"{name}.{key}"] = scores.json_metrics(value)
     return out
 
@@ -107,6 +108,10 @@ class Campaign:
         self.space = space.parse(spec.get("space"), self.steps, self.backend)
         self.goals = goals.parse(spec, self.steps)
         self.stages, self.batch = tune_stages.parse(spec, self.steps, self.limit)
+        self.warnings = []
+        if self.backend == "optuna" and self.stages and self.batch == self.limit:
+            self.warnings.append("Optuna receives no feedback before the last proposal in a single staged batch. "
+                                 "Use batch_size below max_trials and keep within the batch size.")
         self.identity = {"design": self.design, "spec": spec}
         self.identity["axes"] = list(self.space)
         self.identity["priorities"] = list(self.goals.directions)
@@ -148,9 +153,15 @@ class Campaign:
             v = flow.verification()
             row.update(metrics=_metrics(flow, items), execution=v["execution"], verification=v["verification"],
                        scope=_scope(v))
+            # Steps record some metrics only when they apply (diodes a repair added). A name that an
+            # earlier trial measured is valid: a later trial without it is rejected on its own.
+            measured = self._measured.setdefault(stage.through if stage else None, set())
+            measured.update(row["metrics"])
             if verdict.exit_code(v):
                 return dict(row, status="failed", reason=f'{v["execution"]}, verification {v["verification"]}')
-            return goals.assess(row, stage.goals if stage else self.goals)
+            objective = stage.goals if stage else self.goals
+            goals.check_names(measured, objective)
+            return goals.assess(row, objective)
         except KeyboardInterrupt:
             self.cancel()
             raise
@@ -195,10 +206,14 @@ class Campaign:
                 self._check_stop()
                 row.update(status="running", through=stage.through if stage else None)
                 save()
+                key = (row["through"], tuple(sorted(row["params"].items())))
                 try:
                     # A promoted trial reopens its own graph. Resume the entire
                     # prefix so normal input and checkpoint validation applies.
-                    if stage:
+                    if key in self._observations:
+                        origin, evidence = self._observations[key]
+                        result = dict(row, **copy.deepcopy(evidence), reused_from=origin)
+                    elif stage:
                         result = self.evaluate(dict(row), resume, stage=stage)
                     else:
                         result = self.evaluate(row, resume)
@@ -209,13 +224,17 @@ class Campaign:
                     result = dict(row, status="failed", execution="budget", reason=str(exc))
                 except StepFailed as exc:
                     result = dict(row, status="failed", reason=str(exc))
+                if key not in self._observations and result["status"] in ("feasible", "ineligible"):
+                    fields = ("directory", "metrics", "execution", "verification", "scope", "status", "reason")
+                    evidence = {k: result[k] for k in fields if k in result}
+                    self._observations[key] = (row["id"], copy.deepcopy(evidence))
                 if stage:
                     # Make this measurement durable before evaluating another
                     # candidate. Promotion replaces the provisional record.
                     measured.append(result)
                     status = "failed" if result["status"] == "failed" else "awaiting promotion"
                     record = stage.observation(result, status)
-                    row.update(status=status, stages=[*row.get("stages", []), record])
+                    row.update(status=status, directory=result["directory"], stages=[*row.get("stages", []), record])
                     if status == "failed":
                         row["reason"] = result.get("reason")
                 else:
@@ -235,8 +254,10 @@ class Campaign:
     def _run(self, target, resume):
         # Replay proposals through Flow's normal fingerprint and checkpoint checks.
         # Cached summary scores alone cannot establish that an RTL input is unchanged.
+        self._observations = {}
+        self._measured = {}  # endpoint -> metric names recorded by any trial so far
         rows = []
-        report = dict(campaign=self.identity, trials=rows, status="running", winner=None)
+        report = dict(campaign=self.identity, trials=rows, status="running", winner=None, warnings=self.warnings)
         _write(target, report)
         try:
             sampler = self.sampler()
@@ -291,6 +312,8 @@ class Campaign:
 def command(design, search, workdir, resume=False):
     try:
         job = Campaign(design, read_spec(search), workdir)
+        for warning in job.warnings:
+            print(f"sipath tune: warning: {warning}", file=sys.stderr)
         result = job.run(resume=resume)
     except (OSError, TypeError, ValueError, RuntimeError) as exc:
         print(f"sipath tune: {exc}", file=sys.stderr)

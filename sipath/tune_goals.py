@@ -53,6 +53,17 @@ def parse(spec, steps):
     return Goals(obj, bounds)
 
 
+def check_names(measured, goals):
+    """A key that no trial has recorded by the first successful evaluation is usually a bad tuning file.
+    A key that only this trial lacks, or that is null or non-finite, remains a per-trial rejection."""
+    missing = sorted((goals.directions.keys() | goals.bounds.keys()) - set(measured))
+    if missing:
+        steps = {name.rpartition(".")[0] for name in missing}
+        available = sorted(k for k in measured if k.rpartition(".")[0] in steps)
+        raise ValueError(f"missing tuning metrics: {', '.join(missing)}. "
+                         f"Available measurements: {', '.join(available or sorted(measured)) or '(none)'}")
+
+
 def assess(row, goals):
     reasons = []
     for name in dict.fromkeys([*goals.directions, *goals.bounds]):

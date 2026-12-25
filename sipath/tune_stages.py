@@ -20,6 +20,7 @@ class Stage:
 
     def observation(self, row, decision):
         return dict(through=self.through, decision=decision, reason=row.get("reason"),
+                    reused_from=row.get("reused_from"),
                     metrics=row.get("metrics", {}), scope=row.get("scope"),
                     execution=row.get("execution"), verification=row.get("verification"))
 
@@ -32,7 +33,7 @@ class Stage:
             elif r["status"] != "failed":
                 r.update(status="pruned", reason=r.get("reason", f"outside top {self.keep} at {self.through}"))
             r.setdefault("stages", []).append(self.observation(r, r["status"]))
-            for key in ("metrics", "scope", "execution", "verification"):
+            for key in ("metrics", "scope", "execution", "verification", "reused_from"):
                 r.pop(key, None)
 
 

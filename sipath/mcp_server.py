@@ -494,7 +494,7 @@ class Server:
         except (OSError, TypeError, ValueError, RuntimeError) as exc:
             raise ToolError(str(exc)) from exc
         result = self._job(None, "tune", lambda: campaign.run(resume), campaign.limit, background, campaign)
-        return dict(result, priorities=campaign.priorities())
+        return dict(result, priorities=campaign.priorities(), warnings=campaign.warnings)
 
     def tuning_results(self, job_id, offset=0, limit=20):
         job = self.jobs.get(job_id)

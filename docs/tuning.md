@@ -36,8 +36,12 @@ You can still vary `antenna_rounds` or the macro placement method.
 Use an empty directory. Each `trial-NNNN/` holds its own graph and reports.
 `tuning.json` records the specification, trial parameters, measurements on
 the selected chain, verification state, failures and winning trial ID.
-Use `min` or `max`. The first trial wins a tie. Missing or non-finite
-measurements and failed or inconclusive required checks cannot win. The
+Use `min` or `max`. The first trial wins a tie. If a successful evaluation
+lacks an objective or constraint key that no earlier trial recorded, the
+campaign stops and lists the available measurements for that step. Some steps
+record a metric only when it applies. Once one trial has it, a later trial
+without it is disqualified on its own, as is one with a null or non-finite
+value. Failed and inconclusive required checks cannot win. The
 winner inherits the design's verification scope. A flow ending at placement
 does not confer signoff. When driver repair takes several passes, the
 `route_repair` metrics are those of the last pass.
@@ -80,6 +84,12 @@ no stride is continuous and needs a sampling backend. Discrete endpoints
 are inclusive and the stride must divide the interval exactly. The default
 `grid` enumerates lazily, even for very large integer ranges. `random`
 samples independently with replacement using a local seed (default 0).
+Every proposal counts toward `max_trials`. For repeated parameter sets
+the campaign reuses successful measurements at the same stage, links the
+row to the original `directory` and records `reused_from`. Each proposal
+still receives sampler feedback. Failures are retried. A replay starts
+with an empty observation cache and validates checkpoints normally.
+
 A fixed seed and axis order reproduce the parameter sequence. A fixed
 parameter sequence does not guarantee identical EDA measurements.
 
@@ -98,8 +108,8 @@ constraints:
 ```
 
 Only trials satisfying every inclusive bound and the design's required
-checks can qualify. Unknown or non-finite measurements disqualify the
-trial. The report explains each exclusion. `pareto` lists all feasible
+checks can qualify. A key that no trial has recorded stops the study after a
+successful evaluation. Otherwise a missing or non-finite value disqualifies that trial. The report explains each exclusion. `pareto` lists all feasible
 trial IDs for which no other feasible trial is at least as good on every
 objective and strictly better on one. Tied points stay visible. The winner
 is selected lexicographically in objective order, then by lowest
@@ -116,6 +126,7 @@ The tuning bounds filter measured results. They never edit the design SDC.
 
 [Install the Optuna plugin](../plugins/optuna/README.md) for `backend: optuna`.
 Its seeded TPE sampler learns from measured objectives and constraints.
+A single staged Optuna batch draws every proposal before feedback. The CLI, MCP and report warn when this happens. Set `batch_size` below `max_trials` to let later groups learn from earlier ones.
 The core package needs only PyYAML for grid and random search.
 A plugin can call `registry.register_tuner(name, factory)` through a
 `sipath.plugins` entry point. The factory receives `(axes, goals, seed)`.
