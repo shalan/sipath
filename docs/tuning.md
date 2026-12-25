@@ -48,7 +48,18 @@ through normal scheduler resume, so changed inputs can invalidate checkpoints.
 The campaign uses a POSIX advisory lock and atomic report replacement.
 A fresh run refuses an existing campaign. Exit codes are 0 for a winner,
 1 for no eligible trial, 2 for an input or execution error and 3 for
-interruption or an exhausted scheduler budget.
+interruption.
+
+A scheduler `budget_s` or `max_attempts` stop fails the affected candidate.
+The campaign still considers earlier and later feasible trials. Set
+`step_budget_s` to limit one step and allow the scheduler to choose among
+attempts that finished in time. Explicit cancellation stops the campaign.
+
+During resume, `tuning.replay.json` records current progress. Only a
+completed replay atomically replaces `tuning.json`. After cancellation
+or a replay error, the published report still describes the previous
+run. Use the replay file for diagnostics and resume again to revalidate
+the trial graphs. Those graphs may already reflect work from the replay.
 
 ## Ranges and sampling
 

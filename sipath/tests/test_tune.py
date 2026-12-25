@@ -96,7 +96,10 @@ class CampaignTests(Fixture):
     def test_resume_revalidates_through_scheduler(self):
         job = self.job()
         with patch.object(job, "evaluate", side_effect=BudgetExceeded("stop")):
-            self.assertEqual(job.run()["status"], "budget")
+            stopped = job.run()
+            self.assertEqual(stopped["status"], "completed")
+            self.assertIsNone(stopped["winner"])
+            self.assertEqual([r["execution"] for r in stopped["trials"]], ["budget", "budget"])
         with self.assertRaisesRegex(ValueError, "empty"):
             self.job().run()
         with self.assertRaisesRegex(ValueError, "original"):
@@ -105,6 +108,40 @@ class CampaignTests(Fixture):
         self.assertEqual(job.run(resume=True)["winner"], 1)
         job = self.simulate(lambda d: {"extract.wns": d})
         self.assertEqual(job.run(resume=True)["winner"], 2)
+
+    def test_budget_is_local_to_one_trial_even_in_a_stage(self):
+        for stages in ([], [{"through": "place", "objectives": {"place.wns": "max"}, "keep": 2}]):
+            self.wd = self.root / f"trial-{len(stages)}"
+            job = self.job(search(max_trials=3, stages=stages))
+            def evaluate(row, resume, stage=None):
+                if row["id"] == 2:
+                    raise BudgetExceeded("budget_s expired")
+                return dict(row, status="feasible", metrics={"place.wns": 0, "extract.wns": -row["id"]})
+            job.evaluate = evaluate
+            for resume in (False, True):
+                report = job.run(resume=resume)
+                self.assertEqual(report["winner"], 1)
+                self.assertEqual([r["status"] for r in report["trials"]], ["feasible", "failed", "feasible"])
+                self.assertIn("budget_s", report["trials"][1]["reason"])
+
+    def test_replay_progress_is_not_the_published_report(self):
+        self.simulate(lambda d: {"extract.wns": d}).run()
+        target = self.wd / "tuning.json"
+        replay = self.wd / "tuning.replay.json"
+        previous = target.read_bytes()
+        job = self.job()
+        with patch.object(job, "evaluate", side_effect=FileNotFoundError("no OpenROAD")):
+            with self.assertRaisesRegex(FileNotFoundError, "OpenROAD"):
+                job.run(resume=True)
+        self.assertEqual(json.loads(replay.read_text())["status"], "error")
+        self.assertEqual(target.read_bytes(), previous)
+        job.cancel()
+        self.assertEqual(job.run(resume=True)["status"], "cancelled")
+        self.assertEqual(target.read_bytes(), previous)
+        self.assertEqual(json.loads(replay.read_text())["status"], "cancelled")
+        self.simulate(lambda d: {"extract.wns": -d}).run(resume=True)
+        self.assertFalse(replay.exists())
+        self.assertEqual(self.report()["winner"], 1)
 
     def test_cancel_and_ownership(self):
         def run(density):
