@@ -10,6 +10,9 @@ class Goals:
     directions: dict[str, str]
     bounds: dict[str, dict]
 
+    def priorities(self):
+        return [{"metric": metric, "goal": goal} for metric, goal in self.directions.items()]
+
     def key(self, row):
         """Lexicographic minimization in the user's declared priority order."""
         return tuple(row["metrics"][k] * (1 if sense == "min" else -1) for k, sense in self.directions.items())
@@ -21,9 +24,19 @@ def finite(x):
 
 def parse(spec, steps):
     obj = spec.get("objectives")
+    if isinstance(obj, list):
+        directions = {}
+        for entry in obj:
+            if (not isinstance(entry, dict) or entry.keys() != {"metric", "goal"} or
+                    not isinstance(entry["metric"], str)):
+                raise ValueError("each objective needs exactly a metric and a goal")
+            if entry["metric"] in directions:
+                raise ValueError(f"duplicate objective {entry['metric']}")
+            directions[entry["metric"]] = entry["goal"]
+        obj = directions
     bounds = spec.get("constraints", {})
     if not isinstance(obj, dict) or not obj or not isinstance(bounds, dict):
-        raise ValueError("expected objectives and optional constraints mappings")
+        raise ValueError("expected nonempty objectives and an optional constraints mapping")
     for name in [*obj, *bounds]:
         step, _, metric = name.rpartition(".") if isinstance(name, str) else ("", "", "")
         if step not in steps or not metric:

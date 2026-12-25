@@ -22,7 +22,7 @@ class Stage:
         promoted = {r["id"] for r in tune_goals.ranked(candidates, self.goals)[:self.keep]}
         for r in candidates:
             # Stage measurements cannot double as final measurements.
-            record = {"through": self.through, "metrics": r.pop("metrics", {}),
+            record = {"through": self.through, "metrics": r.pop("metrics", {}), "scope": r.pop("scope", None),
                       "verification": r.pop("verification", None), "execution": r.pop("execution", None)}
             if r["id"] in promoted:
                 r.update(status="promoted")

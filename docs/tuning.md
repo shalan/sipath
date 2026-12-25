@@ -102,8 +102,14 @@ checks can qualify. Unknown or non-finite measurements disqualify the
 trial. The report explains each exclusion. `pareto` lists all feasible
 trial IDs for which no other feasible trial is at least as good on every
 objective and strictly better on one. Tied points stay visible. The winner
-is selected lexicographically in the YAML objective order, then by lowest
+is selected lexicographically in objective order, then by lowest
 trial ID. No feasible trial yields `pareto: []` and `winner: null`.
+For clients that sort keys, write an explicit priority list, for example
+`objectives: [{metric: extract.wns, goal: max}, {metric: place.hpwl_um, goal: min}]`.
+This form also works inside stages. Each metric appears once.
+`winner_scope` records the checks and omissions for the winning chain and
+is null if no trial qualifies.
+
 The tuning bounds filter measured results. They never edit the design SDC.
 
 ## Optional samplers

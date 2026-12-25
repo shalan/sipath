@@ -152,3 +152,19 @@ as the CLI. For example, send these arguments.
   verification scope and graph before treating a result as signed off.
   The model can refine the next study using observed metrics. Selection,
   budget enforcement and required checks remain in SiPath.
+
+### Objective order and verification
+
+When the client may reorder JSON object keys, send `objectives` as an array.
+The same format works inside each stage.
+
+```json
+{"objectives": [{"metric": "extract.wns", "goal": "max"}, {"metric": "place.hpwl_um", "goal": "min"}]}
+```
+
+`start_tuning` returns the effective `priorities` for the campaign and each
+stage, even for background jobs. Existing mappings retain received order.
+The completed job summary and `tuning_results` include `winner_scope` with
+execution and verification status, check statuses and required flags, omissions
+and notes. A partial flow can win with omitted checks. If no trial qualifies,
+the scope is null.
