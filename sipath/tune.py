@@ -265,6 +265,8 @@ class Campaign:
                 if row["status"] == "running":
                     row.update(status=report["status"], reason=report.get("reason", "stopped"))
             _write(target, report)
+            if self.on_update:  # the end reaches viewers too, also when an error stops the study
+                self.on_update(rows)
         return report
 
 

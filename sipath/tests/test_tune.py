@@ -411,6 +411,21 @@ class LiveProgressTests(Fixture):
         self.assertEqual(third["status"], "pending")
         self.assertEqual(page["trials"][1]["status"], "running")
 
+    def test_error_reaches_the_published_trials(self):
+        from sipath.mcp_server import Server
+        def evaluate(campaign, row, resume, stage=None):
+            if row["id"] == 2:
+                raise ValueError("bad measurement")
+            return dict(row, metrics={"extract.wns": 1}, status="feasible")
+        server = Server()
+        with patch.object(tune.Campaign, "evaluate", evaluate):
+            job = server.start_tuning("gcd8", search(), str(self.wd))["job_id"]
+            server.jobs[job]["thread"].join(5)
+        page = server.tuning_results(job)
+        self.assertEqual(page["status"], "failed")
+        self.assertEqual([r["status"] for r in page["trials"]], ["feasible", "error"])
+        self.assertEqual(self.report()["trials"], page["trials"])
+
     def test_decisions_and_close_inspected_trial_before_resume(self):
         from sipath.mcp_server import Server, ToolError
         server = Server()
