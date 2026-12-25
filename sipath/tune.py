@@ -242,7 +242,7 @@ class Campaign:
                 self._check_stop()
                 row.update(status="running", through=stage.through if stage else None)
                 save()
-                key = (row["through"], tuple(sorted(row["params"].items())))
+                key = (row["through"], space.point_key(row["params"]))
                 try:
                     # A promoted trial reopens its own graph. Resume the entire
                     # prefix so normal input and checkpoint validation applies.
