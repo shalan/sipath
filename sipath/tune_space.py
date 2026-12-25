@@ -12,12 +12,12 @@ from . import params
 KNOBS = {
     "synth": "abc abc_sweep synth_fallback synth_abc abc_target abc_wire_load abc_boundary retime "
              "clock_gating clock_gating_min_flops port_buffers",
-    "macros": "method seed samples placer_seconds placer_budget channel pin_clearance analog_weight target_util",
+    "macros": "method seed samples channel pin_clearance analog_weight target_util",
     "place": "density seed routability_driven improve_placement timing_driven repair_tie_fanout remove_buffers "
              "max_util pin_max_wire",
     "cts": "distance_between_buffers sink_clustering_size sink_clustering_levels lift_clock_gates",
-    "route_digital": "iters antenna_repair antenna_rounds pin_access repair_after_grt",
-    "route_repair": "rounds max_patch_nets drv_sizing setup_repair drv_passes drv_max_util antenna_repair "
+    "route_digital": "iters antenna_rounds pin_access repair_after_grt",
+    "route_repair": "rounds max_patch_nets drv_sizing setup_repair drv_passes drv_max_util "
                     "antenna_rounds iters",
 }
 
