@@ -841,6 +841,41 @@ class SharedPrefixTests(Fixture):
         self.assertEqual(second["shared_steps"], ["initial", "common"])
         self.assertEqual(report["winner"], 2)
 
+    def test_partial_prefix_is_completed_once_for_all_later_trials(self):
+        # Trial 1 stops before "common". Trial 2 borrows "initial" and runs "common" for every later trial.
+        with patch.object(designfile, "prepare", self.prepare), self.interrupt_first("common", BudgetExceeded):
+            for resume in (False, True):
+                report = self.job(search(max_trials=4, space={"place.density": [0.5, 0.6, 0.7, 0.8]})).run(resume)
+                self.assertEqual([t.get("shared_steps", []) for t in report["trials"]],
+                                 [[], ["initial"], ["initial", "common"], ["initial", "common"]])
+        first, second = self.graph(1), self.graph(2)
+        root = (self.wd / "trial-0001").resolve(), (self.wd / "trial-0002").resolve()
+        for trial in (3, 4):
+            initial, common = self.graph(trial)[:2]
+            self.assertEqual(initial["checkpoint"], first[0]["checkpoint"])
+            self.assertEqual(common["checkpoint"], second[1]["checkpoint"])
+            # Each borrowed attempt names the trial that made it, not the one it was read through.
+            self.assertEqual([Path(a["forked_from"].rpartition(":")[0]).resolve() for a in (initial, common)],
+                             list(root))
+
+    def test_damage_to_either_source_of_a_joined_prefix_disables_sharing(self):
+        for trial, step in ((1, 0), (2, 1)):
+            with self.subTest(trial=trial), patch.object(designfile, "prepare", self.prepare), \
+                    self.interrupt_first("common", BudgetExceeded):
+                self.wd = self.root / f"damage-{trial}"
+                job = self.job(search(max_trials=4, space={"place.density": [0.5, 0.6, 0.7, 0.8]}))
+                def damage(row):
+                    if row["id"] == 2:
+                        Path(self.graph(trial)[step]["checkpoint"]).write_text("corrupt")
+                job.on_trial = damage
+                third, fourth = job.run()["trials"][2:]
+                self.assertEqual(third["shared_steps"], [])
+                self.assertEqual(third["status"], "feasible")
+                # The trial that rebuilt both steps is the next source.
+                self.assertEqual(fourth["shared_steps"], ["initial", "common"])
+                self.assertEqual([a["checkpoint"] for a in self.graph(4)[:2]],
+                                 [a["checkpoint"] for a in self.graph(3)[:2]])
+
     def test_empty_or_damaged_prefix_allows_a_later_source(self):
         for step in ("initial", "place"):
             with self.subTest(step=step), patch.object(designfile, "prepare", self.prepare), \

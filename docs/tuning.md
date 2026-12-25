@@ -197,8 +197,9 @@ When only placement settings vary, a new trial can read an earlier trial's
 synthesis, floorplan and physical checkpoints. If that trial failed or ran
 out of time, its completed steps can still be reused after validation. Its
 failure stays in the report. If it produced no usable checkpoints, a later
-trial can supply them. Each trial keeps its own selection state and writes
-the changed steps in its own directory. See
+trial can supply them. If it stopped partway, the next trial runs the missing
+steps and later trials reuse those too. Each trial keeps its own selection
+state and writes the changed steps in its own directory. See
 `shared_steps` in the trial report and `forked_from` on each reused attempt
 in `graph.json`. Keep the campaign directory together because the other
 graphs may still reference an earlier trial's artifacts.

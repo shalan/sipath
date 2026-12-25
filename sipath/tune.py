@@ -166,6 +166,7 @@ class Campaign:
         flow, items, cfg = designfile.prepare(self.design, str(wd), overrides=changes,
                                               resume=resume and (wd / "graph.json").is_file(), **options)
         self.active = flow
+        names = []  # the steps whose results every trial can share
         try:
             if self.stopped.is_set():
                 raise StepCancelled("tuning cancelled")
@@ -173,13 +174,13 @@ class Campaign:
             if stage:
                 items = stage.prefix(items)
             skipped = "no earlier source trial"
-            if isinstance(flow, Flow) and self._prefix_source is not None:
-                names = []
+            if isinstance(flow, Flow):
                 for name, _, _, item in items:
                     if name in changes or item.get("keep", 1) > 1 or item.get("adapt"):
                         break
                     names.append(name)
-                skipped = flow.seed_prefix(self._prefix_source, names)
+                if self._prefix_source is not None:
+                    skipped = flow.seed_prefix(self._prefix_source, names)
             # Keep the reason even when the first attempted step fails.
             if skipped and isinstance(flow, Flow):
                 row.setdefault("sharing_skipped", skipped)
@@ -211,9 +212,11 @@ class Campaign:
             flow.close()
             # A timeout or step failure leaves earlier selections intact.
             # A trial that had to rebuild the prefix can replace a damaged
-            # source. Never chain borrowed attempts through another trial.
+            # source, and one that ran the common steps its source stopped
+            # before has more to offer. A trial that only borrowed adds nothing.
             if (isinstance(flow, Flow) and flow.head is not None and not self.stopped.is_set()
-                    and not any(a.forked_from for a in flow.attempts)):
+                    and (not any(a.forked_from for a in flow.attempts)
+                         or any((a := flow.result(n)) and not a.forked_from for n in names))):
                 self._prefix_source = flow
 
     def run(self, resume=False):
