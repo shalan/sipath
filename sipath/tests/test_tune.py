@@ -624,9 +624,44 @@ class FeedbackTests(Fixture):
         self.assertEqual(job.evaluate.call_count, 2)
         self.assertEqual(sampler.tell.call_count, 8)
 
+    def test_stage_keeps_distinct_parameters_and_records_duplicates_on_replay(self):
+        # The second distinct candidate looks worse at placement, but wins after extraction.
+        for keep in (2, 3):
+            with self.subTest(keep=keep):
+                self.wd = self.root / f"keep-{keep}"
+                spec = search(backend="random", max_trials=3, space={"place.density": [0.7, 0.8]},
+                              stages=[dict(through="place", objectives={"place.wns": "max"}, keep=keep)])
+                reports = []
+                for resume in (False, True):
+                    calls = []
+                    def evaluate(row, resume, stage=None):
+                        density = row["params"]["place.density"]
+                        calls.append((row["id"], bool(stage)))
+                        scores = {"place.wns": density} if stage else {"extract.wns": 1 - density}
+                        return dict(row, status="feasible", metrics=scores)
+
+                    job = self.job(spec)
+                    job.evaluate = evaluate
+                    sampler = Mock(version="test")
+                    sampler.ask.side_effect = [{"place.density": v} for v in (0.8, 0.8, 0.7)]
+                    job.sampler = lambda: sampler
+                    report = job.run(resume)
+                    reports.append(report)
+                    self.assertEqual(report["winner"], 3)
+                    self.assertEqual(calls, [(1, True), (3, True), (1, False), (3, False)])
+                    self.assertEqual(sampler.tell.call_count, 3)
+                    first, repeat, other = (r["stages"][0] for r in report["trials"])
+                    self.assertEqual([first["decision"], repeat["decision"], other["decision"]],
+                                     ["promoted", "pruned", "promoted"])
+                    self.assertEqual(repeat["metrics"], first["metrics"])
+                    self.assertEqual(repeat["reused_from"], 1)
+                    self.assertIn("duplicate", repeat["reason"])
+                self.assertEqual(reports[0], reports[1])
+
     def test_duplicate_stages_never_supply_final_measurements(self):
-        job = self.job(search(backend="random", space={"place.density": [0.5]},
-                              stages=[dict(through="place", objectives={"place.wns": "max"}, keep=2)]))
+        # An identical point can still earn a place in a later batch.
+        job = self.job(search(backend="random", space={"place.density": [0.5]}, batch_size=1,
+                              stages=[dict(through="place", objectives={"place.wns": "max"}, keep=1)]))
         calls = []
         def evaluate(r, resume, stage=None):
             calls.append(bool(stage))

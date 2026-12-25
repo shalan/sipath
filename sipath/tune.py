@@ -249,7 +249,7 @@ class Campaign:
                 self._check_stop()
                 row.update(status="running", through=stage.through if stage else None)
                 save()
-                key = (row["through"], tuple(sorted(row["params"].items())))
+                key = (row["through"], space.point_key(row["params"]))
                 try:
                     # Keep stage-local evidence on failure as well as success.
                     trial = dict(row) if stage else row

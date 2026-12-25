@@ -181,10 +181,14 @@ objectives. A poor early estimate can prune the eventual best design.
 If every finalist fails required checks, there is no winner.
 
 By default a staged campaign shortlists across `max_trials`. Set
-`batch_size` to run several smaller groups. The `keep` count applies per
-group, including a short final group. Samplers receive outcomes after
-each group. Use multiple groups for feedback-driven sampling. Without
-stages the sampler gets feedback after each trial.
+`batch_size` to run several smaller groups. Each group, including a short
+final group, promotes up to `keep` **distinct parameter sets**. For example,
+with `keep: 2` and eligible densities 0.8, 0.8 and 0.7, the first 0.8 and the
+0.7 advance. The repeated 0.8 is pruned. Its stage record retains the
+measurements and `reused_from` trial ID. The same point can compete again
+in a later group. Samplers receive outcomes after each group. Use multiple
+groups for feedback-driven sampling. Without stages the sampler gets
+feedback after each trial.
 
 ## Agent control
 

@@ -122,6 +122,11 @@ def sampled(axes, seed):
                else rng.uniform(axis.low, axis.high) for name, axis in axes.items()}
 
 
+def point_key(point):
+    """The same validated parameters identify a measurement and a promotion slot."""
+    return tuple(sorted(point.items()))
+
+
 def overrides(point, steps):
     """Preserve explicitly configured parameters on the tuned steps."""
     out = {}

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from . import tune_goals
+from . import tune_goals, tune_space
 
 
 @dataclass(frozen=True)
@@ -25,7 +25,20 @@ class Stage:
                     execution=row.get("execution"), verification=row.get("verification"))
 
     def promote(self, candidates):
-        promoted = {r["id"] for r in tune_goals.ranked(candidates, self.goals)[:self.keep]}
+        # A cached observation may come from an earlier batch. Only compare
+        # eligible proposals competing for places in this batch.
+        first = {}
+        promoted = set()
+        for row in tune_goals.ranked(candidates, self.goals):
+            key = tune_space.point_key(row["params"])
+            if key in first:
+                row.setdefault("reused_from", first[key])
+                row["reason"] = f"duplicate of trial {first[key]} at {self.through}"
+                continue
+            first[key] = row["id"]
+            if len(promoted) < self.keep:
+                promoted.add(row["id"])
+
         for r in candidates:
             # Stage measurements cannot double as final measurements.
             if r["id"] in promoted:
