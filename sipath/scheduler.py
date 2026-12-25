@@ -570,6 +570,9 @@ class Flow:
         self.session_factory = session_factory
         self.config = config or Config()
         self.provenance = dict(provenance or {})
+        if self.provenance.get("harness") or self.provenance.get("blackbox_models"):
+            # A fork still reads the original run's prepared files.
+            self.provenance.setdefault("prepared_root", self.workdir)
         self._external: dict[str, Attempt] = {}  # read-only ancestry, outside this run's selections and budget
         self.attempts: list[Attempt] = []
         self.steps: dict[str, StepRun] = {}
@@ -1482,21 +1485,29 @@ class Flow:
             log.warning("cannot establish attempt inputs for checkpoint reuse: %s", exc)
             return None
 
-    def seed_prefix(self, source: "Flow", names: list[str]) -> None:
+    def seed_prefix(self, source: "Flow", names: list[str]) -> str | None:
         """Offer an independent trial the source's single-selection prefix.
 
         Unlike fork(), this imports the recorded step fingerprints. The
         caller replays the normal plan from its root, so _recorded still
         checks the implementation, options, parent and scoring policy.
-        Existing runs always resume their own graphs.
+        Return a reason if no steps were offered. Existing runs always
+        resume their own graphs.
         """
         from copy import deepcopy
 
         self._check_owner()
-        if (self.attempts or self.steps or self._external or self.config.strict_reproducibility
-                or source.workdir == self.workdir or source.inputs["digest"] != self.inputs["digest"]
-                or any(self.inputs.get(k) for k in ("unverified_rtl", "unverified_sdc", "unverified_decks"))):
-            return
+        if self.config.strict_reproducibility:
+            return "strict reproducibility"
+        if self.inputs.get("unverified_rtl") or self.inputs.get("unverified_sdc"):
+            return "unverified RTL or SDC dependencies"
+        if source.inputs["digest"] != self.inputs["digest"]:
+            return "; ".join(fp_mod.changes(source.inputs, self.inputs)) or "input identities differ"
+        if not names:
+            return "no common steps before tuning or branching"
+        if self.attempts or self.steps or self._external or source.workdir == self.workdir:
+            return "resuming this trial's own graph"
+        reason = "no eligible single selection in the source trial"
         prefix, parent = [], None
         for name in names:
             run = source.steps.get(name)
@@ -1507,15 +1518,22 @@ class Flow:
             if (a.parent is not parent or a.status != "selected" or a.forked_from or a.retry_of
                     or not a.fingerprint or not a.artifacts):
                 break
+            # Match resume: the deck may read more files than we traced.
+            # Neither its check nor any descendant can be borrowed.
+            if self.inputs.get("unverified_decks") and _ran_checks(a):
+                reason = f"{name} used an unverified rule deck"
+                break
             prefix.append(run)
             parent = a
         if not prefix:
-            return
+            return reason
         try:
+            if "prepared_root" in source.provenance:
+                source.verify_active_inputs()
             self.verify_active_inputs(parent, publishing=True)
         except StepFailed as exc:
             log.warning("cannot share prefix from %s: %s", source.workdir, exc)
-            return
+            return str(exc)
         if self.runner is not None:
             self.runner.mount(source.workdir)
         # One copy preserves identity across parent links. No mutable

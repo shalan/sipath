@@ -656,6 +656,101 @@ class FeedbackTests(Fixture):
             self.assertFalse(self.job(search(backend="optuna")).warnings)
 
 
+class PreparedInputTests(Fixture):
+    def flow(self, name, *, harness=False, model=False, deck=None, template=None):
+        from types import SimpleNamespace
+        from sipath import Design, Flow, demo
+        from sipath.design import Macro
+        from sipath.harness import get
+        from sipath.tests.common import sky130hd
+        wd = self.root / name
+        wd.mkdir()
+        pdk = sky130hd("/p")
+        if deck:
+            pdk.signoff["drc_deck"] = str(deck)
+        design = Design("fake", "openframe_project_wrapper", "x.v", "x.sdc", "macro", floorplan_def="x.def")
+        prov = {}
+        if harness:
+            design.harness = "openframe"
+            frame = get("openframe")
+            prov["harness"] = frame.apply(design, SimpleNamespace(name="sky130A", site="unithd"), str(wd))
+        if template:
+            path = wd / template
+            path.write_text("same")
+            design.floorplan_def = str(path)
+        if model:
+            path = wd / "models" / "unit.lib"
+            path.parent.mkdir()
+            path.write_text("unit")
+            design.macros = [Macro("u", "unit.lef", lib=str(path))]
+            prov["blackbox_models"] = {"u": {"lib": str(path)}}
+        flow = Flow(design, pdk, str(wd), demo.fake_factory(), validate_inputs=False, provenance=prov)
+        self.addCleanup(flow.close)
+        return flow
+
+    def test_openframe_shares_but_checks_prepared_files_and_keeps_real_paths(self):
+        from sipath import demo
+        a, b = (self.flow(n, harness=True, model=True) for n in ("a", "b"))
+        self.assertEqual(a.inputs["digest"], b.inputs["digest"])
+        self.assertNotEqual(a.design.floorplan_def, b.design.floorplan_def)
+        self.assertEqual(b.provenance["harness"]["floorplan_def"], b.design.floorplan_def)
+        fn = demo.fake_step(delay=0)
+        selected = a.step("initial", fn).selected
+        b.seed_prefix(a, ["initial"])
+        self.assertEqual(b.step("initial", fn).selected.checkpoint, selected.checkpoint)
+        fork = a.fork(selected, str(self.root / "fork"))
+        self.addCleanup(fork.close)
+        self.assertEqual(a.inputs["digest"], fork.inputs["digest"])
+        with Path(a.design.floorplan_def).open("a") as f:
+            f.write("# changed\n")
+        c = self.flow("c", harness=True, model=True)
+        c.seed_prefix(a, ["initial"])
+        self.assertFalse(c.attempts)
+        Path(c.design.macros[0].lib).write_text("modified")
+        with self.assertRaisesRegex(StepFailed, "unit.lib changed"):
+            c.verify_active_inputs()
+
+    def test_failed_stage_reports_why_no_steps_were_shared(self):
+        from sipath import demo
+
+        def limited(design, wd, overrides, resume):
+            flow = self.flow(wd)
+            flow.config.max_attempts = 1
+            items = [(s, s, demo.fake_step(delay=0), dict(step=s, **overrides.get(s, {})))
+                     for s in ("place", "extract", "last")]
+            return flow, items, flow.config
+
+        stage = dict(through="extract", keep=1, objectives={"extract.wns": "max"})
+        with patch.object(designfile, "prepare", limited):
+            a, b = self.job(search(stages=[stage])).run()["trials"]
+        self.assertEqual([a["status"], b["status"]], ["failed", "failed"])
+        self.assertEqual(a["stages"][0]["execution"], "budget")
+        self.assertIn("no earlier", a["sharing_skipped"])
+        self.assertTrue(b["sharing_skipped"])
+
+    def test_user_paths_keep_their_identity(self):
+        a, b = (self.flow(n, template="user.def") for n in ("a", "b"))
+        self.assertNotEqual(a.inputs["digest"], b.inputs["digest"])
+
+    def test_unverified_deck_stops_before_the_check_even_under_an_alias(self):
+        from sipath import demo
+        deck = self.root / "audit.drc"
+        deck.write_text('m = ENV["RULES"]\n')
+        a, b = (self.flow(n, deck=deck) for n in ("a", "b"))
+        self.assertTrue(a.inputs["unverified_decks"])
+        fn = demo.fake_step(delay=0)
+        layout = a.step("initial", fn).selected
+        check = a.step("audit", fn, parent=layout).selected
+        check.metrics["signoff_pass"] = 1
+        a.step("later", fn, parent=check)
+        b.seed_prefix(a, ["initial", "audit", "later"])
+        self.assertEqual(list(b.steps), ["initial"])
+        reused = b.step("initial", fn).selected
+        self.assertEqual(reused.checkpoint, layout.checkpoint)
+        repeated = b.step("audit", fn, parent=reused).selected
+        self.assertNotEqual(repeated.checkpoint, check.checkpoint)
+
+
 class SharedPrefixTests(Fixture):
     def prepare(self, design, wd, overrides, resume):
         from sipath import Design, Flow, demo
@@ -719,7 +814,8 @@ class SharedPrefixTests(Fixture):
         self.strict = True
         with patch.object(designfile, "prepare", self.prepare):
             job = self.job()
-            job.run()
+            result = job.run()
+            self.assertIn("strict", result["trials"][1]["sharing_skipped"])
             job.run(resume=True)
         self.assertTrue(all("forked_from" not in a for a in self.graph(2)))
 
