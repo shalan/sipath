@@ -208,6 +208,44 @@ def code_identity() -> dict:
     return dict(_CODE)
 
 
+def _prepared_identity(design, files, prov):
+    """Give only SiPath-generated inputs a stable name across trial directories.
+
+    Keep the live design and provenance absolute for tools. The caller passes
+    private copies of the file hashes and top-level provenance for hashing.
+    """
+    root = prov.pop("prepared_root", None)
+    if not root:
+        return design
+    names = {}
+
+    def local(path):
+        if (not isinstance(path, str) or not files.get(path)
+                or not path.startswith(root + os.sep)
+                or not os.path.realpath(path).startswith(os.path.realpath(root) + os.sep)):
+            return path
+        names[path] = "@workdir/" + os.path.relpath(path, root)
+        return names[path]
+
+    identity = dataclasses.asdict(design)
+    harness = prov.get("harness") or {}
+    if harness.get("floorplan_def") == design.floorplan_def and design.floorplan_def:
+        name = local(design.floorplan_def)
+        identity["floorplan_def"] = name
+        prov["harness"] = dict(harness, floorplan_def=name)
+    models = prov.get("blackbox_models")
+    if models:
+        prov["blackbox_models"] = dict(models)
+        for macro in identity["macros"]:
+            inst, lib = macro["inst"], macro["lib"]
+            if inst in models and models[inst].get("lib") == lib:
+                macro["lib"] = local(lib)
+                prov["blackbox_models"][inst] = dict(models[inst], lib=macro["lib"])
+    for path, name in names.items():
+        files[name] = files.pop(path)
+    return identity
+
+
 def inputs(design, pdk, config=None, provenance: dict | None = None, *, allow_missing_sdc=False) -> dict:
     """The run's description: {design, files, pdk, tools, config, digest}."""
     from .sdc import dependencies
@@ -231,8 +269,9 @@ def inputs(design, pdk, config=None, provenance: dict | None = None, *, allow_mi
         plugins[name] = file_hash(f) if f else None
     adapters = supply_adapter_code(design)
     cfg = config.to_dict() if hasattr(config, "to_dict") else dict(config or {})
+    design_identity = _prepared_identity(design, file_hashes, prov)
     out = {
-        "design": digest(design),
+        "design": digest(design_identity),
         "files": file_hashes,
         "pdk": {"name": getattr(pdk, "name", None), "description": digest(pdk),
                 "release": prov.get("pdk_release")},
