@@ -710,6 +710,24 @@ class PreparedInputTests(Fixture):
         with self.assertRaisesRegex(StepFailed, "unit.lib changed"):
             c.verify_active_inputs()
 
+    def test_failed_stage_reports_why_no_steps_were_shared(self):
+        from sipath import demo
+
+        def limited(design, wd, overrides, resume):
+            flow = self.flow(wd)
+            flow.config.max_attempts = 1
+            items = [(s, s, demo.fake_step(delay=0), dict(step=s, **overrides.get(s, {})))
+                     for s in ("place", "extract", "last")]
+            return flow, items, flow.config
+
+        stage = dict(through="extract", keep=1, objectives={"extract.wns": "max"})
+        with patch.object(designfile, "prepare", limited):
+            a, b = self.job(search(stages=[stage])).run()["trials"]
+        self.assertEqual([a["status"], b["status"]], ["failed", "failed"])
+        self.assertEqual(a["stages"][0]["execution"], "budget")
+        self.assertIn("no earlier", a["sharing_skipped"])
+        self.assertTrue(b["sharing_skipped"])
+
     def test_user_paths_keep_their_identity(self):
         a, b = (self.flow(n, template="user.def") for n in ("a", "b"))
         self.assertNotEqual(a.inputs["digest"], b.inputs["digest"])

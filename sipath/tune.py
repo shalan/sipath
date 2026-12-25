@@ -180,6 +180,9 @@ class Campaign:
                         break
                     names.append(name)
                 skipped = flow.seed_prefix(self._prefix_source, names)
+            # Keep the reason even when the first attempted step fails.
+            if skipped and isinstance(flow, Flow):
+                row.setdefault("sharing_skipped", skipped)
             designfile.run_items(flow, items, cfg)
             if isinstance(flow, Flow):
                 if self._prefix_source is None or flow.workdir == self._prefix_source.workdir:
@@ -189,7 +192,7 @@ class Campaign:
                 if row["shared_steps"]:
                     row.pop("sharing_skipped", None)
                 else:
-                    row.setdefault("sharing_skipped", skipped or "step revalidation required a rerun")
+                    row.setdefault("sharing_skipped", "step revalidation required a rerun")
             v = _verification(flow, items, plan)
             row.update(metrics=_metrics(flow, items), execution=v["execution"], verification=v["verification"],
                        scope=_scope(v))
@@ -248,6 +251,8 @@ class Campaign:
                 save()
                 key = (row["through"], tuple(sorted(row["params"].items())))
                 try:
+                    # Keep stage-local evidence on failure as well as success.
+                    trial = dict(row) if stage else row
                     # A promoted trial reopens its own graph. Resume the entire
                     # prefix so normal input and checkpoint validation applies.
                     if key in self._observations:
@@ -256,16 +261,16 @@ class Campaign:
                         if not result.get("shared_steps"):
                             result["sharing_skipped"] = f"reused measurements from trial {origin}"
                     elif stage:
-                        result = self.evaluate(dict(row), resume, stage=stage)
+                        result = self.evaluate(trial, resume, stage=stage)
                     else:
-                        result = self.evaluate(row, resume)
+                        result = self.evaluate(trial, resume)
                 except StepCancelled:
                     raise
                 except BudgetExceeded as exc:
                     # This scheduler invocation belongs to one candidate.
-                    result = dict(row, status="failed", execution="budget", reason=str(exc))
+                    result = dict(trial, status="failed", execution="budget", reason=str(exc))
                 except StepFailed as exc:
-                    result = dict(row, status="failed", reason=str(exc))
+                    result = dict(trial, status="failed", reason=str(exc))
                 if key not in self._observations and result["status"] in ("feasible", "ineligible"):
                     fields = ("directory", "metrics", "execution", "verification", "scope", "status", "reason", "shared_steps")
                     evidence = {k: result[k] for k in fields if k in result}
