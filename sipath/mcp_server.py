@@ -39,6 +39,7 @@ import time
 import traceback
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 
 from . import heatmap, scores, steps
 from .tools.openroad import tcl
@@ -137,7 +138,7 @@ TOOLS = [
                           "background": {"type": "boolean"}},
                          ["run_id", "parent", "ops"])},
     {"name": "close_run", "description": "Release an idle run and its workspace without deleting artifacts. "
-     "After inspecting a trial, close it before resuming the parent campaign.",
+     "Wait for jobs and checkpoint inspections to finish before closing a trial and resuming its campaign.",
      "inputSchema": _obj({"run_id": {"type": "string"}}, ["run_id"])},
     {"name": "start_tuning",
      "description": "Tune a design file or example using the sipath tune specification. Background by default. "
@@ -467,6 +468,8 @@ class Server:
             job = self.jobs.get(run.get("job"))
             if job and job["status"] == "running":
                 raise ToolError(f"run {run_id} is busy with job {job['id']}")
+            if run.get("inspections"):
+                raise ToolError(f"run {run_id} is busy with a checkpoint inspection")
             run["flow"].close()
             del self.runs[run_id]
         return {"run_id": run_id, "closed": True}
@@ -738,47 +741,57 @@ class Server:
             out.update(bins_returned=min(len(found), 2500), bin_values=found[:2500])
         return out
 
+    @contextmanager
     def _ckpt(self, run_id, attempt):
-        flow = self._run(run_id)["flow"]
-        a = self._attempt(flow, attempt)
-        if not a.checkpoint:
-            raise ToolError(f"attempt {attempt} has no checkpoint (status {a.status})")
-        return flow, a
+        # Serialize admission with close_run, but never hold the server lock
+        # while a renderer or OpenROAD is running.
+        with self._lock:
+            run = self._run(run_id)
+            flow = run["flow"]
+            a = self._attempt(flow, attempt)
+            if not a.checkpoint:
+                raise ToolError(f"attempt {attempt} has no checkpoint (status {a.status})")
+            run["inspections"] = run.get("inspections", 0) + 1
+        try:
+            yield flow, a
+        finally:
+            with self._lock:
+                run["inspections"] -= 1
 
     def draw_checkpoint(self, run_id, attempt, ring_only=False):
         from .viz import draw
-        flow, a = self._ckpt(run_id, attempt)
-        out = os.path.join(flow.workdir, "_pictures", f"{a.id}{'_ring' if ring_only else ''}.svg")
-        os.makedirs(os.path.dirname(out), exist_ok=True)
-        return draw(a.checkpoint, out, flow.runner, ring_only=ring_only)
+        with self._ckpt(run_id, attempt) as (flow, a):
+            out = os.path.join(flow.workdir, "_pictures", f"{a.id}{'_ring' if ring_only else ''}.svg")
+            os.makedirs(os.path.dirname(out), exist_ok=True)
+            return draw(a.checkpoint, out, flow.runner, ring_only=ring_only)
 
     def render_checkpoint(self, run_id, attempt, area=None, resolution=None):
         from .viz import render
-        flow, a = self._ckpt(run_id, attempt)
-        out = os.path.join(flow.workdir, "_pictures", f"{a.id}.png")
-        os.makedirs(os.path.dirname(out), exist_ok=True)
-        try:
-            return render(a.checkpoint, out, flow.runner, tuple(area) if area else None, resolution)
-        except RuntimeError as e:
-            raise ToolError(str(e)) from e
+        with self._ckpt(run_id, attempt) as (flow, a):
+            out = os.path.join(flow.workdir, "_pictures", f"{a.id}.png")
+            os.makedirs(os.path.dirname(out), exist_ok=True)
+            try:
+                return render(a.checkpoint, out, flow.runner, tuple(area) if area else None, resolution)
+            except RuntimeError as e:
+                raise ToolError(str(e)) from e
 
     def query_checkpoint(self, run_id, attempt, tcl_text):
-        flow, a = self._ckpt(run_id, attempt)
-        qdir = os.path.join(flow.workdir, "_queries", uuid.uuid4().hex[:8])
-        with OpenRoadSession(qdir, flow.runner, timeout=300) as s:
-            s.run(tcl.HELPERS)
-            s.run(tcl.load_checkpoint(flow.pdk, flow.design, a.checkpoint))
-            # read-only: after loading, remove every command that writes files or
-            # reaches the host, so the query cannot alter checkpoints or run programs
-            s.run("foreach c {" + " ".join(QUERY_BLOCKED) + "} { if {[llength [info commands $c]]} { rename $c {} } }")
-            s.run(QUERY_OPEN_GUARD)
-            try:
-                r = s.run(tcl_text)
-            except TclError as e:
-                raise ToolError(f"Tcl error: {e.result}\n{e.transcript[-2000:]}") from e
-            except SessionDied as e:
-                raise ToolError(f"OpenROAD process ended: {e}") from e
-        return {"result": r.value[:20000], "transcript_tail": r.output[-4000:]}
+        with self._ckpt(run_id, attempt) as (flow, a):
+            qdir = os.path.join(flow.workdir, "_queries", uuid.uuid4().hex[:8])
+            with OpenRoadSession(qdir, flow.runner, timeout=300) as s:
+                s.run(tcl.HELPERS)
+                s.run(tcl.load_checkpoint(flow.pdk, flow.design, a.checkpoint))
+                # read-only: after loading, remove every command that writes files or
+                # reaches the host, so the query cannot alter checkpoints or run programs
+                s.run("foreach c {" + " ".join(QUERY_BLOCKED) + "} { if {[llength [info commands $c]]} { rename $c {} } }")
+                s.run(QUERY_OPEN_GUARD)
+                try:
+                    r = s.run(tcl_text)
+                except TclError as e:
+                    raise ToolError(f"Tcl error: {e.result}\n{e.transcript[-2000:]}") from e
+                except SessionDied as e:
+                    raise ToolError(f"OpenROAD process ended: {e}") from e
+            return {"result": r.value[:20000], "transcript_tail": r.output[-4000:]}
 
     # ------------------------------------------------------------ dispatch
     def call(self, name, args, request_id=None, progress_token=None):

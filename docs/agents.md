@@ -180,5 +180,7 @@ trial ends. Progress notifications count completed trials.
 After stopping a study, inspect a candidate with `open_run` on its trial
 directory using `resume: true` and the same design. Call `close_run` with
 its `run_id` to release the directory before `start_tuning` with `resume: true`.
-Closing an idle run keeps its files and completed job history. A busy run
-must finish or be cancelled first.
+Closing an idle run keeps its files and completed job history. Finish or cancel
+active jobs first. While a `draw_checkpoint`, `render_checkpoint` or
+`query_checkpoint` call is in progress, `close_run` reports a busy run.
+Retry after all inspections of that run finish.

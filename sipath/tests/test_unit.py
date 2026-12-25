@@ -9463,6 +9463,65 @@ class WorkdirSafety(unittest.TestCase):
 class McpSafety(unittest.TestCase):
     """Project review, batch 3: the MCP tools validate what they are given and say what they can do."""
 
+    def test_close_waits_for_all_checkpoint_inspections(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+        from sipath import mcp_server, viz
+
+        server = mcp_server.Server()
+        started, finish = [Event(), Event()], [Event(), Event()]
+
+        def hold(i):
+            def inspect(*args, **kwargs):
+                started[i].set()
+                self.assertTrue(finish[i].wait(10))
+            return inspect
+
+        with tempfile.TemporaryDirectory() as td, ThreadPoolExecutor(max_workers=2) as pool, \
+                unittest.mock.patch.object(viz, "draw", side_effect=hold(0)), \
+                unittest.mock.patch.object(viz, "render", side_effect=hold(1)):
+            a = types.SimpleNamespace(id="place.0", checkpoint="place.odb")
+            flow = unittest.mock.Mock(workdir=td, attempts=[a])
+            server.runs["trial"] = {"flow": flow}
+            server.runs["other"] = {"flow": unittest.mock.Mock()}
+            try:
+                drawing = pool.submit(server.draw_checkpoint, "trial", a.id)
+                rendering = pool.submit(server.render_checkpoint, "trial", a.id)
+                self.assertTrue(all(e.wait(5) for e in started))
+                self.assertTrue(server.close_run("other")["closed"])
+                with self.assertRaisesRegex(mcp_server.ToolError, "busy"):
+                    server.close_run("trial")
+                finish[0].set()
+                drawing.result(timeout=5)
+                with self.assertRaisesRegex(mcp_server.ToolError, "busy"):
+                    server.close_run("trial")
+                flow.close.assert_not_called()
+            finally:
+                for event in finish:
+                    event.set()
+            rendering.result(timeout=5)
+            self.assertTrue(server.close_run("trial")["closed"])
+            flow.close.assert_called_once()
+            with self.assertRaisesRegex(mcp_server.ToolError, "unknown run"):
+                server.draw_checkpoint("trial", a.id)
+
+    def test_failed_checkpoint_query_releases_run(self):
+        from sipath import mcp_server
+        server = mcp_server.Server()
+        a = types.SimpleNamespace(id="place.0", checkpoint="place.odb")
+        flow = unittest.mock.Mock(workdir="run", attempts=[a])
+        server.runs["trial"] = {"flow": flow}
+
+        def fail(*args, **kwargs):
+            with self.assertRaisesRegex(mcp_server.ToolError, "busy"):
+                server.close_run("trial")
+            raise RuntimeError("cannot start session")
+
+        with unittest.mock.patch.object(mcp_server, "OpenRoadSession", side_effect=fail), \
+                self.assertRaisesRegex(RuntimeError, "cannot start session"):
+            server.query_checkpoint("trial", a.id, "expr 1")
+        self.assertTrue(server.close_run("trial")["closed"])
+
     def test_checkpoint_tools_use_each_runs_configured_runner(self):
         from sipath import mcp_server, viz
         s = mcp_server.Server()
