@@ -168,3 +168,17 @@ The completed job summary and `tuning_results` include `winner_scope` with
 execution and verification status, check statuses and required flags, omissions
 and notes. A partial flow can win with omitted checks. If no trial qualifies,
 the scope is null.
+
+### Watching and inspecting live trials
+
+`tuning_results` pages include all proposals issued so far, including
+pending trials. `count` counts those proposals. A running row's `through`
+names the current endpoint, or is null for the final flow. Read
+`job_status.events` for trial starts, measurements, stage decisions and
+trial ends. Progress notifications count completed trials.
+
+After stopping a study, inspect a candidate with `open_run` on its trial
+directory using `resume: true` and the same design. Call `close_run` with
+its `run_id` to release the directory before `start_tuning` with `resume: true`.
+Closing an idle run keeps its files and completed job history. A busy run
+must finish or be cancelled first.

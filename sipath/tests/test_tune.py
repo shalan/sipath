@@ -442,3 +442,81 @@ class PriorityTests(Fixture):
     def test_no_scope_without_winner(self):
         job = self.simulate(lambda _: {"extract.wns": None})
         self.assertIsNone(job.run()["winner_scope"])
+
+
+class LiveProgressTests(Fixture):
+    def test_interrupted_stage_keeps_measurements_and_pending_state(self):
+        import threading
+        from sipath.mcp_server import Server
+        from sipath.scheduler import StepCancelled
+        job = Server()
+        waiting = threading.Event()
+        spec = search(max_trials=3, stages=[dict(through="place", keep=1, objectives={"place.wns": "max"})])
+        def evaluate(campaign, row, resume, stage=None):
+            if row["id"] == 2:
+                waiting.set()
+                self.assertTrue(campaign.stopped.wait(5))
+                raise StepCancelled("second candidate stopped")
+            return dict(row, metrics={"place.wns": 3.1}, verification="omitted", status="feasible")
+        with patch.object(tune.Campaign, "evaluate", evaluate):
+            jid = job.start_tuning("gcd8", spec, str(self.wd))["job_id"]
+            self.assertTrue(waiting.wait(5))
+            page = job.tuning_results(jid)
+            self.assertEqual(page["count"], 3)
+            self.assertEqual([r["status"] for r in page["trials"]], ["awaiting promotion", "running", "pending"])
+            self.assertNotIn("winner", page)
+            self.assertEqual(self.report()["trials"], page["trials"])
+            self.assertTrue(any(e.get("through") == "place" and e["event"] == "stage"
+                                for e in job.job_status(jid)["events"]))
+            self.assertEqual(job.cancel_job(jid)["status"], "cancelled")
+        first, second, third = self.report()["trials"]
+        self.assertEqual(first["stages"][0]["metrics"]["place.wns"], 3.1)
+        self.assertEqual(second["reason"], "second candidate stopped")
+        self.assertNotIn("reason", first)
+        self.assertNotIn("reason", third)
+        self.assertEqual(third["status"], "pending")
+        self.assertEqual(page["trials"][1]["status"], "running")
+
+    def test_error_reaches_the_published_trials(self):
+        from sipath.mcp_server import Server
+        def evaluate(campaign, row, resume, stage=None):
+            if row["id"] == 2:
+                raise ValueError("bad measurement")
+            return dict(row, metrics={"extract.wns": 1}, status="feasible")
+        server = Server()
+        with patch.object(tune.Campaign, "evaluate", evaluate):
+            job = server.start_tuning("gcd8", search(), str(self.wd))["job_id"]
+            server.jobs[job]["thread"].join(5)
+        page = server.tuning_results(job)
+        self.assertEqual(page["status"], "failed")
+        self.assertEqual([r["status"] for r in page["trials"]], ["feasible", "error"])
+        self.assertEqual(self.report()["trials"], page["trials"])
+
+    def test_decisions_and_close_inspected_trial_before_resume(self):
+        from sipath.mcp_server import Server, ToolError
+        server = Server()
+        spec = search(stages=[dict(through="place", keep=1, objectives={"place.wns": "max"})])
+        def evaluate(campaign, row, resume, stage=None):
+            return dict(row, metrics={"place.wns": 1, "extract.wns": 2}, status="feasible")
+        with patch.object(tune.Campaign, "evaluate", evaluate):
+            first = server.start_tuning("gcd8", spec, str(self.wd), background=False)
+            jid = first["job_id"]
+            events = server.job_status(jid)["events"]
+            self.assertEqual({e["status"] for e in events if e["event"] == "stage"},
+                             {"awaiting promotion", "pruned", "promoted"})
+            trial = Mock(workdir=str(self.wd / "trial-0001"))
+            server.runs["inspect"] = dict(flow=trial, job="busy")
+            server.jobs["busy"] = dict(status="running", id="busy")
+            with self.assertRaisesRegex(ToolError, "busy"):
+                server.close_run("inspect")
+            trial.close.assert_not_called()
+            server.jobs["busy"]["status"] = "done"
+            with self.assertRaisesRegex(ToolError, "overlaps"):
+                server.start_tuning("gcd8", spec, str(self.wd), resume=True)
+            self.assertTrue(server.call("close_run", {"run_id": "inspect"})["closed"])
+            trial.close.assert_called_once()
+            with self.assertRaisesRegex(ToolError, "unknown"):
+                server.close_run("inspect")
+            again = server.start_tuning("gcd8", spec, str(self.wd), resume=True, background=False)
+            self.assertEqual(first["winner"], again["winner"])
+            self.assertEqual(server.tuning_results(jid)["count"], 2)

@@ -146,7 +146,10 @@ stages:
 
 Each stage uses a prefix of the real design flow and its own objectives
 and optional constraints. It ranks eligible trials in objective order and
-records each decision under `stages`. A boundary must precede the last
+writes each measurement under `stages` before starting the next candidate.
+A provisional `awaiting promotion` record becomes a promotion or prune decision.
+On interruption only the active trial gets the stop reason. Waiting trials
+keep their evidence and untouched proposals stay pending. A boundary must precede the last
 step, advance beyond the prior boundary and leave any existing bounded
 search intact. The engine applies the same scheduler resume checks to
 promoted trials as on an interrupted run. A stale checkpoint can force
