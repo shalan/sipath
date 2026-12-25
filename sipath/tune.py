@@ -181,6 +181,10 @@ class Campaign:
                     names.append(name)
                 if self._prefix_source is not None:
                     skipped = flow.seed_prefix(self._prefix_source, names)
+                if any(r.selected.forked_from and r.selected.input_digest != flow.inputs["digest"]
+                       for r in flow.steps.values()):
+                    # This trial had shared steps. An edit since then makes them run again.
+                    skipped = "shared steps are out of date: " + "; ".join(flow.input_changes)
             # Keep the reason even when the first attempted step fails.
             if skipped and isinstance(flow, Flow):
                 row.setdefault("sharing_skipped", skipped)
