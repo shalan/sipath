@@ -78,7 +78,8 @@ class LiveRtl(unittest.TestCase):
         self.assertFalse(result["baseline"]["eligible"])
         self.assertEqual(result["baseline"]["drc"], route.outputs["route_drc_rejection"])
         self.assertEqual(result["trials"][0]["blockages"], fork["provenance"]["forked_from"]["route_feedback"]["blockages"])
-        self.assertTrue(1 <= len(result["trials"]) <= 2)
+        self.assertEqual(result["max_trials"], 3)
+        self.assertTrue(1 <= len(result["trials"]) <= 3)
         qualified = []
         for trial in result["trials"]:
             graph = _read_json(os.path.join(dest, trial["name"], "graph.json"))
