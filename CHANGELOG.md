@@ -37,6 +37,12 @@ includes them.
 - **Forks of harness runs** — A fork of a run with a harness or black-box
   models can now be closed, reopened and continued. Its next step used to
   fail because the generated files are in another directory.
+- **Detailed-route feedback** — `feedback_bins` in `route_digital` records
+  vias and DRC markers per core tile. `route_feedback.retry` then
+  [repeats the placement](docs/flow.md#retrying-placement-with-detailed-route-feedback)
+  in a fork, with partial blockages on the worst tiles. This is experimental
+  and available only from Python. On `gcd8` it did not do better than
+  blockages on random tiles.
 - **IHP transistor-layer fill** — The Activ and GatPoly filler no longer
   always starts its raster at (0, 0). It uses KLayout's `auto_origin` where
   that fits more squares. Small dies that missed the 35% Activ minimum

@@ -634,6 +634,17 @@ intact. Extend both candidates through the same extraction and signoff
 steps before choosing a result. A via hotspot alone does not establish
 a routing problem.
 
+Continue the trial with more steps on the open run, for example
+`trial.step("route_repair", steps.route_repair, parent=trial.head)` after
+`from sipath import steps`. A forked run cannot be continued with the design
+file and `--resume`.
+
+Any change to the placement moves the timing of a small design, so compare
+the trial with other placement seeds before crediting the feedback. `gcd8`
+routes without violations. Over eight starting placements its setup slack
+after routing changed by −235 to +227 ps with `limit=2` (+15 ps on average),
+and by −261 to +284 ps with two random tiles instead (+27 ps).
+
 ## Adaptive rounds
 - A flow item's `adapt: {rounds: N, ...}` turns what a step's selected
   attempt measured into new attempts of the same step. Each round asks the
