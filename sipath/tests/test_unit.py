@@ -12251,6 +12251,46 @@ class ResumeAndCancel(unittest.TestCase):
                     path.write_text("initial")
                     self.assertEqual(original["digest"], fingerprint.inputs(d, p, allow_missing_sdc=True)["digest"])
 
+    def test_technology_identity_ignores_folders_but_not_contents(self):
+        """#625: the same PDK in another folder is the same technology. The run's digest still names the folder."""
+        from pathlib import Path
+        from sipath import fingerprint
+        with tempfile.TemporaryDirectory() as td:
+            def install(name, deck="rules"):
+                root = Path(td, name)
+                root.mkdir()
+                p = sky130hd("/container/platforms")
+                p.release = {"family": "sky130", "tree": str(root)}
+                (root / "audit.drc").write_text(deck)
+                (root / "cells.lib").write_text("cells")
+                p.signoff["drc_deck"], p.liberty = str(root / "audit.drc"), str(root / "cells.lib")
+                p.sram = {"ram": {"lef": str(root / "not_installed.lef")}}
+                return p
+
+            def run(p, version="1", **release):
+                return fingerprint.inputs(Design("block", "block", "x.v", None, "macro"), p, None, {
+                    "pdk_release": dict(p.release, version=version, **release)}, allow_missing_sdc=True)
+
+            def technology(p, *args, **kw):
+                return run(p, *args, **kw)["pdk"]["technology"]
+            here, there = install("here"), install("there")
+            self.assertEqual(technology(here), technology(there))
+            self.assertEqual(technology(here), technology(here, locked="2", match=False))
+            self.assertNotEqual(run(here)["digest"], run(there)["digest"])
+            self.assertNotEqual(technology(here), technology(there, "2"))
+            self.assertNotEqual(technology(here), technology(install("edited", deck="other rules")))
+            there.tap_distance += 1
+            self.assertNotEqual(technology(here), technology(there))
+            included = Path(td, "layer.drc")
+            included.write_text("m1")
+            one = fingerprint.technology(here, decks=[str(included)])
+            included.write_text("m2")
+            self.assertNotEqual(one, fingerprint.technology(here, decks=[str(included)]))
+            recorded = run(here)
+            technology_id = recorded["pdk"].pop("technology")
+            self.assertEqual(len(technology_id), 16)
+            self.assertEqual(recorded.pop("digest"), fingerprint.digest(recorded))  # resume compares what it did
+
     def test_a_file_rewritten_without_a_stat_change_is_hashed_again(self):
         """Two quick same-size writes on a filesystem with coarse timestamps leave the stat unchanged: a file
         that changed within the racy window is not cached, so the second content is seen; a settled one is."""

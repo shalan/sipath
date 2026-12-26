@@ -265,7 +265,10 @@ third party. Use only trusted runs.
 `--profile` reads one completed graph, including a prefix ending after
 floorplanning. Its `sipath.profile/v1` document includes the input, process,
 tool and constraint identities and available synthesis and floorplan
-features. Use matching profiles to suggest parameters for a new trial.
+features. The `technology` identity covers the PDK's release, settings and
+file contents. Two checkouts or computers with the same PDK get the same one,
+wherever it is installed. `inputs` includes file paths and holds only for one
+checkout. Use matching profiles to suggest parameters for a new trial.
 Verify those parameters again on the target. These local exports include
 design identifiers and measurements. Review them before sharing externally.
 

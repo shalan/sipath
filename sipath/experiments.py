@@ -49,7 +49,8 @@ def profile(graph):
             features["macros"] = len(a["outputs"]["macros"])
     sdc = sorted(d for p, d in inputs["files"].items() if d and p.lower().endswith(".sdc"))
     return dict(design=graph["design"], inputs=inputs["digest"], pdk=graph["pdk"],
-                technology=fingerprint.digest(inputs["pdk"]),
+                # An older graph has only the PDK's description with its paths. Its exports stay as they were.
+                technology=inputs["pdk"].get("technology") or fingerprint.digest(inputs["pdk"]),
                 tools=fingerprint.digest([inputs[k] for k in ("tools", "code", "config", "plugin_code")]),
                 constraints=fingerprint.digest([sdc, features.get("synth_period_ns")]), features=features)
 
