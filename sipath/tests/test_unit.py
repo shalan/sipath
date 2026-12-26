@@ -10684,6 +10684,27 @@ class BenchmarkIntegrity(unittest.TestCase):
             row = next(ln for ln in tables.table_fallback().splitlines() if ln.startswith("| alu32"))
         self.assertTrue(row.endswith("| failed: signoff / failed: signoff |"), row)
 
+    def test_paired_route_feedback_controls(self):
+        from bench.route_feedback import controls, summarize
+        report = {"core_um": [10, 20, 90, 60], "bins": 4}
+        arms = [{"max_density": 55}, {"max_density": 60}]
+        boxes = controls(report, arms, 621)
+        self.assertEqual(boxes, controls(report, arms, 621))
+        self.assertEqual([b["max_density"] for b in boxes], [55, 60])
+        self.assertNotEqual(boxes[0]["box"], boxes[1]["box"])
+        for b in boxes:
+            x, y, u, v = b["box"]
+            self.assertTrue(10 <= x < u <= 90 and 20 <= y < v <= 60)
+            self.assertEqual((u - x, v - y), (20, 10))
+        good = dict(execution="completed", verification="passed", markers=5, setup_ns=1.2)
+        result = summarize([dict(baseline=good, feedback=dict(execution="failed", markers=9),
+                                 random=dict(execution="skipped"))])
+        self.assertEqual(result["feedback"]["failed"], 1)
+        self.assertEqual(result["feedback"]["markers"]["mean_delta"], 4)
+        self.assertEqual(result["feedback"]["setup_ns"]["pairs"], 0)
+        self.assertIsNone(result["feedback"]["setup_ns"]["mean_delta"])
+        self.assertEqual(result["random"]["skipped"], 1)
+
     def test_strategy_rows_name_their_code_and_partial_medians(self):
         from unittest import mock
         import tables

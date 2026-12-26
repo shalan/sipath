@@ -1,0 +1,452 @@
+{
+  "design": "uart_fifo",
+  "utilization": 0.6,
+  "rows": [
+    {
+      "density": 0.72,
+      "inputs": "82ba6251f03414e6",
+      "baseline": {
+        "seed": 621,
+        "boxes": [],
+        "stage": "views",
+        "markers": 126,
+        "proposal": [
+          {
+            "box": [
+              42.147499999999994,
+              54.400000000000006,
+              54.05,
+              65.96000000000001
+            ],
+            "max_density": 55
+          },
+          {
+            "box": [
+              89.7575,
+              31.28,
+              101.66,
+              42.84
+            ],
+            "max_density": 55
+          }
+        ],
+        "random": [
+          {
+            "box": [
+              65.9525,
+              8.16,
+              77.85499999999999,
+              19.72
+            ],
+            "max_density": 55
+          },
+          {
+            "box": [
+              65.9525,
+              65.96000000000001,
+              77.85499999999999,
+              77.52
+            ],
+            "max_density": 55
+          }
+        ],
+        "routed_drc": 0,
+        "execution": "completed",
+        "verification": "passed",
+        "setup_ns": 12.914540913329438,
+        "hold_ns": 0.10063111739842763,
+        "area_um2": 6471.2064
+      },
+      "feedback": {
+        "seed": 621,
+        "boxes": [
+          {
+            "box": [
+              42.147499999999994,
+              54.400000000000006,
+              54.05,
+              65.96000000000001
+            ],
+            "max_density": 55
+          },
+          {
+            "box": [
+              89.7575,
+              31.28,
+              101.66,
+              42.84
+            ],
+            "max_density": 55
+          }
+        ],
+        "stage": "views",
+        "markers": 183,
+        "routed_drc": 0,
+        "execution": "completed",
+        "verification": "passed",
+        "setup_ns": 12.91152288297394,
+        "hold_ns": 0.09926310054879436,
+        "area_um2": 6482.4672
+      },
+      "random": {
+        "seed": 621,
+        "boxes": [
+          {
+            "box": [
+              65.9525,
+              8.16,
+              77.85499999999999,
+              19.72
+            ],
+            "max_density": 55
+          },
+          {
+            "box": [
+              65.9525,
+              65.96000000000001,
+              77.85499999999999,
+              77.52
+            ],
+            "max_density": 55
+          }
+        ],
+        "stage": "views",
+        "markers": 208,
+        "routed_drc": 0,
+        "execution": "completed",
+        "verification": "passed",
+        "setup_ns": 12.954770955987538,
+        "hold_ns": 0.1057143291715882,
+        "area_um2": 6463.6992
+      },
+      "tool_image": "ghcr.io/shalan/sipath-tools@sha256:adf95721a20bbd0f2088ffc8c440780bf373f03687522f2f1e616398435b51bc",
+      "platform": "linux/arm64",
+      "threads": 12,
+      "pdk_release": "8afc8346a57fe1ab7934ba5a6056ea8b43078e71"
+    },
+    {
+      "density": 0.77,
+      "inputs": "82ba6251f03414e6",
+      "baseline": {
+        "seed": 622,
+        "boxes": [],
+        "stage": "views",
+        "markers": 237,
+        "proposal": [
+          {
+            "box": [
+              77.85499999999999,
+              8.16,
+              89.7575,
+              19.72
+            ],
+            "max_density": 55
+          },
+          {
+            "box": [
+              30.245,
+              77.52,
+              42.147499999999994,
+              89.08
+            ],
+            "max_density": 55
+          }
+        ],
+        "random": [
+          {
+            "box": [
+              54.05,
+              65.96000000000001,
+              65.9525,
+              77.52
+            ],
+            "max_density": 55
+          },
+          {
+            "box": [
+              6.44,
+              89.08,
+              18.3425,
+              100.64
+            ],
+            "max_density": 55
+          }
+        ],
+        "routed_drc": 0,
+        "execution": "completed",
+        "verification": "passed",
+        "setup_ns": 13.111748502503387,
+        "hold_ns": 0.10070355945283323,
+        "area_um2": 6476.2112
+      },
+      "feedback": {
+        "seed": 622,
+        "boxes": [
+          {
+            "box": [
+              77.85499999999999,
+              8.16,
+              89.7575,
+              19.72
+            ],
+            "max_density": 55
+          },
+          {
+            "box": [
+              30.245,
+              77.52,
+              42.147499999999994,
+              89.08
+            ],
+            "max_density": 55
+          }
+        ],
+        "stage": "views",
+        "markers": 194,
+        "routed_drc": 0,
+        "execution": "completed",
+        "verification": "passed",
+        "setup_ns": 12.908050993433141,
+        "hold_ns": 0.0993833932169146,
+        "area_um2": 6462.448
+      },
+      "random": {
+        "seed": 622,
+        "boxes": [
+          {
+            "box": [
+              54.05,
+              65.96000000000001,
+              65.9525,
+              77.52
+            ],
+            "max_density": 55
+          },
+          {
+            "box": [
+              6.44,
+              89.08,
+              18.3425,
+              100.64
+            ],
+            "max_density": 55
+          }
+        ],
+        "stage": "views",
+        "markers": 210,
+        "routed_drc": 0,
+        "execution": "completed",
+        "verification": "passed",
+        "setup_ns": 12.98860256112916,
+        "hold_ns": 0.09961243223337243,
+        "area_um2": 6499.984
+      },
+      "tool_image": "ghcr.io/shalan/sipath-tools@sha256:adf95721a20bbd0f2088ffc8c440780bf373f03687522f2f1e616398435b51bc",
+      "platform": "linux/arm64",
+      "threads": 12,
+      "pdk_release": "8afc8346a57fe1ab7934ba5a6056ea8b43078e71"
+    },
+    {
+      "density": 0.82,
+      "inputs": "82ba6251f03414e6",
+      "baseline": {
+        "seed": 623,
+        "boxes": [],
+        "stage": "views",
+        "markers": 271,
+        "proposal": [
+          {
+            "box": [
+              30.245,
+              65.96000000000001,
+              42.147499999999994,
+              77.52
+            ],
+            "max_density": 55
+          },
+          {
+            "box": [
+              54.05,
+              31.28,
+              65.9525,
+              42.84
+            ],
+            "max_density": 55
+          }
+        ],
+        "random": [
+          {
+            "box": [
+              6.44,
+              65.96000000000001,
+              18.3425,
+              77.52
+            ],
+            "max_density": 55
+          },
+          {
+            "box": [
+              77.85499999999999,
+              8.16,
+              89.7575,
+              19.72
+            ],
+            "max_density": 55
+          }
+        ],
+        "routed_drc": 0,
+        "execution": "completed",
+        "verification": "passed",
+        "setup_ns": 13.16235069304009,
+        "hold_ns": 0.10124695812760437,
+        "area_um2": 6464.9504
+      },
+      "feedback": {
+        "seed": 623,
+        "boxes": [
+          {
+            "box": [
+              30.245,
+              65.96000000000001,
+              42.147499999999994,
+              77.52
+            ],
+            "max_density": 55
+          },
+          {
+            "box": [
+              54.05,
+              31.28,
+              65.9525,
+              42.84
+            ],
+            "max_density": 55
+          }
+        ],
+        "stage": "views",
+        "markers": 266,
+        "routed_drc": 0,
+        "execution": "completed",
+        "verification": "passed",
+        "setup_ns": 12.99484645559624,
+        "hold_ns": 0.10305040445981042,
+        "area_um2": 6511.2448
+      },
+      "random": {
+        "seed": 623,
+        "boxes": [
+          {
+            "box": [
+              6.44,
+              65.96000000000001,
+              18.3425,
+              77.52
+            ],
+            "max_density": 55
+          },
+          {
+            "box": [
+              77.85499999999999,
+              8.16,
+              89.7575,
+              19.72
+            ],
+            "max_density": 55
+          }
+        ],
+        "stage": "views",
+        "markers": 294,
+        "routed_drc": 0,
+        "execution": "completed",
+        "verification": "passed",
+        "setup_ns": 12.74057961859175,
+        "hold_ns": 0.1024348967975505,
+        "area_um2": 6504.9888
+      },
+      "tool_image": "ghcr.io/shalan/sipath-tools@sha256:adf95721a20bbd0f2088ffc8c440780bf373f03687522f2f1e616398435b51bc",
+      "platform": "linux/arm64",
+      "threads": 12,
+      "pdk_release": "8afc8346a57fe1ab7934ba5a6056ea8b43078e71"
+    }
+  ],
+  "summary": {
+    "baseline": {
+      "starts": 3,
+      "verified": 3,
+      "failed": 0,
+      "skipped": 0,
+      "markers": {
+        "pairs": 3,
+        "mean_delta": 0,
+        "median_delta": 0
+      },
+      "setup_ns": {
+        "pairs": 3,
+        "mean_delta": 0.0,
+        "median_delta": 0.0
+      },
+      "hold_ns": {
+        "pairs": 3,
+        "mean_delta": 0.0,
+        "median_delta": 0.0
+      },
+      "area_um2": {
+        "pairs": 3,
+        "mean_delta": 0.0,
+        "median_delta": 0.0
+      }
+    },
+    "feedback": {
+      "starts": 3,
+      "verified": 3,
+      "failed": 0,
+      "skipped": 0,
+      "markers": {
+        "pairs": 3,
+        "mean_delta": 3,
+        "median_delta": -5
+      },
+      "setup_ns": {
+        "pairs": 3,
+        "mean_delta": -0.12473992562319698,
+        "median_delta": -0.16750423744384868
+      },
+      "hold_ns": {
+        "pairs": 3,
+        "mean_delta": -0.00029491225111528036,
+        "median_delta": -0.0013201662359186295
+      },
+      "area_um2": {
+        "pairs": 3,
+        "mean_delta": 14.59733333333376,
+        "median_delta": 11.260800000000017
+      }
+    },
+    "random": {
+      "starts": 3,
+      "verified": 3,
+      "failed": 0,
+      "skipped": 0,
+      "markers": {
+        "pairs": 3,
+        "mean_delta": 26,
+        "median_delta": 23
+      },
+      "setup_ns": {
+        "pairs": 3,
+        "mean_delta": -0.16822899105482195,
+        "median_delta": -0.12314594137422752
+      },
+      "hold_ns": {
+        "pairs": 3,
+        "mean_delta": 0.0017266744078819664,
+        "median_delta": 0.0011879386699461258
+      },
+      "area_um2": {
+        "pairs": 3,
+        "mean_delta": 18.76800000000033,
+        "median_delta": 23.772800000000643
+      }
+    }
+  }
+}
