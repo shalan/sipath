@@ -18,6 +18,7 @@ from __future__ import annotations
 import glob
 import html
 import json
+import math
 import os
 
 from . import heatmap, convergence, verdict
@@ -40,6 +41,30 @@ def _fmt(v) -> str:
     if isinstance(v, float):
         return f"{v:.4g}"
     return str(v)
+
+
+def _sta_slacks(metrics: dict) -> dict:
+    """Signoff's setup and hold per corner. An empty group means STA ran but found no finite slack."""
+    result = {}
+    for k, v in metrics.items():
+        if k.startswith(("sta_wns_", "sta_tns_", "sta_whs_")):
+            _, key, corner = k.split("_", 2)
+            corners = result.setdefault(key, {})
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v):
+                corners[corner] = v
+    return result
+
+
+def _step_metrics(metrics: dict) -> str:
+    sta = _sta_slacks(metrics)
+    fields = []
+    for k in KEY_METRICS:
+        if k in sta:
+            fields.append(f"{k} {_fmt(min(sta[k].values())) if sta[k] else 'unavailable'}")
+        elif k in metrics:
+            estimate = k in ("wns", "whs", "tns") and metrics.get("parasitics") == "placement"
+            fields.append(f"{k} {_fmt(metrics[k])}" + (" (placement estimate)" if estimate else ""))
+    return ", ".join(fields)
 
 
 def collect(workdir: str, g: dict | None = None) -> dict:
@@ -164,8 +189,7 @@ def markdown(workdir: str, r: dict) -> str:
     for s in r["steps"]:
         sel = s["sel"]
         ok = sum(1 for a in s["attempts"] if a.get("status") in ("selected", "ok", "rejected"))
-        mets = sel.get("metrics", {}) if sel else {}
-        key = ", ".join(f"{k} {_fmt(mets[k])}" for k in KEY_METRICS if k in mets)
+        key = _step_metrics(sel.get("metrics") or {}) if sel else ""
         mark = "" if not s["selected"] or s["on_chain"] else " (branch)"
         out.append(f"| {s['name']} | {ok}/{len(s['attempts'])} | {s['selected'] or 'none'}{mark} | "
                    f"{_fmt(sel.get('seconds')) if sel else '-'} | {key or '-'} |")
@@ -357,28 +381,67 @@ NAMES = {"insts": "design__instance__count", "std_util": "design__instance__util
          "antenna_max_ratio": "antenna__max_ratio"}
 
 
+def _group(values: dict, name: str) -> dict:
+    """A timing quantity with its entire corner set."""
+    return {k: v for k, v in values.items() if k == name or k.startswith(name + "__corner:")}
+
+
+def _replace_slack(target: dict, name: str, values: dict) -> None:
+    """Replace a slack and its entire corner set together, including when a layout edit invalidates it."""
+    for key in _group(target, name):
+        del target[key]
+    target.update(values)
+
+
+def _extracted(metrics: dict, named: dict) -> dict:
+    """The timing quantities in ``named`` (METRICS2.1 names) if the attempt measured them on extracted parasitics.
+    An empty group: measured, without a finite value."""
+    if metrics.get("parasitics") != "rcx":
+        return {}
+    return {NAMES[k]: _group(named, NAMES[k]) for k in ("wns", "tns", "whs") if k in metrics}
+
+
+def _signed_off(metrics: dict) -> dict:
+    """Signoff's timing quantities in METRICS2.1 names: the worst corner and each corner."""
+    sta, result = _sta_slacks(metrics), {}
+    if "wns" in sta and "tns" not in sta:  # recorded before signoff kept it: known only when setup is met
+        sta["tns"] = {c: 0.0 for c in sta["wns"]} if min(sta["wns"].values(), default=-1) >= 0 else {}
+    for k, corners in sta.items():
+        result[NAMES[k]] = {f"{NAMES[k]}__corner:{c}": v for c, v in corners.items()}
+        if corners:
+            result[NAMES[k]][NAMES[k]] = min(corners.values())
+    return result
+
+
 def metrics2(g: dict, verification: dict | None = None) -> dict:
     """The selected chain's metrics in METRICS2.1 names: ``<stage>__<category>__<metric>`` for every step
     (ORFS's stages; a later step of the same stage wins), then the last value of each without the stage prefix
-    (LibreLane's final metrics; synthesis's estimates only with their prefix). Per-corner setup slack as ``timing__setup__ws__corner:<corner>``, runtime as
+    (LibreLane's final metrics; synthesis's estimates only with their prefix). Timing measured on the current
+    layout takes precedence over the placement estimates that read-only steps record: signoff's, else the
+    extraction's. Per-corner setup slack as ``timing__setup__ws__corner:<corner>``, runtime as
     ``runtime__total`` (seconds), LVS as ``design__lvs_error__count``, heatmaps as ``heatmap__<map>__<stat>``."""
     from .scheduler import run_chain
     out, final = {"flow__name": "sipath", "design__name": g.get("design")}, {}
+    measured = {}  # timing quantity -> (stage, values) on this layout, even through read-only steps
     for a in run_chain(g):  # the result's chain: a branch's selections are not the run's metrics
+        if measured and verdict._modifies(a):
+            for base in measured:
+                _replace_slack(final, base, {})
+            measured.clear()
         name = a["step"].split("@")[0]
         stage = STAGES.get(name, name)
         vals = {}
-        for k, v in (a.get("metrics") or {}).items():
+        metrics = a.get("metrics") or {}
+        for k, v in metrics.items():
             if isinstance(v, bool) or not isinstance(v, (int, float)):
                 if k == "lvs_match" and isinstance(v, bool):
                     vals["design__lvs_error__count"] = 0 if v else 1
                 continue
             if k in NAMES:
                 vals[NAMES[k]] = v
-            elif k.startswith(("wns_", "sta_wns_")):
-                vals[f"timing__setup__ws__corner:{k.split('wns_', 1)[1]}"] = v
-            elif k.startswith(("whs_", "sta_whs_")):
-                vals[f"timing__hold__ws__corner:{k.split('whs_', 1)[1]}"] = v
+            elif k.startswith(("wns_", "whs_")):
+                key, corner = k.split("_", 1)
+                vals[f"{NAMES[key]}__corner:{corner}"] = v
             elif k.startswith("power_total_w_"):
                 vals[f"power__total__corner:{k[len('power_total_w_'):]}"] = v
             elif k.startswith("heatmap_"):
@@ -389,15 +452,17 @@ def metrics2(g: dict, verification: dict | None = None) -> dict:
         if a.get("seconds") is not None:
             vals["runtime__total"] = a["seconds"]
         out.update({f"{stage}__{k}": v for k, v in vals.items()})
+        for base, values in _extracted(metrics, vals).items():
+            measured.setdefault(base, (stage, values))  # a later one (ppa) may cover fewer corners than signoff
+        for base, values in _signed_off(metrics).items():
+            measured[base] = (stage, values)
+        for base, (source, values) in measured.items():
+            if source == stage:
+                _replace_slack(out, f"{stage}__{base}", {f"{stage}__{k}": v for k, v in values.items()})
         if stage != "synth":  # final values describe the layout, not synthesis's estimates
             final.update(vals)
-        sta = {k: v for k, v in (a.get("metrics") or {}).items() if k.startswith(("sta_wns_", "sta_whs_"))
-               and isinstance(v, (int, float)) and not isinstance(v, bool)}
-        if sta:  # signoff's STA (extracted parasitics, every corner) is the final slack, not the head's estimate
-            for kind, key in (("setup", "sta_wns_"), ("hold", "sta_whs_")):
-                vs = [v for k, v in sta.items() if k.startswith(key)]
-                if vs:
-                    final[f"timing__{kind}__ws"] = min(vs)
+    for base, (_, values) in measured.items():
+        _replace_slack(final, base, values)
     out.update(final)
     v = verdict.verify(g, require_digests=True) if verification is None else verification
     if v:  # SiPath's own: METRICS2.1 has no verdict

@@ -9,6 +9,12 @@ development snapshots. The dates below refer to merges on `main`.
 The following changes are recorded by commit until a tagged release
 includes them.
 
+- **Final timing in `metrics.json`** — `timing__setup__ws`,
+  `timing__setup__tns` and `timing__hold__ws` now come from signoff, or from
+  the extraction if signoff did not check timing. A view export or a check
+  such as `drc` could replace them with placement estimates. The step table
+  labels those estimates. To correct an existing run, use
+  `python3 -m sipath report <run-directory>`.
 - **Density headroom** — Signoff now gives each layer's density limits and,
   outside them, the missing or excess area (`density.layers` in
   `signoff.json`). The run report shows the headroom, also for a failed

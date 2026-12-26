@@ -5162,6 +5162,106 @@ class Metrics2(unittest.TestCase):
         self.assertNotIn("design__instance__area", m)  # synthesis's estimate keeps its prefix
         self.assertEqual(m["finish__runtime__total"], 9.0)
 
+    def test_view_export_preserves_signed_off_slacks_in_regenerated_reports(self):
+        import csv
+        from pathlib import Path
+        from sipath import report
+        # Put the estimates last to catch reliance on JSON key order. The losing branch has better timing.
+        g = {"design": "d", "head": "views.0", "steps": {"signoff": {"selected": "signoff.0"},
+                                                           "views": {"selected": "views.0"}}, "attempts": [
+            {"id": "signoff.0", "step": "signoff", "status": "selected", "parent": None,
+             "metrics": {"sta_wns_ss": -0.12, "sta_wns_tt": 0.6, "sta_whs_ff": -0.04, "sta_whs_tt": 0.5,
+                         "wns_ss": 0.3, "whs_ff": 0.1, "wns": 0.3, "whs": 0.1}},
+            {"id": "views.0", "step": "views", "status": "selected", "parent": "signoff.0",
+             "metrics": {"wns": 0.4, "whs": 0.2, "wns_ss": 0.4, "whs_ff": 0.2, "parasitics": "placement"}},
+            {"id": "signoff.1", "step": "signoff", "status": "rejected", "parent": None,
+             "metrics": {"sta_wns_ss": 3, "sta_whs_ff": 2}}]}
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _write_json(root / "graph.json", g)
+            report.write(td)
+            self.assertEqual(_read_json(root / "graph.json"), g)
+            with (root / "metrics.csv").open(newline="") as f:
+                csv_metrics = dict(csv.reader(f))
+            for m in (_read_json(root / "metrics.json"), csv_metrics):
+                for prefix in ("", "finish__"):
+                    self.assertEqual(float(m[prefix + "timing__setup__ws"]), -0.12)
+                    self.assertEqual(float(m[prefix + "timing__hold__ws"]), -0.04)
+                    self.assertEqual(float(m[prefix + "timing__setup__ws__corner:ss"]), -0.12)
+                    self.assertEqual(float(m[prefix + "timing__hold__ws__corner:ff"]), -0.04)
+                self.assertEqual(float(m["views__timing__setup__ws"]), 0.4)
+            for name in ("report.md", "report.html"):
+                page = (root / name).read_text()
+                self.assertIn("wns -0.12", page)
+                self.assertIn("wns 0.4 (placement estimate)", page)
+
+    def test_current_layout_and_latest_timing_control_final_slack(self):
+        from sipath import report
+        attempts = [{"id": "a", "step": "timing", "metrics": {"sta_wns_old": -1, "sta_whs_ff": 0.2}},
+                    {"id": "b", "step": "recheck", "parent": "a", "outputs": {"check_only": "timing"},
+                     "metrics": {"sta_wns_ss": 0.1, "sta_wns_tt": None, "sta_wns_bad": False}},
+                    {"id": "c", "step": "export@place.2", "parent": "b", "modifies_layout": False,
+                     "metrics": {"wns": 0.9, "whs": 0.8, "wns_tt": 0.7}},
+                    {"id": "d", "step": "views", "parent": "c", "kind": "eco", "metrics": {"wns": -0.3}},
+                    {"id": "e", "step": "signoff", "parent": "d", "metrics": {"sta_wns_ss": -0.4}}]
+
+        def at(head):
+            return report.metrics2({"attempts": attempts, "head": head})
+
+        m = at("c")
+        self.assertEqual((m["timing__setup__ws"], m["timing__hold__ws"]), (0.1, 0.2))
+        self.assertEqual([k for k in m if k.startswith("timing__setup__ws__")], ["timing__setup__ws__corner:ss"])
+        m = at("d")
+        self.assertEqual(m["timing__setup__ws"], -0.3)
+        self.assertNotIn("timing__hold__ws", m)
+        self.assertNotIn("timing__setup__ws__corner:ss", m)
+        self.assertEqual(at("e")["timing__setup__ws"], -0.4)
+
+    def test_missing_signoff_slack_does_not_publish_estimated_slack(self):
+        from sipath import report
+        g = {"head": "v", "attempts": [
+            {"id": "s", "step": "signoff", "metrics": {"wns": 1, "sta_wns_ss": None, "sta_wns_tt": float("nan")}},
+            {"id": "v", "step": "views", "parent": "s", "metrics": {"wns": 2, "wns_ss": 3, "whs": 0.1}}]}
+        m = report.metrics2(g)
+        self.assertNotIn("finish__timing__setup__ws", m)
+        self.assertNotIn("timing__setup__ws", m)
+        self.assertNotIn("timing__setup__ws__corner:ss", m)
+        self.assertEqual(m["timing__hold__ws"], 0.1)  # no hold STA was recorded
+
+    def test_extracted_timing_survives_checks_without_sta(self):
+        from sipath import report
+        extract = {"id": "x", "step": "extract", "metrics": {
+            "parasitics": "rcx", "wns": -0.2, "tns": -0.5, "whs": 0.1, "wns_ss": -0.2, "wns_tt": 0.4, "whs_ss": 0.1}}
+        estimate = {"parasitics": "placement", "wns": 0.3, "tns": 0.0, "whs": 0.2, "wns_ss": 0.3, "wns_ff": 0.9}
+        drc = {"id": "d", "step": "drc", "parent": "x", "outputs": {"check_only": "drc"}, "metrics": estimate}
+        fill = {"id": "f", "step": "fill", "parent": "d", "metrics": estimate}
+        m = report.metrics2({"head": "d", "attempts": [extract, drc]})
+        self.assertEqual({k: v for k, v in m.items() if k.startswith("timing__")},
+                         {"timing__setup__ws": -0.2, "timing__setup__tns": -0.5, "timing__hold__ws": 0.1,
+                          "timing__setup__ws__corner:ss": -0.2, "timing__setup__ws__corner:tt": 0.4,
+                          "timing__hold__ws__corner:ss": 0.1})
+        self.assertEqual(m["drc__timing__setup__ws"], 0.3)  # the estimate keeps its prefix
+        m = report.metrics2({"head": "f", "attempts": [extract, drc, fill]})  # an edit: only the estimate is left
+        self.assertEqual((m["timing__setup__ws"], m["timing__setup__tns"]), (0.3, 0.0))
+
+    def test_signoff_total_slack_and_corners_outlast_later_analyses(self):
+        from sipath import report
+        extract = {"id": "x", "step": "extract", "metrics": {"parasitics": "rcx", "wns": 0.1, "tns": 0.0, "whs": 0.1}}
+        ppa = {"id": "p", "step": "ppa", "parent": "s", "metrics": {
+            "parasitics": "rcx", "wns": 0.8, "tns": 0.0, "whs": 0.3, "wns_tt": 0.8}}
+        for sta, tns in (({"sta_wns_ss": -0.2, "sta_wns_tt": 0.4, "sta_tns_ss": -0.7, "sta_tns_tt": 0.0}, -0.7),
+                         ({"sta_wns_ss": -0.2, "sta_wns_tt": 0.4}, None),  # recorded before signoff kept it
+                         ({"sta_wns_ss": 0.2, "sta_wns_tt": 0.4}, 0.0)):
+            with self.subTest(sta=sta):
+                signoff = {"id": "s", "step": "signoff", "parent": "x", "outputs": {"check_only": "signoff"},
+                           "metrics": dict(sta, sta_whs_ss=0.05, parasitics="placement", wns=0.5, tns=0.0, whs=0.6)}
+                m = report.metrics2({"head": "p", "attempts": [extract, signoff, ppa]})
+                for prefix in ("", "finish__"):
+                    self.assertEqual(m[prefix + "timing__setup__ws"], sta["sta_wns_ss"])
+                    self.assertEqual(m[prefix + "timing__hold__ws"], 0.05)
+                    self.assertEqual(m.get(prefix + "timing__setup__tns"), tns)
+                    self.assertEqual(m.get(prefix + "timing__setup__tns__corner:ss"), tns)
+
 
 class SdcDependencies(unittest.TestCase):
     """What a resume must hash for a constraints script, and when it cannot tell (sipath.sdc.dependencies)."""

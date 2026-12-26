@@ -2698,6 +2698,13 @@ class LiveRouteSearchMacro(unittest.TestCase):
         self.assertEqual(set(views["lib"]), {c.name for c in f.pdk.analysis_corners()})
         self.assertTrue(all(os.path.isfile(p) for p in views["lib"].values()))
         self.assertEqual(f.verification()["verification"], "passed", f.verification())
+        # Exporting views and resuming must preserve the actual STA values, including non-worst corners.
+        corners = _read_json(f.result("signoff").outputs["signoff"])["timing"]["corners"]
+        metrics = _read_json(os.path.join(f.workdir, "metrics.json"))
+        for base, key in (("timing__setup__ws", "wns"), ("timing__setup__tns", "tns"), ("timing__hold__ws", "whs")):
+            self.assertEqual(metrics[base], min(row[key] for row in corners.values()))
+            for corner, row in corners.items():
+                self.assertEqual(metrics[f"{base}__corner:{corner}"], row[key])
 
 
 @LIVE
