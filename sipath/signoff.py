@@ -33,6 +33,7 @@ import re
 import time
 import xml.etree.ElementTree as ET
 
+from .density import density_layers, density_outside
 from .lef import lef_macro, lef_macros, lef_pin_shorts  # noqa: F401 (re-exported)
 from .tools import klayout, magic
 from .tools.openroad import tcl
@@ -508,7 +509,8 @@ def density(ctx, gds: str) -> dict:
     """The PDK's metal density deck (signoff.density_deck) on the GDS: its
     markers fail the check for a top-level layout (die, harness wrapper,
     is_core); for an embedded macro they are reported only (the rule is the
-    chip's). The per-layer densities it logs are reported."""
+    chip's). The per-layer densities it logs are reported, with each layer's
+    limits and areas where they are known (density_layers)."""
     so = _cfg(ctx)
     rpt = ctx.path("density.lyrdb")
     log = run_tool(ctx, ["klayout", "-b", "-r", so["density_deck"], "-rd", f"input={gds}",
@@ -523,7 +525,9 @@ def density(ctx, gds: str) -> dict:
     # IHP's deck: "<layer>  Density % = <percent>%  [Min = ..., Max = ...]"
     dens.update({m.group(1): round(float(m.group(2)) / 100, 4)
                  for m in re.finditer(r"(\w+)\s+Density % =\s*(-?[\d.]+)%", text)})
-    return {**parse_lyrdb(rpt, None, ctx.design.top), "report": rpt, "metal_density": dens}
+    total, layers = density_layers(text, so.get("density_limits"))
+    return {**parse_lyrdb(rpt, None, ctx.design.top), "report": rpt, "metal_density": dens,
+            **({"total_area_um2": total} if total else {}), "layers": layers}
 
 
 # ----------------------------------------------------------------- Magic
@@ -1034,6 +1038,21 @@ def timing(ctx, verilog: str, spef_corners: dict | None) -> dict:
         res["reports"] = files
         res.update(design_rule_counts(_View(ctx, s), files["design_rules"],
                                       (ctx.params or {}).get("drv_scope", "core")))
+        policy = (ctx.params or {}).get("timing_policy")
+        if policy is not None:
+            from .corner_policy import compare
+            # Reuse the aggregate report for a single view. On multiple views
+            # explicitly select a scene and retain its raw report for audit.
+            by_corner = res["drv_by_corner"] = {}
+            for index, name in enumerate(corners):
+                report = files["design_rules"]
+                if len(corners) > 1:
+                    report = os.path.join(wd, f"sta_drv_{index}.rpt")
+                    s.run(f"report_check_types {{*}}[::flow_check_type_args {q(name)}] -max_slew -max_capacitance "
+                          f"-max_fanout -violators -no_line_splits > {q(report)}")
+                by_corner[name] = design_rule_counts(_View(ctx, s), report, res["drv_scope"])
+                by_corner[name]["report"] = report
+            res["policy_comparison"] = compare(policy, res)
         # unconstrained endpoints and clock/loop issues
         with open(files["checks"]) as fh:
             checks = fh.read()
@@ -1089,6 +1108,14 @@ def sta_failures(st: dict, checks, expected=None) -> list[str]:
     import math
     out = []
     loops = st.get("timing_loops") or []
+    comparison = st.get("policy_comparison") or {}
+    for item in comparison.get("missing", []):
+        kind = item["check"]
+        affected = ("setup", "hold", "drv") if kind == "spef" else (
+            (kind,) if kind in ("setup", "hold") else ("drv",))
+        for check in affected:
+            if check in checks:
+                out.append(f"{check}: missing {kind} evidence for {item['corner']}")
     if loops and st.get("timing_loops_policy", "fail") != "accept":
         # the levelizer cuts each loop where it first meets it: the numbers in its domain depend on that
         cuts = [lp.get("cut") or lp["pins"][0] for lp in loops]
@@ -1424,8 +1451,9 @@ def run(ctx) -> dict:
         summary["density"] = results["density"]
         summary["density"]["scope"] = "top level" if top_level else "embedded macro: informational"
         if summary["density"]["count"] and top_level:
-            failures.append(f"density: {summary['density']['count']} violations {summary['density']['by_rule']} "
-                            f"(metal density {summary['density']['metal_density']})")
+            off = "; ".join(density_outside(summary["density"]))  # empty: a rule on windows of the die, not all of it
+            failures.append(f"density: {summary['density']['count']} violations {summary['density']['by_rule']}"
+                            + (f": {off}" if off else "") + f" (metal density {summary['density']['metal_density']})")
     if "lvs" in results:
         summary["lvs"] = results["lvs"]
     if "lvs" in summary and not summary["lvs"].get("match"):

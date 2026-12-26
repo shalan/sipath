@@ -8,20 +8,9 @@ A test keeps the declarations in step with the dataclasses they fill
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import replace
 
-
-@dataclass(frozen=True)
-class Field:
-    type: str  # str int number bool path box point dict object list[...] lib
-    doc: str
-    required: bool = False
-    fields: dict | None = None  # for object / list[object]
-    choices: tuple = ()
-
-
-def F(type_, doc, **kw):
-    return Field(type_, doc, **kw)
+from .fields import F, PIN_PLACEMENT, Field, check_object
 
 
 STRAP = {
@@ -29,8 +18,22 @@ STRAP = {
     "width": F("number", "strap width (um)", required=True),
     "pitch": F("number", "strap pitch (um)", required=True),
     "offset": F("number", "offset of the first strap from the grid origin (um)"),
+    "spacing": F("number", "Pair edge gap (um), defaults to tool spacing"),
+    "starts_with": F("str", "First stripe polarity", choices=("POWER", "GROUND")),
 }
 PDN = {
+    "starts_with": F("str", "First grid stripe", choices=("POWER", "GROUND")),
+    "pin_layers": F("list[str]", "Grid pin layers, empty or omitted leaves -pins unset"),
+    "ring_widths": F("point", "Widths (um) in ring_layers order"),
+    "ring_spacings": F("point", "Spacings (um) in ring_layers order"),
+    "ring_offsets": F("point", "Offsets (um) in ring_layers order"),
+    "allow_out_of_die": F("bool", "Allow rings outside the die"),
+    "enable_rails": F("bool", "Add followpin rails (default true)"),
+    "skip_trim": F("bool", "Keep untrimmed PDN geometry"),
+    "extend_to": F("str", "Stripe extent", choices=("core", "core_ring", "boundary")),
+    "macro_halo": F("point", "Horizontal and vertical clearance (um) for boundary macro grids"),
+    "obstructions": F("list[object]", "Block only during grid generation", fields={
+        "layer": F("str", "PDK layer name", required=True), "box": F("box", "Rectangle (um)", required=True)}),
     "rail_layer": F("str", "standard-cell rail layer; default: the PDK's"),
     "rail_width": F("number", "rail width (um); default: the PDK's"),
     "straps": F("list[object]", "core straps, bottom to top; default: the PDK's", fields=STRAP),
@@ -38,7 +41,7 @@ PDN = {
     "rings": F("bool", "core ring (off unless asked)"),
     "ring_connect_to_pads": F("bool", "join the core ring to pad supply pins of the same net"),
     "ring_pad_layers": F("list[str]", "pad pin layers the ring may connect to"),
-    "ring_layers": F("list[str]", "two ring layers (horizontal, vertical); default: the PDK's"),
+    "ring_layers": F("list[str]", "one horizontal and one vertical layer, in either order"),
     "ring_width": F("number", "ring width (um)"),
     "ring_spacing": F("number", "ring spacing (um)"),
     "ring_core_offset": F("number", "ring offset from the core (um)"),
@@ -206,6 +209,16 @@ DESIGN = {
     "floorplan_def": F("path", "macro mode: die, rows and pins (else die or core_utilization, pins placed "
                                 "by the flow)"),
     "die": F("box", "die area (um); die mode, or macro mode without floorplan_def"),
+    "core_margins": F("object", "Independent die insets (um), replaces core_margin", fields={
+        k: F("number", f"{k} inset (um)", required=True) for k in ("bottom", "top", "left", "right")}),
+    "core_area": F("box", "Absolute core rectangle (um) within die, replaces insets"),
+    "row_rules": F("object", "Generated rows only", fields={
+        "additional_sites": F("list[str]", "Additional LEF sites"),
+        "flip_sites": F("list[str]", "Sites starting with the opposite row orientation"),
+        "halo_x": F("number", "Horizontal macro row-cut halo (um)"),
+        "halo_y": F("number", "Vertical macro row-cut halo (um)"),
+        "min_width": F("number", "Minimum row fragment after cuts (um), subject to tap safety"),
+        "obstructions": F("list[box]", "Permanent hard placement blockages (um)")}),
     "core_margin": F("number", "core inset from the die (um)"),
     "core_utilization": F("number", "macro mode without floorplan_def or die: target core utilization (0..1)"),
     "aspect_ratio": F("number", "core height / width with core_utilization (default 1)"),
@@ -240,6 +253,20 @@ DESIGN = {
     "macro_channel": F("number", "space between facing macros (um)"),
     "macro_pin_clearance": F("number", "space in front of macro edges with signal pins (um)"),
     "analog_guard": F("number", "extra space around analog macros (um)"),
+    "clock_min_layer": F("str", "Clock route floor, defaults to PDK within signal range"),
+    "clock_max_layer": F("str", "Clock route ceiling, defaults to signal ceiling"),
+    "routing_obstructions": F("list[object]", "Persistent blockages installed before digital routing", fields={
+        "layer": F("str", "Active routing layer", required=True),
+        "box": F("box", "Rectangle (um)", required=True)}),
+    "digital_ndrs": F("list[object]", "Non-default rules for digital nets", fields={
+        "name": F("str", "Unique rule identifier", required=True),
+        "nets": F("list[str]", "Net names, * matches any substring including bus indices", required=True),
+        "width": F("dict", "Layer to width (um)"), "spacing": F("dict", "Layer to spacing (um)"),
+        "vias": F("list[str]", "Named vias")}),
+    "global_routing": F("object", "Global digital route settings", fields={
+        "macro_extension": F("int", "Extra macro blockage in GCells"),
+        "congestion_iterations": F("int", "Overflow iterations (default 50)"),
+        "allow_congestion": F("bool", "Continue global route on overflow, keep DRC gates")}),
     "layer_adjustments": F("dict", "layer -> global-route capacity reduction (over the PDK's)"),
     "dont_use": F("list[str]", "more cell patterns never used"),
     "allow_excluded": F("list[str]", "PDK-excluded cells used on purpose (waivers)"),
@@ -258,88 +285,46 @@ DESIGN = {
                               "signoff checks, harnesses and extension keys (sipath.registry)"),
     "extensions": F("dict", "plugin namespace -> its settings, checked against the keys the plugin registered"),
     "config": F("object", "run configuration (also SIPATH_* environment, --config)", fields=CONFIG),
+    "pin_placement": F("object", "Macro pin placement or DEF interface checks", fields=PIN_PLACEMENT),
     "inputs": F("object", "generated inputs", fields={"generate": F("str", "module:function that writes them")}),
     "flow": F("list[object]", "steps in order; default: the standard chain", fields=FLOW_STEP),
 }
 
 # design-file key -> dataclass field, where they differ (no difference today)
 FILE_ONLY = {"description", "config", "inputs", "flow", "views", "allow_failed_signoff"}  # not Design fields (views: read into a Macro)
-INTERNAL = {"view_digests", "straps_from_pdk", "rtl_generator", "generator_inputs", "generator_tool"}  # resolved by the flow
-
-
-def _num(v):
-    return isinstance(v, (int, float)) and not isinstance(v, bool)
-
-
-def _check_value(path: str, f: Field, v, errors: list):  # noqa: C901
-    if v is None:
-        return
-    t = f.type
-    ok = True
-    if t in ("str", "path"):
-        ok = isinstance(v, str)
-    elif t == "int":
-        ok = isinstance(v, int) and not isinstance(v, bool)
-    elif t == "number":
-        ok = _num(v)
-    elif t == "bool":
-        ok = isinstance(v, bool)
-    elif t == "dict":
-        ok = isinstance(v, dict)
-    elif t == "box":
-        ok = isinstance(v, (list, tuple)) and len(v) == 4 and all(_num(x) for x in v)
-    elif t == "point":
-        ok = isinstance(v, (list, tuple)) and len(v) == 2 and all(_num(x) for x in v)
-    elif t == "lib":
-        ok = isinstance(v, str) or (isinstance(v, dict) and all(isinstance(x, str) for x in v.values()))
-    elif t == "object":
-        if not isinstance(v, dict):
-            ok = False
-        else:
-            check_object(path, f.fields or {}, v, errors)
-    elif t.startswith("list"):
-        if not isinstance(v, list):
-            ok = False
-        else:
-            item = t[5:-1] if "[" in t else ""
-            for k, x in enumerate(v):
-                sub = f"{path}[{k}]"
-                if item == "object":
-                    if not isinstance(x, dict):
-                        errors.append(f"{sub}: expected a mapping, got {type(x).__name__}")
-                    else:
-                        check_object(sub, f.fields or {}, x, errors)
-                elif item == "pair":
-                    if not (isinstance(x, (list, tuple)) and len(x) == 2 and all(isinstance(y, str) for y in x)):
-                        errors.append(f"{sub}: expected a pair of layer names, got {x!r}")
-                elif item:
-                    _check_value(sub, Field(item, ""), x, errors)
-    if not ok:
-        errors.append(f"{path}: expected {t}, got {type(v).__name__} ({str(v)[:40]})")
-    elif f.choices and isinstance(v, str) and v not in f.choices:
-        errors.append(f"{path}: {v!r} is not one of {list(f.choices)}")
-
-
-def check_object(path: str, spec: dict, data: dict, errors: list):
-    for k in data:
-        if k not in spec:
-            errors.append(f"{path + '.' if path else ''}{k}: unknown key; known: {sorted(spec)}")
-    for k, f in spec.items():
-        if f.required and data.get(k) is None:
-            errors.append(f"{path + '.' if path else ''}{k}: required")
-        if k in data:
-            _check_value(f"{path + '.' if path else ''}{k}", f, data[k], errors)
+INTERNAL = {"view_digests", "straps_from_pdk", "connects_from_pdk", "rtl_generator", "generator_inputs", "generator_tool"}  # resolved by the flow
 
 
 def validate(data: dict, required: bool = True) -> None:
     """Raise ValueError listing every unknown key and wrong type."""
     errors: list = []
-    spec = DESIGN if required else {k: Field(f.type, f.doc, False, f.fields, f.choices) for k, f in DESIGN.items()}
-    check_object("", spec, data, errors)
+    spec = DESIGN if required else {k: replace(f, required=False) for k, f in DESIGN.items()}
+    # The Python API and design files share the pin shape and semantic checks.
+    check_object("", spec, {k: v for k, v in data.items() if k != "pin_placement"}, errors)
+    if data.get("pin_placement") is not None:
+        from .design import check_pin_placement
+        die = None if any(e.startswith("die:") for e in errors) else data.get("die")
+        try:
+            check_pin_placement(data["pin_placement"], data.get("floorplan_def"), data.get("harness"),
+                                data.get("mode", "macro"), die)
+        except ValueError as exc:
+            errors.extend(str(exc).splitlines())
+        except TypeError as exc:
+            errors.append(f"pin_placement: {exc}")
     if data.get("harness"):  # the harness gives the floorplan: a die or floorplan here would be ignored
         for k in ("floorplan_def", "die", "core_utilization"):
             if data.get(k) is not None:
                 errors.append(f"{k}: not allowed with harness (the frame's wrapper template sets it)")
+    if not errors and any(k in data for k in ("core_margin", "core_margins", "core_area", "row_rules")):
+        from .design import Design
+        if sum(data.get(k) is not None for k in ("core_margin", "core_margins", "core_area")) > 1:
+            errors.append("choose one of core_margin, core_margins and core_area")
+        keys = ("die", "core_margin", "core_margins", "core_area", "core_utilization",
+                "floorplan_def", "harness", "row_rules")
+        try:
+            Design("", "", None, "", "macro", **{k: data[k] for k in keys if k in data}).core_geometry()
+        except (TypeError, ValueError) as e:
+            errors.append(f"core geometry: {e}")
     for k, m in enumerate(data.get("macros") or []):
         if isinstance(m, dict) and not m.get("lef") and not m.get("views") and not m.get("sram"):
             errors.append(f"macros[{k}]: lef, views or sram is required")

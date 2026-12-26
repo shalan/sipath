@@ -19,6 +19,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from .corner_policy import policy_error, resolve_policy
+
 from .precheck_inventory import PRECHECK_INVENTORIES, precheck_inventory_error  # noqa: F401 (public API)
 
 def _recipe_choices():
@@ -373,7 +375,7 @@ STEP_PARAMS: dict[str, list[Param]] = {
     ],
     "extract": [
         Param("require_grid_connected", "bool", False, "fail when check_power_grid finds a supply net not "
-              "connected to its terminals"),
+              "connected to its terminals. Always enabled for disabled rails, PDN obstructions or skip_trim"),
         Param("max_analog_coupling_ff", "float", None, "fail when an analog net's coupling to digital nets "
               "(sum, worst corner) exceeds this", unit="fF", min=0),
         Param("max_analog_aggressor_ff", "float", None, "fail when one digital net couples more than this onto "
@@ -423,7 +425,14 @@ _LIBRARY_SLEW = Param("library_slew", "bool", False, "judge slew by the Liberty 
                       "not applied and a set_max_transition left in the SDC fails the check (give signoff a "
                       "signoff_sdc without one)")
 for _step in ("signoff", "timing"):
-    STEP_PARAMS[_step] += [_DRV_SCOPE, _LIBRARY_SLEW]
+    STEP_PARAMS[_step] += [_DRV_SCOPE, _LIBRARY_SLEW,
+        Param("timing_policy", "dict", None, "compare setup, hold, slew, cap and fanout against per-check "
+              "corner glob lists. An empty list means advisory. Native signoff still checks all corners",
+              validate=policy_error)]
+for _step in ("place", "cts", "route_digital", "route_repair"):
+    STEP_PARAMS[_step].append(Param("analysis_corners", "list[str]", None,
+        "ordered optimization corner names for this step, overriding the PDK subset for this attempt only",
+        validate=lambda xs: "provide distinct corner names" if not xs or len(set(xs)) != len(xs) else None))
 # every OpenROAD step (not the tool steps synth and integrate) takes these
 COMMON = (Param("threads", "int", None, "OpenROAD threads for this step's attempts (set_thread_count; signoff: "
                 "also KLayout DRC); unset: the run's threads, shared among the attempts running at once", min=1),)
@@ -484,8 +493,8 @@ def resolve(step: str, given: dict, pdk=None, design=None) -> dict:
     if not decl:
         return dict(given)
     out = {}
-    layers = [given, (getattr(design, "step_defaults", None) or {}).get(step, {}),
-              (getattr(pdk, "step_defaults", None) or {}).get(step, {})]
+    layers = [given, (getattr(design, "step_defaults", None) or {}).get(step) or {},
+              (getattr(pdk, "step_defaults", None) or {}).get(step) or {}]
     for name, p in decl.items():
         for layer in layers:
             if name in layer:
@@ -493,8 +502,29 @@ def resolve(step: str, given: dict, pdk=None, design=None) -> dict:
                 break
         else:
             out[name] = list(p.default) if isinstance(p.default, tuple) else p.default
+    if step == "extract" and getattr(design, "pdn", None) and design.pdn.requires_connectivity():
+        out["require_grid_connected"] = True
     out.update({k: v for k, v in given.items() if k not in decl})
+    if pdk is not None and "analysis_corners" in decl and out["analysis_corners"] is not None:
+        pdk.for_analysis(out["analysis_corners"])  # diagnose typos even in explore mode
+        if getattr(pdk, "explore_only", False):
+            out["analysis_corners"] = list(pdk.optimize_corners)
+    if pdk is not None and "timing_policy" in decl and out["timing_policy"] is not None:
+        resolve_policy(out["timing_policy"], [c.name for c in pdk.signoff_corners()])
     return out
+
+
+def resolve_defaults(pdk, design):
+    """Validate each source against this PDK even if overridden or outside the active chain."""
+    if pdk is None:
+        return
+    for source in (pdk, design):
+        for step, values in (getattr(source, "step_defaults", None) or {}).items():
+            if values and any(key in values for key in ("timing_policy", "analysis_corners")):
+                try:
+                    resolve(step, values, pdk, design)
+                except ValueError as exc:
+                    raise ValueError(f"step_defaults.{step}: {exc}") from exc
 
 
 def step_schema(step: str) -> dict:

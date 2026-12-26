@@ -2,6 +2,10 @@
 
     python3 -m sipath validate          inputs present + scheduler graph rules (FakeSession; no design)
     python3 -m sipath gen-inputs        (re)write sipath/examples/inputs
+    python3 -m sipath import librelane config.json [--analyze | --output design.yaml] [--strict]
+                                      [--resolved resolved.json] [--report report.json|report.html] [--pdk name]
+    python3 -m sipath tune <design.yaml|example> <search.yaml> <workdir> [--config file] [--resume]
+                                      optimize step parameters and write tuning.json
     python3 -m sipath run <design.yaml|dp8|mcu8|ihp_add8> [workdir] [--resume|--fresh] [--explore]
                                       [--snapshots[=all]] [--plan] [--config file] [-v]
                                       real OpenROAD run -> routed DEF + SPEF; --resume continues the
@@ -225,12 +229,22 @@ def _stops():
     return (StepFailed, StepCancelled, BudgetExceeded, MissingPrerequisite, EcoRefused)
 
 
-def _stopped(e: Exception, wd: str) -> int:
+def _graph_version(wd):
+    """Flow.save_graph replaces graph.json atomically, even for identical results."""
+    try:
+        st = os.stat(os.path.join(wd, "graph.json"))
+    except FileNotFoundError:
+        return None
+    return st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size
+
+
+def _stopped(e: Exception, wd: str, previous=None) -> int:
     """A run that stopped (a step failed, a budget ran out, a cancel, a flow that cannot run): one line for
     it, the verdict of what it recorded, and its exit status (verdict.exit_code; 1 when nothing was recorded)."""
     from . import verdict
     print(f"{type(e).__name__}: {e}")
-    if not os.path.isfile(os.path.join(wd, "graph.json")):
+    current = _graph_version(wd)
+    if current is None or current == previous:
         return 1
     v = verdict.verify(_read_graph(wd))
     print("graph:", os.path.join(wd, "graph.json"))
@@ -268,6 +282,14 @@ def _fresh_or_resume(wd: str, opts: dict) -> bool:
 
 def _main(argv) -> int:
     cmd = argv[0]
+    if cmd == "import":
+        from .classic import command
+        pos, opts = options(argv[1:], flags=("--analyze", "--strict"), values=("--output", "--report", "--resolved", "--pdk"))
+        if len(pos) != 2 or pos[0] != "librelane":
+            raise Usage("expected librelane config.json")
+        if "--output" in opts and "--analyze" in opts:
+            raise Usage("--analyze excludes --output")
+        return command(pos[1], opts)
     if cmd == "validate":
         return validate()
     if cmd in ("draw", "render"):
@@ -316,6 +338,12 @@ def _main(argv) -> int:
             if isinstance(v, str) and os.path.isfile(v):
                 print(v)
         return 0
+    if cmd == "tune":
+        from .tune import command
+        args, opts = options(argv[1:], flags=("--resume",), values=("--config",))
+        if len(args) != 3:
+            raise Usage("expected a design file or example name, tuning file and workdir")
+        return command(*args, config_path=opts.get("--config"), resume="--resume" in opts)
     if cmd == "run":
         import logging
         from . import designfile
@@ -344,16 +372,22 @@ def _main(argv) -> int:
         if snapshots:
             run_cfg = run_cfg.replace(snapshots=snapshots)
         if "--plan" in opts:  # what the run would do, nothing run
-            p = designfile.plan(path, wd, run_cfg, explore=explore)
+            try:
+                p = designfile.plan(path, wd, run_cfg, explore=explore)
+            except ValueError as exc:
+                print(f"Cannot plan {name}: {exc}", file=sys.stderr)
+                return 1
             print(designfile.plan_text(p))
             return 1 if p["problems"] else 0
         resume = _fresh_or_resume(wd, opts)
+        previous = _graph_version(wd) if "--fresh" in opts else None
         try:
             flow = designfile.run(path, wd, config=run_cfg, resume=resume, explore=explore)
-        except Exception as e:  # noqa: BLE001
-            if not isinstance(e, _stops()):
-                raise
-            return _stopped(e, wd)
+        except _stops() as exc:  # MissingPrerequisite is also a ValueError.
+            return _stopped(exc, wd, previous)
+        except ValueError as exc:
+            print(f"Cannot run {name}: {exc}", file=sys.stderr)
+            return 1
         last = flow.result()  # the run's head: after a bounded search, the winner's chain
         ppa_md = (last.outputs.get("reports") or {}).get("ppa")
         if ppa_md and os.path.isfile(ppa_md):
@@ -385,12 +419,11 @@ def _main(argv) -> int:
             path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "examples", path + ".yaml")
         wd = args[2] if len(args) > 2 else os.path.join(os.getcwd(), "runs", designfile.load(path)[0].name + "_harden")
         resume = _fresh_or_resume(wd, opts)
+        previous = _graph_version(wd) if "--fresh" in opts else None
         try:
             out = designfile.harden(path, os.path.abspath(args[1]), wd, resume=resume)
-        except Exception as e:  # noqa: BLE001
-            if not isinstance(e, _stops()):
-                raise
-            return _stopped(e, wd)
+        except _stops() as exc:
+            return _stopped(exc, wd, previous)
         print("views:", out)
         from . import verdict
         v = verdict.verify(_read_graph(wd))

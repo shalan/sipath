@@ -204,6 +204,7 @@ the [synthesis sweep on `synth_flow` designs](docs/benchmarks.md#synthesis-bench
 
 | Goal | Where to start |
 |---|---|
+| Tune implementation parameters | [Campaigns, objectives and resume](docs/tuning.md) |
 | Choose a synthesis strategy and interpret equivalence | [Synthesis and proof methods](docs/synthesis.md) |
 | Compare placements, inspect congestion or make an ECO | [Heatmaps](docs/flow.md#heatmaps), [adaptive rounds](docs/flow.md#adaptive-rounds), [sweeps and ECOs](docs/flow.md#sweeps-and-ecos) |
 | Place hard macros and route sensitive analog nets | [Macro placement](docs/examples.md#5-hard-macros-comparing-placers), [analog routing and shields](docs/examples.md#6-analog-nets-guard-shields-coupling-limits) |
@@ -235,6 +236,7 @@ the checks it actually runs.
 | [SiFT](https://github.com/shalan/sift-dft) | Scan, ATPG, routed pattern replay and the `openframe_sift` starter |
 | [Bambu](plugins/bambu/README.md) | C-to-RTL synthesis with a CRC-8 example |
 | [FABulous](plugins/fabulous/README.md) | Hardened eFPGA tiles, fabric assembly and grid checks |
+| [Optuna](plugins/optuna/README.md) | Seeded parameter tuning with feedback from measured trials |
 | [DFFRAM](plugins/dffram/README.md) | Build or import 1RW and 1RW1R RAMs for SKY130 HD and IHP SG13G2 |
 
 Install a plugin into the same Python environment as SiPath, for example
@@ -282,6 +284,7 @@ Run `python3 -m sipath --help` for the full command list. Use
 | Task | Guide |
 |---|---|
 | Start a design | [Introduction](docs/blog/introducing-sipath.md), [notebook](notebooks/sipath_tutorial.ipynb), [17 example flows](docs/examples.md) |
+| Migrate a block | [Import LibreLane Classic JSON](docs/classic.md) |
 | Configure the flow | [Design files](docs/design-files.md), [PDKs and runtimes](docs/pdks-and-runtimes.md), [generated parameter reference](docs/reference.md) |
 | Understand or debug a run | [Troubleshooting](docs/troubleshooting.md), [OpenROAD workarounds](docs/workarounds.md), [flow and metrics](docs/flow.md), [signoff](docs/signoff.md), [limits](docs/limits.md) |
 | Evaluate and extend SiPath | [Benchmarks](docs/benchmarks.md), [testing and CI](docs/testing.md), [modules](docs/modules.md), [agent API](docs/agents.md) |

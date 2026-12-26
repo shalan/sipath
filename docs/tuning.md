@@ -1,0 +1,226 @@
+# Tuning an implementation
+
+A campaign runs the design's own flow for each parameter set. Run from the
+repository root with the same EDA tools and PDK as for `sipath run`.
+
+```sh
+sipath tune sipath/examples/gcd8.yaml bench/tuning/gcd8.yaml runs/gcd-tune
+```
+
+You can use an example name instead of the path. For example,
+`sipath tune gcd8 bench/tuning/gcd8.yaml runs/gcd-tune --config runner.yaml`
+reads runtime settings from your `runner.yaml`. The same precedence as
+`sipath run` applies. Environment variables override file settings and
+the design's `config` section has final precedence.
+
+Progress goes to stderr as each trial or stage finishes. The final
+stdout summary includes winning parameters, verification status, checks
+and omissions. Inspect `tuning.json` for all measurements.
+
+[This search](../bench/tuning/gcd8.yaml) varies placement density and
+maximizes setup slack after extraction. Keys use the step name in the design
+file and a parameter or metric name. Inspect `metrics.json` and the selected
+attempts in `graph.json` of an ordinary run to choose metrics.
+
+```yaml
+max_trials: 3
+space:
+  place.density: [0.55, 0.65, 0.75]
+objectives:
+  extract.wns: max
+```
+
+Grid search visits the Cartesian product in file order (last axis fastest)
+up to `max_trials`. Trials run sequentially. Each retains the design's normal
+parallelism and per-run budgets. A tuned step needs one baseline variant
+without its own sweep or adaptation. Its other parameters survive unchanged.
+[Allowed knobs](../sipath/tune_space.py) cover synthesis, macros, placement,
+CTS, digital routing and repair. Constraints, verification policies and
+resource settings stay outside the search. Set `antenna_repair` in the
+design because disabling it also relaxes the routing antenna limit.
+`macros.placer_seconds` and `macros.placer_budget` also belong in the design.
+You can still vary `antenna_rounds` or the macro placement method.
+
+## Results and restart
+
+Use an empty directory. Each `trial-NNNN/` holds its own graph and reports.
+`tuning.json` records the specification, trial parameters, measurements on
+the selected chain, verification state, failures and winning trial ID.
+Use `min` or `max`. The first trial wins a tie. If a successful evaluation
+lacks an objective or constraint key that no earlier trial recorded, the
+campaign stops and lists the available measurements for that step. Some steps
+record a metric only when it applies. Once one trial has it, a later trial
+without it is disqualified on its own, as is one with a null or non-finite
+value. Failed and inconclusive required checks cannot win. The
+winner inherits the design's verification scope. A flow ending at placement
+does not confer signoff. When driver repair takes several passes, the
+`route_repair` metrics are those of the last pass.
+
+Add `--resume` with the same design path and search specification to recover
+from interruption. SiPath replays proposals and validates the trial graphs
+through normal scheduler resume, so changed inputs can invalidate checkpoints.
+The campaign uses a POSIX advisory lock and atomic report replacement.
+A fresh run refuses an existing campaign. Exit codes are 0 for a winner,
+1 for no eligible trial, 2 for an input or execution error and 3 for
+interruption.
+
+A scheduler `budget_s` or `max_attempts` stop fails the affected candidate.
+The campaign still considers earlier and later feasible trials. Set
+`step_budget_s` to limit one step and allow the scheduler to choose among
+attempts that finished in time. Explicit cancellation stops the campaign.
+
+During resume, `tuning.replay.json` records current progress. Only a
+completed replay atomically replaces `tuning.json`. After cancellation
+or a replay error, the published report still describes the previous
+run. Use the replay file for diagnostics and resume again to revalidate
+the trial graphs. Those graphs may already reflect work from the replay.
+
+## Ranges and sampling
+
+```yaml
+backend: random
+seed: 23
+max_trials: 12
+space:
+  place.seed: {low: 1, high: 8}
+  place.density: {low: 0.45, high: 0.75, step: 0.05}
+  place.timing_driven: [true, false]
+objectives: {extract.wns: max}
+```
+
+Each axis is a list of distinct values or a range. The step parameter
+determines its type. Integer ranges default to stride 1. A real range with
+no stride is continuous and needs a sampling backend. Discrete endpoints
+are inclusive and the stride must divide the interval exactly. The default
+`grid` enumerates lazily, even for very large integer ranges. `random`
+samples independently with replacement using a local seed (default 0).
+Every proposal counts toward `max_trials`. For repeated parameter sets
+the campaign reuses successful measurements at the same stage, links the
+row to the original `directory` and records `reused_from`. Each proposal
+still receives sampler feedback. Failures are retried. A replay starts
+with an empty observation cache and validates checkpoints normally.
+
+A fixed seed and axis order reproduce the parameter sequence. A fixed
+parameter sequence does not guarantee identical EDA measurements.
+
+## Hard constraints and multiple objectives
+
+```yaml
+max_trials: 4
+space:
+  place.density: [0.55, 0.65]
+  place.timing_driven: [true, false]
+objectives:
+  extract.wns: max
+  place.hpwl_um: min
+constraints:
+  extract.wns: {min: 0}
+```
+
+Only trials satisfying every inclusive bound and the design's required
+checks can qualify. A key that no trial has recorded stops the study after a
+successful evaluation. Otherwise a missing or non-finite value disqualifies that trial. The report explains each exclusion. `pareto` lists all feasible
+trial IDs for which no other feasible trial is at least as good on every
+objective and strictly better on one. Tied points stay visible. The winner
+is selected lexicographically in objective order, then by lowest
+trial ID. No feasible trial yields `pareto: []` and `winner: null`.
+For clients that sort keys, write an explicit priority list, for example
+`objectives: [{metric: extract.wns, goal: max}, {metric: place.hpwl_um, goal: min}]`.
+This form also works inside stages. Each metric appears once.
+`winner_scope` records the checks and omissions for the winning chain and
+is null if no trial qualifies.
+
+The tuning bounds filter measured results. They never edit the design SDC.
+
+## Optional samplers
+
+[Install the Optuna plugin](../plugins/optuna/README.md) for `backend: optuna`.
+Its seeded TPE sampler learns from measured objectives and constraints.
+A single staged Optuna batch draws every proposal before feedback. The CLI, MCP and report warn when this happens. Set `batch_size` below `max_trials` to let later groups learn from earlier ones.
+The core package needs only PyYAML for grid and random search.
+A plugin can call `registry.register_tuner(name, factory)` through a
+`sipath.plugins` entry point. The factory receives `(axes, goals, seed)`.
+Its `ask(trial_id)` supplies a complete parameter mapping or `None` to
+stop. Its `tell(row)` receives the evaluated trial with status, metrics
+when available and any failure reason. SiPath validates proposals before
+running tools. A resumed run uses a fresh sampler and replays the sequence.
+
+## Stage promotion and early pruning
+
+```sh
+sipath tune sipath/examples/gcd8.yaml bench/tuning/staged.yaml runs/shortlist
+```
+
+The [staged example](../bench/tuning/staged.yaml) starts with three densities.
+It promotes at most two placements to routing, then at most one extracted
+result to signoff. Add the following stages to the first example.
+
+```yaml
+stages:
+  - through: place
+    keep: 2
+    objectives: {place.wns: max}
+  - through: extract
+    keep: 1
+    objectives: {extract.wns: max}
+```
+
+Each stage uses a prefix of the real design flow and its own objectives
+and optional constraints. It ranks eligible trials in objective order and
+writes each measurement under `stages` before starting the next candidate.
+A provisional `awaiting promotion` record becomes a promotion or prune decision.
+On interruption only the active trial gets the stop reason. Waiting trials
+keep their evidence and untouched proposals stay pending. A boundary must precede the last
+step, advance beyond the prior boundary and leave any existing bounded
+search intact. The engine applies the same scheduler resume checks to
+promoted trials as on an interrupted run. A stale checkpoint can force
+recomputation. Scheduler budgets apply to each invocation.
+
+Only candidates completing the remaining flow compete on the campaign
+objectives. A poor early estimate can prune the eventual best design.
+If every finalist fails required checks, there is no winner.
+
+By default a staged campaign shortlists across `max_trials`. Set
+`batch_size` to run several smaller groups. Each group, including a short
+final group, promotes up to `keep` **distinct parameter sets**. For example,
+with `keep: 2` and eligible densities 0.8, 0.8 and 0.7, the first 0.8 and the
+0.7 advance. The repeated 0.8 is pruned. Its stage record retains the
+measurements and `reused_from` trial ID. The same point can compete again
+in a later group. Samplers receive outcomes after each group. Use multiple
+groups for feedback-driven sampling. Without stages the sampler gets
+feedback after each trial.
+
+## Agent control
+
+[Run the same experiment over MCP](agents.md#running-a-tuning-campaign)
+with `start_tuning`, `job_status`, `tuning_results` and `cancel_job`.
+
+## Sharing work across different candidates
+
+When only placement settings vary, a new trial can read an earlier trial's
+synthesis, floorplan and physical checkpoints. If that trial failed or ran
+out of time, its completed steps can still be reused after validation. Its
+failure stays in the report. If it produced no usable checkpoints, a later
+trial can supply them. If it stopped partway, the next trial runs the missing
+steps and later trials reuse those too. Each trial keeps its own selection
+state and writes the changed steps in its own directory. See
+`shared_steps` in the trial report and `forked_from` on each reused attempt
+in `graph.json`. Keep the campaign directory together because the other
+graphs may still reference an earlier trial's artifacts.
+
+Sharing stops before the earliest tuned step and at a sweep, retry,
+adaptive round or bounded branch. The scheduler checks input identities
+and artifact contents, then applies normal step fingerprint validation
+to the prefix. Existing trials resume from their own recorded graphs.
+When a trial reuses no steps, `sharing_skipped` explains why. If you edit an
+input and resume, it says which input changed.
+
+SiPath compares generated harness DEFs and black-box Liberty models by
+content and path relative to the work directory. Two OpenFrame trials can
+therefore share checkpoints when their prepared files match. User-supplied
+inputs keep their absolute paths. Changes to a prepared file invalidate reuse.
+
+Strict reproducibility or unresolved RTL or SDC dependencies disable
+sharing. When rule deck dependencies cannot be fully determined, as on
+IHP SG13G2, sharing stops before the first signoff check. Each trial runs
+that check and every subsequent step itself.

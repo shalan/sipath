@@ -12,6 +12,29 @@ class LiveRtl(unittest.TestCase):
     """RTL to signoff: Yosys lint + synthesis, a floorplan from the utilization
     with pins placed by the flow, PDK straps scaled to the small core."""
 
+    def test_gcd8_ordered_edges(self):
+        from sipath import designfile
+        from sipath.harness import parse_def_pins
+        wd = _workdir("gcd8_edges")
+        if not KEEP:
+            self.addCleanup(_rmtree, wd)
+        d, spec = designfile.load(os.path.join(os.path.dirname(__file__), "..", "examples", "gcd8.yaml"))
+        groups = [dict(region=edge+":10-65", pins=[f"{bus}[{i}]" for i in range(8)])
+                  for edge, bus in (("top", "result"), ("bottom", "b"), ("left", "a"))]
+        groups.append(dict(region="right:10-65", pins=["clk", "rst_n", "start", "done"]))
+        d.pin_placement = dict(min_distance=3, in_tracks=True, groups=groups)
+        f = designfile.run(d, wd, RUNNER, flow_steps=spec)
+        self.addCleanup(f.close)
+        _, _, pins = parse_def_pins(f.result("signoff").outputs["def_"])
+        rects = {p["name"]: p["rect"] for p in pins}
+        for g in groups:
+            axis = int(g["region"].startswith(("left", "right")))
+            positions = [rects[n][axis] for n in g["pins"]]
+            self.assertEqual(positions, sorted(set(positions)), g)
+        d.pin_placement["annealing"] = True
+        with self.assertRaisesRegex(ValueError, "annealing"):
+            d.resolve(f.pdk)
+
     def test_gcd8_rtl_to_signoff(self):
         from sipath import designfile
         wd = _workdir("gcd8")
@@ -64,6 +87,9 @@ class LiveRtl(unittest.TestCase):
         s = _read_json(f.steps["signoff"].selected.outputs["signoff"])
         self.assertTrue(s["pass"], s["failures"])
         self.assertEqual((s["drc"]["count"], s["lvs"]["match"], s["antenna"]["violations"]), (0, True, 0))
+        # the PDK description's limits are under the names the deck logs, for every layer it logs (#548)
+        self.assertEqual({k: {"max": x.get("max")} for k, x in s["density"]["layers"].items()},
+                         f.pdk.signoff["density_limits"])
         v = _read_json(os.path.join(wd, "graph.json"))["verification"]  # B1.3: what the run established
         self.assertEqual((v["execution"], v["verification"], v["omitted"]), ("completed", "passed", []), v)
         self.assertEqual(v["checks"]["equivalence"]["status"], "passed")
@@ -1445,6 +1471,30 @@ class LiveMcuDie(unittest.TestCase):
 
 
 @LIVE
+@unittest.skipUnless(IHP, "no IHP-Open-PDK ihp-sg13g2 tree ($PDK_ROOT or ~/.ciel)")
+class LiveIhpDigital(unittest.TestCase):
+    def test_wide_digital_routes_clear_fill(self):
+        from sipath import designfile
+        wd = _workdir("ihp_add8_wide")
+        if not KEEP:
+            self.addCleanup(_rmtree, wd)
+        d, spec = designfile.load(os.path.join(os.path.dirname(__file__), "..", "examples", "ihp_add8.yaml"))
+        d.digital_ndrs = [dict(name="WIDE", nets=["a[*]", "*_0*"], vias=["Via2_XX"],
+                               width={"Metal3": 0.4}, spacing={"Metal3": 0.42})]
+        d.global_routing = dict(congestion_iterations=40)
+        f = designfile.run(d, wd, RUNNER, flow_steps=spec)
+        self.addCleanup(f.close)
+        targets = f.result("route_digital").outputs["digital_rule_targets"]["WIDE"]
+        self.assertTrue(set(f"a[{i}]" for i in range(8)).issubset(targets))
+        self.assertFalse(any(n.startswith("clknet_") for n in targets))
+        self.assertGreater(f.result("fill").outputs["fill"]["Metal3"], 0)
+        checks = _read_json(f.result("signoff").outputs["signoff"])
+        self.assertTrue(checks["pass"], checks["failures"])
+        self.assertEqual((checks["drc"]["count"], checks["lvs"]["match"], checks["antenna"]["violations"]),
+                         (0, True, 0))
+
+
+@LIVE
 class LiveIhp(unittest.TestCase):
     """The second PDK end to end: IHP SG13G2 from its description file, the same
     flow code; then a resize ECO checked with the IHP Liberty functions."""
@@ -1504,6 +1554,32 @@ class LiveIhp(unittest.TestCase):
             f.eco("eco_ihp_pins", a, [{"op": "resize", "inst": "u_add.c_4", "master": "sg13g2_o21ai_1"}])
         bad = [x for x in f.attempts if x.step == "eco_ihp_pins"][0]
         self.assertIn("did not happen", bad.error)
+
+    def test_orfs_core_ring_reaches_both_supplies(self):
+        from pathlib import Path
+        from sipath import designfile
+        from sipath.tools.openroad.ops import power
+        wd = _workdir("ihp_orfs_ring")
+        if not KEEP:
+            self.addCleanup(_rmtree, wd)
+        rtl = Path(__file__).resolve().parents[1] / "examples" / "rtl"
+        d = Design("gcd8", "gcd8", None, str(rtl / "gcd8.sdc"), "macro", pdk="ihp-sg13g2-orfs",
+                   rtl=[str(rtl / "gcd8.v")], die=(0, 0, 136, 136), core_margin=16,
+                   is_core=True, pdn=PdnSpec(rings=True))
+        spec = [dict(step=s) for s in ("synth", "floorplan", "physical", "place")]
+        f = designfile.run(d, wd, RUNNER, flow_steps=spec)
+        self.addCleanup(f.close)
+        # A valid layer graph can still leave the ring floating if the via stack does not fit.
+        with OpenRoadSession(wd, RUNNER) as s:
+            s.run("read_db " + tcl.q(f.result("place").checkpoint))
+            for net in ("VDD", "VSS"):
+                check = power.check_grid(s, net, False)
+                self.assertEqual(check.rc, 0, check.output)
+            path = str(Path(wd) / "grid.def")
+            s.run("write_def " + tcl.q(path))
+            text = Path(path).read_text()
+            for layer in ("TopMetal1", "TopMetal2"):
+                self.assertRegex(text, rf"{layer} \d+ \+ SHAPE RING")
 
     def test_from_rtl_on_ihp(self):
         """#226: synthesis reads the Liberty in this process. With the docker runner the IHP files were only
@@ -1575,9 +1651,28 @@ class LiveIhpSignoff(unittest.TestCase):
         v = _read_json(os.path.join(self.wd, "run", "graph.json"))["verification"]
         self.assertEqual((v["execution"], v["verification"]), ("completed", "passed"), v)
 
-    def test_activ_and_gatpoly_fill_meet_the_pdk_s_filler_rules(self):
+    def _klayout(self, name, *args, mount=()):
+        """KLayout with the flow's runner in its own directory; its output."""
         from sipath.tools import process
         from sipath.tools.run import command
+        wd = os.path.join(self.wd, name)
+        os.makedirs(wd, exist_ok=True)
+        runner = self.flow.runner
+        if hasattr(runner, "mount"):
+            runner.mount(wd, *mount)
+        return process.run(command(runner, wd, ["klayout", "-b", *args]), os.path.join(wd, "klayout.log"), cwd=wd).output
+
+    def _check_filler_shape_rules(self, name, gds):
+        """The width, space and end-cap rules of the filler are only in the PDK's maximal deck."""
+        deck = os.path.join(os.path.dirname(self.flow.pdk.signoff["drc_deck"]), "rule_decks", "sg13g2_maximal.drc")
+        out = self._klayout(name, "-r", deck, "-rd", f"input={gds}", "-rd", "topcell=gcd8",
+                            "-rd", f"report={os.path.join(self.wd, name, 'max.lyrdb')}",
+                            mount=(os.path.dirname(gds), os.path.dirname(deck)))
+        for rule in ("AFil.a", "AFil.a1", "AFil.b", "AFil.i", "GFil.a", "GFil.b", "GFil.c", "GFil.f", "GFil.j",
+                     "TM1Fil.a", "TM1Fil.b", "TM1Fil.d", "TM2Fil.a", "TM2Fil.b", "TM2Fil.d"):
+            self.assertIn(f"Rule {rule}: 0 error(s)", out)
+
+    def test_activ_and_gatpoly_fill_meet_the_pdk_s_filler_rules(self):
         a = self.flow.steps["signoff"].selected
         s = _read_json(a.outputs["signoff"])
         shapes = s["feol_fill"]["shapes"]
@@ -1588,18 +1683,60 @@ class LiveIhpSignoff(unittest.TestCase):
             log = fh.read()
         for rule in ("AFil.c1", "AFil.c", "AFil.d", "AFil.e", "GFil.d", "GFil.e"):  # the main table's filler rules
             self.assertIn(f"Executing rule {rule}\n", log)
-        # the width, space and end-cap rules are only in the PDK's maximal deck
-        deck = os.path.join(os.path.dirname(self.flow.pdk.signoff["drc_deck"]), "rule_decks", "sg13g2_maximal.drc")
-        wd = os.path.join(self.wd, "maximal")
+        self._check_filler_shape_rules("maximal", s["gds"]["file"])
+
+    def test_small_core_ring_die_meets_density(self):
+        """This die is short of Activ (AFil.g) with the raster fixed at (0, 0) (#545), and short of TopMetal1
+        (TM1.c) with only 5 x 10 um fill beside the ring (#547)."""
+        from sipath import designfile
+        rtl = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "examples", "rtl"))
+        d = Design("gcd8", "gcd8", None, os.path.join(rtl, "gcd8.sdc"), "macro", pdk="ihp-sg13g2",
+                   rtl=[os.path.join(rtl, "gcd8.v")], die=(0, 0, 110, 110), core_margin=16, is_core=True,
+                   pdn=PdnSpec(rings=True, ring_width=2.0, ring_spacing=2.0, ring_core_offset=2.0,
+                               straps=[Strap("Metal4", 2.2, 25.2, 12.6)],
+                               connects=[("Metal1", "Metal4"), ("Metal4", "TopMetal2")]))
+        f = designfile.run(d, os.path.join(self.wd, "small_ring"), RUNNER)
+        self.addCleanup(f.close)
+        a = f.steps["signoff"].selected
+        s = _read_json(a.outputs["signoff"])
+        self.assertTrue(s["pass"], s["failures"])
+        self.assertEqual((s["drc"]["count"], s["lvs"]["match"], s["antenna"]["violations"]), (0, True, 0))
+        self.assertEqual((s["density"]["scope"], s["density"]["count"]), ("top level", 0))
+        self.assertGreater(s["density"]["metal_density"]["Activ"], 0.35)
+        self.assertGreater(s["density"]["metal_density"]["TopMetal1"], 0.25)
+        tm1 = s["density"]["layers"]["TopMetal1"]  # the limits and areas the deck logs (#548)
+        self.assertEqual((s["density"]["total_area_um2"], tm1["min"], tm1["max"]), (12100, 0.25, 0.7))
+        self.assertGreater(tm1["area_um2"], 0.25 * 12100)
+        self.assertEqual([k for k, v in s["density"]["layers"].items() if {"missing_um2", "excess_um2"} & set(v)], [])
+        with open(os.path.join(a.dir, "feol_fill.log")) as fh:
+            fixed, auto = map(int, re.search(r"squares: (\d+) from \(0, 0\), (\d+) with auto_origin", fh.read()).groups())
+        self.assertGreater(auto, fixed)
+        self.assertEqual(s["feol_fill"]["shapes"], {"1/22": auto, "5/22": auto})
+        self._check_filler_shape_rules("small_ring_maximal", s["gds"]["file"])
+
+    def test_filler_keeps_the_fixed_raster_where_it_fits_more(self):
+        """A 90 um frame on which auto_origin alone would place fewer squares than the raster from (0, 0)."""
+        wd = os.path.join(self.wd, "frame")
         os.makedirs(wd, exist_ok=True)
-        runner = self.flow.runner
-        if hasattr(runner, "mount"):
-            runner.mount(wd, a.dir, os.path.dirname(deck))
-        out = process.run(command(runner, wd, ["klayout", "-b", "-r", deck, "-rd", f"input={s['gds']['file']}",
-                                               "-rd", "topcell=gcd8", "-rd", f"report={wd}/max.lyrdb"]),
-                          os.path.join(wd, "max.log"), cwd=wd).output
-        for rule in ("AFil.a", "AFil.a1", "AFil.b", "AFil.i", "GFil.a", "GFil.b", "GFil.c", "GFil.f", "GFil.j"):
-            self.assertIn(f"Rule {rule}: 0 error(s)", out)
+        with open(os.path.join(wd, "layout.py"), "w") as fh:
+            fh.write("import pya\n"
+                     "ly = pya.Layout()\n"
+                     "if task == 'write':\n"
+                     "    ly.create_cell('t').shapes(ly.layer(1, 0)).insert(pya.DBox(0.2, 0.2, 0.6, 0.6))\n"
+                     "    ly.write(gds)\n"
+                     "else:\n"
+                     "    ly.read(gds)\n"
+                     "    n = [pya.Region(ly.top_cell().begin_shapes_rec(ly.layer(x, 22))).count() for x in (1, 5)]\n"
+                     "    print('shapes', *n)\n")
+        script, gds, out = (os.path.join(wd, n) for n in ("layout.py", "t.gds", "fill.gds"))
+        self._klayout("frame", "-r", script, "-rd", "task=write", "-rd", f"gds={gds}")
+        deck = self.flow.pdk.signoff["feol_fill_deck"]
+        log = self._klayout("frame", "-r", deck, "-rd", f"input={gds}", "-rd", "topcell=t", "-rd", f"output={out}",
+                            "-rd", "region=0 0 90 90", "-rd", "exclude=10.9 10.9 79.1 79.1", mount=(os.path.dirname(deck),))
+        fixed, auto = map(int, re.search(r"squares: (\d+) from \(0, 0\), (\d+) with auto_origin", log).groups())
+        self.assertGreater(fixed, auto)  # else this frame no longer covers the choice
+        counted = self._klayout("frame", "-r", script, "-rd", "task=count", "-rd", f"gds={out}")
+        self.assertIn(f"shapes {fixed} {fixed}\n", counted)
 
     def test_the_pdk_s_lvs_finds_one_gate_rewired(self):
         from sipath import lvs_full
@@ -2889,6 +3026,7 @@ set cut""").split()
             ctx = SimpleNamespace(session=s, params={"iters": 16}, pdk=f.pdk, design=f.design,
                                   metrics={"antenna_violations": 1}, outputs={},
                                   path=lambda n: os.path.join(wd, "loop", n))
+            ctx.design.global_routing = dict(congestion_iterations=40, macro_extension=1)
             self.assertEqual(common.antenna_loop(ctx, 1), 1)
             e = ctx.outputs["antenna_log"][0]
             self.assertEqual(sorted(e["unwired_after_route"]), sorted([n, 0] for n in cut))  # the router skipped them

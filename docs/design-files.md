@@ -11,6 +11,10 @@ ways to run it:
   `sipath.design.Design` and pass `flow_steps=[...]`.
 - MCP: `open_run` with the file's path.
 
+If `--fresh` stops before writing a new graph, SiPath leaves the previous
+`graph.json` in place and exits with status 1 without reporting the old
+verdict. A refused `--resume` still reports the existing graph and verdict.
+
 Every design-file key and step parameter is declared with its type, default
 and doc (`sipath/schema.py`, `sipath/params.py`). A design file is checked
 before anything runs: unknown keys, wrong types, values out of range and
@@ -92,6 +96,9 @@ flow:                               # steps in order; each continues from the pr
 - step: mypkg.checks:inst_count     # a step function by import path
 - step: signoff                     # or single checks: - step: drc, - step: lvs, - step: timing, ...
 ```
+
+See [Power-grid geometry](pdn-geometry.md) for stripe spacing, automatic
+ring connections and the supply checks enforced at extraction.
 
 A `flow:` list runs exactly the steps it names. Leaving out `physical` leaves
 the design without a power grid, taps or endcaps; leaving out `fill` skips
@@ -296,3 +303,38 @@ headers. An existing absolute literal allows reuse. For a relative filename,
 the frontend can search its own working directory, so reuse and forking are
 disabled. Missing files and expressions also disable reuse. Use a stable
 absolute literal and declare any additional mount needed by the frontend.
+
+See [Pin placement and template checks](pin-placement.md) for ordered edges and fixed interfaces.
+
+### Core and row geometry
+
+Generated floorplans accept a scalar `core_margin`, four `core_margins` or an absolute
+`core_area: [lx, ly, ux, uy]` inside an explicit `die`. Specify exactly one sizing
+method when overriding the default inset. All distances below are microns.
+For an explicit die, twice the scalar margin must be smaller than both
+the die width and height. SiPath checks this when loading the design.
+
+```yaml
+core_utilization: 0.35
+core_margins: {bottom: 5.44, top: 5.44, left: 5.98, right: 5.98}
+row_rules:
+  min_width: 6
+  obstructions: [[15, 18, 20, 21]]
+```
+
+The insets above correspond to two 2.72 µm rows and thirteen 0.46 µm sites.
+OpenROAD snaps to the site grid. Check the floorplan output `core_geometry.core_dbu`
+and `dbu_per_um` for realized coordinates. Placement blockages persist in the
+database. In utilization mode SiPath checks each rectangle against the realized die.
+Use site names defined in loaded LEFs for `additional_sites` and `flip_sites`.
+Check flipped rows against rail polarity. With macro instances, set `halo_x`
+and `halo_y` to control macro row cuts. If a design contains no macros,
+SiPath ignores those settings and lists them together in the plan, once
+in the run log and in the saved run report. If step validation fails,
+the plan retains the notes collected before the error alongside the
+reported problems. Site keywords in LEF can use
+mixed case. Match the spelling and case of the site name itself.
+Macro spacing still uses `macros[].halo`.
+The output `row_prune_min_um` includes the well-tap safety minimum and
+`rows_pruned` counts the fragments removed during floorplanning.
+A DEF or harness already owns its rows and cannot use these overrides.

@@ -84,5 +84,26 @@ gp_fill.origin(0, -1)
 gp_fill.dim(5, 3.4)
 
 free = region - excl_act - excl_gp
-free.fill(act_fill, hstep(5.0, 2.5), vstep(0, 5.0))
-free.fill(gp_fill, hstep(10.0, 0), vstep(5.0, 2.5))
+
+# Where the raster starts decides how many squares fit in the narrow strips
+# around a small core. auto_origin starts it separately in each free area. It
+# usually fits more squares than one raster from (0, 0), but not always: count
+# both and keep the fuller one. Both patterns take the same start, which keeps
+# every GatPoly bar on its Activ square.
+def squares(free, unit, start)
+  um = lambda { |v| (v / unit).round }
+  layout = RBA::Layout::new
+  layout.dbu = unit
+  top = layout.create_cell("TOP")
+  top.fill_region(free.data, layout.create_cell("SQUARE").cell_index,
+                  RBA::Box::new(um.call(-0.8), 0, um.call(4.2), um.call(3.4)),
+                  RBA::Vector::new(um.call(5.0), um.call(2.5)), RBA::Vector::new(0, um.call(5.0)), start)
+  top.each_inst.sum { |i| i.cell_inst.size }
+end
+
+fixed = squares(free, 1.dbu, RBA::Point::new(0, 0))
+auto = squares(free, 1.dbu, nil)
+start = auto > fixed ? auto_origin : origin(0, 0)
+log("Activ:filler squares: #{fixed} from (0, 0), #{auto} with auto_origin")
+free.fill(act_fill, hstep(5.0, 2.5), vstep(0, 5.0), start)
+free.fill(gp_fill, hstep(10.0, 0), vstep(5.0, 2.5), start)

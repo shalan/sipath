@@ -42,14 +42,15 @@ def repair_on_global_routes(s, pdk):
     s.run(global_route_repair_script(pdk))
 
 
-def global_route_digital(report: str) -> str:
+def global_route_digital(report: str, options=None) -> str:
     """The script that routes the digital nets globally (run through run_global_route)."""
-    return tcl.global_route_digital(report)
+    return tcl.global_route_digital(report, grt_options(options or {}))
 
 
-def end_incremental_global_route(report: str) -> str:
+def end_incremental_global_route(report: str, options=None) -> str:
     """The script that ends the incremental global route (run through run_global_route)."""
-    return f"global_route -end_incremental -congestion_report_file {q(report)}"
+    flags = grt_options(options) if options else ""
+    return f"global_route -end_incremental{flags} -congestion_report_file {q(report)}"
 
 
 def global_route_parasitics(s):
@@ -71,8 +72,11 @@ def detailed_route_all_digital(s, drc_report: str, iters: int):
                  + tcl.detailed_route_only(drc_report, iters))  # config.command_timeout
 
 
-def route_nets(s, nets, drc_report: str, iters: int, congestion_report: str | None = None):
-    return s.run(tcl.route_subset(nets, drc_report, iters, congestion_report))
+def route_nets(s, nets, drc_report: str, iters: int, congestion_report: str | None = None, *, options=None):
+    if options:
+        set_extension(s, options)
+    flags = grt_options(options) if options else ""
+    return s.run(tcl.route_subset(nets, drc_report, iters, congestion_report, flags=flags))
 
 
 def check_antennas(s, report: str, verbose: bool = False):
@@ -146,3 +150,118 @@ foreach __n {qlist(names)} {{
   }}
 }}
 set __made"""))
+
+
+def expand_rules(rules, nets, clocks=()):
+    """Only * is special. In particular a[3] is a literal bus bit."""
+    from ....design import digital_name, digital_pattern
+    clock_names = {digital_name(n) for n in clocks}
+    canonical = {}
+    for n in nets:
+        name = digital_name(n)
+        if name not in clock_names:
+            canonical.setdefault(name, set()).add(n)
+    result, used = {}, set()
+    for rule in rules:
+        selected = set()
+        for selector in rule["nets"]:
+            if "*" not in selector and digital_name(selector) in clock_names:
+                raise ValueError(f"{rule['name']}: clock net {selector!r} is managed by CTS")
+            pattern = digital_pattern(selector)
+            hits = set()
+            for name, spellings in canonical.items():
+                if pattern.fullmatch(name):
+                    if len(spellings) > 1:
+                        raise ValueError(f"ambiguous digital net {name!r}: {sorted(spellings)}")
+                    hits.update(spellings)
+            if not hits:
+                raise ValueError(f"no eligible digital nets match {selector!r}")
+            selected.update(hits)
+        if used & selected:
+            raise ValueError(f"multiple non-default rules on {sorted(used & selected)[:5]}")
+        used.update(selected)
+        result[rule["name"]] = sorted(selected)
+    return result
+
+
+def rule_targets(s, design):
+    if not design.digital_ndrs:
+        return {}
+    # Only filter the assignment candidates. The global router still needs clocks.
+    candidates, clocks = tcl_words(s.value(tcl.DIGITAL_NETS + """
+set candidates {}
+set cts_nets {}
+foreach name $::flow_digital {
+  set net [::flow_net $name]
+  set prior [$net getNonDefaultRule]
+  if {[$net getSigType] eq "CLOCK" || ($prior ne "NULL" && [string match CTS_NDR_* [$prior getName]])} {
+    lappend cts_nets $name
+  } else {
+    lappend candidates $name
+  }
+}
+list $candidates $cts_nets"""))
+    return expand_rules(design.digital_ndrs, tcl_words(candidates),
+                        (*design.clock_ports, *design.clock_nets, *tcl_words(clocks)))
+
+
+def install_constraints(s, design, pdk):
+    """Install ODB objects once when entering the digital route stage."""
+    design.route_limits(pdk)
+    targets = rule_targets(s, design)
+    commands = []
+    # Check every assignment before creating obstructions or rules. CTS can
+    # introduce new clock nets and rules after design validation.
+    for rule in design.digital_ndrs:
+        for via in rule.get("vias", []):
+            error = f"{rule['name']}: unknown technology via {via} in the linked database. Check the loaded LEFs."
+            commands.append(f'if {{[[ord::get_db_tech] findVia {q(via)}] eq "NULL"}} '
+                            f'{{ error {q(error)} }}')
+        for net in targets[rule["name"]]:
+            commands.extend([f"set __n [::flow_net {q(net)}]",
+                             "set __prior [$__n getNonDefaultRule]",
+                             'if {$__prior ne "NULL"} { error "net [$__n getName] already has rule [$__prior getName]" }',
+                             'if {[$__n getSigType] eq "CLOCK"} { error "clock net [$__n getName] is managed by CTS" }'])
+    for obs in design.routing_obstructions:
+        commands.append(f"create_obstruction -region {qlist(obs['box'])} -layer {q(obs['layer'])}")
+    for rule in design.digital_ndrs:
+        name = rule["name"]
+        create = f"create_ndr -name {q(name)}"
+        for k in ("width", "spacing"):
+            if rule.get(k):
+                create += f" -{k} " + qlist([x for pair in rule[k].items() for x in pair])
+        if rule.get("vias"):
+            create += " -via " + qlist(rule["vias"])
+        commands.append(create)
+        for net in targets[name]:
+            commands.append(f"assign_ndr -ndr {q(name)} -net {q(net)}")
+    if commands:
+        s.run("\n".join(commands))
+    verify_rules(s, targets)
+    return targets
+
+
+def verify_rules(s, targets):
+    """Check the original expansion even if repair renamed or removed nets."""
+    lines = []
+    for name, nets in targets.items():
+        for net in nets:
+            lines.extend([f"set __r [[::flow_net {q(net)}] getNonDefaultRule]",
+                          f'if {{$__r eq "NULL" || [$__r getName] ne {tcl.qe(name)}}} '
+                          f'{{ error "lost {name} on digital net" }}'])
+    if lines:
+        s.run("\n".join(lines))
+
+
+def grt_options(options):
+    return (f" -congestion_iterations {options.get('congestion_iterations', 50)}"
+            + (" -allow_congestion" if options.get("allow_congestion") else ""))
+
+
+def write_guides(s, path):
+    s.run(f"write_guides {q(path)}")
+
+
+def set_extension(s, options):
+    if "macro_extension" in options:
+        s.run(f"set_macro_extension {int(options['macro_extension'])}")

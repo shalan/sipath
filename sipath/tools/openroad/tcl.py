@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 
-from ...design import Design, Group
+from ...design import Design, Group, pin_settings
 from ...pdk import Pdk
 
 
@@ -129,6 +129,11 @@ proc ::flow_load_corners {spec typical} {
 proc ::flow_corner_args {corner} {
   if {![info exists ::flow_corners] || [llength $::flow_corners] < 2} { return {} }
   return [list [expr {[::flow_sta_scenes] ? "-scene" : "-corner"}] $corner]
+}
+proc ::flow_check_type_args {corner} {
+  # Multi-view report_check_types takes a list on scene-only builds.
+  if {[::flow_sta_scenes]} { return [list -scenes [list $corner]] }
+  return [::flow_corner_args $corner]
 }
 proc ::flow_read_spef {corner file} {
   read_spef {*}[::flow_corner_args $corner] $file
@@ -475,16 +480,26 @@ def floorplan_from_def(pdk: Pdk, def_path: str) -> str:
 def floorplan_die(pdk: Pdk, d: Design) -> str:
     """Die and core from the die box and core margin, or (no die) from the
     target utilization and aspect ratio with the margin around the core."""
-    if not d.die:
-        return (f"initialize_floorplan -utilization {d.core_utilization * 100:g} -aspect_ratio {d.aspect_ratio:g} "
-                f"-core_space {d.core_margin:g} -site {pdk.site}\n{pdk.tracks_script}")
-    x0, y0, x1, y1 = d.die
-    m = d.core_margin
-    return (f"initialize_floorplan -die_area {{{x0} {y0} {x1} {y1}}} "
-            f"-core_area {{{x0 + m} {y0 + m} {x1 - m} {y1 - m}}} -site {pdk.site}\n{pdk.tracks_script}")
+    insets, core = d.core_geometry(pdk.site)
+    rules = d.row_rules or {}
+    out = []
+    for rect in rules.get("obstructions", []):
+        dbu = " ".join(f"[ord::microns_to_dbu {v}]" for v in rect)
+        out.append(f"odb::dbBlockage_create [ord::get_db_block] {dbu}")
+    if core:
+        bounds = f"-die_area {qlist(d.die)} -core_area {qlist(core)}"
+    else:
+        space = qlist(insets) if d.core_margins else f"{d.core_margin:g}"
+        bounds = (f"-utilization {d.core_utilization * 100:g} -aspect_ratio {d.aspect_ratio:g} "
+                  f"-core_space {space}")
+    init = f"initialize_floorplan {bounds} -site {q(pdk.site)}"
+    for key in ("additional_sites", "flip_sites"):
+        if rules.get(key):
+            init += f" -{key} {qlist(rules[key])}"
+    return "\n".join([*out, init, pdk.tracks_script])
 
 
-def place_pins(pdk: Pdk, random: bool = False) -> str:
+def place_pins(pdk: Pdk, random: bool = False, options=None) -> str:
     """Pins on the die edges (PDK pin layers): provisional at floorplan
     (``random``: cells not placed yet; this OpenROAD build dropped
     ``-random``, so the pins are spread by the placer's default), then again
@@ -493,7 +508,29 @@ def place_pins(pdk: Pdk, random: bool = False) -> str:
     if len(pdk.pin_layers) != 2:
         raise ValueError(f"PDK {pdk.name} has no route.pin_layers (horizontal, vertical) for automatic pins")
     h, v = pdk.pin_layers
-    return f"place_pins -hor_layers {h} -ver_layers {v}"
+    cfg = pin_settings(options)
+    out = []
+    for key, cmd, arg in (("length", "set_pin_length", "length"),
+                          ("extension", "set_pin_length_extension", "extension"),
+                          ("thickness", "set_pin_thick_multiplier", "multiplier")):
+        if key in cfg:
+            a, b = cfg[key]
+            out.append(f"{cmd} -hor_{arg} {q(a)} -ver_{arg} {q(b)}")
+    # Ordered groups and regions persist in ODB. Replaying them after GPL duplicates each group.
+    for group in (cfg.get("groups", []) if random else []):
+        out.append(f"set_io_pin_constraint -pin_names {qlist(group['pins'])} "
+                   f"-region {q(group['region'])} -group -order")
+    cmd = f"place_pins -hor_layers {h} -ver_layers {v}"
+    for key in ("min_distance", "corner_avoidance"):
+        if key in cfg:
+            cmd += f" -{key} {q(cfg[key])}"
+    if cfg.get("in_tracks"):
+        cmd += " -min_distance_in_tracks"
+    if cfg.get("annealing"):
+        cmd += " -annealing"
+    for region in cfg.get("exclude", []):
+        cmd += f" -exclude {q(region)}"
+    return "\n".join([*out, cmd])
 
 
 def endcaps_and_taps(pdk: Pdk) -> str:
@@ -511,13 +548,13 @@ def global_connect(d: Design, pdk: Pdk) -> str:
     out = []
     for gp in pdk.power_pins:
         kind = {"power": " -power", "ground": " -ground"}.get(gp.get("kind", ""), "")
-        out.append(f"add_global_connection -net {d.net(gp['net'])} -inst_pattern {{.*}} -pin_pattern {q(gp['pin'])}{kind}")
+        out.append(f"add_global_connection -net {q(d.net(gp['net']))} -inst_pattern {{.*}} -pin_pattern {q(gp['pin'])}{kind}")
     for m in d.macros:
         for pat, net in m.supplies.items():
             net = d.net(net)
             kind = "-ground" if d.is_ground(net) else "-power"
             # a regular expression: the instance name matched literally (bank[0].u_ram)
-            out.append(f"add_global_connection -net {net} -inst_pattern [::flow_inst_pattern {q(m.inst)}] "
+            out.append(f"add_global_connection -net {q(net)} -inst_pattern [::flow_inst_pattern {q(m.inst)}] "
                        f"-pin_pattern {q(pat)} {kind}")
     out.append("global_connect")
     return "\n".join(out)
@@ -527,10 +564,22 @@ def pdn(d: Design, pdk: Pdk, straps: list | None = None) -> str:
     """The power grid. ``straps``: the core straps to use instead of the
     design's (e.g. PDK defaults scaled to a small core)."""
     p = d.pdn
+    p.check_grid(d, pdk)
+
+    def pair(st):
+        st.validate_pair()
+        return ((f" -spacing {st.spacing}" if st.spacing is not None else "") +
+                (f" -starts_with {st.starts_with}" if st.starts_with else ""))
+
+    grid = "define_pdn_grid -name grid -voltage_domains CORE"
+    if p.starts_with:
+        grid += f" -starts_with {p.starts_with}"
+    if p.pin_layers:
+        grid += f" -pins {qlist(p.pin_layers)}"
     out = [global_connect(d, pdk),
-           f"set_voltage_domain -name CORE -power {d.net('VDD')} -ground {d.net('VSS')}",
-           "define_pdn_grid -name grid -voltage_domains CORE",
-           f"add_pdn_stripe -grid grid -layer {p.rail_layer} -width {p.rail_width} -followpins"]
+           f"set_voltage_domain -name CORE -power {q(d.net('VDD'))} -ground {q(d.net('VSS'))}", grid]
+    if p.enable_rails:
+        out.append(f"add_pdn_stripe -grid grid -layer {p.rail_layer} -width {p.rail_width} -followpins")
     if p.rings:
         h, v = p.ring_layers
         pads = ""
@@ -538,12 +587,24 @@ def pdn(d: Design, pdk: Pdk, straps: list | None = None) -> str:
             pads = " -connect_to_pads"
             if p.ring_pad_layers:
                 pads += f" -connect_to_pad_layers {{{' '.join(p.ring_pad_layers)}}}"
-        out.append(f"add_pdn_ring -grid grid -layers {{{h} {v}}} -widths {p.ring_width} -spacings {p.ring_spacing} "
-                   f"-core_offsets {p.ring_core_offset}{pads}")
-    ext = " -extend_to_core_ring" if p.rings else ""
+        widths = qlist(p.ring_widths) if p.ring_widths else p.ring_width
+        spaces = qlist(p.ring_spacings) if p.ring_spacings else p.ring_spacing
+        offsets = p.ring_core_offset
+        if p.ring_offsets:
+            # The user specifies offsets in layer order. OpenROAD takes X then Y.
+            out.append(f"set __ring_offsets {qlist(p.ring_offsets)}")
+            out.append(f'if {{[[[ord::get_db_tech] findLayer {q(h)}] getDirection] eq "HORIZONTAL"}} '
+                       '{ set __ring_offsets [lreverse $__ring_offsets] }')
+            offsets = "$__ring_offsets"
+        if p.allow_out_of_die:
+            pads += " -allow_out_of_die"
+        out.append(f"add_pdn_ring -grid grid -layers {{{h} {v}}} -widths {widths} -spacings {spaces} "
+                   f"-core_offsets {offsets}{pads}")
+    extent = p.extend_to or ("core_ring" if p.rings else "core")
+    ext = "" if extent == "core" else f" -extend_to_{extent}"
     for s in (p.straps if straps is None else straps):
-        out.append(f"add_pdn_stripe -grid grid -layer {s.layer} -width {s.width} -pitch {s.pitch} -offset {s.offset}{ext}")
-    for a, b in p.connects:
+        out.append(f"add_pdn_stripe -grid grid -layer {s.layer} -width {s.width} -pitch {s.pitch} -offset {s.offset}{pair(s)}{ext}")
+    for a, b in p.effective_connects(pdk):
         out.append(f"add_pdn_connect -grid grid -layers {{{a} {b}}}")
     for m in d.macros:
         g = q("mg_" + m.inst)
@@ -555,18 +616,28 @@ def pdn(d: Design, pdk: Pdk, straps: list | None = None) -> str:
                        f"-grid_over_pg_pins -halo {m.grid_halo}{start}")
             for st in m.grid_stripes:
                 out.append(f"add_pdn_stripe -grid {g} -layer {st.layer} -width {st.width} -pitch {st.pitch} "
-                           f"-offset {st.offset}")
+                           f"-offset {st.offset}{pair(st)}")
             for a, b in (m.grid_connects or []):
                 out.append(f"add_pdn_connect -grid {g} -layers {{{a} {b}}}")
             continue
         connects = m.grid_connects if m.grid_connects is not None else p.macro_connects
         if not connects:
             continue  # no macro grid: supply pins stay logical (reported by physical())
+        halo = qlist(p.macro_halo or [m.halo] * 4)
         out.append(f"define_pdn_grid -name {g} -voltage_domains CORE -macro "
-                   f"-instances [list [::flow_inst_pattern {q(m.inst)}]] -halo {{{m.halo} {m.halo} {m.halo} {m.halo}}} -grid_over_boundary{start}")
+                   f"-instances [list [::flow_inst_pattern {q(m.inst)}]] -halo {halo} -grid_over_boundary{start}")
         for a, b in connects:
             out.append(f"add_pdn_connect -grid {g} -layers {{{a} {b}}}")
-    out.append("pdngen")
+    generate = "pdngen" + (" -skip_trim" if p.skip_trim else "")
+    if p.obstructions:
+        out.extend(["set __pdn_obs {}", "try {"])
+        for obs in p.obstructions:
+            dbu = " ".join(f"[ord::microns_to_dbu {x}]" for x in obs["box"])
+            out.append(f"lappend __pdn_obs [odb::dbObstruction_create [ord::get_db_block] "
+                       f"[[ord::get_db_tech] findLayer {q(obs['layer'])}] {dbu}]")
+        out.extend([generate, "} finally {", "foreach o $__pdn_obs { odb::dbObstruction_destroy $o }", "}"])
+    else:
+        out.append(generate)
     return "\n".join(out)
 
 
@@ -704,6 +775,11 @@ def routing_layers(d: Design, pdk: Pdk | None = None, margin: float = 0.0) -> st
         lo = max(pdk.layer_index(cmin), pdk.layer_index(d.min_route_layer))
         if lo <= pdk.layer_index(d.max_route_layer):  # clock nets from the PDK's clock layer up
             clk = f"{pdk.layers[lo]}-{d.max_route_layer}"
+    if d.clock_min_layer is not None or d.clock_max_layer is not None:
+        if pdk is None:
+            raise ValueError("explicit clock bounds need a PDK")
+        low, high = d.route_limits(pdk)
+        clk = f"{low}-{high}"
     out = [f"set_routing_layers -signal {rng} -clock {clk}"]
     adj = dict(getattr(pdk, "layer_adjustments", {}) or {})
     adj.update(d.layer_adjustments)
@@ -727,10 +803,11 @@ def analog_ndr(d: Design) -> str:
     return "\n".join(out)
 
 
-def route_subset(nets: list[str], drc_report: str, iters: int = 20, congestion_report: str | None = None) -> str:
+def route_subset(nets: list[str], drc_report: str, iters: int = 20, congestion_report: str | None = None,
+                 *, flags="") -> str:
     cong = f" -congestion_report_file {q(congestion_report)}" if congestion_report else ""
     return (ROUTE_NETS + f"::flow_route_nets {qlist(nets)}\n"
-            f"global_route{cong}\n"
+            f"global_route{flags}{cong}\n"
             f"detailed_route -droute_end_iter {iters} -output_drc {q(drc_report)}")
 
 
@@ -759,22 +836,23 @@ foreach net [[ord::get_db_block] getNets] {
 """
 
 
-def global_route_digital(congestion_report: str) -> str:
+def global_route_digital(congestion_report: str, flags=" -congestion_iterations 50") -> str:
     """Global route of every non-special signal net, with a congestion report."""
     return (DIGITAL_NETS + "::flow_route_nets $::flow_digital\n"
-            f"global_route -congestion_iterations 50 -congestion_report_file {q(congestion_report)}")
+            f"global_route{flags} -congestion_report_file {q(congestion_report)}")
 
 
 def detailed_route_only(drc_report: str, iters: int = 64) -> str:
     return f"detailed_route -droute_end_iter {iters} -output_drc {q(drc_report)}"
 
 
-def route_digital(drc_report: str, iters: int = 64, guide: str | None = None) -> str:
+def route_digital(drc_report: str, iters: int = 64, guide: str | None = None,
+                  *, flags=" -congestion_iterations 50") -> str:
     """Route every non-special signal net. Frozen (special) analog nets are
     not in the list, so the router only sees their shapes as obstacles."""
     g = f" -guide_file {q(guide)}" if guide else ""
     return (DIGITAL_NETS + "::flow_route_nets $::flow_digital\n"
-            f"global_route -congestion_iterations 50{g}\n"
+            f"global_route{flags}{g}\n"
             f"detailed_route -droute_end_iter {iters} -output_drc {q(drc_report)}")
 
 

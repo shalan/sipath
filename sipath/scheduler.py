@@ -220,10 +220,13 @@ def resolve_step_params(fn, name: str, params, pdk=None, design=None) -> dict:
     declared defaults, by the step function's declared name (an alias, ``step: x`` with ``fn: place``, resolves
     as place). The one resolution execution, prerequisites, admission, fingerprints and the plan all use."""
     decl = declared_name(fn, name)
+    # resolve already passes through undeclared steps. Invalid declared parameters
+    # must reach the caller, otherwise a typo discards every default for this step.
     try:
         return params_mod.resolve(decl, params or {}, pdk, design)
-    except Exception:  # noqa: BLE001  (an undeclared step: its variant as given)
-        return dict(params or {})
+    except ValueError as exc:
+        label = name if decl == name else f"{name} ({decl})"
+        raise ValueError(f"step {label}: {exc}") from exc
 
 
 def _layout_caps(have, fn, profiles):
@@ -268,7 +271,17 @@ def _retained(have, fn):
     return kept
 
 
-def chain_problems(root: set, chain, resolve=None, design=None) -> list[str]:
+def comparable_views(name, profiles, pdk=None):
+    """Do not rank timing metrics drawn from different optimization views."""
+    if len(profiles) < 2 or not any(p.get("analysis_corners") is not None for p in profiles):
+        return
+    fallback = tuple(c.name for c in pdk.analysis_corners()) if pdk else ()
+    views = {tuple(p.get("analysis_corners") or fallback) for p in profiles}
+    if len(views) > 1:
+        raise ValueError(f"{name}: variants must use the same analysis_corners for scoring")
+
+
+def chain_problems(root: set, chain, resolve=None, design=None, pdk=None) -> list[str]:
     """Check a whole flow before it runs: ``chain`` is [(name, fn, variants)], each continuing from the one
     before; the problems (a step whose chain lacks what it needs), in order. ``resolve(fn, name, variant)``:
     the parameters the step will run with (step_defaults too), as Flow._resolve gives them."""
@@ -276,6 +289,7 @@ def chain_problems(root: set, chain, resolve=None, design=None) -> list[str]:
     for name, fn, variants in chain:
         miss = set()
         profiles = [resolve(fn, name, v) if resolve else v for v in variants or [{}]]
+        comparable_views(name, profiles, pdk)
         for profile in profiles:
             n = needs(fn, profile, design)
             if n is not None:
@@ -548,6 +562,7 @@ class Flow:
         # how attempts load, measure and save checkpoints: an opaque path here (default: OpenROAD databases)
         self.checkpoints = checkpoints or registry.checkpoint_store()
         self.design, self.pdk = design.resolve(pdk), pdk  # unset design fields take the PDK's defaults
+        params_mod.resolve_defaults(pdk, design)
         self.workdir = os.path.abspath(workdir)
         os.makedirs(self.workdir, exist_ok=True)
         self._lock_fd, self._superseded = None, False
@@ -555,6 +570,9 @@ class Flow:
         self.session_factory = session_factory
         self.config = config or Config()
         self.provenance = dict(provenance or {})
+        if self.provenance.get("harness") or self.provenance.get("blackbox_models"):
+            # A fork still reads the original run's prepared files.
+            self.provenance.setdefault("prepared_root", self.workdir)
         self._external: dict[str, Attempt] = {}  # read-only ancestry, outside this run's selections and budget
         self.attempts: list[Attempt] = []
         self.steps: dict[str, StepRun] = {}
@@ -600,6 +618,9 @@ class Flow:
         self._unchecked: set = set()  # steps that declare no prerequisites, warned about once
         if resume:
             self._load_graph()
+            forked = [a.dir for a in self.attempts if a.forked_from]
+            if forked and runner is not None and hasattr(runner, "mount"):
+                runner.mount(*forked)  # their checkpoints stay in the run that made them
 
     def _claim_workdir(self):
         """One run writes a workdir at a time: another process holding it is refused (an advisory lock on
@@ -890,8 +911,10 @@ class Flow:
         have = set(parent.capabilities) if parent is not None and parent.capabilities is not None else (
             None if parent is not None else set(self.root_capabilities))
         miss, declared = set(), False
-        for v in variants or [{}]:
-            n = needs(fn, self._resolve(fn, name, v), self.design)
+        profiles = [self._resolve(fn, name, v) for v in variants or [{}]]
+        comparable_views(name, profiles, self.pdk)
+        for profile in profiles:
+            n = needs(fn, profile, self.design)
             if n is None:
                 continue
             declared = True
@@ -1462,6 +1485,68 @@ class Flow:
             log.warning("cannot establish attempt inputs for checkpoint reuse: %s", exc)
             return None
 
+    def seed_prefix(self, source: "Flow", names: list[str]) -> str | None:
+        """Offer an independent trial the source's single-selection prefix.
+
+        Unlike fork(), this imports the recorded step fingerprints. The
+        caller replays the normal plan from its root, so _recorded still
+        checks the implementation, options, parent and scoring policy.
+        Return a reason if no steps were offered. Existing runs always
+        resume their own graphs.
+        """
+        from copy import deepcopy
+
+        self._check_owner()
+        if self.config.strict_reproducibility:
+            return "strict reproducibility"
+        if self.inputs.get("unverified_rtl") or self.inputs.get("unverified_sdc"):
+            return "unverified RTL or SDC dependencies"
+        if source.inputs["digest"] != self.inputs["digest"]:
+            return "; ".join(fp_mod.changes(source.inputs, self.inputs)) or "input identities differ"
+        if not names:
+            return "no common steps before tuning or branching"
+        if self.attempts or self.steps or self._external or source.workdir == self.workdir:
+            return "resuming this trial's own graph"
+        reason = "no eligible single selection in the source trial"
+        prefix, parent = [], None
+        for name in names:
+            run = source.steps.get(name)
+            if (not run or len(run.attempts) != 1 or not run.fingerprint or run.rounds or run.kept
+                    or run.selected is not run.attempts[0]):
+                break
+            a = run.selected
+            if (a.parent is not parent or a.status != "selected" or a.retry_of
+                    or not a.fingerprint or not a.artifacts):
+                break
+            # Match resume: the deck may read more files than we traced.
+            # Neither its check nor any descendant can be borrowed.
+            if self.inputs.get("unverified_decks") and _ran_checks(a):
+                reason = f"{name} used an unverified rule deck"
+                break
+            prefix.append(run)
+            parent = a
+        if not prefix:
+            return reason
+        try:
+            if "prepared_root" in source.provenance:
+                source.verify_active_inputs()
+            self.verify_active_inputs(parent, publishing=True)
+        except StepFailed as exc:
+            log.warning("cannot share prefix from %s: %s", source.workdir, exc)
+            return str(exc)
+        if self.runner is not None:
+            # The source may itself have borrowed its first steps: mount those too.
+            self.runner.mount(source.workdir, *[r.selected.dir for r in prefix if r.selected.forked_from])
+        # One copy preserves identity across parent links. No mutable
+        # metadata or selection state is shared with the producing run.
+        for run in deepcopy(prefix):
+            run.resumed, run.reused = True, False
+            a = run.selected
+            a.forked_from = a.forked_from or f"{source.workdir}:{a.id}"  # always the run that made it
+            a.resumed = True
+            self.steps[run.name] = run
+            self.attempts.append(a)
+
     def fork(self, attempt, workdir: str) -> "Flow":
         """A new run in ``workdir`` that continues from ``attempt`` (an id or an Attempt): any finished attempt of
         this run, a rejected one included. The new run's graph starts with that attempt and its ancestors, each
@@ -1677,17 +1762,22 @@ class Flow:
             a.threads = threads  # what this attempt got: priced from here, not from the step's latest allocation
             started = getattr(getattr(session, "runner", None), "threads", getattr(self.config, "threads", None))
             self.checkpoints.prepare(session, threads, started)
+            view = self.pdk
+            if params.get("analysis_corners") is not None:
+                view = self.pdk.for_analysis(params["analysis_corners"])
             with ExitStack() as inputs:
                 loaded = None
                 load_verified = getattr(self.checkpoints, "load_verified", None)
                 if load_verified and a.parent is not None:
-                    loaded = inputs.enter_context(load_verified(session, self.pdk, self.design, a.parent, a.dir))
+                    loaded = inputs.enter_context(load_verified(session, view, self.design, a.parent, a.dir))
                 else:
-                    self.checkpoints.load(session, self.pdk, self.design, a.parent)
+                    self.checkpoints.load(session, view, self.design, a.parent)
                 t1 = mark("load", t1)
                 # The step sees resolved parameters. The attempt records the variant.
-                ctx = Ctx(session, self.design, self.pdk, params, a.dir, a.parent, a, config=self.config,
+                ctx = Ctx(session, self.design, view, params, a.dir, a.parent, a, config=self.config,
                           threads=threads, processes=_Processes(self, a.id), loaded_checkpoint=loaded)
+                if view is not self.pdk:
+                    ctx.outputs["analysis_corners"] = [c.name for c in view.analysis_corners()]
                 a.outputs = ctx.outputs  # preserve diagnostic artifacts even if the step/process fails
                 fn(ctx)
             self._check_budget_stop(a)

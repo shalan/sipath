@@ -25,9 +25,14 @@ def route_digital(ctx):
     frozen = list(d.analog_nets) + list(d.analog_supplies)
     before = analog.signature(s, frozen) if frozen else ""
     route_ops.set_routing_layers(s, d, ctx.pdk)
+    options = getattr(d, "global_routing", {})
+    if getattr(d, "routing_obstructions", None) or getattr(d, "digital_ndrs", None):
+        ctx.outputs["digital_rule_targets"] = route_ops.install_constraints(s, d, ctx.pdk)
+        ctx.outputs["routing_obstructions"] = d.routing_obstructions
+    route_ops.set_extension(s, options)
     if p.get("pin_access", True):  # as ORFS: pin access points for the global router (and reused by DRT);
         route_ops.pin_access(s)     # the layers come from set_routing_layers (its own options are deprecated)
-    _global_route(ctx, route_ops.global_route_digital(ctx.path("congestion.rpt")), "congestion.rpt")
+    _global_route(ctx, route_ops.global_route_digital(ctx.path("congestion.rpt"), options), "congestion.rpt")
     if p.get("repair_after_grt", True):
         # 1.1: repair with global-route parasitics, legalize, then let the global
         # router re-route only what changed (incremental mode)
@@ -44,7 +49,13 @@ def route_digital(ctx):
         if bad:
             raise RuntimeError("fence violations after post-global-route repair:\n" + "\n".join(bad[:20]))
         datapath_check(ctx, "after post-global-route repair")
-        _global_route(ctx, route_ops.end_incremental_global_route(ctx.path("congestion.rpt")), "congestion.rpt")
+        _global_route(ctx, route_ops.end_incremental_global_route(ctx.path("congestion.rpt"), options), "congestion.rpt")
+    if getattr(d, "digital_ndrs", None):
+        route_ops.verify_rules(s, ctx.outputs["digital_rule_targets"])
+    if getattr(d, "routing_obstructions", None) or getattr(d, "digital_ndrs", None):
+        guide = ctx.path("digital.guide")
+        route_ops.write_guides(s, guide)
+        ctx.outputs["digital_guide"] = guide
     if not p.get("detailed", True):  # explore: PPA on global-route parasitics, no detailed route
         route_ops.global_route_parasitics(s)
         ctx.metrics["routed"] = "global"
@@ -78,6 +89,8 @@ def route_digital(ctx):
     if repair_ant and ctx.metrics["antenna_violations"] > p.get("max_antenna", 0):
         raise RuntimeError(f"{ctx.metrics['antenna_violations']} antenna violations (see antenna.rpt)")
     min_area_repair(ctx)
+    if d.digital_ndrs:
+        route_ops.verify_rules(s, ctx.outputs["digital_rule_targets"])
     # rank route variants on extracted parasitics, not placement estimates
     run_rcx(ctx, ctx.path("route_rcx.spef"), tag="route_rcx")
     _timing_gate(ctx)
@@ -91,10 +104,20 @@ def route_repair(ctx):
     max_patch_nets (a quarter of the signal nets, at least 40), drv_sizing,
     setup_repair, fail_on_violation."""
     s, p = ctx.session, ctx.params
+    targets = {}
+    if ctx.design.digital_ndrs:
+        try:
+            targets = ctx.ancestor_output("digital_rule_targets")
+        except KeyError:
+            targets = {}
+        if not targets or any(not targets.get(rule["name"]) for rule in ctx.design.digital_ndrs):
+            raise ValueError("missing digital rule assignment evidence: run route_digital before route_repair")
+        route_ops.verify_rules(s, targets)
     for k in ("drc", "wirelength_um", "vias"):  # unchanged unless a patch route runs
         if k in (ctx.parent.metrics if ctx.parent else {}):
             ctx.metrics[k] = ctx.parent.metrics[k]
     route_ops.set_routing_layers(s, ctx.design, ctx.pdk)
+    route_ops.set_extension(s, ctx.design.global_routing)
     run_rcx(ctx, ctx.path("route_rcx.spef"), tag="repair_rcx")
     from ..eco import post_route_repair
     ctx.outputs["post_route_repair"] = post_route_repair(ctx, p.get("rounds", 2), p.get("max_patch_nets"),
@@ -118,5 +141,8 @@ def route_repair(ctx):
     insert_fillers(ctx, p.get("fillers"))
     check_placement(ctx)
     _timing_gate(ctx)
+    if targets:
+        route_ops.verify_rules(s, targets)
+        ctx.outputs["digital_rule_targets"] = targets
     reports(ctx, "repair")
     reconnect_supplies(ctx)  # cells added by this step on the supply nets

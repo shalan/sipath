@@ -28,8 +28,10 @@ attempt graph is also written to ``<workdir>/graph.json``.
 from __future__ import annotations
 
 import base64
+import copy
 import json
 import os
+from pathlib import Path
 import re
 import sys
 import threading
@@ -37,6 +39,7 @@ import time
 import traceback
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 
 from . import heatmap, scores, steps
 from .tools.openroad import tcl
@@ -65,6 +68,13 @@ EXAMPLES = _examples()
 
 def _obj(props: dict, required=()) -> dict:
     return {"type": "object", "properties": props, "required": list(required), "additionalProperties": False}
+
+
+_OBJECTIVES = {"oneOf": [
+    {"type": "object", "minProperties": 1, "additionalProperties": {"enum": ["min", "max"]}},
+    {"type": "array", "minItems": 1, "items": _obj({"metric": {"type": "string"},
+                                                  "goal": {"enum": ["min", "max"]}}, ["metric", "goal"])}
+], "description": "Prefer an array of {metric, goal} objects in priority order. Mappings use received order."}
 
 
 TOOLS = [
@@ -127,7 +137,29 @@ TOOLS = [
                           "max_patch_nets": {"type": "integer", "minimum": 0},
                           "background": {"type": "boolean"}},
                          ["run_id", "parent", "ops"])},
-    {"name": "job_status", "description": "State of a run_step/run_eco job: running, done, failed or cancelled; "
+    {"name": "close_run", "description": "Release an idle run and its workspace without deleting artifacts. "
+     "Wait for jobs and checkpoint inspections to finish before closing a trial and resuming its campaign.",
+     "inputSchema": _obj({"run_id": {"type": "string"}}, ["run_id"])},
+    {"name": "start_tuning",
+     "description": "Tune a design file or example using the sipath tune specification. Background by default. "
+                    "Use job_status, tuning_results and cancel_job with the returned job_id. Supply the same "
+                    "design, spec and workdir with resume=true to revalidate and continue a study.",
+     "inputSchema": _obj({"design": {"type": "string"}, "workdir": {"type": "string"},
+                          "spec": _obj({"space": {"type": "object"}, "objectives": _OBJECTIVES,
+                                        "constraints": {"type": "object"}, "backend": {"type": "string"},
+                                        "seed": {"type": "integer", "minimum": 0},
+                                        "stages": {"type": "array", "items": {"type": "object"}},
+                                        "batch_size": {"type": "integer", "minimum": 1},
+                                        "max_trials": {"type": "integer", "minimum": 1}},
+                                       ["max_trials", "space", "objectives"]),
+                          "resume": {"type": "boolean"}, "background": {"type": "boolean"}},
+                         ["design", "spec", "workdir"])},
+    {"name": "tuning_results", "description": "Page through trial parameters, measurements and decisions for a "
+     "tuning job. The final Pareto set and winner appear only after completion.",
+     "inputSchema": _obj({"job_id": {"type": "string"}, "offset": {"type": "integer", "minimum": 0},
+                          "limit": {"type": "integer", "minimum": 1, "maximum": 100}}, ["job_id"]),
+     "annotations": {"readOnlyHint": True}},
+    {"name": "job_status", "description": "State of a step, ECO or tuning job: running, done, failed or cancelled; "
      "the attempt start/end events so far; the result when done.",
      "inputSchema": _obj({"job_id": {"type": "string"}}, ["job_id"]), "annotations": {"readOnlyHint": True}},
     {"name": "cancel_job", "description": "Cancel a running job: its OpenROAD and tool processes (Yosys, KLayout, Magic, ...) are killed, its attempts "
@@ -218,6 +250,7 @@ class ToolError(Exception):
 class Server:
     def __init__(self, emit=None):
         self.runs: dict[str, dict] = {}
+        self.closing = False
         self.jobs: dict[str, dict] = {}
         self.emit = emit or (lambda msg: None)  # sends a notification to the client
         self._lock = threading.RLock()
@@ -284,6 +317,7 @@ class Server:
         name = d.name
         run_id = f"{name}-{uuid.uuid4().hex[:6]}"
         workdir = os.path.abspath(workdir or os.path.join(os.getcwd(), "runs", "mcp", run_id))
+        self._check_campaign_path(workdir)
         if os.path.isfile(os.path.join(workdir, "graph.json")) and not (resume or fresh):
             raise ToolError(f"{workdir} holds a run: resume: true continues it, fresh: true starts over")
         if resume and fresh:
@@ -315,6 +349,7 @@ class Server:
         new_id = f"{r['design']}-{uuid.uuid4().hex[:6]}"
         workdir = os.path.abspath(workdir or os.path.join(os.getcwd(), "runs", "mcp", new_id))
         try:
+            self._check_campaign_path(workdir)
             f = flow.fork(attempt, workdir)
         except ValueError as e:
             raise ToolError(str(e)) from e
@@ -337,13 +372,17 @@ class Server:
         p = self._attempt(flow, parent) if parent else None
         if p is not None and p.status != "selected":
             raise ToolError(f"parent {p.id} is {p.status}; continue only from a selected attempt")
-        from .scheduler import MissingPrerequisite
+        from . import designfile
         try:  # before the job starts: nothing runs for a step its parent cannot feed
             flow.check_prerequisites(step, STEPS[step], p, variants)
-        except MissingPrerequisite as e:
+            override = designfile.overrides_views(flow.pdk, flow._resolve, STEPS[step], step, variants)
+        except ValueError as e:
             raise ToolError(str(e)) from e
+        notice = {"warnings": [designfile.EXPLORE_VIEWS]} if override else {}
 
         def body():
+            if override:
+                designfile.log.warning("explore: %s: %s", step, designfile.EXPLORE_VIEWS)
             try:
                 r = flow.step(step, STEPS[step], parent=p, variants=variants, score=score, parallel=parallel)
             except StepCancelled:
@@ -353,13 +392,14 @@ class Server:
             except ValueError as e:
                 raise ToolError(str(e)) from e
             v = flow.verification()
-            return {"step": step, "selected": r.selected.id, "score": r.score_name,
+            return {**notice, "step": step, "selected": r.selected.id, "score": r.score_name,
                     "recorded": bool(getattr(r, "resumed", False)),
                     "attempts": [self._summary(a) for a in r.attempts],
                     # the run so far: what its checks established (not just that the step finished)
                     "verification": {k: v[k] for k in ("execution", "verification", "omitted", "notes")}
                     | {"checks": {c: x["status"] for c, x in v["checks"].items()}}}
-        return self._job(run_id, f"run_step {step}", body, len(variants or [{}]), background)
+        reply = self._job(run_id, f"run_step {step}", body, len(variants or [{}]), background)
+        return {**reply, **notice} if notice else reply  # also warn before a background caller polls
 
     def adapt_step(self, run_id, step, rounds=1, options=None, parallel=1, background=False):
         from . import designfile, registry
@@ -422,20 +462,81 @@ class Server:
             return {"attempt": self._summary(a), "outputs": a.outputs}
         return self._job(run_id, f"run_eco {name}", body, 1, background)
 
-    # ----------------------------------------------------------------- jobs
-    def _job(self, run_id, kind, body, total, background):
-        background = self._bool(background, "background")
-        run = self._run(run_id)
-        flow = run["flow"]
+    def close_run(self, run_id):
         with self._lock:
-            busy = run.get("job") and self.jobs[run["job"]]["status"] == "running"
+            run = self._run(run_id)
+            job = self.jobs.get(run.get("job"))
+            if job and job["status"] == "running":
+                raise ToolError(f"run {run_id} is busy with job {job['id']}")
+            if run.get("inspections"):
+                raise ToolError(f"run {run_id} is busy with a checkpoint inspection")
+            run["flow"].close()
+            del self.runs[run_id]
+        return {"run_id": run_id, "closed": True}
+
+    def _check_campaign_path(self, directory, include_runs=False):
+        path = Path(directory).resolve()
+        with self._lock:
+            occupied = [j["_campaign"].path for j in self.jobs.values()
+                        if "_campaign" in j and j["status"] == "running"]
+            if include_runs:
+                occupied.extend(Path(r["flow"].workdir).resolve() for r in self.runs.values())
+            if any(p.is_relative_to(path) or path.is_relative_to(p) for p in occupied):
+                raise ToolError(f"{path} overlaps an active campaign or open run")
+
+    def start_tuning(self, design, spec, workdir, resume=False, background=True):
+        from .tune import Campaign
+        resume = self._bool(resume, "resume")
+        if not all(isinstance(x, str) and x.strip() for x in (design, workdir)):
+            raise ToolError("design and workdir must be nonempty strings")
+        path = design
+        if not os.path.isfile(path) and design in EXAMPLES:
+            path = Path(__file__).parent / "examples" / (design + ".yaml")
+        try:
+            campaign = Campaign(path, spec, workdir)
+        except (OSError, TypeError, ValueError, RuntimeError) as exc:
+            raise ToolError(str(exc)) from exc
+        result = self._job(None, "tune", lambda: campaign.run(resume), campaign.limit, background, campaign)
+        return dict(result, priorities=campaign.priorities(), warnings=campaign.warnings)
+
+    def tuning_results(self, job_id, offset=0, limit=20):
+        job = self.jobs.get(job_id)
+        if not job or "_campaign" not in job:
+            raise ToolError("expected a tuning job_id")
+        if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= 100:
+            raise ToolError("expected offset >= 0 and 1 <= limit <= 100")
+        # Retain each job's own observations. A later resume may reuse the
+        # directory, so an old job must not read the new job's report.
+        rows = job["_rows"]
+        out = dict(job_id=job_id, status=job["status"], workdir=str(job["_campaign"].path),
+                   count=len(rows), offset=offset, trials=rows[offset:offset+limit], error=job["error"])
+        if job["status"] == "done":
+            out.update(winner=job["result"]["winner"], pareto=job["result"]["pareto"],
+                       winner_scope=job["result"]["winner_scope"])
+        return out
+
+    # ----------------------------------------------------------------- jobs
+    def _job(self, run_id, kind, body, total, background, campaign=None):
+        background = self._bool(background, "background")
+        with self._lock:
+            # Admission and close_run are mutually exclusive.
+            run = None if campaign else self._run(run_id)
+            flow = campaign or run["flow"]
+            if self.closing:
+                raise ToolError("server is shutting down")
+            if campaign:
+                self._check_campaign_path(campaign.path, include_runs=True)
+            busy = run and run.get("job") and self.jobs[run["job"]]["status"] == "running"
             if busy:
                 raise ToolError(f"run {run_id} is busy with job {run['job']}; wait, or cancel_job it")
             job = {"id": f"job-{uuid.uuid4().hex[:8]}", "run_id": run_id, "kind": kind, "status": "running",
                    "events": [], "result": None, "error": None, "started": time.time(), "finished": None,
                    "request_id": getattr(self._req, "id", None), "total": total}
+            if campaign:
+                job.update(_campaign=campaign, _rows=[], workdir=str(campaign.path))
+            else:
+                run["job"] = job["id"]
             self.jobs[job["id"]] = job
-            run["job"] = job["id"]
         token = getattr(self._req, "progress_token", None)
 
         def progress(event, a):
@@ -447,10 +548,54 @@ class Server:
                            "params": {"progressToken": token, "progress": done, "total": total,
                                       "message": f"{a.id} {event}: {a.status}"}})
 
+        def snapshot(rows):
+            # Publish one consistent page source. Never hand out a live
+            # object that promotion or a later replay can mutate.
+            previous = job["_rows"]
+            current = copy.deepcopy(rows)
+            job["_rows"] = current
+            for row in current:
+                i = row["id"] - 1
+                old = previous[i] if i < len(previous) else {}
+                if row["status"] == old.get("status"):
+                    continue
+                if row["status"] == "running":
+                    job["events"].append(dict(event="start", trial=row["id"], status="running",
+                                              through=row["through"], t=time.time()))
+                elif row.get("stages") and row["status"] in ("awaiting promotion", "promoted", "pruned", "failed"):
+                    stage = row["stages"][-1]
+                    if stage["decision"] == row["status"]:
+                        job["events"].append(dict(event="stage", trial=row["id"], status=row["status"],
+                                                  through=stage["through"], t=time.time()))
+
+        completed = 0
+
+        def trial_done(row):
+            nonlocal completed
+            completed += 1
+            job["events"].append({"event": "end", "trial": row["id"], "status": row["status"], "t": time.time()})
+            if token is not None:
+                self.emit({"jsonrpc": "2.0", "method": "notifications/progress",
+                           "params": {"progressToken": token, "progress": completed, "total": total,
+                                      "message": f"Trial {row['id']} {row['status']}"}})
+
         def run_job():
-            flow.progress = progress
+            if campaign:
+                campaign.on_trial = trial_done
+                campaign.on_update = snapshot
+            else:
+                flow.progress = progress
             try:
-                job["result"] = body()
+                result = body()
+                if campaign:
+                    job["_rows"] = result["trials"]
+                    if result["status"] == "cancelled":
+                        raise StepCancelled(result["reason"])
+                    if result["status"] != "completed":
+                        raise ToolError(result.get("reason", result["status"]))
+                    result = dict(winner=result["winner"], pareto=result["pareto"], count=len(result["trials"]),
+                                  workdir=str(campaign.path), winner_scope=result["winner_scope"])
+                job["result"] = result
                 job["status"] = "done"
             except StepCancelled as e:
                 job["status"], job["error"] = "cancelled", str(e)
@@ -459,8 +604,11 @@ class Server:
             except Exception as e:  # reported in the job, never lost
                 job["status"], job["error"] = "failed", f"{type(e).__name__}: {e}\n{traceback.format_exc()[-1500:]}"
             finally:
-                flow.progress = None
-                flow.reset_cancel()
+                if campaign:
+                    campaign.on_trial = campaign.on_update = None
+                else:
+                    flow.progress = None
+                    flow.reset_cancel()
                 job["finished"] = time.time()
 
         th = threading.Thread(target=run_job, daemon=True, name=job["id"])
@@ -474,7 +622,7 @@ class Server:
         raise ToolError(f"{job['status']}: {job['error']}")
 
     def _job_view(self, job):
-        return {k: v for k, v in job.items() if k not in ("thread",)}
+        return {k: v for k, v in job.items() if k != "thread" and not k.startswith("_")}
 
     def job_status(self, job_id):
         if job_id not in self.jobs:
@@ -491,16 +639,20 @@ class Server:
         job = self.jobs[job_id]
         if job["status"] != "running":
             return {"job_id": job_id, "status": job["status"], "note": "not running"}
-        flow = self.runs[job["run_id"]]["flow"]
-        flow.cancel()
-        job["thread"].join(timeout=300)
+        self._cancel(job)
+        thread = job.get("thread")
+        if thread and thread.ident is not None:
+            thread.join(timeout=300)
         return self._job_view(job)
+
+    def _cancel(self, job):
+        (job.get("_campaign") or self.runs[job["run_id"]]["flow"]).cancel()
 
     def cancel_request(self, request_id):
         """``notifications/cancelled`` for an in-flight request."""
         for j in list(self.jobs.values()):
             if j["request_id"] == request_id and j["status"] == "running":
-                self.runs[j["run_id"]]["flow"].cancel()
+                self._cancel(j)
 
     # ------------------------------------------------------------ resources
     def _resources(self) -> dict:
@@ -589,47 +741,57 @@ class Server:
             out.update(bins_returned=min(len(found), 2500), bin_values=found[:2500])
         return out
 
+    @contextmanager
     def _ckpt(self, run_id, attempt):
-        flow = self._run(run_id)["flow"]
-        a = self._attempt(flow, attempt)
-        if not a.checkpoint:
-            raise ToolError(f"attempt {attempt} has no checkpoint (status {a.status})")
-        return flow, a
+        # Serialize admission with close_run, but never hold the server lock
+        # while a renderer or OpenROAD is running.
+        with self._lock:
+            run = self._run(run_id)
+            flow = run["flow"]
+            a = self._attempt(flow, attempt)
+            if not a.checkpoint:
+                raise ToolError(f"attempt {attempt} has no checkpoint (status {a.status})")
+            run["inspections"] = run.get("inspections", 0) + 1
+        try:
+            yield flow, a
+        finally:
+            with self._lock:
+                run["inspections"] -= 1
 
     def draw_checkpoint(self, run_id, attempt, ring_only=False):
         from .viz import draw
-        flow, a = self._ckpt(run_id, attempt)
-        out = os.path.join(flow.workdir, "_pictures", f"{a.id}{'_ring' if ring_only else ''}.svg")
-        os.makedirs(os.path.dirname(out), exist_ok=True)
-        return draw(a.checkpoint, out, flow.runner, ring_only=ring_only)
+        with self._ckpt(run_id, attempt) as (flow, a):
+            out = os.path.join(flow.workdir, "_pictures", f"{a.id}{'_ring' if ring_only else ''}.svg")
+            os.makedirs(os.path.dirname(out), exist_ok=True)
+            return draw(a.checkpoint, out, flow.runner, ring_only=ring_only)
 
     def render_checkpoint(self, run_id, attempt, area=None, resolution=None):
         from .viz import render
-        flow, a = self._ckpt(run_id, attempt)
-        out = os.path.join(flow.workdir, "_pictures", f"{a.id}.png")
-        os.makedirs(os.path.dirname(out), exist_ok=True)
-        try:
-            return render(a.checkpoint, out, flow.runner, tuple(area) if area else None, resolution)
-        except RuntimeError as e:
-            raise ToolError(str(e)) from e
+        with self._ckpt(run_id, attempt) as (flow, a):
+            out = os.path.join(flow.workdir, "_pictures", f"{a.id}.png")
+            os.makedirs(os.path.dirname(out), exist_ok=True)
+            try:
+                return render(a.checkpoint, out, flow.runner, tuple(area) if area else None, resolution)
+            except RuntimeError as e:
+                raise ToolError(str(e)) from e
 
     def query_checkpoint(self, run_id, attempt, tcl_text):
-        flow, a = self._ckpt(run_id, attempt)
-        qdir = os.path.join(flow.workdir, "_queries", uuid.uuid4().hex[:8])
-        with OpenRoadSession(qdir, flow.runner, timeout=300) as s:
-            s.run(tcl.HELPERS)
-            s.run(tcl.load_checkpoint(flow.pdk, flow.design, a.checkpoint))
-            # read-only: after loading, remove every command that writes files or
-            # reaches the host, so the query cannot alter checkpoints or run programs
-            s.run("foreach c {" + " ".join(QUERY_BLOCKED) + "} { if {[llength [info commands $c]]} { rename $c {} } }")
-            s.run(QUERY_OPEN_GUARD)
-            try:
-                r = s.run(tcl_text)
-            except TclError as e:
-                raise ToolError(f"Tcl error: {e.result}\n{e.transcript[-2000:]}") from e
-            except SessionDied as e:
-                raise ToolError(f"OpenROAD process ended: {e}") from e
-        return {"result": r.value[:20000], "transcript_tail": r.output[-4000:]}
+        with self._ckpt(run_id, attempt) as (flow, a):
+            qdir = os.path.join(flow.workdir, "_queries", uuid.uuid4().hex[:8])
+            with OpenRoadSession(qdir, flow.runner, timeout=300) as s:
+                s.run(tcl.HELPERS)
+                s.run(tcl.load_checkpoint(flow.pdk, flow.design, a.checkpoint))
+                # read-only: after loading, remove every command that writes files or
+                # reaches the host, so the query cannot alter checkpoints or run programs
+                s.run("foreach c {" + " ".join(QUERY_BLOCKED) + "} { if {[llength [info commands $c]]} { rename $c {} } }")
+                s.run(QUERY_OPEN_GUARD)
+                try:
+                    r = s.run(tcl_text)
+                except TclError as e:
+                    raise ToolError(f"Tcl error: {e.result}\n{e.transcript[-2000:]}") from e
+                except SessionDied as e:
+                    raise ToolError(f"OpenROAD process ended: {e}") from e
+            return {"result": r.value[:20000], "transcript_tail": r.output[-4000:]}
 
     # ------------------------------------------------------------ dispatch
     def call(self, name, args, request_id=None, progress_token=None):
@@ -735,13 +897,20 @@ def serve(stdin=None, stdout=None):
         else:  # answered at once, never queued behind long calls (cancel_job must reach a busy server)
             work(msg)
     # the client is gone: its runs' work stops (tool processes and containers too) before the server exits
+    with server._lock:
+        server.closing = True
+        running = [j for j in server.jobs.values() if j["status"] == "running" and "_campaign" in j]
+    for j in running:
+        server._cancel(j)
     for r in list(server.runs.values()):
         r["flow"].cancel()
     pool.shutdown(wait=True)
+    for j in running:
+        j["thread"].join()
 
 
 # tools that answer from memory or the run's files at once
-QUICK = {"cancel_job", "job_status", "list_jobs", "list_attempts", "list_designs", "list_scores", "describe_step",
+QUICK = {"tuning_results", "cancel_job", "job_status", "list_jobs", "list_attempts", "list_designs", "list_scores", "describe_step",
          "get_outputs"}
 
 
