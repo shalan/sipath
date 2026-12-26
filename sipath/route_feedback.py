@@ -264,9 +264,10 @@ def _choice(baseline, trials):
     return best["name"]
 
 
-def compare(flow, route, workdir, *, limit=6, density=70, max_trials=2):
+def compare(flow, route, workdir, *, limit=6, density=70, max_trials=3):
     """Compare a bounded set of placement interventions at route_digital, before signoff.
 
+    Try all distinct proposals by default. Set max_trials to 1 or 2 to cap the work.
     Return and write comparison.json. All new runs are closed. The winner names a
     child directory, 'baseline' for the original, or None if no route qualified.
     """

@@ -120,6 +120,30 @@ END NETS"""
                 self.assertEqual(branch.close.call_count, 3)
                 self.assertEqual(replay.call_count, 3)
 
+    def test_default_includes_gentle_and_explicit_budgets_still_bind(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            flow = Mock(workdir=str(Path(tmp) / "source"))
+            route = SimpleNamespace(id="route.0", status="failed", parent=object(), fingerprint="abc", artifacts={},
+                                    outputs={"route_drc_rejection": 40})
+            branch = flow.fork.return_value
+            branch.attempts = [SimpleNamespace(outputs={"route_drc_rejection": 22})]
+            branch.head = SimpleNamespace(operation="route_digital", status="selected",
+                                          metrics=dict(drc=0, antenna_violations=0, unrouted_nets=0,
+                                                       parasitics="rcx", wns=1.2, whs=.2, tns=0))
+            boxes = [dict(max_density=70, box=[i, 0, i + 1, 1]) for i in range(2)]
+            plan = ([route], [], boxes, dict(max_drc=0, max_antenna=0, iters=1))
+            for budget in (None, 1, 2, 3):
+                options = {} if budget is None else {"max_trials": budget}
+                count = 3 if budget is None else budget
+                failures = [feedback.StepFailed("DRC rejection")] * 2
+                with self.subTest(budget=budget), patch.object(feedback, "_prepare", return_value=plan), \
+                        patch.object(feedback, "_replay", side_effect=[*failures, None]) as replay:
+                    result = feedback.compare(flow, route, Path(tmp) / str(budget), **options)
+                    self.assertEqual(result["max_trials"], count)
+                    self.assertEqual(replay.call_count, count)
+                    self.assertEqual([t["name"] for t in result["trials"]], ["fixed", "focused", "gentle"][:count])
+                    self.assertEqual(result["winner"], "gentle" if count == 3 else None)
+
     def test_caps_covered_and_stale(self):
         placement = SimpleNamespace(metrics={"cell_area_um2": 50, "std_util": 0.50}, params={})
         core = [0, 0, 10, 10]

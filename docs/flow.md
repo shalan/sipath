@@ -710,15 +710,18 @@ Python example above, replace the call to `retry` and the handling of
 ```python
 route = baseline.steps["route_digital"].attempts[-1]
 result = route_feedback.compare(baseline, route, "runs/comparison",
-                                limit=2, density=70, max_trials=3)
+                                limit=2, density=70)
 print(result["winner"], result["trials"])
 ```
 
 Use a fresh directory outside the source run. Each trial repeats the
 work from placement through detailed routing in a separate fork. The
 original router iteration count, DRC and antenna limits stay in force.
-`max_trials` limits the number of forks to 1–3 (default 2). The comparison
-tries these changes in order, skipping duplicates.
+The default budget of three forks covers all distinct proposals. This can
+cost one more placement and routing run than the previous default. Pass
+`max_trials=2` to retain the earlier budget or `max_trials=1` to try only
+the first proposal. The comparison skips duplicates and tries the rest
+in this order.
 
 - `fixed` uses the same tile set and density cap as `retry`.
 - `focused` caps only the highest-ranked eligible tile.
@@ -744,7 +747,7 @@ with extraction and signoff before drawing conclusions about final quality.
 A short SKY130 `gcd8` experiment shows why slack matters. All four routes used
 `place.density=0.50`, `feedback_bins=8`, one detailed routing iteration,
 `max_antenna=0`, and a diagnostic `max_drc=40` throughout. The comparison
-used `limit=2`, `density=55` and `max_trials=3`.
+used `limit=2`, `density=55` and the default budget of three trials.
 
 | Route | DRC | Extracted setup (ns) | Extracted hold (ns) | Decision |
 | --- | ---: | ---: | ---: | --- |
