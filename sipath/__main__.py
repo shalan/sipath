@@ -6,6 +6,8 @@
                                       [--resolved resolved.json] [--report report.json|report.html] [--pdk name]
     python3 -m sipath tune <design.yaml|example> <search.yaml> <workdir> [--config file] [--resume]
                                       optimize step parameters and write tuning.json
+    python3 -m sipath tradeoffs <study> [--x metric] [--y metric] [-o out.html|out.svg]
+                                      plot a tuning study's trials, constraints and best trade-offs
     python3 -m sipath run <design.yaml|dp8|mcu8|ihp_add8> [workdir] [--resume|--fresh] [--explore]
                                       [--snapshots[=all]] [--plan] [--config file] [-v]
                                       real OpenROAD run -> routed DEF + SPEF; --resume continues the
@@ -344,6 +346,17 @@ def _main(argv) -> int:
         if len(args) != 3:
             raise Usage("expected a design file or example name, tuning file and workdir")
         return command(*args, config_path=opts.get("--config"), resume="--resume" in opts)
+    if cmd == "tradeoffs":
+        from .tradeoffs import write
+        args, opts = options(argv[1:], values=("--x", "--y", "-o"))
+        if len(args) != 1:
+            raise Usage("expected the directory of one tuning study")
+        try:
+            print(write(args[0], opts.get("-o"), x=opts.get("--x"), y=opts.get("--y")))
+        except (ValueError, KeyError, TypeError, OSError) as exc:
+            print(f"sipath tradeoffs: {exc}", file=sys.stderr)
+            return 2
+        return 0
     if cmd == "run":
         import logging
         from . import designfile

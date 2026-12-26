@@ -9,6 +9,10 @@ development snapshots. The dates below refer to merges on `main`.
 The following changes are recorded by commit until a tagged release
 includes them.
 
+- **Trade-off plots** — `python3 -m sipath tradeoffs <study>` plots a tuning
+  study's trials for each pair of objectives, with its constraints, the
+  chosen trial and links to the reports. It writes one offline HTML page or
+  an SVG. See [the guide](docs/tuning.md#plotting-trade-offs).
 - **Final timing in `metrics.json`** — `timing__setup__ws`,
   `timing__setup__tns` and `timing__hold__ws` now come from signoff, or from
   the extraction if signoff did not check timing. A view export or a check

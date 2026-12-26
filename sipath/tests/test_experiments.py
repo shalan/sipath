@@ -47,6 +47,23 @@ class ExperimentExport(unittest.TestCase):
         self.graph["inputs"]["pdk"]["technology"] = "0123456789abcdef"
         self.assertEqual(self.export()["profile"]["technology"], "0123456789abcdef")
 
+    def test_changed_or_mixed_inputs_stop_the_export(self):
+        sdc = self.root / "chip.sdc"
+        sdc.write_text("create_clock -period 10")
+        self.graph["inputs"]["files"] = {str(sdc): fingerprint.file_hash(sdc)}
+        self.export()
+        sdc.write_text("create_clock -period 5")
+        for call in (self.export, lambda: experiments.export(self.run, target=True)):
+            with self.assertRaisesRegex(ValueError, "changed input chip.sdc"):
+                call()
+        sdc.unlink()
+        with self.assertRaisesRegex(ValueError, "changed input chip.sdc"):
+            self.export()
+        self.graph["inputs"]["files"] = {}
+        self.a["input_digest"] = "b"  # a step that ran on other inputs
+        with self.assertRaisesRegex(ValueError, "mixed input"):
+            self.export()
+
     def test_changed_params_measurements_or_study(self):
         self.row["params"]["place.density"] = 0.7
         with self.assertRaisesRegex(ValueError, "parameter"):
