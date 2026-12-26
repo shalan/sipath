@@ -9793,6 +9793,9 @@ class ToolStartup(unittest.TestCase):
         self.assertIn("does not start", err.getvalue())
 
 
+from .test_repair_guard import RepairGuard
+
+
 class DrvScope(unittest.TestCase):
     """#9: the electrical gate counts standard cells by default and every pin with drv_scope all."""
     REPORT = ("max slew\n\nPin   Limit   Slew   Slack\n----\n"

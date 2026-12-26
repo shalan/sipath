@@ -304,6 +304,8 @@ STEP_PARAMS: dict[str, list[Param]] = {
         Param("fail_on_violation", "bool", False, _FAIL),
     ],
     "route_repair": [
+        Param("guard_repair", "bool", False, "require extracted setup, hold and electrical improvement without "
+              "regressing any violation class. Retry from the parent with rounds 0 on rejection"),
         Param("rounds", "int", 2, "post-route timing repair rounds on extracted parasitics (a failure of "
               "OpenROAD's incremental global router inside repair retries the attempt with 0)", min=0),
         Param("max_patch_nets", "int", None, "nets changed by repair above which the design is routed again "

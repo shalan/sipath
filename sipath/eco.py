@@ -354,7 +354,7 @@ def _drv_buffer(pdk, cells: list[str], excluded) -> str | None:
 
 
 def post_route_repair(ctx, max_iter: int = 2, max_patch: int | None = None, drv_sizing: bool = False,
-                      setup_repair: bool = True) -> dict:
+                      setup_repair: bool = True, *, guarded: bool = False) -> dict:
     """Timing repair on extracted parasitics after detailed routing.
 
     While setup or hold fails (all corners): repair_timing (resize/buffer only:
@@ -461,7 +461,8 @@ def post_route_repair(ctx, max_iter: int = 2, max_patch: int | None = None, drv_
     else:
         wns, whs = _slacks(s)
         history.append({"wns": wns, "whs": whs})
-    if setup_ran and rerouted:
+    if setup_ran and rerouted and not guarded:
+        # The opt-in guard judges both slacks separately after the final route edits.
         before, after = worst_slack(history[0]), worst_slack(history[-1])
         if before is not None and after is not None and after < before - SLACK_TOLERANCE_NS:
             from .scheduler import RetryWith

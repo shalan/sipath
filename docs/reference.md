@@ -471,6 +471,7 @@ Set per attempt in `variants` (design file `flow:` or MCP `run_step`), or as def
 
 | parameter | type | default | allowed | description |
 |---|---|---|---|---|
+| `guard_repair` | bool | false |  | require extracted setup, hold and electrical improvement without regressing any violation class. Retry from the parent with rounds 0 on rejection |
 | `rounds` | int | 2 | 0.. | post-route timing repair rounds on extracted parasitics (a failure of OpenROAD's incremental global router inside repair retries the attempt with 0) |
 | `max_patch_nets` | int | – | 0.. | nets changed by repair above which the design is routed again instead of patched (default: a quarter of the signal nets, at least 40) |
 | `drv_sizing` | bool | true |  | also size up the drivers of nets whose standard cells see slew or capacitance within the PDK's repair margins of the limits on extracted parasitics, and buffer a driver already at its largest size, when any pin is over a limit (estimates miss some: wires doubled by detours; aes at 8 ns: 499 slow-corner slew violations after routing, none on the estimates); false: timing repair only |

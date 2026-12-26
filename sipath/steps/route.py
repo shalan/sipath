@@ -119,9 +119,25 @@ def route_repair(ctx):
     route_ops.set_routing_layers(s, ctx.design, ctx.pdk)
     route_ops.set_extension(s, ctx.design.global_routing)
     run_rcx(ctx, ctx.path("route_rcx.spef"), tag="repair_rcx")
+    if p.get("guard_repair") and p.get("rounds", 2):
+        from ..repair_guard import guarded
+        guarded(ctx, lambda: _repair(ctx))
+    else:
+        _repair(ctx)
+    _timing_gate(ctx)
+    if targets:
+        route_ops.verify_rules(s, targets)
+        ctx.outputs["digital_rule_targets"] = targets
+    reports(ctx, "repair")
+    reconnect_supplies(ctx)  # cells added by this step on the supply nets
+
+
+def _repair(ctx):
     from ..eco import post_route_repair
-    ctx.outputs["post_route_repair"] = post_route_repair(ctx, p.get("rounds", 2), p.get("max_patch_nets"),
-                                                         p.get("drv_sizing", True), p.get("setup_repair", True))
+    s, p = ctx.session, ctx.params
+    ctx.outputs["post_route_repair"] = post_route_repair(
+        ctx, p.get("rounds", 2), p.get("max_patch_nets"), p.get("drv_sizing", True),
+        p.get("setup_repair", True), guarded=p.get("guard_repair", False))
     if ctx.attempt.retry_reason and (p.get("rounds", 2) == 0 or p.get("setup_repair", True) is False):
         # a retry without (setup) repair says why
         ctx.outputs["post_route_repair"]["skipped_because"] = f"{ctx.attempt.retry_of}: {ctx.attempt.retry_reason}"
@@ -140,9 +156,3 @@ def route_repair(ctx):
     min_area_repair(ctx, "repair")
     insert_fillers(ctx, p.get("fillers"))
     check_placement(ctx)
-    _timing_gate(ctx)
-    if targets:
-        route_ops.verify_rules(s, targets)
-        ctx.outputs["digital_rule_targets"] = targets
-    reports(ctx, "repair")
-    reconnect_supplies(ctx)  # cells added by this step on the supply nets
