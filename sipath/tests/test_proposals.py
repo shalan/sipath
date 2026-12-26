@@ -65,13 +65,26 @@ class ProposalTests(unittest.TestCase):
             result = self.run_job()
             self.assertEqual(execute.call_count, 1)
             self.assertIsNone(result["winner"])
-        for i, value in enumerate((2.0, 3.0)):
-            self.wd = self.wd.parent / f"tie-{i}"
+        for i, value in ((0, 2.0), (0, 2.0004), (1, 2.001), (1, 3.0)):  # slacks rank to 1 ps
+            self.wd = self.wd.parent / f"tie-{value}"
             with patch.object(p, "_execute", side_effect=[
                     dict(id=0, status="feasible", metrics={"signoff.wns": 2}),
                     dict(id=1, status="feasible", metrics={"signoff.wns": value})]) as execute:
                 self.assertEqual(self.run_job()["winner"], i)
                 self.assertEqual(execute.call_count, 2)
+
+    def test_failed_candidate_and_interruption(self):
+        self.spec["max_trials"] = 3
+        self.doc["candidates"].append(dict(params={"place.density": 0.7}, source="c" * 64))
+        rows = [dict(id=0, status="feasible", metrics={"signoff.wns": 2}), dict(id=1, status="failed", metrics={}),
+                dict(id=2, status="feasible", metrics={"signoff.wns": 3})]
+        with patch.object(p, "_execute", side_effect=rows):
+            self.assertEqual(self.run_job()["winner"], 2)
+        self.wd = self.wd.parent / "stopped"
+        with patch.object(p, "_execute", side_effect=[rows[0], KeyboardInterrupt]):
+            result = self.run_job()
+        self.assertEqual((result["status"], result["winner"], len(result["trials"])), ("cancelled", None, 1))
+        self.assertEqual(json.loads((self.wd / "evaluation.json").read_text())["status"], "cancelled")
 
     def test_selected_evidence_and_worst_corner(self):
         target = self.doc["target"]
@@ -89,8 +102,9 @@ class ProposalTests(unittest.TestCase):
             check.assert_called_once_with({}, require_digests=True)
             self.assertEqual(row["metrics"], {"signoff.wns": 1})
             self.assertEqual(row["producers"], {"signoff.wns": "signoff.0"})
-            place["params"]["density"] = 0.7
-            with self.assertRaisesRegex(ValueError, "did not apply"):
-                p.assess(self.point, {}, target, goals)
+            place["params"]["density"] = 0.7  # a step's own retry can replace it: this candidate fails, not the run
+            row = p.assess(self.point, {}, target, goals)
+            self.assertEqual((row["status"], row["metrics"]), ("failed", {}))
+            self.assertIn("did not apply place.density=0.6, it ran with 0.7", row["reason"])
             gates["drc"]["status"] = "skipped"
             self.assertEqual(p.assess(self.point, {}, target, goals)["status"], "failed")

@@ -59,7 +59,10 @@ of these checks cannot qualify in this version.
 Read `evaluation.json` and the individual trial graphs in the output directory.
 The report records policy, source labels, graph digests, metric producers,
 rejections and the winner. A failed baseline stops comparison. Candidate
-failures count against the budget and cannot win. Ties favor baseline ID 0.
+failures count against the budget and cannot win. A candidate also fails if
+a step's own retry replaced a suggested parameter. Slacks rank to 1 ps and
+ties favor baseline ID 0.
 Exit 0 means a comparison completed, including when the baseline won.
 Exit 1 means the baseline failed to qualify. Exit 2 means invalid input
-or a worker error. This command never installs a plugin or changes a design.
+or a worker error. Exit 3 means it was interrupted. A stopped comparison
+cannot be resumed. This command never installs a plugin or changes a design.

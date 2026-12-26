@@ -14,6 +14,7 @@ from .config import Config
 from .scheduler import StepFailed, run_chain
 
 GATES = ("setup", "hold", "drc", "lvs", "antenna", "density", "drv", "annotation", "unconstrained")
+SLACK_DIGITS = 3
 MEASUREMENTS = {"signoff.wns", "signoff.whs", "signoff.tns", "extract.cell_area_um2"}
 
 
@@ -84,7 +85,8 @@ def assess(row, graph, target, goals):
     for key, value in row["params"].items():
         step, _, knob = key.rpartition(".")
         actual = by_step[step]["params"].get(knob)
-        _require(type(actual) is type(value) and actual == value, f"worker did not apply {key}")
+        if type(actual) is not type(value) or actual != value:  # a step's own retry (RetryWith) replaced it
+            return dict(row, status="failed", reason=f"the worker did not apply {key}={value}, it ran with {actual}")
     final = by_step["signoff"]
     _require(final["outputs"]["signoff"] in final["artifacts"], "missing signoff evidence")
     for name in dict.fromkeys([*goals.directions, *goals.bounds]):
@@ -96,6 +98,13 @@ def assess(row, graph, target, goals):
             row["metrics"][name] = value
             row["producers"][name] = a["id"]
     return tune_goals.assess(row, goals)
+
+
+def select(rows, goals):
+    """The winner, with slacks ranked to 1 ps as in sipath.evaluate. The report keeps their full precision."""
+    return tune_goals.select([dict(row, metrics={k: round(v, SLACK_DIGITS) if k.startswith("signoff.") else v
+                                                 for k, v in row["metrics"].items()})
+                              for row in rows if row["status"] == "feasible"], goals)
 
 
 def _execute(job, row, target):
@@ -137,7 +146,9 @@ def evaluate(design, spec, baseline, doc, workdir):
                 report.update(status="rejected", reason="baseline did not qualify")
                 break
         else:
-            report.update(tune_goals.select(report["trials"], job.goals), status="completed")
+            report.update(select(report["trials"], job.goals), status="completed")
+    except KeyboardInterrupt:
+        report.update(status="cancelled", reason="interrupted")
     except (ValueError, KeyError, TypeError, OSError, RuntimeError, OverflowError) as exc:
         report.update(status="rejected", reason=str(exc))
         raise
@@ -158,7 +169,7 @@ def main(argv=None):
         print(f"sipath.proposals: {exc}", file=sys.stderr)
         return 2
     print(json.dumps(result, indent=2, allow_nan=False))
-    return 0 if result["status"] == "completed" else 1
+    return {"completed": 0, "cancelled": 3}.get(result["status"], 1)
 
 
 if __name__ == "__main__":
