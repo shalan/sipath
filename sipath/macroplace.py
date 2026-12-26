@@ -9,6 +9,8 @@ Methods (param ``method``):
   lowest objective is kept: macro-net HPWL + ``analog_weight`` x analog-net
   HPWL, over placed terminals only and pin-accurate, so orientation and the
   side the pins are on count. The same seed gives the same placement.
+* ``bus``: place data-sharing banks together across a channel, then use the
+  seeded search for any remaining macros.
 * ``mpl``: OpenROAD's ``rtl_macro_placer``. Keepouts are passed as placement
   blockages (removed afterwards) and halos widened to the channel and guard
   rules; its result is checked against the same rules as ``random`` and the
@@ -191,7 +193,7 @@ def place(ctx) -> dict:  # noqa: C901
     d, s, p = ctx.design, ctx.session, ctx.params
     ops.load_helpers(s, MACRO_HPWL)
     method = p.get("method", "random")
-    if method not in ("random", "mpl", "cdlns"):
+    if method not in ("random", "mpl", "cdlns", "bus"):
         raise ValueError(f"unknown macro placement method {method!r}")
     seed = p.get("seed", 0)
     rng = random.Random(seed)
@@ -220,6 +222,10 @@ def place(ctx) -> dict:  # noqa: C901
             placed.append(mbox(m, m.orient, x, y))
             out[m.inst] = {"mode": "frozen", "loc_um": list(m.location), "orient": m.orient}
     autos = [m for m in d.macros if m.location is None]
+    if method == "bus" and autos:
+        from .busplace import place_groups
+        out.update(place_groups(ctx, autos, core, (rx, ry, site_w, row_h), keepouts, placed, rules, mbox, dbu))
+        autos = [m for m in autos if m.inst not in out]
     if method == "mpl" and autos:
         out.update(_mpl(ctx, autos, placed, keepouts, rules, analog, dbu, mbox, core))
     elif method == "cdlns" and autos:

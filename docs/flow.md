@@ -132,7 +132,7 @@ again for their sections.
 
 ## Hard macros (`macroplace.py`)
 - A macro with a `location` is frozen (LOCKED). Otherwise the `macros` step
-  places it with one of three methods, and every attempt is scored the same
+  places it with one of four methods, and every attempt is scored the same
   way: a quick global and detailed placement and global route of the
   standard cells (then unplaced again); `macro_quick` = least overflow, then
   quick HPWL + 4 × analog HPWL.
@@ -140,6 +140,21 @@ again for their sections.
   from `random.Random(seed)` (some against a core edge), each in every allowed
   orientation; the objective is macro-net HPWL + 4 × analog-net HPWL over
   placed terminals (pin-accurate, so orientation and pin side count).
+- `bus` groups movable banks of the same master by the actual nets driving
+  matching data bits. For example, try `{method: bus, orients: [R0, MX]}`
+  as another `macros` variant alongside `random`. Use only orientations
+  allowed by the macro and its power grid. The default recognizes common
+  write ports such as `DI[0]` and `din0[0]`. Set `bus_ports: [WD]` for
+  another exact port name. At least `bus_min_bits` (default 4) distinct
+  nets must share the same set of banks. Buffers and muxes break a match.
+  The search tries two facing rows or columns at grid-aligned anchors,
+  preferring low summed per-bit HPWL between transformed input pin centers.
+  Other banks, including groups without a legal candidate, use `random`.
+  Fixed banks stay fixed. Inspect `outputs.bus_groups` for matches, fallback
+  reasons and `input_hpwl_um`. This estimate excludes drivers and other
+  loads. Compare the resulting congestion, power access and routed timing.
+  The live test `LiveMacroPlacers.test_sram8_bus` uses the public `sram8`
+  example with a 2300 µm die width so four banks fit along each side.
 - `mpl`: `rtl_macro_placer` with keepouts as temporary blockages.
 - `cdlns`: Team Macro Polo's CD-LNS placer from the Partcl/HRT Macro
   Placement Challenge 2026 (coordinate descent + large-neighbourhood search +
