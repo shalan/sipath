@@ -140,7 +140,7 @@ MCP's `list_scores` lists them all.
 
 ## 5. Hard macros: comparing placers
 
-Macros without a `location` are placed by the `macros` step. Three methods,
+Macros without a `location` are placed by the `macros` step. Four methods,
 each checked against the same rules (halo, channel, pin clearance, analog
 guard) and scored by a quick place and route:
 
@@ -155,11 +155,13 @@ flow:
 - step: floorplan
 - step: macros
   variants: [{method: random, seed: 1}, {method: random, seed: 2}, {method: mpl},
-             {method: cdlns, placer_seconds: 120}]
+             {method: bus, orients: [R0, MX]}, {method: cdlns, placer_seconds: 120}]
   score: macro_quick
   parallel: 4
 ```
 
+`bus` needs at least two movable banks with shared data inputs and space
+for facing rows or columns. With only one bank it falls back to `random`.
 `cdlns` needs the placer's Python once: `python3 -m sipath setup-placer`.
 `sipath/examples/sram8.yaml` is eight SRAMs placed this way; the
 [macro placement benchmark](benchmarks.md#macro-placement) compares the

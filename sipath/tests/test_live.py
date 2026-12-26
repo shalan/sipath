@@ -2045,6 +2045,22 @@ class LiveMacroPlacers(unittest.TestCase):
     CD-LNS placer (skipped without the placer Python): both legal by the macro
     rules, both scored by macro_quick."""
 
+    def test_sram8_bus(self):
+        from sipath import designfile
+        wd = _workdir("sram8_bus")
+        if not KEEP:
+            self.addCleanup(_rmtree, wd)
+        design, steps = designfile.load(os.path.join(os.path.dirname(__file__), "..", "examples", "sram8.yaml"))
+        design.die = [0, 0, 2300, 1600]  # room for four banks along the channel
+        steps[-1] = {"step": "macros", "variants": [{"method": "bus", "orients": ["R0", "MX"], "evaluate": False}]}
+        a = designfile.run(design, wd, RUNNER, flow_steps=steps).steps["macros"].selected
+        group = a.outputs["bus_groups"][0]
+        self.assertEqual(len(group["banks"]), 8)
+        self.assertGreaterEqual(group["bits"], 20)  # some bits inverted by bank
+        self.assertGreater(group["input_hpwl_um"], 0)
+        self.assertEqual({m["orient"] for m in a.outputs["macros"].values()}, {"R0", "MX"})
+        self.assertEqual(set(a.outputs["macro_rule_check"].values()), {"ok"})
+
     def test_sram8_random_and_cdlns(self):
         from sipath import designfile
         from sipath.config import Config
