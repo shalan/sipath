@@ -202,6 +202,34 @@ in a later group. Samplers receive outcomes after each group. Use multiple
 groups for feedback-driven sampling. Without stages the sampler gets
 feedback after each trial.
 
+## Exporting trusted experiments
+
+```sh
+python -m sipath.experiments runs/gcd-tune > study.json
+python -m sipath.experiments --profile runs/gcd-tune/trial-0001 > profile.json
+```
+
+The offline exporter accepts completed studies from a trusted worker.
+`sipath.experiments/v1` records study and graph identities, trial parameters,
+declared objectives and bounds, selected metric producers, verification
+status and a design profile. Each point that reused an earlier measurement
+is counted in the attempted budget without creating another observation.
+Failed and pruned trials carry no reusable metrics. A completed placement
+with no signoff is unverified. Signoff slack uses measured STA as in tuning.
+
+The exporter checks recorded inputs and selected-chain artifacts against
+the files on disk. Keep the original files and directories available.
+Missing graphs, changed measurements or incompatible input identities
+stop export. A digest identifies a local record and cannot authenticate a
+third party. Use only trusted runs.
+
+`--profile` reads one completed graph, including a prefix ending after
+floorplanning. Its `sipath.profile/v1` document includes the input, process,
+tool and constraint identities and available synthesis and floorplan
+features. Use matching profiles to suggest parameters for a new trial.
+Verify those parameters again on the target. These local exports include
+design identifiers and measurements. Review them before sharing externally.
+
 ## Agent control
 
 [Run the same experiment over MCP](agents.md#running-a-tuning-campaign)
