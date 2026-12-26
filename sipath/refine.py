@@ -45,9 +45,8 @@ def _require(ok, message):
 def _study(workdir):
     root = Path(workdir).resolve()
     study = tradeoffs.load(root)
-    record = tune.completion(study)
-    _require(study.get("completion", record) == record, "the study's trials differ from its completion record")
-    return root, study, record["digest"]
+    tune.check_completion(study)
+    return root, study, tune.completion(study)["digest"]
 
 
 def _graphs(root, study):

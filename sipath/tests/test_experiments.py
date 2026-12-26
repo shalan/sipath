@@ -73,7 +73,7 @@ class ExperimentExport(unittest.TestCase):
                 self.study["completion"] = {k: v for k, v in saved.items() if k != key}
                 with self.subTest(key=key), self.assertRaisesRegex(ValueError, "completion record"):
                     self.export()
-            for bad in (dict(attempted=1.0), dict(attempted=True), dict(reason="max_trials"), dict(digest="")):
+            for bad in (dict(attempted=2), dict(attempted=1.0), dict(attempted=True), dict(reason="max_trials"), dict(digest="")):
                 self.study["completion"] = dict(saved, **bad)
                 with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "completion record"):
                     self.export()
