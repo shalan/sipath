@@ -6,10 +6,11 @@ import math
 import os
 import re
 from collections import Counter
+from pathlib import Path
 from statistics import median
 
 from . import params as params_mod, wires
-from .scheduler import artifacts_changed
+from .scheduler import BudgetExceeded, StepCancelled, StepFailed, artifacts_changed
 from .steps.adapt import _covered, _fitting
 from .tools.openroad.ops import db, route as route_ops
 
@@ -129,8 +130,8 @@ def propose(report, placement, limit=6, density=70, *, existing=None):
     return [{"box": box, "max_density": density} for box, _ in fitting[:limit]]
 
 
-def retry(flow, route, workdir, *, limit=6, density=70):
-    """Fork before placement and replay through detailed route. Return the new open Flow, or None."""
+def _prepare(flow, route, limit, density, *, compare=False):
+    """Validate the source and collect the chain from detailed routing back to placement."""
     settings = params_mod.resolve("route_digital", route.params, flow.pdk, flow.design)
     if route.operation != "route_digital" or not settings["detailed"]:
         raise ValueError("feedback requires a detailed route")
@@ -167,34 +168,151 @@ def retry(flow, route, workdir, *, limit=6, density=70):
         raise ValueError("route feedback does not match this attempt")
     existing = params_mod.resolve("place", a.params, flow.pdk, flow.design).get("blockages") or []
     additions = propose(report, a, limit, density, existing=existing)
-    if not additions:
-        return None
-    from . import steps
-    operations = {"place": steps.place, "cts": steps.cts, "route_analog": steps.route_analog,
-                  "route_digital": steps.route_digital}
-    if rejected:
+    if compare or (rejected and additions):
+        from . import steps
         for original in chain:
             if original.fingerprint != flow._attempt_fp(original.step, original.params, original.parent,
-                                                        operations[original.operation]):
+                                                        getattr(steps, original.operation)):
                 raise ValueError("feedback replay parameters or implementation changed")
-        if not any(tile["drc"] for tile in report["tiles"]):
+        if rejected and not any(tile["drc"] for tile in report["tiles"]):
             raise ValueError("no in-core DRC markers on the rejected route")
-    branch = flow.fork(a.parent, workdir)
+    return chain, existing, additions, settings
+
+
+def _replay(branch, chain, existing, additions, *, compare=False):
+    from . import steps
+    route = chain[0]
+    # This describes the fork. The actual intervention is fingerprinted in place.params.
+    branch.provenance["forked_from"]["route_feedback"] = dict(
+        source=route.id, fingerprint=route.fingerprint, report=route.outputs["route_feedback"], blockages=additions,
+        source_status=route.status, rejected_drc=route.outputs.get("route_drc_rejection"))
+    parent = branch.head
+    for original in reversed(chain):
+        params = dict(original.params)
+        if original is chain[-1]:
+            params["blockages"] = list(existing) + additions
+        run = branch.step(original.step, getattr(steps, original.operation), parent, variants=[params])
+        if run.selected is None:
+            raise StepFailed(f"no selection for {original.step}")
+        parent = run.selected
+        if compare and parent.params != params:
+            raise StepFailed(f"{original.step} changed the replay parameters")
+
+
+def retry(flow, route, workdir, *, limit=6, density=70):
+    """Fork before placement and replay through detailed route. Return the new open Flow, or None."""
+    chain, existing, additions, _ = _prepare(flow, route, limit, density)
+    if not additions:
+        return None
+    branch = flow.fork(chain[-1].parent, workdir)
     try:
-        # This describes the fork. The actual intervention is fingerprinted in place.params.
-        branch.provenance["forked_from"]["route_feedback"] = dict(
-            source=route.id, fingerprint=route.fingerprint, report=path, blockages=additions,
-            source_status=route.status, rejected_drc=route.outputs.get("route_drc_rejection"))
-        parent = branch.head
-        for original in reversed(chain):
-            params = dict(original.params)
-            if original is a:
-                params["blockages"] = list(existing) + additions
-            run = branch.step(original.step, operations[original.operation], parent, variants=[params])
-            if run.selected is None:
-                raise RuntimeError(f"no selection for {original.step}")
-            parent = run.selected
+        _replay(branch, chain, existing, additions)
         return branch
     except BaseException:
         branch.close()
         raise
+
+
+def _alternatives(additions):
+    """Start with retry's proposal, then reduce its footprint and its strength independently."""
+    if not additions:
+        return
+    yield "fixed", additions
+    if len(additions) > 1:
+        yield "focused", additions[:1]
+    gentle = [dict(b, max_density=(100 + b["max_density"]) // 2) for b in additions]
+    if gentle != additions:
+        yield "gentle", gentle
+
+
+def _measure(route, settings):
+    """Only comparable, finished routes supply an alternative to the baseline."""
+    if route.operation != "route_digital" or route.status not in ("selected", "kept"):
+        raise ValueError("no selected detailed route")
+    metrics = route.metrics
+    for key, cap in (("drc", settings["max_drc"]), ("antenna_violations", settings["max_antenna"]),
+                     ("unrouted_nets", 0)):
+        if type(metrics.get(key)) is not int or not 0 <= metrics[key] <= cap:
+            raise ValueError(f"missing or out-of-policy {key}")
+    if metrics.get("parasitics") != "rcx" or not all(
+            type(metrics.get(k)) in (int, float) and math.isfinite(metrics[k]) for k in ("wns", "whs")):
+        raise ValueError("missing extracted setup or hold slack")
+    return {k: metrics[k] for k in ("drc", "antenna_violations", "wns", "whs")}
+
+
+def _choice(baseline, trials):
+    """A rejected baseline supplies a DRC target only. Never rank a failed route."""
+    for trial in trials:
+        if "error" in trial:
+            trial["reason"] = "ineligible"
+        elif trial["drc"] >= baseline["drc"]:
+            trial["reason"] = "no DRC improvement"
+        elif baseline["eligible"] and trial["antenna_violations"] > baseline["antenna_violations"]:
+            trial["reason"] = "more antenna violations"
+        elif baseline["eligible"] and trial["wns"] < baseline["wns"]:
+            trial["reason"] = "setup slack regression"
+        elif baseline["eligible"] and trial["whs"] < baseline["whs"]:
+            trial["reason"] = "hold slack regression"
+        else:
+            trial["reason"] = "eligible"
+    # Under max_drc=0 every qualified retry of a rejected route has zero DRC. Timing then separates them.
+    best = min((t for t in trials if t["reason"] == "eligible"), default=None,
+               key=lambda t: (t["drc"], t["antenna_violations"], max(0, -t["wns"], -t["whs"])))
+    if best is None:
+        return "baseline" if baseline["eligible"] else None
+    best["reason"] = "selected"
+    return best["name"]
+
+
+def compare(flow, route, workdir, *, limit=6, density=70, max_trials=2):
+    """Compare a bounded set of placement interventions at route_digital, before signoff.
+
+    Return and write comparison.json. All new runs are closed. The winner names a
+    child directory, 'baseline' for the original, or None if no route qualified.
+    """
+    if type(max_trials) is not int or not 1 <= max_trials <= 3:
+        raise ValueError("max_trials must be an integer from 1 to 3")
+    chain, existing, additions, settings = _prepare(flow, route, limit, density, compare=True)
+    rejected = route.status == "failed"
+    flow.verify_active_inputs(route.parent if rejected else route, publishing=True)
+    if rejected:
+        baseline = dict(eligible=False, drc=route.outputs["route_drc_rejection"])
+    else:
+        baseline = dict(eligible=True, **_measure(route, settings))
+    root = Path(workdir).resolve()
+    if root.is_relative_to(Path(flow.workdir).resolve()):
+        raise ValueError("comparison needs a fresh directory outside the source run")
+    root.mkdir(parents=True)
+    trials = []
+    if baseline["drc"]:
+        for name, boxes in _alternatives(additions):
+            if len(trials) >= max_trials:
+                break
+            trial = dict(name=name, blockages=boxes)
+            trials.append(trial)
+            branch = flow.fork(chain[-1].parent, str(root / name))
+            try:
+                _replay(branch, chain, existing, boxes, compare=True)
+                branch.verify_active_inputs(branch.head, publishing=True)
+                trial.update(_measure(branch.head, settings))
+            except (BudgetExceeded, StepCancelled):
+                raise
+            except StepFailed as exc:
+                trial["error"] = str(exc)
+                failed = branch.attempts[-1]
+                if failed.outputs.get("route_drc_rejection") is not None:
+                    trial["drc"] = failed.outputs["route_drc_rejection"]
+            except ValueError as exc:
+                trial["error"] = str(exc)
+            finally:
+                branch.close()
+    if trials:
+        flow.verify_active_inputs(route.parent if rejected else route, publishing=True)
+        if rejected and (problem := artifacts_changed(route)):
+            raise ValueError(problem)
+    winner = _choice(baseline, trials)
+    result = dict(source=route.id, fingerprint=route.fingerprint, stage="route_digital",
+                  baseline=baseline, trials=trials, winner=winner, max_trials=max_trials,
+                  limits={key: settings[key] for key in ("max_drc", "max_antenna", "iters")})
+    (root / "comparison.json").write_text(json.dumps(result, allow_nan=False, indent=2) + "\n")
+    return result

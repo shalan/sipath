@@ -32,6 +32,10 @@ class LiveRtl(unittest.TestCase):
         self.assertEqual(branch.head.operation, "route_digital")
         self.assertTrue(0 < len(branch.steps["place"].selected.params["blockages"]) <= 2)
         self.assertEqual(branch.provenance["forked_from"]["route_feedback"]["source"], route.id)
+        # A clean source cannot reduce the DRC count. Via density alone does not justify a trial.
+        result = route_feedback.compare(flow, route, os.path.join(dst, "comparison"))
+        self.assertEqual((result["winner"], result["trials"]), ("baseline", []))
+        self.assertEqual(before, _read_json(os.path.join(wd, "graph.json")))
         with open(route.outputs["route_feedback"], "a") as f:
             f.write(" ")
         with self.assertRaisesRegex(ValueError, "files differ"):
@@ -67,6 +71,22 @@ class LiveRtl(unittest.TestCase):
         fork = _read_json(os.path.join(dst, "graph.json"))
         self.assertEqual(fork["provenance"]["forked_from"]["route_feedback"]["source_status"], "failed")
         self.assertEqual(fork["attempts"][-1]["params"], settings)
+        dest = os.path.join(dst, "comparison")
+        result = route_feedback.compare(flow, route, dest, limit=2)
+        self.assertEqual(result, _read_json(os.path.join(dest, "comparison.json")))
+        self.assertFalse(result["baseline"]["eligible"])
+        self.assertEqual(result["baseline"]["drc"], route.outputs["route_drc_rejection"])
+        self.assertEqual(result["trials"][0]["blockages"], fork["provenance"]["forked_from"]["route_feedback"]["blockages"])
+        self.assertTrue(1 <= len(result["trials"]) <= 2)
+        qualified = []
+        for trial in result["trials"]:
+            graph = _read_json(os.path.join(dest, trial["name"], "graph.json"))
+            final = graph["attempts"][-1]
+            self.assertEqual(final["params"], settings)
+            if final["status"] == "selected":
+                self.assertEqual(final["metrics"]["drc"], 0)
+                qualified.append(trial["name"])
+        self.assertIn(result["winner"], qualified or [None])
         self.assertEqual(before, _read_json(os.path.join(wd, "graph.json")))
         route.params["max_antenna"] = 1
         with self.assertRaisesRegex(ValueError, "parameters"):
