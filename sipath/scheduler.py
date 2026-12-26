@@ -359,6 +359,24 @@ def artifacts_changed(a: "Attempt") -> str | None:
     return f"{a.id}: files differ from what it wrote: {bad[:8]}" if bad else None
 
 
+def _recorded_attempt(j: dict, parent: "Attempt | None", workdir: str) -> "Attempt":
+    """The attempt that ``j``, one of the ``attempts`` of the graph.json in ``workdir``, records."""
+    return Attempt(id=j["id"], step=j["step"], index=j["index"], params=j["params"], parent=parent,
+                   dir=j.get("dir") or os.path.join(workdir, j["step"], str(j["index"])),
+                   kind=j.get("kind", "step"), operation=j.get("operation"), modifies_layout=j.get("modifies_layout"),
+                   status=j["status"], checkpoint=j.get("checkpoint"), metrics=j.get("metrics") or {},
+                   outputs=j.get("outputs") or {}, error=j.get("error"),
+                   score=tuple(j["score"]) if isinstance(j.get("score"), list) else j.get("score"),
+                   seconds=j.get("seconds") or 0.0, started_at=j.get("started_at"),
+                   finished_at=j.get("finished_at"), process=j.get("process"), timing=j.get("timing") or {},
+                   transcript_tail=j.get("transcript_tail") or [], debug_checkpoint=j.get("debug_checkpoint"),
+                   resumed=True, retry_of=j.get("retry_of"), retry_reason=j.get("retry_reason"),
+                   adapted_from=j.get("adapted_from"), adapt_reason=j.get("adapt_reason"),
+                   input_digest=j.get("input_digest"), fingerprint=j.get("fingerprint"), stale_reason=j.get("stale_reason"),
+                   capabilities=j.get("capabilities"), forked_from=j.get("forked_from"),
+                   threads=j.get("threads"), artifacts=j.get("artifacts"))
+
+
 # values that measure the run, not its result: equal results may differ in them (#220)
 _RUN_METRICS = ("mem_peak_mb", "openroad_threads", "seconds")
 
@@ -712,21 +730,7 @@ class Flow:
         by_id, lost = {}, []
         recorded_digest = (g.get("inputs") or {}).get("digest")
         for j in g["attempts"]:
-            a = Attempt(id=j["id"], step=j["step"], index=j["index"], params=j["params"],
-                        parent=by_id.get(j["parent"]) if j["parent"] else None,
-                        dir=j.get("dir") or os.path.join(self.workdir, j["step"], str(j["index"])),
-                        kind=j.get("kind", "step"), operation=j.get("operation"), modifies_layout=j.get("modifies_layout"),
-                        status=j["status"], checkpoint=j.get("checkpoint"), metrics=j.get("metrics") or {},
-                        outputs=j.get("outputs") or {}, error=j.get("error"),
-                        score=tuple(j["score"]) if isinstance(j.get("score"), list) else j.get("score"),
-                        seconds=j.get("seconds") or 0.0, started_at=j.get("started_at"),
-                        finished_at=j.get("finished_at"), process=j.get("process"), timing=j.get("timing") or {},
-                        transcript_tail=j.get("transcript_tail") or [], debug_checkpoint=j.get("debug_checkpoint"),
-                        resumed=True, retry_of=j.get("retry_of"), retry_reason=j.get("retry_reason"),
-                        adapted_from=j.get("adapted_from"), adapt_reason=j.get("adapt_reason"),
-                        input_digest=j.get("input_digest"), fingerprint=j.get("fingerprint"), stale_reason=j.get("stale_reason"),
-                        capabilities=j.get("capabilities"), forked_from=j.get("forked_from"),
-                        threads=j.get("threads"), artifacts=j.get("artifacts"))
+            a = _recorded_attempt(j, by_id.get(j["parent"]) if j["parent"] else None, self.workdir)
             if j["parent"] and a.parent is None:
                 raise ValueError(f"{path}: attempt {a.id} names unknown parent {j['parent']}")
             if a.status in ("running", "pending"):
@@ -1519,67 +1523,81 @@ class Flow:
             log.warning("cannot establish attempt inputs for checkpoint reuse: %s", exc)
             return None
 
-    def seed_prefix(self, source: "Flow", names: list[str]) -> str | None:
-        """Offer an independent trial the source's single-selection prefix.
+    def seed_prefix(self, source: str, names: list[str]) -> str | None:
+        """Offer an independent trial the single-selection prefix of the run in ``source``.
 
-        Unlike a pinned fork, a trial may rebuild the recorded steps. The
-        caller replays the normal plan from its root, so _recorded still
-        checks the implementation, options, parent and scoring policy.
-        Return a reason if no steps were offered. Existing runs always
-        resume their own graphs.
+        Only that run's graph.json and files are read, so it need not be open
+        here: another process may have made it. Unlike a pinned fork, a trial
+        may rebuild the recorded steps. The caller replays the normal plan from
+        its root, so _recorded still checks the implementation, options, parent
+        and scoring policy. Return a reason if no steps were offered. Existing
+        runs always resume their own graphs.
         """
-        from copy import deepcopy
-
         self._check_owner()
         if self.config.strict_reproducibility:
             return "strict reproducibility"
         if self.inputs.get("unverified_rtl") or self.inputs.get("unverified_sdc"):
             return "unverified RTL or SDC dependencies"
-        if source.inputs["digest"] != self.inputs["digest"]:
-            return "; ".join(fp_mod.changes(source.inputs, self.inputs)) or "input identities differ"
-        if not names:
-            return "no common steps before tuning or branching"
-        if self.attempts or self.steps or self._external or source.workdir == self.workdir:
-            return "resuming this trial's own graph"
-        reason = "no eligible single selection in the source trial"
-        prefix, parent = [], None
-        for name in names:
-            run = source.steps.get(name)
-            if (not run or len(run.attempts) != 1 or not run.fingerprint or run.rounds or run.kept
-                    or run.selected is not run.attempts[0]):
-                break
-            a = run.selected
-            if (a.parent is not parent or a.status != "selected" or a.retry_of
-                    or not a.fingerprint or not a.artifacts):
-                break
-            # Match resume: the deck may read more files than we traced.
-            # Neither its check nor any descendant can be borrowed.
-            if self.inputs.get("unverified_decks") and _ran_checks(a):
-                reason = f"{name} used an unverified rule deck"
-                break
-            prefix.append(run)
-            parent = a
+        source = os.path.abspath(source)
+        try:
+            with open(os.path.join(source, "graph.json")) as f:
+                g = json.load(f)
+            recorded = g.get("inputs") or {}
+            if recorded.get("digest") != self.inputs["digest"]:
+                return "; ".join(fp_mod.changes(recorded, self.inputs)) or "input identities differ"
+            if not names:
+                return "no common steps before tuning or branching"
+            if self.attempts or self.steps or self._external or source == self.workdir:
+                return "resuming this trial's own graph"
+            prefix, reason = self._recorded_prefix(g, source, names)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            return f"cannot read the graph of the source trial: {type(exc).__name__}: {exc}"
         if not prefix:
             return reason
+        parent = prefix[-1].selected
         try:
-            if "prepared_root" in source.provenance:
-                source.verify_active_inputs()
+            changed = fp_mod.changed_prepared(recorded, (g.get("provenance") or {}).get("prepared_root"))
+            if changed:
+                raise StepFailed(f"prepared inputs of the source trial changed: {', '.join(changed)}")
             self.verify_active_inputs(parent, publishing=True)
         except StepFailed as exc:
-            log.warning("cannot share prefix from %s: %s", source.workdir, exc)
+            log.warning("cannot share prefix from %s: %s", source, exc)
             return str(exc)
         if self.runner is not None:
             # The source may itself have borrowed its first steps: mount those too.
-            self.runner.mount(source.workdir, *[r.selected.dir for r in prefix if r.selected.forked_from])
-        # One copy preserves identity across parent links. No mutable
-        # metadata or selection state is shared with the producing run.
-        for run in deepcopy(prefix):
-            run.resumed, run.reused = True, False
+            self.runner.mount(source, *[r.selected.dir for r in prefix if r.selected.forked_from])
+        for run in prefix:
             a = run.selected
-            a.forked_from = a.forked_from or f"{source.workdir}:{a.id}"  # always the run that made it
-            a.resumed = True
+            a.forked_from = a.forked_from or f"{source}:{a.id}"  # always the run that made it
             self.steps[run.name] = run
             self.attempts.append(a)
+
+    def _recorded_prefix(self, g: dict, source: str, names: list[str]):
+        """The leading steps of ``names`` that graph ``g`` records with one selected attempt each, as resumed steps
+        of this run, and why there are none (when there are none)."""
+        prefix, parent = [], None
+        for name in names:
+            run = (g.get("steps") or {}).get(name)
+            # stale attempts stay in a graph as a record: they are no part of the step's result
+            mine = [j for j in g["attempts"] if j["step"] == name and j["status"] != "stale"]
+            if (not run or len(mine) != 1 or run.get("selected") != mine[0]["id"] or not run.get("fingerprint")
+                    or run.get("rounds") or run.get("kept")):
+                break
+            j = mine[0]
+            if (j.get("parent") != (parent.id if parent else None) or j["status"] != "selected" or j.get("retry_of")
+                    or not j.get("fingerprint") or not j.get("artifacts")):
+                break
+            a = _recorded_attempt(j, parent, source)
+            # Match resume: the deck may read more files than we traced.
+            # Neither its check nor any descendant can be borrowed.
+            if self.inputs.get("unverified_decks") and _ran_checks(a):
+                if not prefix:
+                    return prefix, f"{name} used an unverified rule deck"
+                break
+            prefix.append(StepRun(name, [a], run.get("score"), a, run.get("parent"), run.get("variants"),
+                                  resumed=True, fingerprint=run["fingerprint"]))
+            parent = a
+        return prefix, "no eligible single selection in the source trial"
 
     def fork(self, attempt, workdir: str) -> "Flow":
         """A new run in ``workdir`` that continues from ``attempt`` (an id or an Attempt): any finished attempt of

@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from sipath import __main__, designfile, tune
+from sipath import __main__, designfile, tune, tune_trial
 from sipath.scheduler import BudgetExceeded, StepFailed
 
 DESIGN = str(Path(__file__).resolve().parents[1] / "examples/gcd8.yaml")
@@ -118,7 +118,7 @@ class CampaignTests(Fixture):
         from types import SimpleNamespace as NS
         def measured(step, metrics, **outputs):
             attempt = NS(step=step, metrics=metrics, outputs=outputs)
-            return tune._metrics(Mock(result=Mock(return_value=attempt)), [(step,)])
+            return tune_trial.metrics(Mock(result=Mock(return_value=attempt)), [(step,)])
         estimate = {"parasitics": "placement", "wns": 0.2, "tns": 0.0, "whs": 0.3, "wns_ss": 0.2, "wns_ff": 0.9, "drc": 0}
         sta = {"sta_wns_ss": -0.05, "sta_wns_tt": 0.4, "sta_tns_ss": -0.3, "sta_tns_tt": 0.0,
                "sta_whs_ss": 0.4, "sta_whs_tt": 0.1}
@@ -148,7 +148,7 @@ class CampaignTests(Fixture):
         for i, (estimate, slack) in enumerate(((4.035, 3.854), (4.458, 4.323), (4.467, 4.288), (0.204, -0.054)), 1):
             attempt = NS(step="signoff", outputs={"check_only": "signoff"}, metrics={
                 "parasitics": "placement", "wns": estimate, "sta_wns_ss": slack, "sta_wns_tt": slack + 2})
-            metrics = tune._metrics(Mock(result=Mock(return_value=attempt)), [("signoff",)])
+            metrics = tune_trial.metrics(Mock(result=Mock(return_value=attempt)), [("signoff",)])
             rows.append(tune.goals.assess({"id": i, "metrics": metrics}, goal))
         self.assertEqual(tune.goals.select(rows, goal), {"winner": 2, "pareto": [2]})
         self.assertEqual(rows[3]["reason"], "signoff.wns=-0.054 violates min 0")
@@ -162,7 +162,7 @@ class CampaignTests(Fixture):
                 head = NS(step=step, metrics={"drv_slew": slew}, parent=head)
             flow = NS(head=head)
             flow.result = lambda step=None: Flow.result(flow, step)
-            return tune._metrics(flow, [(name, name.removesuffix("_2"), None, {}) for name in items])
+            return tune_trial.metrics(flow, [(name, name.removesuffix("_2"), None, {}) for name in items])
         chain = [("place", 9), ("route_repair", 6), ("route_repair_2", 13), ("route_repair_3", 0), ("extract", 0)]
         self.assertEqual(measured(chain, ["place", "route_repair", "extract"]),
                          {"place.drv_slew": 9, "route_repair.drv_slew": 0, "extract.drv_slew": 0})
@@ -834,7 +834,7 @@ class PreparedInputTests(Fixture):
         self.assertEqual(b.provenance["harness"]["floorplan_def"], b.design.floorplan_def)
         fn = demo.fake_step(delay=0)
         selected = a.step("initial", fn).selected
-        b.seed_prefix(a, ["initial"])
+        b.seed_prefix(a.workdir, ["initial"])
         self.assertEqual(b.step("initial", fn).selected.checkpoint, selected.checkpoint)
         fork = a.fork(selected, str(self.root / "fork"))
         self.addCleanup(fork.close)
@@ -842,7 +842,7 @@ class PreparedInputTests(Fixture):
         with Path(a.design.floorplan_def).open("a") as f:
             f.write("# changed\n")
         c = self.flow("c", harness=True, model=True)
-        c.seed_prefix(a, ["initial"])
+        c.seed_prefix(a.workdir, ["initial"])
         self.assertFalse(c.attempts)
         Path(c.design.macros[0].lib).write_text("modified")
         with self.assertRaisesRegex(StepFailed, "unit.lib changed"):
@@ -899,7 +899,7 @@ class PreparedInputTests(Fixture):
         check = a.step("audit", fn, parent=layout).selected
         check.metrics["signoff_pass"] = 1
         a.step("later", fn, parent=check)
-        b.seed_prefix(a, ["initial", "audit", "later"])
+        b.seed_prefix(a.workdir, ["initial", "audit", "later"])
         self.assertEqual(list(b.steps), ["initial"])
         reused = b.step("initial", fn).selected
         self.assertEqual(reused.checkpoint, layout.checkpoint)
@@ -1065,6 +1065,7 @@ class SharedPrefixTests(Fixture):
                 first, second, third = job.run()["trials"]
                 self.assertEqual(first["status"], "failed")
                 self.assertEqual(second["shared_steps"], [])
+                self.assertIn("no earlier source trial" if step == "initial" else "files differ", second["sharing_skipped"])
                 self.assertEqual(third["shared_steps"], ["initial", "common"])
                 self.assertEqual(self.graph(2)[0]["checkpoint"], self.graph(3)[0]["checkpoint"])
 
@@ -1077,6 +1078,119 @@ class SharedPrefixTests(Fixture):
         with patch.object(designfile, "prepare", self.prepare):
             job.run()
         self.assertTrue(all("forked_from" not in a for a in self.graph(2)))
+
+    def test_cancelled_step_ends_the_study_not_the_trial(self):
+        def prepare(*args, **kwargs):
+            flow, items, cfg = self.prepare(*args, **kwargs)
+            if "trial-0002" in flow.workdir:
+                items[2] = (*items[2][:2], stop, items[2][3])
+            return flow, items, cfg
+
+        def stop(ctx):
+            job.cancel()
+            raise RuntimeError("killed")
+
+        for stages in ([], [dict(through="place", keep=1, objectives={"place.wns": "max"})]):
+            with self.subTest(stages=len(stages)), patch.object(designfile, "prepare", prepare):
+                self.wd = self.root / f"cancel-{len(stages)}"
+                job = self.job(search(max_trials=3, stages=stages))
+                report = job.run()
+                self.assertEqual(report["status"], "cancelled")
+                self.assertIn("step place cancelled", report["reason"])
+                self.assertEqual(report["trials"][1]["status"], "cancelled")
+                self.assertNotIn("completion", report)
+                # It resumes to the result of a study that was never stopped.
+                with patch.object(designfile, "prepare", self.prepare):
+                    self.assertEqual(self.job(search(max_trials=3, stages=stages)).run(resume=True)["status"], "completed")
+
+    def test_stop_before_the_first_step_and_during_a_step(self):
+        flows = []
+        def prepare(*args, **kwargs):
+            flows.append(self.prepare(*args, **kwargs))
+            if self.early:
+                job.cancel()  # the trial's flow is not known to the study yet
+            return flows[-1]
+
+        for self.early in (True, False):
+            with self.subTest(early=self.early), patch.object(designfile, "prepare", prepare), \
+                    self.interrupt([] if self.early else ["trial-0001"], "place", KeyboardInterrupt):
+                self.wd = self.root / f"stop-{self.early}"
+                job = self.job()
+                report = job.run()
+                flow, _, _ = flows.pop()
+                self.assertFalse(flows)  # the second trial never starts
+                self.assertEqual([t["status"] for t in report["trials"]], ["cancelled"])
+                self.assertEqual([a.step for a in flow.attempts], [] if self.early else ["initial", "common"])
+                self.assertTrue(job.stopped.is_set())
+                self.assertEqual(flow.cancelled, not self.early)
+                self.assertIsNone(flow._lock_fd)
+
+    def test_a_study_starts_over_each_time_it_runs(self):
+        job = self.job(search(constraints={"extract.diodes": {"max": 5}}))
+        with patch.object(designfile, "prepare", self.prepare):
+            with patch.object(tune_trial, "metrics", return_value={"extract.wns": 1, "extract.diodes": 2}):
+                first = job.run()
+                self.assertEqual(job.run(resume=True), first)
+            self.assertEqual(first["trials"][0]["sharing_skipped"], "no earlier source trial")
+            # A metric name that only the earlier run measured is unknown to this one.
+            with patch.object(tune_trial, "metrics", return_value={"extract.wns": 1}), \
+                    self.assertRaisesRegex(ValueError, "extract.diodes"):
+                job.run(resume=True)
+
+    def test_records_of_an_edit_do_not_end_sharing(self):
+        # Trial 1 keeps its first attempts as stale records after the edit. They are not part of its result.
+        rtl = self.root / "x.v"
+        with patch.object(designfile, "prepare", self.prepare):
+            for resume, text in ((False, "version one"), (True, "version two"), (True, "version two")):
+                rtl.write_text(text)
+                job = self.job(search(max_trials=2))
+                if not resume or not (self.wd / "tuning.replay.json").exists():
+                    job.on_trial = lambda row: job.cancel()  # stop before trial 2
+                self.assertEqual(job.run(resume)["status"], "cancelled" if job.on_trial else "completed")
+        self.assertIn("stale", [a["status"] for a in self.graph(1)])
+        self.assertEqual(self.report()["trials"][1]["shared_steps"], ["initial", "common"])
+        self.assertEqual(self.graph(1)[-3]["checkpoint"], self.graph(2)[1]["checkpoint"])
+
+    def test_shared_steps_need_only_the_finished_graph(self):
+        with patch.object(designfile, "prepare", self.prepare):
+            self.job().run()
+            source = str(self.wd / "trial-0001")
+            graph = Path(source) / "graph.json"
+            original = graph.read_text()
+            names = ["initial", "common"]
+            flow, _, _ = self.prepare(DESIGN, str(self.wd / "fresh"), {}, False)
+            self.addCleanup(flow.close)
+            for text, reason in (("{", "cannot read the graph"), ("[]", "cannot read the graph"),
+                                 ("{}", "input identities differ"), (None, "cannot read the graph")):
+                graph.write_text(text) if text is not None else graph.unlink()
+                self.assertIn(reason, flow.seed_prefix(source, names))
+                self.assertFalse(flow.attempts or flow.steps)
+            # A sweep, a retry, an adaptive round or a kept branch is not a plain single selection.
+            for change in (lambda g: g["attempts"].append(dict(g["attempts"][1], id="common.1", status="rejected")),
+                           lambda g: g["attempts"][1].update(retry_of="common.9"),
+                           lambda g: g["attempts"][1].update(status="ok"),
+                           lambda g: g["attempts"][1].update(parent=None),
+                           lambda g: g["steps"]["common"].update(rounds=[{}]),
+                           lambda g: g["steps"]["common"].update(kept=["common.0"]),
+                           lambda g: g["steps"]["common"].update(selected=None)):
+                g = json.loads(original)
+                change(g)
+                prefix, _ = flow._recorded_prefix(g, source, names)
+                self.assertEqual([run.name for run in prefix], ["initial"])
+            graph.write_text(original)
+            self.assertIsNone(flow.seed_prefix(source, names))
+            self.assertIn("own graph", flow.seed_prefix(source, names))
+            # The folders of a source that borrowed its own first steps are mounted too.
+            second = str(self.wd / "trial-0002")
+            other, _, _ = self.prepare(DESIGN, str(self.wd / "other"), {}, False)
+            self.addCleanup(other.close)
+            other.runner = Mock()
+            self.assertIsNone(other.seed_prefix(second, names))
+            other.runner.mount.assert_called_once_with(second, *[a.dir for a in flow.attempts])
+        borrowed, recorded = flow.graph()["attempts"], json.loads(original)["attempts"][:2]
+        for a, b in zip(borrowed, recorded, strict=True):
+            self.assertEqual(a.pop("forked_from"), f"{source}:{b['id']}")
+            self.assertEqual(dict(json.loads(json.dumps(a)), resumed=False), b)
 
     def test_strict_reproducibility_runs_each_candidate(self):
         self.strict = True

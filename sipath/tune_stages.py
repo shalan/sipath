@@ -6,17 +6,19 @@ from dataclasses import dataclass
 from . import tune_goals, tune_space
 
 
+def prefix(items, through):
+    """The resolved flow ``items`` up to and including step ``through``."""
+    for i, (name, *_) in enumerate(items):
+        if name == through:
+            return items[:i+1]
+    raise ValueError(f"stage endpoint {through!r} missing from resolved flow")
+
+
 @dataclass(frozen=True)
 class Stage:
     through: str
     keep: int
     goals: tune_goals.Goals
-
-    def prefix(self, items):
-        for i, (name, *_) in enumerate(items):
-            if name == self.through:
-                return items[:i+1]
-        raise ValueError(f"stage endpoint {self.through!r} missing from resolved flow")
 
     def observation(self, row, decision):
         return dict(through=self.through, decision=decision, reason=row.get("reason"),
