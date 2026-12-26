@@ -729,11 +729,13 @@ in this order.
   100%, rounded down.
 
 The comparison closes the forks and updates `comparison.json` atomically
-before and after each trial. A budget stop, cancellation or Ctrl-C saves
-the partial report and raises the original exception. Check `status` for
+before and after each trial. A budget stop (for the run, a step or the
+attempts), a cancellation or Ctrl-C saves the partial report and raises
+the exception that stopped it. Check `status` for
 `budget`, `cancelled` or `interrupted`. While unfinished, `winner` is
 `None` and `best_so_far` considers only the baseline and finished trials.
-An abrupt process exit can leave `status` at `running`.
+An abrupt process exit, or an input file edited during a trial, leaves
+`status` at `running`. Undo the edit before resuming.
 
 To continue, allow enough budget for the next step and repeat the call
 with the same source route, directory and options.

@@ -369,8 +369,11 @@ def _trial(branch, chain, existing, boxes, settings):
     except (BudgetExceeded, StepCancelled):
         raise
     except StepFailed as exc:
+        last = branch.attempts[-1]
+        if last.status == "budget":  # its step ran out of time (step_budget_s), which says nothing about the layout
+            raise BudgetExceeded(str(exc)) from exc
         failure = dict(status="failed", error=str(exc))
-        drc = branch.attempts[-1].outputs.get("route_drc_rejection")
+        drc = last.outputs.get("route_drc_rejection")
         if drc is not None:
             failure["drc"] = drc
         return failure
@@ -428,10 +431,11 @@ def compare(flow, route, workdir, *, limit=6, density=70, max_trials=3, resume=F
             graph = str(folder / "graph.json")
             pending = dict(name=name, blockages=boxes, status="running")
             try:
-                reopen = folder.exists() or folder.is_symlink()
+                if (folder.exists() or folder.is_symlink()) and (not saved or i >= len(saved["trials"])):
+                    raise ValueError(f"unexpected existing comparison fork {folder}")
+                # A stop inside fork() leaves neither a graph nor a step's directory: fork again.
+                reopen = os.path.isfile(graph) or folder.is_dir() and any(p.is_dir() for p in folder.iterdir())
                 if reopen:
-                    if not saved or i >= len(saved["trials"]):
-                        raise ValueError(f"unexpected existing comparison fork {folder}")
                     branch = _resume_fork(flow, folder, chain, boxes)
                 else:
                     _snapshot(path, header, finished, "running", pending)
@@ -441,6 +445,8 @@ def compare(flow, route, workdir, *, limit=6, density=70, max_trials=3, resume=F
                         # Keep the previous snapshot until the saved fork passes validation.
                         _snapshot(path, header, finished, "running", pending)
                     outcome = _trial(branch, chain, existing, boxes, settings)
+                # Inputs edited during the trial can fail it. Stop without recording that as its result.
+                flow.verify_active_inputs(chain[-1].parent, publishing=True)
             except (BudgetExceeded, StepCancelled, KeyboardInterrupt) as exc:
                 status = ("budget" if isinstance(exc, BudgetExceeded) else
                           "cancelled" if isinstance(exc, StepCancelled) else "interrupted")
