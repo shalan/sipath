@@ -34,11 +34,12 @@ def shared(inputs, ports=None, minimum=4):
     return [(banks, port, nets) for (banks, port), nets in groups.items() if len(nets) >= minimum]
 
 
-def _anchors(low, high, start, step):
-    # Five evenly spaced grid points including both legal extremes.
+def _anchors(low, high, start, step, center=True):
+    # Five evenly spaced grid points including both legal extremes. A group that leaves other macros to place
+    # starts at the edges: in the middle it can leave less than a macro of room on every side.
     lo, hi = -((start - low) // step), (high - start) // step
     if hi >= lo:
-        for k in (2, 0, 4, 1, 3):
+        for k in (2, 0, 4, 1, 3) if center else (0, 4, 1, 3, 2):
             yield start + (lo + (hi - lo) * k // 4) * step
 
 
@@ -50,7 +51,7 @@ def _hpwl(points):
     return sum(max(axis) - min(axis) for axis in zip(*points))
 
 
-def channel(banks, size, points, allowed, core, grid, keepouts, placed, rules, mbox):
+def channel(banks, size, points, allowed, core, grid, keepouts, placed, rules, mbox, center=True):
     """Try two rows or two columns. A trial has no effect on the database."""
     w, h = size
     x, y = (sum(axis) / len(points) for axis in zip(*points))
@@ -75,8 +76,8 @@ def channel(banks, size, points, allowed, core, grid, keepouts, placed, rules, m
                 dy = -(-(H + gap) // rh) * rh
                 width = W + dx * (n - 1 if across else 1)
                 height = H + dy * (1 if across else n - 1)
-                for X in _anchors(core[0] + halo, core[2] - width - halo, rx, sw):
-                    for Y in _anchors(core[1] + halo, core[3] - height - halo, ry, rh):
+                for X in _anchors(core[0] + halo, core[2] - width - halo, rx, sw, center):
+                    for Y in _anchors(core[1] + halo, core[3] - height - halo, ry, rh, center):
                         trial = []
                         for i, m in enumerate(banks):
                             lane, row = divmod(i, 2)
@@ -127,7 +128,7 @@ def place_groups(ctx, autos, core, grid, keepouts, placed, rules, mbox, dbu):
                 record["fallback"] = "missing data pin geometry"
                 continue
             result = channel([instances[name] for name in names], (w, h), [centers[n] for n in nets.values()],
-                             allowed, core, grid, keepouts, placed, rules, mbox)
+                             allowed, core, grid, keepouts, placed, rules, mbox, len(names) == len(autos))
             if result is None:
                 record["fallback"] = "no legal facing candidate"
                 continue

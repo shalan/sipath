@@ -150,6 +150,8 @@ again for their sections.
   The search tries two facing rows or columns at grid-aligned anchors,
   preferring low summed per-bit HPWL between transformed input pin centers.
   Other banks, including groups without a legal candidate, use `random`.
+  If they find no room beside the groups, every movable macro does, with
+  the same seed.
   Fixed banks stay fixed. Inspect `outputs.bus_groups` for matches, fallback
   reasons and `input_hpwl_um`. This estimate excludes drivers and other
   loads. Compare the resulting congestion, power access and routed timing.

@@ -221,10 +221,12 @@ def place(ctx) -> dict:  # noqa: C901
             ops.place_frozen(s, m.inst, m.location, m.orient)
             placed.append(mbox(m, m.orient, x, y))
             out[m.inst] = {"mode": "frozen", "loc_um": list(m.location), "orient": m.orient}
-    autos = [m for m in d.macros if m.location is None]
+    autos = movable = [m for m in d.macros if m.location is None]
+    fixed, grouped = list(placed), {}
     if method == "bus" and autos:
         from .busplace import place_groups
-        out.update(place_groups(ctx, autos, core, (rx, ry, site_w, row_h), keepouts, placed, rules, mbox, dbu))
+        grouped = place_groups(ctx, autos, core, (rx, ry, site_w, row_h), keepouts, placed, rules, mbox, dbu)
+        out.update(grouped)
         autos = [m for m in autos if m.inst not in out]
     if method == "mpl" and autos:
         out.update(_mpl(ctx, autos, placed, keepouts, rules, analog, dbu, mbox, core))
@@ -232,7 +234,9 @@ def place(ctx) -> dict:  # noqa: C901
         out.update(_cdlns(ctx, autos, placed, keepouts, rules, analog, dbu, mbox, core,
                           (rx, ry, site_w, row_h)))
     else:
-        for m in autos:
+        todo = list(autos)
+        while todo:
+            m = todo.pop(0)
             orients = p.get("orients") or m.orients or [m.orient]
             bad = [o for o in orients if o not in ALL_ORIENTS]
             if bad:
@@ -268,6 +272,16 @@ def place(ctx) -> dict:  # noqa: C901
                     if best is None or obj < best[0]:
                         best = (obj, o, x, y, c, hp, ahp)
                 tried += any_legal
+            if best is None and grouped:
+                # the bus groups left no room for the rest: every macro by the seeded search instead
+                for r in ctx.outputs["bus_groups"]:
+                    if r.pop("input_hpwl_um", None) is not None:
+                        r["fallback"] = f"no legal position for {m.inst} beside the groups"
+                ops.unplace(s, [a.inst for a in movable])
+                for a in movable:
+                    out.pop(a.inst, None)
+                placed[:], grouped, todo, rng = fixed, {}, list(movable), random.Random(seed)
+                continue
             if best is None:
                 raise RuntimeError(f"no legal position for macro {m.inst}; rejections: {rejected}")
             _, o, x, y, c, hp, ahp = best

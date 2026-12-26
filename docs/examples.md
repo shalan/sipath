@@ -155,13 +155,16 @@ flow:
 - step: floorplan
 - step: macros
   variants: [{method: random, seed: 1}, {method: random, seed: 2}, {method: mpl},
-             {method: bus, orients: [R0, MX]}, {method: cdlns, placer_seconds: 120}]
+             {method: bus, seed: 3, orients: [R0, MX]}, {method: cdlns, placer_seconds: 120}]
   score: macro_quick
   parallel: 4
 ```
 
 `bus` needs at least two movable banks with shared data inputs and space
-for facing rows or columns. With only one bank it falls back to `random`.
+for facing rows or columns. Without them, or without room for the other
+macros beside the groups, it falls back to `random`. On the die in
+`sram8.yaml` it gives slightly shorter macro nets than `random` but not a
+shorter estimated wirelength in total, so keep `random` among the variants.
 `cdlns` needs the placer's Python once: `python3 -m sipath setup-placer`.
 `sipath/examples/sram8.yaml` is eight SRAMs placed this way; the
 [macro placement benchmark](benchmarks.md#macro-placement) compares the

@@ -236,6 +236,10 @@ def set_firm(s, inst: str):
     s.run(f"[::flow_inst {q(inst)}] setPlacementStatus FIRM")
 
 
+def unplace(s, insts):
+    s.run("\n".join(f"[::flow_inst {q(i)}] setPlacementStatus NONE" for i in insts))
+
+
 def set_orient(s, inst: str, orient: str):
     s.run(f"[::flow_inst {q(inst)}] setOrient {orient}")
 
