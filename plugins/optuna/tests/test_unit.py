@@ -21,6 +21,17 @@ class OptunaTests(unittest.TestCase):
         self.wd = Path(tmp.name) / "run"
         self.job = tune.Campaign(DESIGN, tune.read_spec(EXAMPLE), self.wd)
 
+    def test_initial_trial_is_measured_by_the_target(self):
+        spec = dict(max_trials=2, backend="optuna", space={"place.density": [0.5, 0.7]},
+                    objectives={"extract.wns": "max"},
+                    initial_trials=[dict(source="history", params={"place.density": 0.7})])
+        sampler = tune.Campaign(DESIGN, spec, self.wd).sampler()
+        self.assertEqual(sampler.ask(1), {"place.density": 0.7})
+        self.assertIsNone(sampler.study.trials[0].values)
+        sampler.tell(dict(id=1, status="feasible", metrics={"extract.wns": -1.2}))
+        self.assertEqual(sampler.study.trials[0].values, [-1.2])
+        self.assertEqual(len(sampler.study.trials), 1)
+
     def test_discovery_directions_and_outcomes(self):
         self.assertIn("optuna", registry.loaded()["tuners"])
         sampler = self.job.sampler()

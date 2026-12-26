@@ -41,6 +41,39 @@ class Fixture(unittest.TestCase):
 
 
 class CampaignTests(Fixture):
+    def test_initial_trials_replay_and_grid_budget(self):
+        import copy
+        first = {"source": "experiment-1", "params": {"place.density": 0.8}}
+        spec = search(max_trials=3, initial_trials=[first])
+        original = copy.deepcopy(spec)
+        for resume in (False, True):
+            job = self.job(spec)
+            seen = []
+
+            def evaluate(row, replay):
+                seen.append(row["params"]["place.density"])
+                return dict(row, metrics={"extract.wns": -len(seen)}, status="feasible")
+            job.evaluate = evaluate
+            result = job.run(resume=resume)
+            self.assertEqual(seen, [0.8, 0.5, 0.7])
+            self.assertEqual(result["trials"][0]["initial_source"], first["source"])
+            self.assertNotIn("initial_source", result["trials"][1])
+            self.assertEqual(spec, original)
+        with self.assertRaisesRegex(ValueError, "original"):
+            self.job(search(initial_trials=[dict(first, source="another")])).run(resume=True)
+        self.assertEqual(self.job(search(backend="random", initial_trials=[first])).sampler().ask(1),
+                         first["params"])
+
+    def test_initial_trials_reject_bad_or_duplicate_params(self):
+        point = dict(source="x", params={"place.density": 0.5})
+        for seeds in (None, {}, [point, point], [point] * 3, [dict(point, metrics={})],
+                      [dict(point, source="")], [dict(point, source="x\n")],
+                      [dict(point, params={})], [dict(point, params={"place.density": True})],
+                      [dict(point, params={"place.density": 0.1})], [dict(point, params={"signoff.require": []})]):
+            with self.subTest(seeds=seeds), self.assertRaisesRegex(ValueError, "initial_trials"):
+                self.job(search(initial_trials=seeds))
+        self.assertFalse(self.wd.exists())
+
     def test_command_and_scheduler(self):
         spec = self.root / "space.yaml"
         spec.write_text(json.dumps(search()))
