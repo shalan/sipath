@@ -22,11 +22,21 @@ uses its own full-device LVS deck and three timing corners.
   malformed results stop signoff before any group totals are combined.
 - **DRC.** open_pdks `sky130A_mr.drc`, its rule groups in parallel processes
   (`drc_split`; aes 209 s to 156 s); every marker counts, also by owner (`top`
-  or the macro or library whose cell it is in). Metal density with the PDK's
-  deck: gating for top-level layouts, reported for embedded macros. A
-  top-level layout whose PDK gives no `density_deck` fails the check (it
-  names the missing deck); for an embedded macro it is skipped. A resume
-  fingerprints each rule deck (DRC, LVS, density) and what it pulls in:
+  or the macro or library whose cell it is in).
+- **Density.** Metal density with the PDK's deck: gating for top-level
+  layouts, reported for embedded macros. A top-level layout whose PDK gives
+  no `density_deck` fails the check (it names the missing deck); for an
+  embedded macro it is skipped. For each layer the deck logs,
+  `density.layers` in `signoff.json` gives the density over the whole die,
+  the limits, and the area below the minimum (`missing_um2`) or above the
+  maximum (`excess_um2`). The run report lists each layer's headroom, also
+  for a failed signoff, for example `8.9 um2 (0.07 points) short`. IHP's deck
+  logs the areas and limits. SKY130's deck logs neither, so its limits come
+  from the PDK description (`signoff.density_limits`) and its headroom is in
+  points only. A limit that neither gives is left out. Rules on smaller
+  windows of the die, such as IHP's `AFil.g2` and `AFil.g3`, can still fail
+  the check, but have no headroom here.
+- **Rule decks.** A resume fingerprints each rule deck (DRC, LVS, density) and what it pulls in:
   `# %include` (relative to the including file, transitively),
   `require_relative`, and `load` of an absolute path. A deck with a computed
   include, a load-path or working-directory dependent `require`/`load`, or
@@ -320,3 +330,43 @@ router writes right after a via (`( * * 0 )`, no metal) as if it were a corner,
 which drew a zero-length met1 path; cf-precheck's zero-area and spike checks
 flagged it and SiPath's own DRC did not. Repeated points are now left alone.
 
+
+## Stage views and comparison policies
+
+Select optimization views before a step loads the checkpoint. A list replaces the
+PDK optimization subset for that attempt. It does not trim the extraction or
+independent signoff views. For example, in a design file use
+
+```yaml
+step_defaults:
+  place: {analysis_corners: [tt_nom]}
+  cts: {analysis_corners: [tt_nom, ss_max, ff_min]}
+  signoff:
+    timing_policy: {setup: ["tt_*"], hold: ["*"], slew: [], cap: []}
+```
+
+In `--explore` mode SiPath checks selector names for errors and uses only
+the typical corner for optimization. The plan and run flag this override
+when a retained stage selects `analysis_corners`, including through defaults.
+A normal run keeps the requested stage views. A null `step_defaults` entry
+(for example, a step with all its settings commented out) contributes no
+overrides and keeps lower-priority defaults.
+
+The optional policy adds per-view electrical reports and a `policy_comparison`
+to the timing result. For multiple views the flow selects the scene or corner
+syntax supported by the OpenROAD build. Keys are setup, hold, slew, cap and fanout. Globs match
+SiPath corner names. Omitted checks use all corners. An empty list reports
+all violations as warnings in this comparison. Unknown patterns fail.
+The native signoff verdict remains strict. Missing evidence prevents a clean
+comparison. Keep raw counts by corner since a pin can occur more than once.
+
+Variants competing within a step must use the same ordered optimization views.
+Both planning and execution validate explicit corner lists and policies against
+the PDK, including defaults for stages outside the active flow. Include the
+PDK typical view for CTS whenever possible. If an explicit subset omits that
+view, the first selected view supplies the library used for CTS dummy loads.
+The PDK-wide default still requires the configured typical corner.
+
+The CLI and both run reports identify the advisory comparison, its scope and
+counts. A comparison failure alone cannot change native pass or fail criteria.
+Missing evidence still fails the affected required checks.

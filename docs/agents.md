@@ -89,6 +89,10 @@ it.
 - `run_step` / `run_eco` are jobs: in the foreground they send
   `notifications/progress` as attempts start and end (with a
   `progressToken`); with `background: true` they return a job id at once.
+- When `open_run` uses `explore: true`, each `run_step` that overrides an
+  explicit or inherited `analysis_corners` selection reports it in
+  `warnings`. A background call includes it in the immediate response
+  and in the completed job's result.
 - `cancel_job`, or `notifications/cancelled`, kills the job's OpenROAD
   processes and its tool processes (Yosys, KLayout, Magic, the precheck, the
   macro placer), with their whole process trees and containers; its attempts
@@ -112,3 +116,71 @@ it.
   a step that already ran (see [adaptive rounds](flow.md#adaptive-rounds)): the selected attempt's hotspots
   become new attempts of the step, which selects again; returns the rounds, why they stopped, and the
   attempts (`adapted_from`, `adapt_reason`).
+
+## Running a tuning campaign
+
+Use `start_tuning` for a complete study. It takes an example name or file,
+a dedicated work directory, and the same [search specification](tuning.md)
+as the CLI. For example, send these arguments.
+
+```json
+{
+  "design": "gcd8",
+  "workdir": "runs/gcd-mcp-tune",
+  "spec": {
+    "max_trials": 3,
+    "space": {"place.density": [0.55, 0.65, 0.75]},
+    "stages": [{"through": "place", "keep": 2, "objectives": {"place.wns": "max"}}],
+    "objectives": {"extract.wns": "max"},
+    "constraints": {"extract.wns": {"min": 0}}
+  }
+}
+```
+
+- By default the call returns a `job_id` immediately. Poll `job_status`
+  or list active jobs with `list_jobs`. `background: false` waits and
+  returns a compact summary and the job ID. Progress counts evaluated trials.
+- Call `tuning_results` with that `job_id` and optional `offset` and
+  `limit` (default 20, maximum 100) for trial parameters, metrics, verification
+  and pruning decisions. A finished campaign with no eligible result reports
+  a null winner. Each job retains its own observations through later resumes.
+- Use `cancel_job` with the job ID. The current flow stops its tools.
+  To resume, repeat `start_tuning` with the original arguments and
+  `resume: true`. This returns a new job ID. After restarting the server,
+  the work directory and `tuning.json` persist. Job IDs are session-local.
+- Keep this directory separate from open runs. Review the selected trial's
+  verification scope and graph before treating a result as signed off.
+  The model can refine the next study using observed metrics. Selection,
+  budget enforcement and required checks remain in SiPath.
+
+### Objective order and verification
+
+When the client may reorder JSON object keys, send `objectives` as an array.
+The same format works inside each stage.
+
+```json
+{"objectives": [{"metric": "extract.wns", "goal": "max"}, {"metric": "place.hpwl_um", "goal": "min"}]}
+```
+
+`start_tuning` returns the effective `priorities` for the campaign and each
+stage, even for background jobs. Existing mappings retain received order.
+The completed job summary and `tuning_results` include `winner_scope` with
+execution and verification status, check statuses and required flags, omissions
+and notes. A partial flow can win with omitted checks. If no trial qualifies,
+the scope is null.
+
+### Watching and inspecting live trials
+
+`tuning_results` pages include all proposals issued so far, including
+pending trials. `count` counts those proposals. A running row's `through`
+names the current endpoint, or is null for the final flow. Read
+`job_status.events` for trial starts, measurements, stage decisions and
+trial ends. Progress notifications count completed trials.
+
+After stopping a study, inspect a candidate with `open_run` on its trial
+directory using `resume: true` and the same design. Call `close_run` with
+its `run_id` to release the directory before `start_tuning` with `resume: true`.
+Closing an idle run keeps its files and completed job history. Finish or cancel
+active jobs first. While a `draw_checkpoint`, `render_checkpoint` or
+`query_checkpoint` call is in progress, `close_run` reports a busy run.
+Retry after all inspections of that run finish.

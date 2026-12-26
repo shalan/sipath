@@ -9,6 +9,40 @@ development snapshots. The dates below refer to merges on `main`.
 The following changes are recorded by commit until a tagged release
 includes them.
 
+- **Density headroom** — Signoff now gives each layer's density limits and,
+  outside them, the missing or excess area (`density.layers` in
+  `signoff.json`). The run report shows the headroom, also for a failed
+  signoff, and a density failure names the layers that caused it. SKY130
+  limits come from the PDK description's new `signoff.density_limits`.
+  `metal_density` is unchanged.
+- **IHP TopMetal fill** — TopMetal1 and TopMetal2 fill now also uses the
+  5 × 10 µm rectangle turned and 5 µm squares where the first shape does not
+  fit. Small dies with a core ring that missed the 25% TopMetal1 minimum
+  (`TM1.c`) can now pass. Signoff GDS files on `ihp-sg13g2` change.
+- **Implementation tuning** — [`sipath tune`](docs/tuning.md) runs bounded
+  grids and seeded searches with hard measurement bounds and ordered
+  objectives. The [Optuna plugin](plugins/optuna/README.md) adds TPE sampling.
+  Promote candidates in stages and [manage campaigns through MCP](docs/agents.md#running-a-tuning-campaign).
+  The winner retains the verification scope of its design flow. Trials
+  [share the steps](docs/tuning.md#sharing-work-across-different-candidates)
+  before the tuned ones. This includes harness designs such as OpenFrame and,
+  up to the first signoff check, IHP SG13G2. `sharing_skipped` gives the
+  reason when a trial shares none.
+- **Forks of harness runs** — A fork of a run with a harness or black-box
+  models can now be closed, reopened and continued. Its next step used to
+  fail because the generated files are in another directory.
+- **IHP transistor-layer fill** — The Activ and GatPoly filler no longer
+  always starts its raster at (0, 0). It uses KLayout's `auto_origin` where
+  that fits more squares. Small dies that missed the 35% Activ minimum
+  (`AFil.g`) by a point or two can now pass. Signoff GDS files and measured
+  densities on `ihp-sg13g2` change.
+- **Core geometry** — SiPath now rejects a scalar `core_margin` that leaves
+  zero or negative core width or height inside an explicit die, even when
+  `row_rules` is absent. For a 10 µm square die the margin must be below
+  5 µm. Earlier versions could plan an inverted core that failed during
+  floorplanning. Unused macro row halos now appear together in the plan
+  and run report.
+
 ### 2026-12-19 · [0dc60ec](https://github.com/shalan/sipath/commit/0dc60ecb7c6a85e7bdca5987e8278870c8fca1bc)
 
 [Compare with the previous snapshot](https://github.com/shalan/sipath/compare/d6b2fce93beb1d5ac903d8142064ada66debb683...0dc60ecb7c6a85e7bdca5987e8278870c8fca1bc)

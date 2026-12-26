@@ -392,6 +392,14 @@ def _signoff(a: dict, checks: dict, notes: list, changed=lambda earlier, later: 
     if drc.get("abstract_macros"):
         notes.append(f"drc: abstract macros, their insides not checked: {drc['abstract_macros']}")
     tim = s.get("timing") or {}
+    comparison = tim.get("policy_comparison")
+    if comparison is not None:
+        state = "clean" if comparison.get("policy_clean") else "failed"
+        notes.append(f"Advisory timing policy ({a['id']}, {comparison.get('scope', 'core')}) {state}, "
+                     f"{len(comparison.get('failures', []))} failures, "
+                     f"{len(comparison.get('warnings', []))} warnings, "
+                     f"{len(comparison.get('missing', []))} missing evidence entries. "
+                     "Native signoff checks remain in effect.")
     for k, what in (("unconstrained", "unconstrained endpoints"), ("unconstrained_analog", "unconstrained analog "
                                                                                            "endpoints"),
                     ("unconstrained_pad_ports", "unconstrained pad ports")):
@@ -706,10 +714,14 @@ def line(v: dict) -> str:
     parts = [f"execution {v['execution']}", f"verification {v['verification'].upper()}"]
     if failed:
         parts.append("failed: " + ", ".join(failed))
+    for name, c in v["checks"].items():
+        if (name == "pin_interface" or name.endswith(":pin_interface")) and not c["required"] and c["status"] == "failed":
+            parts.append(f"Advisory pin_interface failed ({c.get('attempt', name)})")
     if undecided:
         parts.append("inconclusive: " + ", ".join(undecided))
     if v["omitted"]:
         parts.append(f"omitted: {len(v['omitted'])} ({v['omitted'][0]}{', ...' if len(v['omitted']) > 1 else ''})")
     if v["notes"]:
         parts.append(f"{len(v['notes'])} notes")
+        parts.extend(n for n in v["notes"] if n.startswith("Advisory timing policy"))
     return "; ".join(parts)

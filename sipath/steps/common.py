@@ -556,7 +556,9 @@ def _recover_unwired(ctx, entry: dict, left: list[tuple[str, int]], name: str) -
     (``route_nets``). Recorded in the round's ``recovery``; returns the nets still without wires."""
     s, p = ctx.session, ctx.params
     names = [n for n, _ in left]
-    r = route_ops.route_nets(s, names, ctx.path(f"{name}_recovery_drc.rpt"), p.get("iters", 64))
+    options = getattr(getattr(ctx, "design", None), "global_routing", {})
+    r = route_ops.route_nets(s, names, ctx.path(f"{name}_recovery_drc.rpt"), p.get("iters", 64),
+                             options=options)
     nums = _drt_numbers(r.output)
     if "drc" not in nums:
         raise RuntimeError("detailed_route reported no violation count (antenna recovery route)")

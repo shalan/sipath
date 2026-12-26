@@ -224,6 +224,9 @@ signoff:
                {feol: false, beol: false, offgrid: true}]
   # metal density (max 60% per layer, met5 76%, over the die): the PDK's deck
   density_deck: ${pdk_root}/${variant}/libs.tech/klayout/drc/met_min_ca_density.lydrc
+  # the deck's limits, by the layer names it logs, for the report: the deck logs only the clear area, and
+  # wants 40% of the die clear of each layer (li1.pd.1d, m1.pd.1d, ...), 24% of met5 (m5.pd.1d)
+  density_limits: {li1: {max: 0.6}, m1: {max: 0.6}, m2: {max: 0.6}, m3: {max: 0.6}, m4: {max: 0.6}, m5: {max: 0.76}}
   # metal fill (fill step): OpenROAD density_fill rules; fill shapes go to the fill datatype
   fill_rules: ${here}/sky130/fill.json
   fill_gds: {met1: [36, 28], met2: [41, 28], met3: [34, 28], met4: [51, 28], met5: [59, 28]}

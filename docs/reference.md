@@ -35,6 +35,9 @@ YAML or JSON; relative paths are relative to the file. Keys not listed are error
 | `signoff_sdc` | path |  | independent signoff constraints for the signoff / timing STA (independent STA compares evaluated port clocks with sdc's); unset: sdc |
 | `floorplan_def` | path |  | macro mode: die, rows and pins (else die or core_utilization, pins placed by the flow) |
 | `die` | box |  | die area (um); die mode, or macro mode without floorplan_def |
+| `core_margins` | object |  | Independent die insets (um), replaces core_margin |
+| `core_area` | box |  | Absolute core rectangle (um) within die, replaces insets |
+| `row_rules` | object |  | Generated rows only |
 | `core_margin` | number |  | core inset from the die (um) |
 | `core_utilization` | number |  | macro mode without floorplan_def or die: target core utilization (0..1) |
 | `aspect_ratio` | number |  | core height / width with core_utilization (default 1) |
@@ -67,6 +70,11 @@ YAML or JSON; relative paths are relative to the file. Keys not listed are error
 | `macro_channel` | number |  | space between facing macros (um) |
 | `macro_pin_clearance` | number |  | space in front of macro edges with signal pins (um) |
 | `analog_guard` | number |  | extra space around analog macros (um) |
+| `clock_min_layer` | str |  | Clock route floor, defaults to PDK within signal range |
+| `clock_max_layer` | str |  | Clock route ceiling, defaults to signal ceiling |
+| `routing_obstructions` | list[object] |  | Persistent blockages installed before digital routing |
+| `digital_ndrs` | list[object] |  | Non-default rules for digital nets |
+| `global_routing` | object |  | Global digital route settings |
 | `layer_adjustments` | dict |  | layer -> global-route capacity reduction (over the PDK's) |
 | `dont_use` | list[str] |  | more cell patterns never used |
 | `allow_excluded` | list[str] |  | PDK-excluded cells used on purpose (waivers) |
@@ -78,8 +86,29 @@ YAML or JSON; relative paths are relative to the file. Keys not listed are error
 | `plugins` | list[str] |  | Python modules imported before this file is checked; they register steps, scores, signoff checks, harnesses and extension keys (sipath.registry) |
 | `extensions` | dict |  | plugin namespace -> its settings, checked against the keys the plugin registered |
 | `config` | object |  | run configuration (also SIPATH_* environment, --config) |
+| `pin_placement` | object |  | Macro pin placement or DEF interface checks |
 | `inputs` | object |  | generated inputs |
 | `flow` | list[object] |  | steps in order; default: the standard chain |
+
+### core_margins
+
+| key | type | required | description |
+|---|---|---|---|
+| `bottom` | number | yes | bottom inset (um) |
+| `top` | number | yes | top inset (um) |
+| `left` | number | yes | left inset (um) |
+| `right` | number | yes | right inset (um) |
+
+### row_rules
+
+| key | type | required | description |
+|---|---|---|---|
+| `additional_sites` | list[str] |  | Additional LEF sites |
+| `flip_sites` | list[str] |  | Sites starting with the opposite row orientation |
+| `halo_x` | number |  | Horizontal macro row-cut halo (um) |
+| `halo_y` | number |  | Vertical macro row-cut halo (um) |
+| `min_width` | number |  | Minimum row fragment after cuts (um), subject to tap safety |
+| `obstructions` | list[box] |  | Permanent hard placement blockages (um) |
 
 ### pads
 
@@ -137,11 +166,24 @@ YAML or JSON; relative paths are relative to the file. Keys not listed are error
 | `width` | number | yes | strap width (um) |
 | `pitch` | number | yes | strap pitch (um) |
 | `offset` | number |  | offset of the first strap from the grid origin (um) |
+| `spacing` | number |  | Pair edge gap (um), defaults to tool spacing |
+| `starts_with` | str |  | First stripe polarity (one of: POWER, GROUND) |
 
 ### pdn
 
 | key | type | required | description |
 |---|---|---|---|
+| `starts_with` | str |  | First grid stripe (one of: POWER, GROUND) |
+| `pin_layers` | list[str] |  | Grid pin layers, empty or omitted leaves -pins unset |
+| `ring_widths` | point |  | Widths (um) in ring_layers order |
+| `ring_spacings` | point |  | Spacings (um) in ring_layers order |
+| `ring_offsets` | point |  | Offsets (um) in ring_layers order |
+| `allow_out_of_die` | bool |  | Allow rings outside the die |
+| `enable_rails` | bool |  | Add followpin rails (default true) |
+| `skip_trim` | bool |  | Keep untrimmed PDN geometry |
+| `extend_to` | str |  | Stripe extent (one of: core, core_ring, boundary) |
+| `macro_halo` | point |  | Horizontal and vertical clearance (um) for boundary macro grids |
+| `obstructions` | list[object] |  | Block only during grid generation |
 | `rail_layer` | str |  | standard-cell rail layer; default: the PDK's |
 | `rail_width` | number |  | rail width (um); default: the PDK's |
 | `straps` | list[object] |  | core straps, bottom to top; default: the PDK's |
@@ -149,11 +191,18 @@ YAML or JSON; relative paths are relative to the file. Keys not listed are error
 | `rings` | bool |  | core ring (off unless asked) |
 | `ring_connect_to_pads` | bool |  | join the core ring to pad supply pins of the same net |
 | `ring_pad_layers` | list[str] |  | pad pin layers the ring may connect to |
-| `ring_layers` | list[str] |  | two ring layers (horizontal, vertical); default: the PDK's |
+| `ring_layers` | list[str] |  | one horizontal and one vertical layer, in either order |
 | `ring_width` | number |  | ring width (um) |
 | `ring_spacing` | number |  | ring spacing (um) |
 | `ring_core_offset` | number |  | ring offset from the core (um) |
 | `macro_connects` | list[pair] |  | layer pairs joining macro pins to the grid |
+
+### pdn → obstructions
+
+| key | type | required | description |
+|---|---|---|---|
+| `layer` | str | yes | PDK layer name |
+| `box` | box | yes | Rectangle (um) |
 
 ### pdn → straps
 
@@ -163,6 +212,8 @@ YAML or JSON; relative paths are relative to the file. Keys not listed are error
 | `width` | number | yes | strap width (um) |
 | `pitch` | number | yes | strap pitch (um) |
 | `offset` | number |  | offset of the first strap from the grid origin (um) |
+| `spacing` | number |  | Pair edge gap (um), defaults to tool spacing |
+| `starts_with` | str |  | First stripe polarity (one of: POWER, GROUND) |
 
 ### groups
 
@@ -184,6 +235,31 @@ YAML or JSON; relative paths are relative to the file. Keys not listed are error
 | `origin` | point | yes | lower-left of the structure (um) |
 | `stage_gap` | int |  | sites between stage columns (slices) |
 | `rows_per_slice` | int |  | rows per slice (slices) |
+
+### routing_obstructions
+
+| key | type | required | description |
+|---|---|---|---|
+| `layer` | str | yes | Active routing layer |
+| `box` | box | yes | Rectangle (um) |
+
+### digital_ndrs
+
+| key | type | required | description |
+|---|---|---|---|
+| `name` | str | yes | Unique rule identifier |
+| `nets` | list[str] | yes | Net names, * matches any substring including bus indices |
+| `width` | dict |  | Layer to width (um) |
+| `spacing` | dict |  | Layer to spacing (um) |
+| `vias` | list[str] |  | Named vias |
+
+### global_routing
+
+| key | type | required | description |
+|---|---|---|---|
+| `macro_extension` | int |  | Extra macro blockage in GCells |
+| `congestion_iterations` | int |  | Overflow iterations (default 50) |
+| `allow_congestion` | bool |  | Continue global route on overflow, keep DRC gates |
 
 ### config
 
@@ -214,6 +290,30 @@ YAML or JSON; relative paths are relative to the file. Keys not listed are error
 | `debug_failed` | bool |  | write a debug checkpoint for a failed attempt |
 | `log_level` | str |  | sipath logger level (one of: DEBUG, INFO, WARNING, ERROR) |
 | `snapshots` | str |  | a layout picture after every step (_pictures/<attempt>.png, in the report): off, selected (each step's selected attempt) or all (every finished attempt) (one of: off, selected, all) |
+
+### pin_placement
+
+| key | type | required | description |
+|---|---|---|---|
+| `strict` | bool |  | Fail on unmatched pins (default true) |
+| `require_all_ports` | bool |  | Require groups to cover every signal port (default false) |
+| `copy_power_pins` | bool |  | Include power and ground pins from floorplan_def (default true) |
+| `annealing` | bool |  | Use simulated annealing |
+| `groups` | list[object] |  | Ordered pin groups |
+| `exclude` | list[str] |  | Forbidden edge intervals (um) |
+| `min_distance` | number |  | Minimum pin spacing (um unless in_tracks) |
+| `in_tracks` | bool |  | Express minimum distance as an integer track count |
+| `corner_avoidance` | number |  | Minimum distance to a corner (um) |
+| `length` | point |  | Horizontal and vertical pin lengths (um) |
+| `extension` | point |  | Horizontal and vertical extensions (um) |
+| `thickness` | point |  | Horizontal and vertical thickness multipliers |
+
+### pin_placement → groups
+
+| key | type | required | description |
+|---|---|---|---|
+| `pins` | list[str] | yes | Literal port names in order |
+| `region` | str | yes | Edge and interval, for example left:5-40 or top:* |
 
 ### inputs
 
@@ -322,6 +422,7 @@ Set per attempt in `variants` (design file `flow:` or MCP `run_step`), or as def
 | `pin_max_wire` | float | 400.0 | 0.. | harness designs: longest wire left on a signal pin's buffer chain (the nets from each pin through its buffers repaired with this wire length limit: a wrapper's pad nets run millimetres; longer wires end at the capacitance limit or collect antenna diodes, which count as fanout); 0: no limit [um] |
 | `congestion_check` | bool | true |  | global route after placement and record the congestion |
 | `congestion_margin` | float | 0.0 | 0..1 | extra layer capacity reduction for the congestion check |
+| `analysis_corners` | list[str] | – |  | ordered optimization corner names for this step, overriding the PDK subset for this attempt only |
 | `threads` | int | – | 1.. | OpenROAD threads for this step's attempts (set_thread_count; signoff: also KLayout DRC); unset: the run's threads, shared among the attempts running at once |
 | `heatmaps` | list[str] | ['placement', 'rudy', 'pin', 'power'] | placement, rudy, routing, pin, power, irdrop | heatmaps written after the checkpoint is saved (gui::dump_heatmap; CSVs, summary metrics heatmap_<map>_peak|p95|hot_share, hotspots with their instances or nets); [] for none |
 
@@ -335,6 +436,7 @@ Set per attempt in `variants` (design file `flow:` or MCP `run_step`), or as def
 | `lift_clock_gates` | str | loops | loops, all, none | combinational cells among a clock net's sinks (AND/OR clock gates, clock muxes) kept out of the tree while it is built and joined to the net's root after it: loops (those in a combinational timing loop, which crash this OpenROAD's CTS), all, or none |
 | `max_slew` | float | – | 0.001.. | slew ceiling for CTS's wire-segment characterization (configure_cts_characterization -max_slew); set with max_cap: OpenROAD ignores either one alone and takes both from the buffer's Liberty [ns] |
 | `max_cap` | float | – | 0.0001.. | capacitance ceiling for CTS's characterization (configure_cts_characterization -max_cap); set with max_slew [pF] |
+| `analysis_corners` | list[str] | – |  | ordered optimization corner names for this step, overriding the PDK subset for this attempt only |
 | `threads` | int | – | 1.. | OpenROAD threads for this step's attempts (set_thread_count; signoff: also KLayout DRC); unset: the run's threads, shared among the attempts running at once |
 | `heatmaps` | list[str] | ['placement', 'rudy', 'pin', 'power'] | placement, rudy, routing, pin, power, irdrop | heatmaps written after the checkpoint is saved (gui::dump_heatmap; CSVs, summary metrics heatmap_<map>_peak|p95|hot_share, hotspots with their instances or nets); [] for none |
 
@@ -361,6 +463,7 @@ Set per attempt in `variants` (design file `flow:` or MCP `run_step`), or as def
 | `crash_bundle` | bool | false |  | save a local pre-repair ODB, SDC, guides and replay bundle before post-global-route repair (opt-in: tens of MB per attempt); never a selectable checkpoint |
 | `repair_after_grt` | bool | true |  | repair timing on global-route parasitics, then re-route incrementally |
 | `fail_on_violation` | bool | false |  | fail the attempt when setup or hold is not met after the step |
+| `analysis_corners` | list[str] | – |  | ordered optimization corner names for this step, overriding the PDK subset for this attempt only |
 | `threads` | int | – | 1.. | OpenROAD threads for this step's attempts (set_thread_count; signoff: also KLayout DRC); unset: the run's threads, shared among the attempts running at once |
 | `heatmaps` | list[str] | ['placement', 'rudy', 'routing', 'pin', 'power'] | placement, rudy, routing, pin, power, irdrop | heatmaps written after the checkpoint is saved (gui::dump_heatmap; CSVs, summary metrics heatmap_<map>_peak|p95|hot_share, hotspots with their instances or nets); [] for none |
 
@@ -381,6 +484,7 @@ Set per attempt in `variants` (design file `flow:` or MCP `run_step`), or as def
 | `iters` | int | 64 | 1.. | detailed-router iterations |
 | `max_drc` | int | 0 | 0.. | routing DRC violations allowed |
 | `fail_on_violation` | bool | false |  | fail the attempt when setup or hold is not met after the step |
+| `analysis_corners` | list[str] | – |  | ordered optimization corner names for this step, overriding the PDK subset for this attempt only |
 | `threads` | int | – | 1.. | OpenROAD threads for this step's attempts (set_thread_count; signoff: also KLayout DRC); unset: the run's threads, shared among the attempts running at once |
 
 ### fill
@@ -428,7 +532,7 @@ Set per attempt in `variants` (design file `flow:` or MCP `run_step`), or as def
 
 | parameter | type | default | allowed | description |
 |---|---|---|---|---|
-| `require_grid_connected` | bool | false |  | fail when check_power_grid finds a supply net not connected to its terminals |
+| `require_grid_connected` | bool | false |  | fail when check_power_grid finds a supply net not connected to its terminals. Always enabled for disabled rails, PDN obstructions or skip_trim |
 | `max_analog_coupling_ff` | float | – | 0.. | fail when an analog net's coupling to digital nets (sum, worst corner) exceeds this [fF] |
 | `max_analog_aggressor_ff` | float | – | 0.. | fail when one digital net couples more than this onto an analog net (worst corner) [fF] |
 | `fail_on_violation` | bool | false |  | fail the attempt when setup or hold is not met after the step |
@@ -445,6 +549,7 @@ Set per attempt in `variants` (design file `flow:` or MCP `run_step`), or as def
 | `drc_split` | bool | true |  | run the PDK's DRC rule groups (signoff.drc_groups) as concurrent processes and merge their reports |
 | `drv_scope` | str | core | core, all | pins the drv check counts: core (standard cells, the PDK's limits; IO-ring cells, hard macros and top-level ports reported apart in drv_excluded) or all (every violator fails, macro and port pins against their Liberty and SDC limits) |
 | `library_slew` | bool | false |  | judge slew by the Liberty limits: the PDK's max_transition is not applied and a set_max_transition left in the SDC fails the check (give signoff a signoff_sdc without one) |
+| `timing_policy` | dict | – |  | compare setup, hold, slew, cap and fanout against per-check corner glob lists. An empty list means advisory. Native signoff still checks all corners |
 | `threads` | int | – | 1.. | OpenROAD threads for this step's attempts (set_thread_count; signoff: also KLayout DRC); unset: the run's threads, shared among the attempts running at once |
 
 ### eco
@@ -506,6 +611,7 @@ Set per attempt in `variants` (design file `flow:` or MCP `run_step`), or as def
 | `fail_on_violation` | bool | true |  | fail the attempt when a required check fails (signoff.json is written either way) |
 | `drv_scope` | str | core | core, all | pins the drv check counts: core (standard cells, the PDK's limits; IO-ring cells, hard macros and top-level ports reported apart in drv_excluded) or all (every violator fails, macro and port pins against their Liberty and SDC limits) |
 | `library_slew` | bool | false |  | judge slew by the Liberty limits: the PDK's max_transition is not applied and a set_max_transition left in the SDC fails the check (give signoff a signoff_sdc without one) |
+| `timing_policy` | dict | – |  | compare setup, hold, slew, cap and fanout against per-check corner glob lists. An empty list means advisory. Native signoff still checks all corners |
 | `threads` | int | – | 1.. | OpenROAD threads for this step's attempts (set_thread_count; signoff: also KLayout DRC); unset: the run's threads, shared among the attempts running at once |
 
 ### magic_drc

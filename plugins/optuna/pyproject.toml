@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sipath-optuna"
+version = "0.1.0"
+description = "Seeded Optuna proposals for SiPath tuning campaigns"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.10"
+dependencies = ["sipath", "optuna>=4,<5"]
+
+[project.entry-points."sipath.plugins"]
+optuna = "sipath_optuna:register"
+
+[tool.setuptools]
+packages = ["sipath_optuna"]

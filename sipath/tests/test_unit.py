@@ -512,6 +512,9 @@ class Packing(unittest.TestCase):
             datapath.check_internal([a, b])
 
 
+from .test_core_geometry import CoreGeometry
+
+
 class MacroRules(unittest.TestCase):
     """sipath.macroplace geometry: orientation of pin sides and placement rules."""
 
@@ -1428,6 +1431,9 @@ END NETS
         self.assertIn("clearGuides", t)
 
 
+from .test_digital_rules import DigitalRules
+
+
 class TclGen(unittest.TestCase):
     def test_repeated_macro_instances_load_and_count_one_library_view(self):
         from sipath import synth
@@ -1473,6 +1479,7 @@ class TclGen(unittest.TestCase):
         self.assertIn("-followpins", tcl.pdn(d, pdk))
         self.assertIn("add_pdn_stripe -grid grid -layer met4", tcl.pdn(d, pdk))  # PDK default strap
         self.assertIn("-pin_pattern {^VPWR$} -power", tcl.pdn(d, pdk))  # supply pins from the PDK
+        d.is_core = True
         d.pdn = PdnSpec(rings=True)
         d.resolve(pdk)
         self.assertIn("add_pdn_ring -grid grid -layers {met4 met5}", tcl.pdn(d, pdk))
@@ -1510,7 +1517,7 @@ class Validation(unittest.TestCase):
         d = Design("x", "x", __file__, __file__, "macro", floorplan_def=__file__).resolve(pdk)
         self.assertFalse(d.is_core)
         self.assertEqual(d.max_route_layer, "met4")  # the PDK's embedded-macro top layer
-        d.pdn = PdnSpec(straps=[Strap("met5", 1.6, 30)])
+        d.pdn = PdnSpec(straps=[Strap("met5", 1.6, 30)], connects=[("met1", "met5")])
         with self.assertRaises(MissingInput) as cm:
             d.validate(pdk, check_pdk_files=False)
         self.assertIn("cannot use met5 straps", str(cm.exception))
@@ -1520,6 +1527,26 @@ class Validation(unittest.TestCase):
 
 
 class StaCornerSelector(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("tclsh"), "needs tclsh")
+    def test_check_type_args_legacy_and_scenes(self):
+        import subprocess
+        from sipath.tools.openroad.tcl import HELPERS
+        script = HELPERS + """
+proc define_corners args {}
+set ::flow_corners {tt}
+puts [llength [::flow_check_type_args tt]]
+set ::flow_corners {tt ss}
+puts [::flow_check_type_args {slow corner}]
+rename define_corners {}
+set args [::flow_check_type_args {slow corner}]
+puts [lindex $args 0]
+puts [llength [lindex $args 1]]
+puts [lindex $args 1 0]
+"""
+        out = subprocess.run(["tclsh"], input=script, capture_output=True, text=True, check=True)
+        self.assertEqual(out.stderr, "")
+        self.assertEqual(out.stdout.splitlines(), ["0", "-corner {slow corner}", "-scenes", "1", "slow corner"])
+
     @unittest.skipUnless(shutil.which("tclsh"), "needs tclsh")
     def test_legacy_scene_and_single_corner_arguments(self):
         import subprocess
@@ -1573,10 +1600,10 @@ class Layers(unittest.TestCase):
     """The layers (docs/modules.md): core knows no tool, tools know no step, nothing below flows imports a
     flow, and library code imports the moved modules from sipath.tools (not their compatibility aliases)."""
     ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    CORE = {"scheduler", "params", "scores", "registry", "config", "report", "recipes", "toolchain", "fingerprint",
+    CORE = {"corner_policy", "scheduler", "params", "scores", "registry", "config", "report", "recipes", "toolchain", "fingerprint",
             "verdict", "convergence", "precheck_inventory"}
-    MODEL = {"design", "pdk", "netlist", "lef", "heatmap", "sdc", "decks"}
-    FLOWS = {"designfile", "mcp_server", "__main__", ""}  # "": the package's __init__ (its public API)
+    MODEL = {"design", "fields", "pdk", "netlist", "lef", "heatmap", "sdc", "decks", "density"}
+    FLOWS = {"designfile", "tune", "tune_space", "tune_goals", "tune_stages", "mcp_server", "__main__", ""}  # "": the package's __init__ (its public API)
     ALIASES = {"session", "tcl", "tclquote", "nativetools"}  # = sipath.tools.openroad.*, sipath.tools.native
     FORBIDDEN = {("synth", "signoff")}  # synthesis reaches its tools through sipath.tools
 
@@ -1782,6 +1809,118 @@ class SignoffPdkDecks(unittest.TestCase):
                 res = signoff.density(self.ctx({"density_deck": "dens.drc"}, d), "g.gds")
             self.assertEqual(res["metal_density"], want)
 
+    # the density report of a gcd8 die on ihp-sg13g2, as the PDK's deck logged it (four of its ten layers)
+    IHP_DENSITY = "".join(f"2026-12-22 08:54:26 +0000: Memory Usage (133064K) : {x}\n" for x in (
+        "Total area of the design is 9805.952 um^2.", "Total Area     = 9805.95 um^2", "",
+        "Activ      Area      = 3169.73 µm²", "Activ      Density % = 32.32%  [Min = 35.00%,  Max = 55.00%]", "",
+        "GatPoly    Area      = 2176.04 µm²", "GatPoly    Density % = 22.19%  [Min = 15.00%]", "",
+        "Metal3     Area      = 3528.65 µm²", "Metal3     Density % = 35.98%  [Min = 35.00%,  Max = 60.00%]", "",
+        "LBE        Area      =  0.00 µm²", "LBE        Density % =  0.00%  [Max = 20.00%]"))
+    # an OpenFrame wrapper on sky130A, as open_pdks' deck logged it (two of its six layers)
+    SKY_DENSITY = ('"area" in: met_min_ca_density.lydrc:59\n    Elapsed: 0.010s\n'
+                   "li1_ca_density is 0.9946934724694526\nm5_ca_density is 0.9698122853804078\n")
+
+    def test_density_layers_from_the_ihp_log(self):
+        from sipath.density import density_headroom, density_layers, density_outside
+        total, layers = density_layers(self.IHP_DENSITY)
+        self.assertEqual(total, 9805.95)
+        self.assertEqual(layers, {
+            "Activ": {"density": 0.323246, "min": 0.35, "max": 0.55, "area_um2": 3169.73, "missing_um2": 262.35},
+            "GatPoly": {"density": 0.22191, "min": 0.15, "area_um2": 2176.04},
+            "Metal3": {"density": 0.359848, "min": 0.35, "max": 0.6, "area_um2": 3528.65},
+            "LBE": {"density": 0.0, "max": 0.2, "area_um2": 0.0}})
+        self.assertEqual({k: density_headroom(v, total) for k, v in layers.items()}, {
+            "Activ": (False, "262.4 um2 (2.68 points) short"),
+            "GatPoly": (True, "705.1 um2 (7.19 points) above the minimum"),
+            "Metal3": (True, "96.6 um2 (0.98 points) above the minimum"),
+            "LBE": (True, "1961.2 um2 (20.00 points) below the maximum")})
+        self.assertEqual(density_outside({"layers": layers, "total_area_um2": total}),
+                         ["Activ 32.32%, minimum 35%, 262.4 um2 (2.68 points) short"])
+        # a limit the deck logs wins over the PDK description's; one it leaves out is filled in
+        _, both = density_layers(self.IHP_DENSITY, {"GatPoly": {"min": 0.5, "max": 0.9}})
+        self.assertEqual((both["GatPoly"]["min"], both["GatPoly"]["max"]), (0.15, 0.9))
+
+    def test_a_near_miss_is_measured_on_the_areas(self):
+        from sipath.density import density_layers, density_outside
+        log = ("Total Area     = {} um^2\nTopMetal1  Area      = {} µm²\n"
+               "TopMetal1  Density % = {}%  [Min = 25.00%,  Max = 70.00%]\n")
+        for args, key, want in (  # the die of #547; 5 um2 on a 100 mm2 die, 25.00% in the log; and too full
+                ((12100, 3018.44, 24.95), ("missing_um2", 6.56), "24.95%, minimum 25%, 6.6 um2 (0.05 points) short"),
+                ((1e8, 24999995, 25.0), ("missing_um2", 5.0), "25.00%, minimum 25%, 5.0 um2 (0.00 points) short"),
+                ((12100, 8482.5, 70.1), ("excess_um2", 12.5), "70.10%, maximum 70%, 12.5 um2 (0.10 points) over")):
+            total, layers = density_layers(log.format(*(f"{x:.2f}" for x in args)))
+            self.assertEqual(layers["TopMetal1"][key[0]], key[1])
+            self.assertEqual(density_outside({"layers": layers, "total_area_um2": total}), ["TopMetal1 " + want])
+
+    def test_density_layers_from_the_sky130_log(self):
+        from sipath.density import density_headroom, density_layers, density_outside
+        total, layers = density_layers(self.SKY_DENSITY)  # no limits given: none invented, and no areas
+        self.assertEqual((total, layers), (None, {"li1": {"density": 0.005306528}, "m5": {"density": 0.030187715}}))
+        self.assertEqual([density_headroom(v) for v in layers.values()], [None, None])
+        self.assertEqual(density_outside({"layers": layers}), [])
+        limits = {"li1": {"max": 0.6}, "m5": {"max": 0.76}, "m1": {"max": 0.6}}
+        _, layers = density_layers(self.SKY_DENSITY, limits)
+        self.assertEqual([density_headroom(v) for v in layers.values()],
+                         [(True, "59.47 points below the maximum"), (True, "72.98 points below the maximum")])
+        self.assertNotIn("m1", layers)  # a limit without a measured density is not a result
+        _, layers = density_layers("li1_ca_density is 0.382\n", limits)
+        self.assertEqual(density_outside({"layers": layers}), ["li1 61.80%, maximum 60%, 1.80 points over"])
+
+    def test_the_report_shows_each_layer_s_headroom(self):
+        from sipath import report
+        from sipath.density import density_layers
+        total, layers = density_layers(self.IHP_DENSITY)
+        top = {"scope": "top level", "total_area_um2": total, "layers": {**layers, "X": {"density": 0.5}}}
+        md = "\n".join(report._density_section(top))
+        for row in ("| Activ | 32.32% | 35% to 55% | **262.4 um2 (2.68 points) short** |",
+                    "| GatPoly | 22.19% | at least 15% | 705.1 um2 (7.19 points) above the minimum |",
+                    "| LBE | 0.00% | at most 20% | 1961.2 um2 (20.00 points) below the maximum |",
+                    "| X | 50.00% | - | - |"):
+            self.assertIn(row, md)
+        self.assertNotIn("embedded", md)
+        self.assertIn("reported only", "\n".join(report._density_section(
+            {**top, "scope": "embedded macro: informational"})))
+        for old in (None, {}, {"count": 0, "metal_density": {"Metal1": 0.4}}, {"pass": False, "reason": "no deck"}):
+            self.assertEqual(report._density_section(old), [])  # reports from before the layers were kept
+
+    def test_the_report_of_a_failed_signoff_shows_its_layers(self):
+        """A failed signoff is not on the result's chain, and it is the one whose headroom matters."""
+        from sipath import report
+        from sipath.density import density_layers
+        total, layers = density_layers(self.IHP_DENSITY)
+        with tempfile.TemporaryDirectory() as d:
+            def attempt(n, status, layers):
+                path = os.path.join(d, f"signoff{n}.json")
+                ok = status != "failed"
+                _write_json(path, {"pass": ok, "checks": ["density"], "required": ["density"],
+                                   "failures": [] if ok else ["density: 1 violations {'AFil.g': 1}"],
+                                   "density": {"scope": "top level", "total_area_um2": total, "layers": layers}})
+                return {"id": f"signoff.{n}", "step": "signoff", "index": n, "parent": None, "status": status,
+                        "error": None if ok else "SignoffError: signoff failed", "metrics": {},
+                        "params": {}, "outputs": {"signoff": path}}
+            def md(selected, *attempts):
+                g = {"design": {"name": "t"}, "pdk": "p", "attempts": list(attempts),
+                     "steps": {"signoff": {"selected": selected}}}
+                return report.markdown(d, report.collect(d, g))
+            first = attempt(0, "failed", {"Old": {"density": 0.1}})
+            text = md(None, first, attempt(1, "failed", layers))
+            self.assertIn("## Layer density (signoff.1, failed)", text)
+            self.assertIn("| Activ | 32.32% | 35% to 55% | **262.4 um2 (2.68 points) short** |", text)
+            self.assertEqual(text.count("## Layer density"), 1)  # the latest failed one only
+            text = md("signoff.1", first, attempt(1, "selected", layers))  # a signoff that stands is the one shown
+            self.assertIn("## Layer density\n", text)
+            self.assertNotIn("| Old |", text)
+            os.unlink(first["outputs"]["signoff"])
+            self.assertNotIn("Layer density", md(None, first))
+
+    def test_density_limits_of_a_pdk_description_are_checked(self):
+        from sipath.pdk import _density_limits
+        _density_limits("p", None)
+        _density_limits("p", {"m1": {"max": 0.6}, "m2": {"min": 0.3, "max": 0.6}})
+        for bad in (0.6, {}, {"maximum": 0.6}, {"max": 60}, {"max": True}, {"max": "0.6"}, {"min": 0.7, "max": 0.6}):
+            with self.assertRaisesRegex(ValueError, "PDK p: signoff.density_limits.m1"):
+                _density_limits("p", {"m1": bad})
+
 
 class FeolFill(unittest.TestCase):
     """Transistor-layer fill (IHP Activ, GatPoly): asked for by the fill step, run by signoff with the PDK's
@@ -1925,6 +2064,15 @@ class Sky130Fidelity(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.p = load_pdk("sky130A", platforms="/p")
+
+    def test_density_limits_are_the_density_deck_s(self):
+        """The deck logs no limits, so the description repeats them: a PDK whose deck changes them fails here."""
+        import html
+        with open(self.p.signoff["density_deck"]) as f:
+            rules = re.findall(r"if (\w+)_ca_density < ([\d.]+)", html.unescape(f.read()))
+        self.assertEqual({k: {"max": round(1 - float(v), 6)} for k, v in rules}, self.p.signoff["density_limits"])
+        self.assertEqual(load_pdk("sky130B", platforms="/p").signoff["density_limits"],
+                         self.p.signoff["density_limits"])
 
     def test_views_and_corners(self):
         p = self.p
@@ -4518,6 +4666,12 @@ class HardenedViewsAndFill(unittest.TestCase):
             self.assertGreaterEqual(min(gap["space_to_fill"], gap["space_to_non_fill"], big["space_to_non_fill"]),
                                     0.42)  # MnFil.b, MnFil.c
             self.assertGreaterEqual(min(gap["width"] + gap["height"]), 1.0)  # MnFil.a1
+        for n, first in (("TopMetal1", (5, 10)), ("TopMetal2", (10, 5))):
+            big = rules[n]["non-opc"]
+            self.assertEqual((big["width"][0], big["height"][0]), first)  # sg13g2_filler_TopMetal.lym: 5 x 10 um
+            self.assertEqual(len(big["width"]), len(big["height"]))  # density_fill reads them as pairs
+            self.assertTrue(all(5 <= v <= 10 for v in big["width"] + big["height"]))  # TMnFil.a, TMnFil.a1
+            self.assertGreaterEqual(min(big["space_to_fill"], big["space_to_non_fill"]), 3)  # TMnFil.b, TMnFil.c
 
 
 class ExploreMode(unittest.TestCase):
@@ -4850,6 +5004,9 @@ class UartExamples(unittest.TestCase):
             self.assertIn(flag, cmd)
         with self.assertRaises(ValueError):
             params.check("cts", {"sink_clustering_size": 0})
+
+
+from .pin_constraints_cases import PinConstraints
 
 
 class DesignFiles(unittest.TestCase):
@@ -9092,6 +9249,9 @@ class ResumeIntegrity(unittest.TestCase):
         self.assertEqual(f.attempts[0].status, "budget")
 
 
+from .test_classic import ClassicImport
+
+
 class CliExitCodes(unittest.TestCase):
     """Project review, batch 1: a run's exit status says what it established, not only that it ended."""
 
@@ -9302,6 +9462,65 @@ class WorkdirSafety(unittest.TestCase):
 
 class McpSafety(unittest.TestCase):
     """Project review, batch 3: the MCP tools validate what they are given and say what they can do."""
+
+    def test_close_waits_for_all_checkpoint_inspections(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+        from sipath import mcp_server, viz
+
+        server = mcp_server.Server()
+        started, finish = [Event(), Event()], [Event(), Event()]
+
+        def hold(i):
+            def inspect(*args, **kwargs):
+                started[i].set()
+                self.assertTrue(finish[i].wait(10))
+            return inspect
+
+        with tempfile.TemporaryDirectory() as td, ThreadPoolExecutor(max_workers=2) as pool, \
+                unittest.mock.patch.object(viz, "draw", side_effect=hold(0)), \
+                unittest.mock.patch.object(viz, "render", side_effect=hold(1)):
+            a = types.SimpleNamespace(id="place.0", checkpoint="place.odb")
+            flow = unittest.mock.Mock(workdir=td, attempts=[a])
+            server.runs["trial"] = {"flow": flow}
+            server.runs["other"] = {"flow": unittest.mock.Mock()}
+            try:
+                drawing = pool.submit(server.draw_checkpoint, "trial", a.id)
+                rendering = pool.submit(server.render_checkpoint, "trial", a.id)
+                self.assertTrue(all(e.wait(5) for e in started))
+                self.assertTrue(server.close_run("other")["closed"])
+                with self.assertRaisesRegex(mcp_server.ToolError, "busy"):
+                    server.close_run("trial")
+                finish[0].set()
+                drawing.result(timeout=5)
+                with self.assertRaisesRegex(mcp_server.ToolError, "busy"):
+                    server.close_run("trial")
+                flow.close.assert_not_called()
+            finally:
+                for event in finish:
+                    event.set()
+            rendering.result(timeout=5)
+            self.assertTrue(server.close_run("trial")["closed"])
+            flow.close.assert_called_once()
+            with self.assertRaisesRegex(mcp_server.ToolError, "unknown run"):
+                server.draw_checkpoint("trial", a.id)
+
+    def test_failed_checkpoint_query_releases_run(self):
+        from sipath import mcp_server
+        server = mcp_server.Server()
+        a = types.SimpleNamespace(id="place.0", checkpoint="place.odb")
+        flow = unittest.mock.Mock(workdir="run", attempts=[a])
+        server.runs["trial"] = {"flow": flow}
+
+        def fail(*args, **kwargs):
+            with self.assertRaisesRegex(mcp_server.ToolError, "busy"):
+                server.close_run("trial")
+            raise RuntimeError("cannot start session")
+
+        with unittest.mock.patch.object(mcp_server, "OpenRoadSession", side_effect=fail), \
+                self.assertRaisesRegex(RuntimeError, "cannot start session"):
+            server.query_checkpoint("trial", a.id, "expr 1")
+        self.assertTrue(server.close_run("trial")["closed"])
 
     def test_checkpoint_tools_use_each_runs_configured_runner(self):
         from sipath import mcp_server, viz
@@ -9684,6 +9903,9 @@ class SignoffSpefCoverage(unittest.TestCase):
             for bad in ({}, {"typ": view.name}, dict(good, slow=view.name + ".missing")):
                 with self.subTest(bad=bad), self.assertRaisesRegex(SignoffError, "slow"):
                     _signoff_spefs(corners, bad)
+
+
+from .test_corner_policy import CornerPolicy
 
 
 class SignoffConstraints(unittest.TestCase):
@@ -10994,6 +11216,9 @@ class PadPlan(unittest.TestCase):
             self.assertIn(expected, msg)
 
 
+from .test_pdn_geometry import PdnGeometry
+
+
 class PowerStrap(unittest.TestCase):
     """Strap geometry (no OpenROAD): nearest same-net target above, reach
     limited to the strap width, other nets and obstructions respected."""
@@ -12221,6 +12446,36 @@ class McpJobs(unittest.TestCase):
             with self.assertRaises(ToolError):
                 s.job_status("job-none")
 
+    def test_explore_override_is_visible_on_foreground_and_background_steps(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from sipath import designfile, mcp_server
+        from sipath.pdk import Corner
+        with tempfile.TemporaryDirectory() as td:
+            server, flow, _ = self.server(td)
+            self.addCleanup(flow.close)
+            flow.root_capabilities.update({"floorplan", "power_grid", "macros_placed"})
+            flow.pdk.corners = [Corner(n, n+".lib", n+".rules") for n in ("tt", "ss")]
+            normal = flow.pdk
+            flow.pdk = normal.for_exploration()
+            choice = dict(analysis_corners=["ss"])
+            result = SimpleNamespace(selected=SimpleNamespace(id="place.0"), attempts=[], score_name="ok")
+            with patch.object(flow, "step", return_value=result):
+                self.assertNotIn("warnings", server.run_step("r1", "place"))
+                with self.assertLogs("sipath", "WARNING") as log:
+                    reply = server.run_step("r1", "place", variants=[choice, choice])
+                    self.assertEqual(reply["warnings"], [designfile.EXPLORE_VIEWS])
+                    flow.design.step_defaults = {"place": choice}
+                    job = server.run_step("r1", "place", background=True)
+                    self.assertEqual(job["warnings"], reply["warnings"])
+                    server.jobs[job["job_id"]]["thread"].join(5)
+                    self.assertEqual(server.job_status(job["job_id"])["result"]["warnings"], reply["warnings"])
+                self.assertEqual(sum(designfile.EXPLORE_VIEWS in m for m in log.output), 2)
+                with self.assertRaisesRegex(mcp_server.ToolError, "analysis_corners"):
+                    server.run_step("r1", "place", variants=[dict(analysis_corners=["typo"])])
+                flow.pdk = normal
+                self.assertNotIn("warnings", server.run_step("r1", "place"))
+
     def test_background_job_progress_and_cancel(self):
         import time as _t
         from unittest import mock
@@ -12281,7 +12536,7 @@ class McpProtocol(unittest.TestCase):
         names = {t["name"] for t in c.rpc("tools/list")["result"]["tools"]}
         self.assertEqual(names, {"list_designs", "list_scores", "describe_step", "open_run", "run_step", "run_eco", "list_attempts",
                                  "get_outputs", "query_checkpoint", "query_heatmap", "adapt_step", "draw_checkpoint", "render_checkpoint",
-                                 "job_status", "cancel_job", "list_jobs", "fork_run"})
+                                 "job_status", "cancel_job", "list_jobs", "fork_run", "start_tuning", "tuning_results", "close_run"})
         self.assertIn("resources", init["result"]["capabilities"])
         self.assertEqual(c.rpc("resources/list")["result"], {"resources": []})
         err, out, _ = c.call("list_designs")

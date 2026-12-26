@@ -13,6 +13,16 @@ import re
 from dataclasses import dataclass, field
 
 
+def digital_name(name):
+    """Compare bus bits in user and OpenDB spelling. Preserve other escapes."""
+    return name.replace(r"\[", "[").replace(r"\]", "]")
+
+
+def digital_pattern(selector):
+    """Only * is special in a digital net selector."""
+    return re.compile(".*".join(re.escape(part) for part in digital_name(selector).split("*")))
+
+
 class MissingInput(FileNotFoundError):
     pass
 
@@ -23,6 +33,21 @@ class Strap:
     width: float
     pitch: float
     offset: float = 0.0
+    spacing: float | None = None  # edge-to-edge within the VDD/VSS pair
+    starts_with: str | None = None
+
+    def validate_pair(self):
+        from math import isfinite
+        if self.starts_with not in (None, "POWER", "GROUND"):
+            raise ValueError("invalid stripe starts_with")
+        vals = (self.width, self.pitch, self.offset)
+        if (any(type(x) not in (float, int) or not isfinite(x) for x in vals)
+                or self.width <= 0 or self.pitch <= 2*self.width or self.offset < 0):
+            raise ValueError("PDN stripe needs a positive width, sufficient pitch and non-negative offset")
+        if self.spacing is not None and (
+                type(self.spacing) not in (float, int) or not isfinite(self.spacing)
+                or self.spacing <= 0 or self.pitch <= 2*self.width+self.spacing):
+            raise ValueError("PDN pitch must leave a gap after two positive widths and their spacing")
 
 
 @dataclass
@@ -41,6 +66,151 @@ class PdnSpec:
     ring_core_offset: float | None = None
     macro_connects: list[tuple[str, str]] = field(default_factory=list)
     straps_from_pdk: bool = False  # set by Design.resolve: straps are the PDK's defaults
+    starts_with: str | None = None
+    pin_layers: list | None = None
+    ring_widths: tuple | None = None
+    ring_spacings: tuple | None = None
+    ring_offsets: tuple | None = None
+    allow_out_of_die: bool = False
+    enable_rails: bool = True
+    skip_trim: bool = False
+    extend_to: str | None = None
+    macro_halo: tuple | None = None
+    obstructions: list = field(default_factory=list)
+    connects_from_pdk: bool = field(default=False, init=False)
+
+    def requires_connectivity(self):
+        return not self.enable_rails or bool(self.obstructions) or self.skip_trim
+
+    def effective_connects(self, pdk):
+        """Validate and emit the same edges, including explicit ring-corner vias."""
+        pairs = list(self.connects or [])
+        if self.rings and not any(set(c) == set(self.ring_layers) for c in pairs):
+            pairs.append(tuple(sorted(self.ring_layers, key=pdk.layers.index)))
+        return pairs
+
+    def _check_connections(self, pdk, active):
+        if self.enable_rails and not self.straps and not self.rings and not self.connects:
+            return  # a followpin-only grid
+        cell = getattr(pdk, "pdn_defaults", {}).get("rail_layer", self.rail_layer)
+        label = "pdn.connects (inherited from PDK)" if self.connects_from_pdk else "pdn.connects"
+        edges = self.effective_connects(pdk)
+        if not edges or cell not in active:
+            raise ValueError(f"{label} needs a grid path to the cell supply layer {cell}")
+        adjacent = {layer: set() for layer in active}
+        for pair in edges:
+            if len(pair) != 2:
+                raise ValueError(f"{label} requires a pair of layers, got {pair}")
+            a, b = pair
+            unknown = set(pair) - set(pdk.layers)
+            if unknown:
+                raise ValueError(f"{label} {pair} uses unknown PDN layers {sorted(unknown)}")
+            if a == b:
+                raise ValueError(f"{label} repeats layer {a} in {pair}, expected distinct endpoints")
+            inactive = set(pair) - active
+            if inactive:
+                raise ValueError(f"{label} {pair} uses inactive grid layers {sorted(inactive)}. "
+                                 f"Active layers are {sorted(active)}")
+            adjacent[a].add(b)
+            adjacent[b].add(a)
+        seen, todo = set(), [cell]
+        while todo:
+            current = todo.pop()
+            seen.add(current)
+            todo.extend(adjacent[current] - seen)
+        if active - seen:
+            raise ValueError(f"{label} cannot reach {sorted(active - seen)} from cell layer {cell}")
+
+    def _check_dimensions(self, d, pdk):
+        from math import isfinite
+        from .pdk import tech_lef_geometry
+        import warnings
+        path = getattr(pdk, "tech_lef", None)
+        rules = tech_lef_geometry(path)
+        if not rules:
+            warnings.warn(f"PDN minimum width and spacing checks skipped: no local technology "
+                          f"LEF geometry ({path or 'unspecified'})", stacklevel=2)
+
+        def check(label, layer, width, *gaps, gap_source=""):
+            if hasattr(pdk, 'layers') and layer not in pdk.layers:
+                raise ValueError(f"{label}: unknown PDN layer {layer}")
+            min_width, min_gap = rules.get(layer, (0, 0))
+            if not isfinite(width) or width <= 0 or width < min_width:
+                raise ValueError(f"{label}: {layer} width {width} violates minimum {min_width} um")
+            for gap in gaps:
+                if not isfinite(gap) or gap <= 0 or gap + 1e-9 < min_gap:
+                    raise ValueError(f"{label}: {layer} spacing {gap:g} violates minimum {min_gap} um{gap_source}")
+
+        def stripe(label, st):
+            try:
+                st.validate_pair()
+            except ValueError as exc:
+                raise ValueError(f"{label} ({st.layer}): {exc}") from exc
+            if st.spacing is None:
+                check(label, st.layer, st.width, st.pitch / 2 - st.width,
+                      gap_source=f" (gap derived from pitch {st.pitch:g} and width {st.width:g})")
+                return
+            gap = st.spacing
+            check(label, st.layer, st.width, gap, st.pitch - 2*st.width - gap)
+
+        if self.enable_rails:
+            check("pdn.rail_width", self.rail_layer, self.rail_width)
+        for st in self.straps:
+            stripe("pdn.straps", st)
+        for m in d.macros:
+            for st in m.grid_stripes or []:
+                stripe(f"{m.inst}.grid_stripes", st)
+        if self.rings:
+            if len(self.ring_layers) != 2 or len(set(self.ring_layers)) != 2:
+                raise ValueError("pdn.ring_layers requires two distinct layers")
+            for layer in self.ring_layers:
+                if layer not in pdk.layers:
+                    raise ValueError(f"pdn.ring_layers: unknown PDN layer {layer}")
+                if not d.is_core and pdk.layer_index(layer) > pdk.layer_index(pdk.max_layer_macro):
+                    raise ValueError(f"pdn.ring_layers: embedded macro cannot use {layer} rings "
+                                     f"(top layer {pdk.max_layer_macro}). Choose layers within the macro stack.")
+            for i, layer in enumerate(self.ring_layers):
+                check("pdn.rings", layer, self.ring_widths[i] if self.ring_widths else self.ring_width,
+                      self.ring_spacings[i] if self.ring_spacings else self.ring_spacing)
+
+    def check_grid(self, d, pdk):
+        from math import isfinite
+        domains = (d.net("VDD"), d.net("VSS"))
+        if domains[0] == domains[1] or any(not isinstance(n, str) or not n.strip() for n in domains):
+            raise ValueError("CORE requires one distinct power and ground net")
+        if self.starts_with not in (None, "POWER", "GROUND"):
+            raise ValueError("invalid PDN starts_with")
+        if self.extend_to not in (None, "core_ring", "boundary", "core"):
+            raise ValueError("invalid PDN extend_to")
+        if not self.rings and (self.allow_out_of_die or self.extend_to == "core_ring"):
+            raise ValueError("requested PDN option requires a core ring")
+        for key in ("ring_widths", "ring_spacings", "ring_offsets", "macro_halo"):
+            v = getattr(self, key)
+            if v is None:
+                continue
+            if key != "macro_halo" and not self.rings:
+                raise ValueError(f"pdn.{key} requires rings")
+            if len(v) != 2 or any(type(n) not in (int, float) or not isfinite(n) or n < 0 for n in v):
+                raise ValueError(f"pdn.{key} requires two non-negative lengths")
+            if key in ("ring_widths", "ring_spacings") and min(v) == 0:
+                raise ValueError(f"pdn.{key} must be positive")
+        self._check_dimensions(d, pdk)
+        active = {s.layer for s in self.straps}
+        if self.enable_rails:
+            active.add(self.rail_layer)
+        if self.rings:
+            active.update(self.ring_layers)
+        self._check_connections(pdk, active)
+        if self.pin_layers is not None:
+            pins = self.pin_layers
+            if len(pins) != len(set(pins)) or set(pins) - (active & set(pdk.layers)):
+                raise ValueError("pdn.pin_layers must select distinct active grid layers")
+        for obs in self.obstructions:
+            box = obs["box"]
+            if (obs["layer"] not in pdk.layers or len(box) != 4
+                    or not all(type(x) in (int, float) and isfinite(x) for x in box)
+                    or box[0] >= box[2] or box[1] >= box[3]):
+                raise ValueError("pdn.obstructions needs valid routing layers and ordered boxes")
 
 
 @dataclass
@@ -132,6 +302,7 @@ class Design:
     netlist: str | None  # gate-level Verilog; None with rtl (the synth step writes it)
     sdc: str
     mode: str  # "macro" | "die"
+    pin_placement: dict = field(default_factory=dict, kw_only=True)
     floorplan_def: str | None = None
     die: tuple[float, float, float, float] | None = None
     core_margin: float = 0.0
@@ -147,6 +318,11 @@ class Design:
     extra_lefs: list[str] = field(default_factory=list)
     extra_libs: list[str] = field(default_factory=list)
     is_core: bool = False  # DESIGN_IS_CORE
+    clock_min_layer: str | None = field(default=None, kw_only=True)
+    clock_max_layer: str | None = field(default=None, kw_only=True)
+    routing_obstructions: list = field(default_factory=list, kw_only=True)
+    digital_ndrs: list = field(default_factory=list, kw_only=True)
+    global_routing: dict = field(default_factory=dict, kw_only=True)
     min_route_layer: str = ""
     max_route_layer: str = ""  # default: the PDK's core or embedded-macro top layer
     pdn: PdnSpec = field(default_factory=PdnSpec)
@@ -203,15 +379,115 @@ class Design:
     generator_tool: dict = field(default_factory=dict)  # resolved tool identity used in this run
     rtl_data: list = field(default_factory=list)  # memory initialization and other RTL data files
 
+    core_margins: dict | None = field(default=None, kw_only=True)
+    core_area: tuple | None = field(default=None, kw_only=True)
+    row_rules: dict = field(default_factory=dict, kw_only=True)
+
+    def __post_init__(self):
+        self.pin_placement = pin_settings(self.pin_placement)
+
+    def core_geometry(self, site=None):
+        """Check the source of the core and return B/T/L/R insets and optional box in microns."""
+        from math import isfinite
+
+        def length(x):
+            return type(x) in (float, int) and isfinite(x) and x >= 0
+
+        def box(coords, key):
+            if (len(coords) != 4 or not all(length(x) for x in coords)
+                    or coords[2] <= coords[0] or coords[3] <= coords[1]):
+                raise ValueError(f"{key} needs an ordered, finite rectangle in microns")
+            if self.die and any(coords[i] < self.die[i] or coords[i+2] > self.die[i+2] for i in (0, 1)):
+                raise ValueError(f"{key} must fit inside the die")
+
+        rules = self.row_rules or {}
+        sides = ("bottom", "top", "left", "right")
+        insets = [self.core_margin] * 4
+        if self.core_margins is not None or self.core_area is not None or rules:
+            if self.floorplan_def or self.harness:
+                raise ValueError("DEF and harness own their core geometry and rows")
+            if self.die and self.core_utilization is not None:
+                raise ValueError("choose die or core_utilization")
+            if self.core_margins is not None:
+                if set(self.core_margins) != set(sides) or self.core_area is not None or self.core_margin:
+                    raise ValueError("core_margins needs four sides and no other core sizing")
+                insets = [self.core_margins[k] for k in sides]
+            if not all(length(n) for n in insets):
+                raise ValueError("core margins must be finite non-negative lengths in microns")
+            if self.core_area is not None and (not self.die or self.core_margin):
+                raise ValueError("core_area requires die without core_margin")
+            if self.die:
+                box(self.die, "die")
+            for key in ("halo_x", "halo_y", "min_width"):
+                if key in rules and not length(rules[key]):
+                    raise ValueError(f"row_rules.{key} must be a non-negative length in microns")
+            for key in ("additional_sites", "flip_sites"):
+                names = rules.get(key, [])
+                if isinstance(names, list) and all(isinstance(n, str) and n.strip() for n in names) and len(names) == len(set(names)):
+                    continue
+                raise ValueError(f"row_rules.{key} needs unique site names")
+            if site:
+                more = rules.get("additional_sites", [])
+                if site in more or set(rules.get("flip_sites", [])) - {site, *more}:
+                    raise ValueError("flip_sites must select initialized sites, additional_sites must omit primary")
+            for rect in rules.get("obstructions", []):
+                box(rect, "row_rules.obstructions")
+        if not self.die:
+            return insets, None
+        x, y, u, v = self.die
+        b, t, l, r = insets
+        core = self.core_area if self.core_area is not None else (x+l, y+b, u-r, v-t)
+        if self.core_area is None and (self.core_margin or self.core_margins is not None or rules):
+            if x+l >= u-r or y+b >= v-t:
+                key = "core_margins" if self.core_margins is not None else "core_margin"
+                raise ValueError(f"{key}: no positive core remains inside die")
+        if self.core_area is not None or self.core_margins is not None or rules:
+            box(core, "core_area")
+        return insets, core
+
+    def floorplan_notes(self):
+        """Describe inactive row settings without warning each time the design is resolved."""
+        if self.macros or not self.row_rules:
+            return []
+        keys = [f"row_rules.{k}" for k in ("halo_x", "halo_y") if k in self.row_rules]
+        if not keys:
+            return []
+        return [f"{', '.join(keys)} ignored because the design has no macros. "
+                "Remove unused halos or specify macro instances to cut rows around them."]
+
     def resolve(self, pdk) -> "Design":
         """Fill every field left unset from the PDK's defaults (idempotent)."""
         import copy
+        self.pin_placement = pin_settings(self.pin_placement)
+        if self.pin_placement:
+            check_pin_placement(self.pin_placement, self.floorplan_def, self.harness, self.mode, self.die, pdk)
+            if self.netlist and os.path.isfile(self.netlist):
+                self.check_pin_names(self.netlist, pdk)
+        self.core_geometry(pdk.site)
+        if self.row_rules:
+            rules = self.row_rules
+            requested = set(rules.get("additional_sites", [])) | set(rules.get("flip_sites", []))
+            if requested:
+                from .lef import site_names
+                paths = [pdk.tech_lef, *pdk.cell_lefs, *self.extra_lefs, *(m.lef for m in self.macros)]
+                # Runner-only LEFs are checked against the linked database below.
+                if all(p and os.path.isfile(p) for p in paths):
+                    unknown = requested - site_names(tuple(paths))
+                    if unknown:
+                        raise ValueError(f"row_rules: unknown LEF sites {sorted(unknown)}")
         pd, an = pdk.pdn_defaults, pdk.analog_defaults
         if not self.min_route_layer:
             self.min_route_layer = pdk.min_layer
         if not self.max_route_layer:
             self.max_route_layer = pdk.max_layer_core if self.is_core else pdk.max_layer_macro
+        if self.clock_min_layer is not None or self.clock_max_layer is not None or self.routing_obstructions or self.digital_ndrs or self.global_routing:
+            self.route_limits(pdk)
         p = self.pdn
+        # Some PDKs need a wider mesh and extra vias to reach their core ring.
+        # Apply these defaults only to that pair. Explicit grid choices still win.
+        if (self.is_core and p.rings and pd.get("ring_grid") and
+                (p.ring_layers is None or set(p.ring_layers) == set(pd["ring_layers"]))):
+            pd = {**pd, **pd["ring_grid"]}
         if p.rail_layer is None:
             p.rail_layer = pd.get("rail_layer", pdk.layers[0])
         if p.rail_width is None:
@@ -224,11 +500,13 @@ class Design:
         if p.connects is None:
             key = "connects_macro" if macro and "connects_macro" in pd else "connects"
             p.connects = [tuple(c) for c in pd.get(key, [])]
+            p.connects_from_pdk = True
         for f, default in (("ring_width", 2.0), ("ring_spacing", 1.6), ("ring_core_offset", 2.0)):
             if getattr(p, f) is None:
                 setattr(p, f, pd.get(f, default))
         if p.ring_layers is None:
             p.ring_layers = tuple(pd.get("ring_layers", pdk.layers[-2:]))
+        p.check_grid(self, pdk)
         if self.analog_ndr is None:
             self.analog_ndr = copy.deepcopy(an["ndr"])
         if self.analog_row_blocked_layers is None:
@@ -248,6 +526,30 @@ class Design:
                 if lef and lef not in self.extra_lefs:
                     self.extra_lefs.append(lef)
         return self
+
+    def signal_pin_names(self, names, pdk):
+        """Use the same supply aliases for netlist and linked signal coverage."""
+        supplies = {self.net("VDD"), self.net("VSS"), *self.analog_supplies, *self.supply_names.values()}
+        patterns = []
+        for entry in getattr(pdk, "power_pins", ()):
+            supplies.add(self.net(entry["net"]))
+            patterns.append(re.compile(entry["pin"]))
+        return {n for n in names if n not in supplies and not any(p.fullmatch(n) for p in patterns)}
+
+    def check_pin_names(self, netlist, pdk=None):
+        cfg = self.pin_placement
+        if not cfg or not cfg.get("groups") or not (cfg.get("strict", True) or cfg.get("require_all_ports")):
+            return
+        from .netlist import read_verilog
+        ports = read_verilog(netlist, self.top).port_bits()
+        if ports:  # ANSI or generated declarations may only be visible after linking.
+            selected = {p for g in cfg["groups"] for p in g["pins"]}
+            signals = self.signal_pin_names(ports, pdk)
+            missing = selected - signals
+            if cfg.get("require_all_ports") and signals - selected:
+                raise ValueError(f"ports without a pin group: {sorted(signals - selected)}")
+            if missing and cfg.get("strict", True):
+                raise ValueError(f"unmatched pin constraints: {sorted(missing)}")
 
     def root_capabilities(self) -> set:
         """What the design itself gives the first step: its netlist (instead of RTL), and with a ``layout`` (a
@@ -276,6 +578,81 @@ class Design:
                 files.append(m.lib)
             files += [f for f in (m.gds, m.cdl) if f]
         return files
+
+    def route_limits(self, pdk):
+        """Resolve independent ranges. Digital shapes must respect signal routing bounds."""
+        from math import isfinite
+        layers = list(pdk.layers)
+        lo = self.min_route_layer
+        hi = self.max_route_layer
+        cmin = self.clock_min_layer
+        cmax = self.clock_max_layer if self.clock_max_layer is not None else hi
+        # A core's default signal ceiling is a routing policy, not a stack limit.
+        top = layers[-1] if self.is_core else pdk.max_layer_macro
+        if cmin is None:
+            preferred = getattr(pdk, "clock_min_layer", None)
+            cmin = lo
+            if preferred in layers and lo in layers and cmax in layers:
+                if layers.index(lo) <= layers.index(preferred) <= layers.index(cmax):
+                    cmin = preferred
+        floor = layers[0]  # min_layer is a default, just like max_layer_core
+        for a, b in ((lo, hi), (cmin, cmax)):
+            if (a not in layers or b not in layers or not
+                    layers.index(floor) <= layers.index(a) <= layers.index(b) <= layers.index(top)):
+                raise ValueError(f"invalid routing range {a}-{b}, allowed {floor}-{top}")
+        signals = layers[layers.index(lo):layers.index(hi)+1]
+        clocks = layers[layers.index(cmin):layers.index(cmax)+1]
+        for obs in self.routing_obstructions:
+            rect = obs["box"]
+            if (obs["layer"] not in signals + clocks or len(rect) != 4
+                    or any(type(v) not in (float, int) or not isfinite(v) for v in rect)
+                    or rect[0] >= rect[2] or rect[1] >= rect[3]):
+                raise ValueError("routing_obstructions needs an active layer and an ordered box in microns")
+        names = {"ANALOG", "ANALOG_SH", "ASUPPLY"}
+        clocks_known = set(self.clock_ports) | set(self.clock_nets)
+        via_names = None
+        all_via_lefs_local = True
+        for rule in self.digital_ndrs:
+            name = rule["name"]
+            if (not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) or name in names
+                    or re.fullmatch(r"CTS_NDR_\d+", name)):
+                raise ValueError(f"invalid, reserved or duplicate digital rule name {name}")
+            names.add(name)
+            if not rule["nets"] or any(not isinstance(n, str) or not n.strip() for n in rule["nets"]):
+                raise ValueError(f"{name} needs net selectors")
+            for selector in rule["nets"]:
+                if "*" in selector:
+                    continue  # wildcard expansion filters clock nets in the linked database
+                pattern = digital_pattern(selector)
+                hits = sorted(n for n in clocks_known if pattern.fullmatch(digital_name(n)))
+                if hits:
+                    raise ValueError(f"{name}: {selector!r} selects clock nets managed by CTS: {hits}")
+            if not (rule.get("width") or rule.get("spacing")):
+                raise ValueError(f"{name} needs layer widths or spacings")
+            for arg in ("width", "spacing"):
+                for layer, v in rule.get(arg, {}).items():
+                    if layer not in signals or type(v) not in (int, float) or not isfinite(v) or v <= 0:
+                        raise ValueError(f"invalid digital_ndrs {arg} for {layer}")
+            if any(not isinstance(v, str) or not v.strip() for v in rule.get("vias", [])):
+                raise ValueError(f"invalid vias for {name}")
+            if rule.get("vias") and os.path.isfile(pdk.tech_lef):
+                from .lef import tech_vias
+                if via_names is None:
+                    via_names = tech_vias(pdk.tech_lef)
+                    for path in set(self.extra_lefs) | {m.lef for m in self.macros}:
+                        if path and os.path.isfile(path):
+                            via_names.update(tech_vias(path))
+                        else:
+                            all_via_lefs_local = False
+                unknown = set(rule["vias"]) - via_names
+                # A runner-only LEF may supply the via. Always check findVia at installation.
+                if unknown and all_via_lefs_local:
+                    raise ValueError(f"{name}: unknown technology vias {sorted(unknown)}")
+        for k, minimum in (("macro_extension", 0), ("congestion_iterations", 1)):
+            x = self.global_routing.get(k, minimum)
+            if type(x) is not int or x < minimum:
+                raise ValueError(f"global_routing.{k} must be an integer >= {minimum}")
+        return cmin, cmax
 
     def net(self, name: str) -> str:
         """A supply net's name in this design (supply_names applied)."""
@@ -308,6 +685,8 @@ class Design:
             m.verify_views()
             if m.lvs not in (None, "blackbox"):
                 problems.append(f"macro {m.inst}: lvs must be 'blackbox' or absent, not {m.lvs!r}")
+        if self.pin_placement:
+            check_pin_placement(self.pin_placement, self.floorplan_def, self.harness, self.mode)
         if self.mode not in ("macro", "die"):
             problems.append(f"unknown mode {self.mode!r}")
         if self.mode == "macro" and not (self.floorplan_def or self.die or self.core_utilization or self.harness):
@@ -364,3 +743,132 @@ class Design:
             problems.append("missing input files:\n  " + "\n  ".join(str(m) for m in missing))
         if problems:
             raise MissingInput("; ".join(problems))
+
+
+def pin_settings(cfg, errors=None):
+    """Validate the shape for Python and file callers. Optional nulls inherit defaults."""
+    from .fields import PIN_PLACEMENT, check_object
+    if cfg is None:
+        return {}
+    if not isinstance(cfg, dict):
+        raise ValueError(f"pin_placement: expected a mapping, got {type(cfg).__name__}")
+    if not cfg:
+        return cfg
+    structural = []
+    check_object("pin_placement", PIN_PLACEMENT, cfg, structural)
+    if structural:
+        if errors is None:
+            raise ValueError("\n".join(structural))
+        errors.extend(structural)
+        # Keep independent semantic checks, but suppress consequences of a malformed input.
+        invalid = {e.split(":", 1)[0].split("[")[0] for e in structural}
+        if "pin_placement.groups" in invalid:
+            invalid.add("pin_placement.require_all_ports")
+        if "pin_placement.min_distance" in invalid:
+            invalid.add("pin_placement.in_tracks")
+        cfg = {k: v for k, v in cfg.items() if f"pin_placement.{k}" not in invalid}
+    if any(v is None for v in cfg.values()):
+        return {k: v for k, v in cfg.items() if v is not None}
+    return cfg
+
+
+def check_pin_placement(cfg, template=None, harness=None, mode="macro", die=None, pdk=None):
+    from math import isfinite
+
+    structural = []
+    cfg = pin_settings(cfg, structural)
+    if not cfg:
+        if structural:
+            raise ValueError("\n".join(structural))
+        return
+    errors = []
+    if harness or mode == "die":  # schema.validate diagnoses an unknown mode itself
+        errors.append("requires a soft macro without harness-owned pins")
+    if template and set(cfg) - {"strict", "copy_power_pins"}:
+        errors.append("floorplan_def owns placement, only strict and copy_power_pins apply")
+    if not template and "copy_power_pins" in cfg:
+        errors.append("copy_power_pins needs a floorplan_def")
+    distance = cfg.get("min_distance")
+    if cfg.get("in_tracks") and type(distance) is not int:
+        errors.append("in_tracks requires min_distance in whole tracks")
+        distance = None
+    for k in ("min_distance", "corner_avoidance", "length", "extension", "thickness"):
+        if k not in cfg:
+            continue
+        values = cfg[k] if k in ("length", "extension", "thickness") else [cfg[k]]
+        for n in values:
+            if (type(n) not in (float, int) or not isfinite(n) or n < 0
+                    or (n == 0 and k not in ("extension", "corner_avoidance"))
+                    or (k == "thickness" and int(n) != n)):
+                errors.append(f"invalid {k}")
+                if k == "min_distance":
+                    distance = None
+                break
+    if cfg.get("require_all_ports") and not cfg.get("groups"):
+        errors.append("require_all_ports requires pin groups")
+    if cfg.get("annealing") and cfg.get("groups"):
+        errors.append("annealing does not preserve ordered pin groups")
+
+    def interval(region):
+        if not isinstance(region, str):
+            errors.append(f"invalid pin region {region!r}")
+            return None
+        m = re.fullmatch(r"(left|right|top|bottom):(?:\*|(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?))", region)
+        if not m or (m[2] and not (float(m[2]) < float(m[3]) and isfinite(float(m[3])))):
+            errors.append(f"invalid pin region {region!r}")
+            return None
+        edge = m[1]
+        axis = int(edge in ("left", "right"))
+        bounds = (die[axis], die[axis+2]) if die else (0, float("inf"))
+        start, end = (float(m[2]), float(m[3])) if m[2] else bounds
+        if start < bounds[0] or end > bounds[1]:
+            errors.append(f"pin region {region} lies outside die")
+            return None
+        return edge, start, end
+
+    def register(region, intervals, kind):
+        current = interval(region)
+        if current:
+            edge, start, end = current
+            if any(e == edge and max(lo, start) < min(hi, end) for e, lo, hi in intervals):
+                errors.append(f"overlapping pin {kind} at {region}")
+            intervals.append(current)
+        return current
+
+    blocked, taken, seen = [], [], set()
+    for region in cfg.get("exclude", []):
+        register(region, blocked, "exclusions")
+    for group in cfg.get("groups", []):
+        pins = group["pins"]
+        if not pins or any(not isinstance(n, str) or not n.strip() for n in pins):
+            errors.append("pin group requires non-empty literal names")
+        elif len(set(pins)) != len(pins) or seen.intersection(pins):
+            errors.append("pin assigned more than once")
+        else:
+            seen.update(pins)
+        region = group["region"]
+        current = register(region, taken, "groups")
+        if not current:
+            continue
+        edge, start, end = current
+        pitch = 0
+        if pdk and len(pdk.pin_layers) == 2:
+            horizontal = edge in ("left", "right")
+            layer = pdk.pin_layers[0 if horizontal else 1]
+            axis = "y" if horizontal else "x"
+            match = re.search(rf"(?m)^make_tracks\s+{re.escape(layer)}\s+.*?-{axis}_pitch\s+([\d.]+)",
+                              pdk.tracks_script)
+            if match:
+                pitch = float(match[1])
+        gap = pitch
+        if distance is not None:
+            gap = max(pitch, pitch * distance if cfg.get("in_tracks") else distance)
+        # Upper bound on contiguous slots. The placer checks actual track alignment.
+        free = [(start, end)]
+        for e, lo, hi in blocked:
+            if e == edge:
+                free = [(a, b) for x, y in free for a, b in ((x, min(y, lo)), (max(x, hi), y)) if b > a]
+        if not any(b-a + 1e-9 >= gap*(len(pins)-1) for a, b in free):
+            errors.append(f"pin group cannot fit available interval {region}")
+    if structural or errors:
+        raise ValueError("\n".join(structural + [f"pin_placement: {msg}" for msg in errors]))

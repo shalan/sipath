@@ -36,8 +36,8 @@ def global_place(s, density: float, seed, timing_driven: bool, keep_resize: bool
                                   routability_driven=routability_driven)).output
 
 
-def place_pins(s, pdk):
-    s.run(tcl.place_pins(pdk))
+def place_pins(s, pdk, options=None):
+    s.run(tcl.place_pins(pdk, options=options))
 
 
 def channel_blockages_tcl(channel_row: str) -> str:

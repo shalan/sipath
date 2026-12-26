@@ -11,10 +11,10 @@ on any import that crosses these rules.
 | layer | modules | may import |
 |---|---|---|
 | core | `scheduler`, `params`, `scores`, `registry`, `config`, `report`, `recipes`, `toolchain`, `fingerprint`, `verdict`, `convergence` | core, model |
-| model | `design`, `pdk`, `netlist`, `lef`, `heatmap`, `sdc`, `decks` | core, model |
+| model | `design`, `fields`, `pdk`, `netlist`, `lef`, `heatmap`, `sdc`, `decks` | core, model |
 | tools | `tools/` | core, model, tools |
 | steps | `steps/` and the libraries they use (everything not listed elsewhere) | core, model, tools, steps |
-| flows | `designfile`, `mcp_server`, `__main__`, the package's `__init__` | everything |
+| flows | `designfile`, `tune`, `tune_space`, `tune_goals`, `tune_stages`, `mcp_server`, `__main__`, the package's `__init__` | everything |
 
 - **Core: no tool knowledge.** The scheduler runs attempts, keeps the graph,
   scores and resumes. A checkpoint is an opaque path to it. The checkpoint
@@ -64,7 +64,9 @@ on any import that crosses these rules.
 | module | role |
 |---|---|
 | `design.py`, `pdk.py`, `pdks/` | design spec (unset fields from the PDK); PDK descriptions and their loader (`read_file`: YAML or JSON) |
+| `fields.py` | Field declarations and structural checks shared by the Python design API and file schema |
 | `netlist.py`, `lef.py`, `sdc.py`, `decks.py` | Verilog netlist model; LEF macros, pins and touching pins; an SDC's clock ports and the files it sources; the files a KLayout rule deck includes |
+| `density.py` | a density deck's log read into each layer's density, limits, area and headroom |
 | `heatmap.py` | heatmap CSVs (`gui::dump_heatmap`): read, summarised (peak, p95, hot share, hot regions), queried by box, drawn as SVG |
 
 ## Tools (`tools/`)

@@ -92,6 +92,13 @@ class Pdk:
     synth_buffer: tuple = ()  # (cell, input pin, output pin) for synthesis
     fill_max_density: dict = field(default_factory=dict)  # {layer: most of the die the cells may cover}
 
+    explore_only: bool = False  # run-local, never set by a PDK description
+
+    def for_exploration(self) -> "Pdk":
+        """Use a private typical-only optimization set. Keep all signoff corners."""
+        from dataclasses import replace
+        return replace(self, optimize_corners=[self.typical().name], explore_only=True)
+
     @property
     def cell_lefs(self) -> list[str]:
         return list(self.cell_lef) if isinstance(self.cell_lef, (list, tuple)) else [self.cell_lef]
@@ -132,6 +139,14 @@ class Pdk:
             return allc
         by = {c.name: c for c in allc}
         return [by[n] for n in self.optimize_corners]
+
+    def for_analysis(self, names: list[str]) -> "Pdk":
+        """Private optimization selection for one attempt. Keep all extraction/signoff views."""
+        from dataclasses import replace
+        available = {c.name for c in self.signoff_corners()}
+        if not names or len(set(names)) != len(names) or not set(names) <= available:
+            raise ValueError(f"analysis_corners: expected unique names from {sorted(available)}, got {names}")
+        return replace(self, optimize_corners=list(names))
 
     def excluded(self, cell: str, extra=()) -> bool:
         """``cell`` is on the PDK's exclude list or matches one of ``extra`` (patterns)."""
@@ -272,6 +287,52 @@ def tracks_from_info(path: str) -> str:
     return "\n".join(out) + "\n"
 
 
+def tech_lef_geometry(path: str | None) -> dict:
+    """Minimum wire sizes in microns from routing layers of a technology LEF.
+
+    Respect MINWIDTH when WIDTH is a wider default. Take the smallest
+    entry of a parallel-run-length table as a lower bound on any spacing.
+    Width-dependent and end-of-line checks remain the DRC deck's job.
+    """
+    if not path or not os.path.isfile(path):
+        return {}  # a runner-only PDK
+    rules = {}
+    layer = None
+    with open(path, errors="replace") as stream:
+        for raw in stream:
+            line = raw.partition("#")[0].strip()
+            w = line.rstrip(" ;").split()
+            if not w:
+                continue
+            w[0] = w[0].upper()  # preserve layer names, fold keywords only
+            if w[0] == "LAYER" and len(w) == 2 and not line.endswith(";"):
+                layer, routing, table = w[1], False, False
+                default = minimum = 0.0
+                gaps = []
+            elif layer is None:
+                continue
+            elif w == ["END", layer]:
+                if routing:
+                    rules[layer] = (minimum or default, min(gaps, default=0.0))
+                layer = None
+            elif len(w) == 2 and w[0] == "TYPE" and w[1].upper() == "ROUTING":
+                routing = True
+            elif routing:
+                if w[0] == "SPACINGTABLE":
+                    table = True
+                elif table and w[0] == "WIDTH" and len(w) >= 3 and w[2].upper() != "PRL":
+                    gaps.extend(float(gap) for gap in w[2:])
+                elif w[0] == "MINWIDTH" and len(w) == 2:
+                    minimum = float(w[1])
+                elif w[0] == "WIDTH" and len(w) == 2:
+                    default = float(w[1])
+                elif w[0] == "SPACING" and len(w) == 2:
+                    gaps.append(float(w[1]))
+                if line.endswith(";"):
+                    table = False
+    return rules
+
+
 def tech_lef_rc(path: str) -> dict:
     """Per routing layer (R ohm/sq, C per area, edge C, default width) and per
     cut layer (resistance) from a tech LEF."""
@@ -395,6 +456,19 @@ def _fill_max_density(name, caps) -> dict:
     return out
 
 
+def _density_limits(name, limits) -> None:
+    """signoff.density_limits: {layer as the density deck logs it: {min, max: a share of the die in [0, 1]}}."""
+    for layer, v in (limits or {}).items():
+        where = f"PDK {name}: signoff.density_limits.{layer}"
+        if not isinstance(v, dict) or not v or set(v) - {"min", "max"}:
+            raise ValueError(f"{where} must give min, max or both, not {v!r}")
+        for k, x in v.items():
+            if isinstance(x, bool) or not isinstance(x, (int, float)) or not 0 <= x <= 1:
+                raise ValueError(f"{where}.{k} must be a share in [0, 1], not {x!r}")
+        if v.get("min", 0) > v.get("max", 1):
+            raise ValueError(f"{where}: min {v['min']} is above max {v['max']}")
+
+
 def from_dict(data: dict, env: dict, source: str = "") -> Pdk:  # noqa: C901
     unknown = sorted(set(data) - PDK_KEYS)
     if unknown:
@@ -494,6 +568,7 @@ def from_dict(data: dict, env: dict, source: str = "") -> Pdk:  # noqa: C901
         synth_buffer=tuple(cells.get("synth_buffer") or ()),
         fill_max_density=_fill_max_density(data.get("name"), cells.get("fill_max_density")),
     )
+    _density_limits(pdk.name, pdk.signoff.get("density_limits"))
     from . import params
     params.check_defaults(f"PDK {pdk.name}", pdk.step_defaults)
     special = [*pdk.fill_cells, pdk.tap_cell, pdk.endcap_cell, *pdk.cts_buffers, pdk.cts_root_buffer,

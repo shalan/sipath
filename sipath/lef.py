@@ -22,6 +22,17 @@ def lef_macros(path: str) -> dict[str, list[str]]:
     return out
 
 
+def tech_vias(path: str) -> set[str]:
+    """Declared technology VIA names, excluding VIARULEs and geometry references."""
+    names = set()
+    with open(path, errors="replace") as stream:
+        for line in stream:
+            m = re.fullmatch(r"\s*VIA\s+([^\s;]+)(?:\s+(?:DEFAULT|GENERATED))?\s*", line.partition("#")[0], re.I)
+            if m:
+                names.add(m[1])
+    return names
+
+
 def lef_pin_shorts(path: str, master: str) -> dict[str, str]:
     """Pins of ``master`` whose LEF rectangles overlap or touch on one layer
     (one net in the abstract): {pin: first pin of its group, in LEF order}
@@ -132,3 +143,15 @@ def layer_cover(paths: tuple[str, ...], layer: str) -> dict[str, tuple[float, fl
             if not polygon:
                 out[m.group(1)] = (w * h, _union_area(rects) / (w * h))
     return out
+
+
+def site_names(paths):
+    """Read site definitions. A macro's SITE reference ends in a semicolon."""
+    names = set()
+    for path in paths:
+        with open(path, errors="replace") as stream:
+            for line in stream:
+                match = re.fullmatch(r"\s*SITE\s+([^\s;]+)\s*", line.split("#")[0], re.I)
+                if match:
+                    names.add(match[1])
+    return names

@@ -1,0 +1,13 @@
+max_trials: 3
+space:
+  place.density: [0.55, 0.65, 0.75]
+stages:
+  - through: place
+    keep: 2
+    objectives: {place.wns: max}
+  - through: extract
+    keep: 1
+    objectives: {extract.wns: max}
+objectives: {extract.wns: max}
+constraints:
+  extract.wns: {min: 0}

@@ -86,7 +86,11 @@ def fill(ctx):
             path = ctx.path("fill_rules.json" if len(runs) == 1 else f"fill_rules.{i}.json")
             with open(path, "w") as f:
                 json.dump({**data, "layers": group}, f, indent=1)
-        finish_ops.density_fill(s, path, f" -area {{{area}}}" if area else "", obstruct_unseen=True)
+        # The filler can measure clearance from a default-width trace on a wider NDR wire.
+        wide = [r["name"] for r in getattr(ctx.design, "digital_ndrs", ())
+                if any(layer in group for layer in r.get("width", {}))]
+        finish_ops.density_fill(s, path, f" -area {{{area}}}" if area else "",
+                                obstruct_unseen=True, ndr_names=wide)
     per = finish_ops.fill_counts(s)
     counts = {per[i]: int(per[i + 1]) for i in range(0, len(per), 2)}
     check_fill_layers(ctx.design, ctx.pdk, counts)
@@ -149,6 +153,9 @@ def views(ctx):
     top = d.top
     lef = os.path.join(out, f"{top}.lef")
     finish_ops.write_abstract_lef(s, lef, p.get("bloat_occupied_layers", True))
+    if getattr(d, "pin_placement", None) and d.floorplan_def:
+        from ..pincheck import interface_check
+        interface_check(ctx, lef)
     v, pv = os.path.join(out, f"{top}.v"), os.path.join(out, f"{top}.pwr.v")
     finish_ops.write_netlists(s, v, pv)
     from ..signoff import _current_extraction, _spef_digests
@@ -513,7 +520,7 @@ def extract(ctx):
     ctx.outputs.update(spef=spef, def_=deff, spef_corners=corner_spefs)
     reports(ctx, "signoff")
     power_checks(ctx)
-    if ctx.params.get("require_grid_connected") and not ctx.metrics["grid_connected"]:
+    if (ctx.params.get("require_grid_connected") or ctx.design.pdn.requires_connectivity()) and not ctx.metrics["grid_connected"]:
         raise RuntimeError(f"power grid not connected: {ctx.outputs['power_grid']}")
     with open(spef) as f:
         text = f.read()
@@ -533,4 +540,7 @@ def signoff(ctx):
     fail_on_violation (default True)."""
     from .. import signoff as so
     ctx.outputs["check_only"] = "signoff"  # reads the layout, changes nothing: under any step name (#104)
+    if getattr(ctx.design, "pin_placement", None):
+        from ..pincheck import interface_check
+        interface_check(ctx)
     ctx.outputs["signoff_summary"] = so.run(ctx)

@@ -30,15 +30,16 @@ from .scheduler import BudgetExceeded, StepCancelled, StepFailed, chain_problems
 log = logging.getLogger("sipath")
 
 PATH_FIELDS = ("netlist", "sdc", "signoff_sdc", "floorplan_def", "layout")
-SIMPLE = ("name", "top", "mode", "die", "core_margin", "analog_nets", "analog_ndr", "analog_row_blocked_layers",
+SIMPLE = ("name", "top", "mode", "pin_placement", "die", "core_margin", "analog_nets", "analog_ndr", "analog_row_blocked_layers",
           "is_core", "min_route_layer", "max_route_layer", "clock_ports", "clock_nets", "keepouts", "pad_supplies",
           "pad_kinds", "analog_supplies", "analog_supply_layers", "analog_supply_ndr", "macro_channel",
           "analog_shield", "analog_shield_net", "analog_keepaway",
+          "clock_min_layer", "clock_max_layer", "routing_obstructions", "digital_ndrs", "global_routing",
           "macro_pin_clearance", "analog_guard", "layer_adjustments", "pad_masters", "pdk", "dont_use",
           "allow_excluded", "step_defaults", "rtl_defines", "rtl_parameters", "rtl_keep_hierarchy",
           "core_utilization", "aspect_ratio", "auto_blackbox",
           "plugins", "extensions", "supply_names", "harness", "harness_options", "timing_loops", "timing_loop_cuts",
-          "dont_touch")
+          "dont_touch", "core_margins", "core_area", "row_rules")
 
 
 def default_flow(d: Design, pdk=None) -> list[dict]:
@@ -202,6 +203,10 @@ def design_from_dict(data: dict, base: str) -> Design:
     kw["datapaths"] = [Datapath(**{**dp, "origin": tuple(dp["origin"])}) for dp in data.get("datapaths", [])]
     if "pdn" in data:
         p = dict(data["pdn"])
+        for pair, scalar in (("ring_widths", "ring_width"), ("ring_spacings", "ring_spacing"),
+                             ("ring_offsets", "ring_core_offset")):
+            if pair in p and scalar in p:
+                raise ValueError(f"choose pdn.{pair} or pdn.{scalar}")
         if p.get("straps") is not None:
             p["straps"] = [_strap(s) for s in p["straps"]]
         for k in ("connects", "macro_connects"):
@@ -250,6 +255,20 @@ def expand_sweep(item: dict) -> dict:
     item.setdefault("score", "synth_select")
     item.setdefault("parallel", 4)
     return item
+
+
+EXPLORE_VIEWS = "Optimization uses only the typical corner. Stage analysis_corners selections are ignored."
+
+
+def overrides_views(pdk, resolve, fn, name, variants):
+    """Whether exploration overrides a corner selection for this step, including defaults."""
+    return getattr(pdk, "explore_only", False) and any(
+        resolve(fn, name, variant).get("analysis_corners") is not None
+        for variant in variants or [{}])
+
+
+def _overrides_views(pdk, items, resolve):
+    return any(overrides_views(pdk, resolve, fn, name, item.get("variants")) for name, _, fn, item in items)
 
 
 def explore_flow(spec: list[dict], *, root=(), notes=None) -> list[dict]:
@@ -337,7 +356,7 @@ def build(d: Design, workdir: str, runner, config=None, resume: bool = False, ex
     cfg = config or Config.load()
     pdk = load_pdk(d.pdk, runner)
     if explore and pdk.corners:
-        pdk.optimize_corners = [pdk.typical().name]
+        pdk = pdk.for_exploration()
     harness_info = None
     if d.harness:  # before resolve: the harness sets supplies, PDN and floorplan
         from . import harness
@@ -350,6 +369,10 @@ def build(d: Design, workdir: str, runner, config=None, resume: bool = False, ex
     runner.mount(workdir, *d.input_files(), *d.rtl_includes, *pdk.trees(), *pdk.files())
     prov = runner.provenance() if hasattr(runner, "provenance") else {}
     prov = dict(prov, sipath=sipath_identity())  # recorded; not part of the input fingerprint
+    if notes := d.floorplan_notes():
+        prov["floorplan_notes"] = notes
+        for note in notes:
+            log.warning("%s", note)
     from . import toolchain
     release = toolchain.require_pdk(pdk, cfg)
     if release:
@@ -434,6 +457,14 @@ def run(path_or_design, workdir: str, runner=None, overrides: dict | None = None
     step -> dict of {variants, score, parallel} replacing the file's. With
     ``resume`` steps already recorded in ``workdir`` are not run again. With
     ``explore`` the flow is a fast first cut at PPA (``explore_flow``)."""
+    flow, items, cfg = prepare(path_or_design, workdir, runner, overrides, flow_steps, config, resume, progress, explore)
+    return run_items(flow, items, cfg)
+
+
+def prepare(path_or_design, workdir: str, runner=None, overrides: dict | None = None, flow_steps=None,
+            config=None, resume: bool = False, progress=None, explore: bool = False):
+    """Build and preflight the same flow as run(), before starting the scheduler.
+    Callers own the live Flow and can attach cancellation before the first step."""
     from .config import Config
     from .tools.openroad.session import find_openroad
     if isinstance(path_or_design, Design):
@@ -454,13 +485,15 @@ def run(path_or_design, workdir: str, runner=None, overrides: dict | None = None
         spec = explore_flow(spec, root=flow.root_capabilities)
     flow.progress = progress
     items = resolve_steps(spec, overrides)
+    if explore and _overrides_views(flow.pdk, items, flow._resolve):
+        log.warning("explore: %s", EXPLORE_VIEWS)
     problems = chain_problems(flow.root_capabilities, [(name, fn, item.get("variants")) for name, _, fn, item in items],
-                              resolve=flow._resolve, design=d)  # the parameters each step will run with
+                              resolve=flow._resolve, design=d, pdk=flow.pdk)  # the parameters each step will run with
     if problems:  # before any step runs
         from .scheduler import MissingPrerequisite
         raise MissingPrerequisite("the flow cannot run as listed:\n  " + "\n  ".join(problems))
     _check_fill(d, flow.pdk, items, flow._resolve)
-    return run_items(flow, items, cfg)
+    return flow, items, cfg
 
 
 def _check_fill(d, pdk, items, resolve):
@@ -840,8 +873,10 @@ def plan(path_or_design, workdir: str | None = None, config=None, flow_steps=Non
         pass
     if not spec:
         spec = default_flow(d, pdk)
-    notes = []
+    notes = d.floorplan_notes()
     if explore:
+        if pdk is not None and pdk.corners:
+            pdk = pdk.for_exploration()
         spec = explore_flow(spec, root=d.root_capabilities(), notes=notes)
     recorded = {}
     gpath = os.path.join(workdir, "graph.json") if workdir else None
@@ -856,6 +891,8 @@ def plan(path_or_design, workdir: str | None = None, config=None, flow_steps=Non
     from .scheduler import resolve_step_params
     if pdk is not None:
         d.resolve(pdk)  # the design's unset fields and step defaults as the run will have them
+        from .params import resolve_defaults
+        resolve_defaults(pdk, d)
 
     def resolve(fn, name, v):  # the resolution execution uses (Flow._resolve), on this PDK and design
         return resolve_step_params(fn, name, v, pdk, d)
@@ -869,9 +906,11 @@ def plan(path_or_design, workdir: str | None = None, config=None, flow_steps=Non
     try:
         items = resolve_steps(spec)
         check_search(items)
+        if explore and _overrides_views(pdk, items, resolve):
+            notes.append(EXPLORE_VIEWS)
         notes.extend(_check_fill(d, pdk, items, resolve))
     except ValueError as e:
-        return {"design": d.name, "steps": [], "attempts": 0, "notes": [],
+        return {"design": d.name, "steps": [], "attempts": 0, "notes": notes,
                 "budget": {k: getattr(cfg, k) for k in ("threads", "parallel_cap", "budget_s", "step_budget_s",
                                                         "max_attempts", "memory_gb")},
                 "problems": [str(e)] + [f"input file missing: {f}" for f in missing]}
@@ -924,7 +963,8 @@ def plan(path_or_design, workdir: str | None = None, config=None, flow_steps=Non
             row["recorded_peak_mb"] = mem
         rows.append(row)
     root = d.root_capabilities()
-    problems = chain_problems(root, [(n, f, i.get("variants")) for n, _, f, i in items], resolve=resolve, design=d)
+    problems = chain_problems(root, [(n, f, i.get("variants")) for n, _, f, i in items],
+                              resolve=resolve, design=d, pdk=pdk)
     problems += [f"input file missing: {f}" for f in missing]
     budget = {k: getattr(cfg, k) for k in ("threads", "parallel_cap", "budget_s", "step_budget_s", "max_attempts",
                                            "memory_gb")}
@@ -978,13 +1018,15 @@ def flow_problems(d: Design, spec, pdk=None) -> list[str]:
     def resolve(fn, name, variant):
         return resolve_step_params(fn, name, variant, pdk, d)
     try:
+        from .params import resolve_defaults
+        resolve_defaults(pdk, d)
         items = resolve_steps(spec)
         check_search(items)
         _check_fill(d, pdk, items, resolve)
+        return chain_problems(d.root_capabilities(), [(n, f, i.get("variants")) for n, _, f, i in items],
+                              resolve=resolve, design=d, pdk=pdk)
     except ValueError as exc:
         return [str(exc)]
-    return chain_problems(d.root_capabilities(), [(n, f, i.get("variants")) for n, _, f, i in items],
-                          resolve=resolve, design=d)
 
 
 def snapshot(flow, run, which: str = "selected") -> list[str]:
