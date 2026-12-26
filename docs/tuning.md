@@ -277,12 +277,14 @@ python -m sipath.experiments --profile runs/gcd-tune/trial-0001 > profile.json
 ```
 
 The offline exporter accepts completed studies from a trusted worker.
-New completed studies write `completion.version` as the integer `1` in
-`tuning.json`. The record requires the proposal count (`attempted`), the
-reason sampling ended (`reason`, either `max_trials` or `exhausted`) and
-a `digest` of the campaign, sampler and ordered trials. Export checks
-these fields before combining repeated measurements. Dropping the last
-row invalidates the record even if that row reused a graph.
+Completed studies set `completion_version` to 1 alongside `completion` in
+`tuning.json`. Keeping the version outside the record lets earlier
+exporters read the same three fields. The record requires the proposal
+count (`attempted`), the reason sampling ended (`reason`, either
+`max_trials` or `exhausted`) and a `digest` of the campaign, sampler
+and ordered trials. Export checks these fields before combining repeated
+measurements. Dropping the last row invalidates the record even if that
+row reused a graph.
 
 An existing completion record without a version uses the same three
 fields and digest as version 1. Export ignores additional metadata in

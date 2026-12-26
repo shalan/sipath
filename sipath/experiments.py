@@ -122,12 +122,12 @@ def _check_completion(study):
     spec = study["campaign"]["spec"]
     limit, count = spec["max_trials"], len(study["trials"])
     _require(type(limit) is int and 0 < count <= limit, "invalid trial count or budget")
-    if "completion" in study:
-        saved = study["completion"]
+    if "completion" in study or "completion_version" in study:
+        saved = study.get("completion")
         _require(isinstance(saved, dict), "invalid tuning completion record")
         # Check only the evidence required by the saved format. Absent version means
         # the original three-field record. Extra metadata can vary between releases.
-        expected = tune.completion(study, version=saved.get("version", 1))
+        expected = tune.completion(study, version=study.get("completion_version", 1))
         _require(type(saved.get("attempted")) is int and all(
             saved.get(key) == expected[key] for key in ("attempted", "reason", "digest")),
             "trial history differs from the completion record")

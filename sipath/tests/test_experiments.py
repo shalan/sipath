@@ -39,26 +39,36 @@ class ExperimentExport(unittest.TestCase):
         # Captured with the unversioned writer on 5b17ea6. This also fixes the v1 digest inputs.
         old = dict(attempted=1, reason="exhausted", digest="eedacc6794fe1686")
         current = tune.completion(self.study)
-        self.assertEqual(current, dict(old, version=1))
-        for record in (old, current, dict(current, metadata={"note": "future optional field"})):
+        self.assertEqual(current, old)  # The original reader checks whole-record equality.
+        self.study["completion"] = old
+        self.assertEqual(self.export()["attempted"], 1)
+        self.study["completion_version"] = 1
+        for record in (current, dict(current, metadata={"note": "future optional field"})):
             with self.subTest(record=record):
                 self.study["completion"] = record
                 result = self.export()
                 self.assertEqual(result["schema"], "sipath.experiments/v1")
                 self.assertEqual(result["attempted"], 1)
         # A future writer may also add a field that earlier reports lack.
+        del self.study["completion_version"]
         self.study["completion"] = old
         with patch.object(tune, "completion", return_value=dict(current, note="new")) as writer:
             self.export()
             writer.assert_called_once_with(self.study, version=1)
 
     def test_completion_rejects_unknown_versions_and_incomplete_evidence(self):
-        record = tune.completion(self.study)
+        self.study["completion_version"] = 1
+        with self.assertRaisesRegex(ValueError, "completion record"):
+            self.export()
+        saved = self.study["completion"] = tune.completion(self.study)
         for version in (0, 2, True, 1.0, "1", None):
-            self.study["completion"] = dict(record, version=version)
+            self.study["completion_version"] = version
             with self.subTest(version=version), self.assertRaisesRegex(ValueError, "unsupported.*version"):
                 self.export()
-        for saved in (record, {k: v for k, v in record.items() if k != "version"}):
+        del self.study["completion_version"]
+        for versioned in (False, True):
+            if versioned:
+                self.study["completion_version"] = 1
             for key in ("attempted", "reason", "digest"):
                 self.study["completion"] = {k: v for k, v in saved.items() if k != key}
                 with self.subTest(key=key), self.assertRaisesRegex(ValueError, "completion record"):

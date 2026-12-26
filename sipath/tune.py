@@ -44,14 +44,17 @@ def _write(path, report):
             Path(f.name).unlink(missing_ok=True)
 
 
-def completion(report, *, version=1):
+COMPLETION_VERSION = 1
+
+
+def completion(report, *, version=COMPLETION_VERSION):
     """Reproduce the completion evidence for a given record version."""
     if type(version) is not int or version != 1:
         raise ValueError(f"unsupported tuning completion record version {version!r}")
     # Version 1 retains the original unversioned digest, including repeated proposals.
     count = len(report["trials"])
     budget = report["campaign"]["spec"]["max_trials"]
-    return dict(version=version, attempted=count, reason="max_trials" if count == budget else "exhausted",
+    return dict(attempted=count, reason="max_trials" if count == budget else "exhausted",
                 digest=fingerprint.digest([report["campaign"], report.get("backend"), report["trials"]]))
 
 
@@ -427,6 +430,8 @@ class Campaign:
                     row.update(status=report["status"], reason=report.get("reason", "stopped"))
             if report["status"] == "completed":
                 report["winner_scope"] = next((r.get("scope") for r in rows if r["id"] == report["winner"]), None)
+                # Older readers compare the entire completion dict. Keep the version beside it.
+                report["completion_version"] = COMPLETION_VERSION
                 report["completion"] = completion(report)
             _write(target, report)
             if self.on_update:  # the end reaches viewers too, also when an error stops the study
