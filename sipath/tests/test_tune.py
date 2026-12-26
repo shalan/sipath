@@ -496,6 +496,9 @@ class MCPTests(Fixture):
         self.assertFalse(self.wd.exists())
 
 
+from .test_experiments import ExperimentExport
+
+
 class PriorityTests(Fixture):
     def test_order_survives_sorted_json_at_both_levels(self):
         priorities = [{"metric": "place.wns", "goal": "max"}, {"metric": "place.hpwl_um", "goal": "min"}]
