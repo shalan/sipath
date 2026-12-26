@@ -2600,6 +2600,25 @@ class LiveFork(unittest.TestCase):
     """B2.3: fork dp8 from the placement its score rejected and route it; the original run's graph is
     byte-identical afterwards."""
 
+    def test_resume_fork_with_design_file(self):
+        from sipath import designfile
+        wd = _workdir("fork_resume")
+        if not KEEP:
+            self.addCleanup(_rmtree, wd)
+        path = os.path.join(os.path.dirname(__file__), "..", "examples", "gcd8.yaml")
+        original, child = os.path.join(wd, "original"), os.path.join(wd, "child")
+        flow, plan, cfg = designfile.prepare(path, original, RUNNER)
+        self.addCleanup(flow.close)
+        designfile.run_items(flow, plan[:3], cfg)
+        before = _read_json(os.path.join(original, "graph.json"))
+        fork = flow.fork(flow.head, child)
+        fork.close()
+        resumed = designfile.run(path, child, RUNNER, resume=True)
+        self.addCleanup(resumed.close)
+        self.assertEqual([a.step for a in resumed.attempts if a.forked_from], ["synth", "floorplan", "physical"])
+        self.assertEqual(resumed.verification()["verification"], "passed")
+        self.assertEqual(before, _read_json(os.path.join(original, "graph.json")))
+
     def test_route_a_rejected_placement(self):
         import hashlib
         from sipath import designfile, steps

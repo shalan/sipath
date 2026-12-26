@@ -677,8 +677,12 @@ a routing problem.
 
 Continue the trial with more steps on the open run, for example
 `trial.step("route_repair", steps.route_repair, parent=trial.head)` after
-`from sipath import steps`. A forked run cannot be continued with the design
-file and `--resume`.
+`from sipath import steps`. A design file can also continue a closed fork
+with `--resume` when the borrowed prefix has the same inputs, operations
+and single variants. A fork pins only one attempt of a sweep. Specify that
+variant explicitly or continue in Python. Include the retry's placement
+blockages in the design file to retain the intervention when resuming.
+A changed local step and its descendants follow normal resume rules.
 
 Any change to the placement moves the timing of a small design, so compare
 the trial with other placement seeds before crediting the feedback. `gcd8`
