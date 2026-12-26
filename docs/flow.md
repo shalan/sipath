@@ -730,7 +730,9 @@ route needs no trials. A trial must complete detailed routing with all nets
 routed, meet the original limits, have finite extracted setup and hold
 slack, and strictly reduce the DRC count. Against a passing baseline it
 must also preserve or improve antenna count and both slacks. The lowest
-eligible DRC count wins, with earlier trials winning ties.
+eligible DRC count wins. Ties go to fewer antenna violations, then to the
+smaller setup or hold violation, then to the earlier trial. With the
+normal zero-DRC limit every qualified retry ties on DRC.
 
 `winner` is the winning subdirectory name or `baseline` when the original
 passes and no trial improves it. A DRC-rejected source has no final

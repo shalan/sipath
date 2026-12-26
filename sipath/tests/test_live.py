@@ -86,7 +86,7 @@ class LiveRtl(unittest.TestCase):
             if final["status"] == "selected":
                 self.assertEqual(final["metrics"]["drc"], 0)
                 qualified.append(trial["name"])
-        self.assertEqual(result["winner"], qualified[0] if qualified else None)
+        self.assertIn(result["winner"], qualified or [None])
         self.assertEqual(before, _read_json(os.path.join(wd, "graph.json")))
         route.params["max_antenna"] = 1
         with self.assertRaisesRegex(ValueError, "parameters"):

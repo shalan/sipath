@@ -79,6 +79,15 @@ END NETS"""
         trials = [dict(base, name=name, drc=n) for name, n in (("fixed", 3), ("focused", 1), ("gentle", 1))]
         self.assertEqual(feedback._choice(accepted, trials), "focused")
         self.assertEqual(trials[1]["reason"], "selected")
+        # Equal DRC counts: fewer antenna violations, then the smaller setup or hold violation, then the order.
+        for worse in (dict(antenna_violations=2), dict(wns=-0.3), dict(whs=-0.01)):
+            for source in (dict(eligible=False, drc=40), dict(accepted, wns=-1, whs=-1, antenna_violations=2)):
+                with self.subTest(worse=worse, eligible=source["eligible"]):
+                    trials = [dict(base, name="fixed", drc=0) | worse, dict(base, name="gentle", drc=0)]
+                    self.assertEqual(feedback._choice(source, trials), "gentle")
+        # Extra positive slack does not displace an earlier trial.
+        trials = [dict(base, name="fixed", drc=0), dict(base, name="gentle", drc=0, wns=2)]
+        self.assertEqual(feedback._choice(accepted, trials), "fixed")
         rejected = dict(eligible=False, drc=40)
         self.assertIsNone(feedback._choice(rejected, [dict(name="fixed", drc=10, error="failed")]))
         self.assertEqual(feedback._choice(rejected, [dict(base, name="fixed")]), "fixed")

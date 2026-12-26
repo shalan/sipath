@@ -255,7 +255,9 @@ def _choice(baseline, trials):
             trial["reason"] = "hold slack regression"
         else:
             trial["reason"] = "eligible"
-    best = min((t for t in trials if t["reason"] == "eligible"), key=lambda t: t["drc"], default=None)
+    # Under max_drc=0 every qualified retry of a rejected route has zero DRC. Timing then separates them.
+    best = min((t for t in trials if t["reason"] == "eligible"), default=None,
+               key=lambda t: (t["drc"], t["antenna_violations"], max(0, -t["wns"], -t["whs"])))
     if best is None:
         return "baseline" if baseline["eligible"] else None
     best["reason"] = "selected"
