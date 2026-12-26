@@ -9,7 +9,7 @@ import re
 import sys
 from types import SimpleNamespace
 
-from . import designfile, tune, tune_goals, tune_space, verdict
+from . import designfile, tune, tune_goals, tune_space, tune_trial, verdict
 from .config import Config
 from .scheduler import StepFailed, run_chain
 
@@ -70,7 +70,7 @@ def points(job, baseline, doc):
 def assess(row, graph, target, goals):
     """Use only this worker's selected chain, including its extracted STA."""
     checks = verdict.verify(graph, require_digests=True)
-    row = dict(row, scope=tune._scope(checks), metrics={}, producers={})
+    row = dict(row, scope=tune_trial.scope(checks), metrics={}, producers={})
     failed = [g for g in GATES if checks["checks"].get(g, {}).get("status") != "passed"]
     if checks["execution"] != "completed" or checks["verification"] != "passed" or failed:
         return dict(row, status="failed", reason="verification failed or incomplete" +

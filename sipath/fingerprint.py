@@ -30,6 +30,7 @@ RESULT_CONFIG = ("image", "openroad_binary", "platform", "magic_image", "prechec
 VOLATILE = ("threads", "cpus", "memory", "sipath", "forked_from", "floorplan_notes")
 # the PDK's KLayout rule decks: what they include is an input too (sipath.decks)
 DECKS = ("drc_deck", "lvs_deck", "lvs_full_deck", "density_deck")
+_PREPARED = "@workdir/"  # names a file SiPath generated in the run's own directory (_prepared_identity)
 _FILES: dict[tuple, str] = {}  # path and stat identity -> content hash
 # A file changed within this long of being hashed can change again without its stat changing: a filesystem
 # (or a bind mount into a container) with coarse timestamps gives two quick same-size writes the same size,
@@ -208,6 +209,12 @@ def code_identity() -> dict:
     return dict(_CODE)
 
 
+def changed_prepared(recorded: dict, root: str | None) -> list[str]:
+    """The files SiPath prepared in the run at ``root`` that are no longer as ``recorded`` (its ``inputs``) says."""
+    return sorted(os.path.basename(name) for name, h in (recorded.get("files") or {}).items()
+                  if root and name.startswith(_PREPARED) and file_hash(os.path.join(root, name[len(_PREPARED):])) != h)
+
+
 def _prepared_identity(design, files, prov):
     """Give only SiPath-generated inputs a stable name across trial directories.
 
@@ -224,7 +231,7 @@ def _prepared_identity(design, files, prov):
                 or not path.startswith(root + os.sep)
                 or not os.path.realpath(path).startswith(os.path.realpath(root) + os.sep)):
             return path
-        names[path] = "@workdir/" + os.path.relpath(path, root)
+        names[path] = _PREPARED + os.path.relpath(path, root)
         return names[path]
 
     identity = dataclasses.asdict(design)
