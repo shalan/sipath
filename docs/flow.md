@@ -785,7 +785,11 @@ Unverifiable runner bindings force a new ECO attempt.
   variant with no parameters, else the first) when it is not among them,
   through the following steps as branches, each step named
   `<step>@<attempt>` (`route_digital@place.2`) in the same graph; the kept
-  attempts get status `kept`. At `decide_at` the branches' attempts are
+  attempts get status `kept`. A slack score at signoff uses the worst
+  measured STA corner. A read-only check with placement estimates alone
+  has no slack score. The original session metrics remain available for
+  diagnostics and ECO comparisons with matching parasitics.
+  At `decide_at` the branches' attempts are
   compared by that step's score (or `decide_score`), the decision is recorded
   in `graph.json` (`decisions`, with the branches that failed before it), the
   winner becomes the run's head and the run continues from it. Start a new

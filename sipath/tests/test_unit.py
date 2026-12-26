@@ -7837,6 +7837,26 @@ class BoundedSearch(unittest.TestCase):
                         self.assertIn("ineligible", c["detail"])
                         self.assertEqual(c["outcome"], "unverified" if idx == 1 else "passed")
 
+    def test_decide_and_rescore_with_signoff_sta(self):
+        with tempfile.TemporaryDirectory() as td:
+            flow = self.flow(td)
+            a, b = flow.step("place", self.place, variants=[{}, {"d": 1}], score="setup_wns").attempts
+            for branch, estimate, slack in ((a, 4.458, 4.323), (b, 4.467, 4.288)):
+                branch.outputs["check_only"] = "signoff"
+                branch.metrics.update(parasitics="placement", wns=estimate, sta_wns_ss=slack, sta_wns_tt=5.0)
+            self.assertEqual(flow.rank([a, b], "setup_wns"), [(4.323, a), (4.288, b)])
+            self.assertIs(flow.decide("signoff", [a, b], "setup_wns"), a)
+            old = flow.decisions[-1]
+            old.update(score_code="prior-policy", winner=b.id)
+            self.assertIs(flow.decide("signoff", [a, b], "setup_wns"), a)
+            self.assertEqual(a.metrics["wns"], 4.458)
+            self.assertEqual(flow.decisions[-1]["candidates"][0]["score"], 4.323)
+            for branch in (a, b):
+                branch.metrics = {"parasitics": "placement", "wns": 5, "whs": 1}
+            self.assertEqual(flow.rank([a, b], "setup_wns"), [(None, a), (None, b)])
+            with self.assertRaisesRegex(StepFailed, "not measured there"):
+                flow.decide("views", [a, b], "setup_wns")
+
     def test_nonfinite_value_scores_are_missing_in_search_and_json(self):
         import json
         from sipath import designfile, scores

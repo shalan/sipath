@@ -55,6 +55,24 @@ def _sta_slacks(metrics: dict) -> dict:
     return result
 
 
+def measured(attempt):
+    """An attempt's metrics with ``wns``, ``tns`` and ``whs`` (and ``wns_<corner>``...) as its step measured them.
+    Every attempt records the slack of its own session, and a step that only reads the layout loads no extracted
+    wires: its slack is a placement estimate. Signoff's STA replaces it. Without STA it is left out, except after
+    ``ppa``, which reports the best parasitics there are."""
+    metrics = attempt.metrics
+    sta = _sta_slacks(metrics)
+    if not sta and (metrics.get("parasitics") != "placement" or verdict._modifies(vars(attempt))
+                    or "ppa" in (attempt.outputs or {})):
+        return metrics
+    out = {k: v for k, v in metrics.items() if k.split("_", 1)[0] not in ("wns", "whs", "tns")}
+    for name, corners in sta.items():
+        out[name] = min(corners.values(), default=None)
+        out.update({f"{name}_{corner}": value for corner, value in corners.items()
+                    if f"{name}_{corner}" in metrics})
+    return out
+
+
 def _step_metrics(metrics: dict) -> str:
     sta = _sta_slacks(metrics)
     fields = []

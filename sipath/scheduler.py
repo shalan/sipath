@@ -49,6 +49,7 @@ from typing import Callable
 from . import fingerprint as fp_mod
 from . import params as params_mod
 from . import scores as score_mod
+from .report import measured
 from . import registry
 from .config import Config
 
@@ -1345,7 +1346,7 @@ class Flow:
         # finish time (an attempt rebuilt under the same id has another finish time); anything else decides again
         # (over the reused candidates when only the policy changed) and replaces the old decision
         now = sorted((a.id, a.fingerprint, a.finished_at) for a in candidates)
-        score_code = fp_mod.step_code(fn, checker=True)
+        score_code = fp_mod.digest(["measured-v1", fp_mod.step_code(fn, checker=True)])
         rec = next((d for d in self.decisions if d["at"] == at and d.get("complete") and d.get("score") == score
                     and d.get("score_code") == score_code
                     and sorted((c["attempt"], c.get("fingerprint"), c.get("finished_at"))
@@ -1371,10 +1372,10 @@ class Flow:
                 raise StepFailed(f"decide at {at}: {score} picked no branch ({why})")
             scored = [(None, a) for a in candidates]
         else:
-            scored = [(score_mod.finite_score(fn(a.metrics)), a) for a in candidates]
+            scored = [(score_mod.finite_score(fn(measured(a))), a) for a in candidates]
             ok = [(s, a) for s, a in scored if s is not None]
             if not ok:
-                raise StepFailed(f"decide at {at}: no branch has a {score} score")
+                raise StepFailed(f"decide at {at}: no branch has a {score} score: the objective is not measured there")
             best = max(ok, key=lambda x: x[0])[1]
         self.decisions.append({"at": at, "score": score, "score_code": score_code,
                                "winner": best.id, "complete": True,
@@ -1405,7 +1406,7 @@ class Flow:
                 out.append((None, nxt))
                 rest.remove(nxt)
             return out + [(None, a) for a in rest]
-        scored = [(score_mod.finite_score(fn(a.metrics)), a) for a in candidates]
+        scored = [(score_mod.finite_score(fn(measured(a))), a) for a in candidates]
         return (sorted([x for x in scored if x[0] is not None], key=lambda x: x[0], reverse=True) +
                 [x for x in scored if x[0] is None])
 
@@ -1919,7 +1920,11 @@ class Flow:
                 best.outputs["selection"] = why
         else:
             for a in ok:
-                a.score = score_mod.finite_score(score_fn(a.metrics))
+                # A single pass-through step may have only a session estimate
+                # for its default score. No alternatives compete here. A later
+                # branch comparison always scores measured(a) independently.
+                metrics = measured(a) if len(ok) > 1 or any(k.startswith("sta_") for k in a.metrics) else a.metrics
+                a.score = score_mod.finite_score(score_fn(metrics))
             ok = [a for a in ok if a.score is not None]
             best = max(ok, key=lambda a: a.score) if ok else None
         if best is not None:
