@@ -2130,9 +2130,29 @@ class LiveMcp(unittest.TestCase):
 
 @LIVE
 class LiveMacroPlacers(unittest.TestCase):
-    """Eight SRAM macros (sram8) placed by the seeded random search and by the
-    CD-LNS placer (skipped without the placer Python): both legal by the macro
-    rules, both scored by macro_quick."""
+    """Compare sram8 placements and check the routed sram2 shared bus."""
+
+    def test_sram2_shared_channel_signoff(self):
+        from sipath import designfile
+        wd = _workdir("sram2_bus")
+        if not KEEP:
+            self.addCleanup(_rmtree, wd)
+        path = os.path.join(os.path.dirname(__file__), "..", "examples", "sram2.yaml")
+        flow = designfile.run(path, wd, RUNNER)
+        self.addCleanup(flow.close)
+        placed = flow.result("macros").outputs
+        group, = placed["bus_groups"]
+        self.assertEqual(group["bits"], 32)
+        self.assertEqual(len(group["banks"]), 2)
+        self.assertEqual(set(placed["macro_rule_check"].values()), {"ok"})
+        self.assertEqual({m["orient"] for m in placed["macros"].values()}, {"R90", "MXR90"})
+        route = flow.result("route_digital")
+        self.assertEqual(route.metrics["drc"], 0)
+        self.assertEqual(route.metrics["antenna_violations"], 0)
+        self.assertEqual(flow.verification()["verification"], "passed", flow.verification())
+        timing = _read_json(flow.result("signoff").outputs["signoff"])["timing"]
+        self.assertTrue(timing["drv_clean"])
+        self.assertEqual(timing["drv_excluded"], 0)
 
     def test_sram8_bus(self):
         from sipath import designfile
