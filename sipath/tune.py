@@ -9,10 +9,10 @@ import sys
 import tempfile
 import threading
 
-from . import designfile, fingerprint, registry, report as run_report, scores, tune_stages, verdict
+from . import designfile, fingerprint, registry, report as run_report, tune_stages, tune_trial
 from . import tune_goals as goals
 from . import tune_space as space
-from .scheduler import BudgetExceeded, Flow, StepCancelled, StepFailed
+from .scheduler import BudgetExceeded, StepCancelled, StepFailed
 
 
 def read_spec(path):
@@ -74,51 +74,6 @@ def check_completion(study):
 
 
 _measured = run_report.measured
-
-
-def _metrics(flow, items):
-    # A rejected placement may also have been routed. Only the winning chain counts.
-    out = {}
-    names = {name for name, *_ in items}
-    for name, *rest in items:
-        attempt = flow.result(name)
-        if rest and rest[0] == "route_repair":
-            # drv_passes records repeated repair as <step>_2, <step>_3. The last pass is the step's result.
-            n = 2
-            while attempt and f"{name}_{n}" not in names and (later := flow.result(f"{name}_{n}")):
-                attempt, n = later, n + 1
-        if attempt:
-            for key, value in _measured(attempt).items():
-                if value is None or type(value) in (int, float):  # null: measured, without a usable value
-                    out[f"{name}.{key}"] = scores.json_metrics(value)
-    return out
-
-
-def _verification(flow, items, plan):
-    """The verdict on ``items``. A resumed trial's graph also holds the steps after a stage's endpoint.
-    Whether those were stopped, failed or passed says nothing about the stage."""
-    names = {name for name, *_ in items}
-    later = {name for name, *_ in plan} - names
-    if not later or not isinstance(flow, Flow):
-        return flow.verification()
-
-    def mine(step):
-        base = step.partition("@")[0]  # a search branch; drv_passes records <step>_2, _3
-        return base not in later and (base in names or base.rpartition("_")[0] in names)
-
-    g = flow.graph()
-    g["attempts"] = [a for a in g["attempts"] if a.get("external") or mine(a["step"])]
-    g["steps"] = {name: s for name, s in g["steps"].items() if mine(name)}
-    g["decisions"] = [d for d in g.get("decisions") or [] if mine(d["at"])]
-    return verdict.verify(g)
-
-
-def _scope(v):
-    """Include what the selected chain established, including omissions."""
-    checks = {name: {"status": detail["status"], "required": detail["required"]}
-              for name, detail in v.get("checks", {}).items()}
-    return dict(execution=v["execution"], verification=v["verification"], checks=checks,
-                omitted=v.get("omitted", []), notes=v.get("notes", []))
 
 
 class Builtin:
@@ -199,7 +154,7 @@ class Campaign:
         json.dumps(self.identity, allow_nan=False)
         self.stopped = threading.Event()
         self.active = None
-        self._prefix_source = None
+        self._source = None
         self.on_trial = None
         self.on_update = None
 
@@ -233,69 +188,27 @@ class Campaign:
         if flow is not None:
             flow.cancel()
 
-    def evaluate(self, row, resume, *, stage=None):
-        wd = self.path / row["directory"]
-        changes = space.overrides(row["params"], self.steps)
-        options = {"config": self.config} if self.config is not None else {}
-        flow, items, cfg = designfile.prepare(self.design, str(wd), overrides=changes,
-                                              resume=resume and (wd / "graph.json").is_file(), **options)
+    def _opened(self, flow):
         self.active = flow
-        names = []  # the steps whose results every trial can share
+        if self.stopped.is_set():
+            raise StepCancelled("tuning cancelled")
+
+    def evaluate(self, row, resume, *, stage=None):
+        """Measure one trial through ``stage`` (None: to the end) and return its row. Its status stays "running"
+        unless the trial failed by itself: ``_judge`` compares it with the goals."""
+        trial = tune_trial.Trial(self.design, str(self.path / row["directory"]),
+                                 space.overrides(row["params"], self.steps), row,
+                                 through=stage.through if stage else None, resume=resume, source=self._source)
         try:
-            if self.stopped.is_set():
-                raise StepCancelled("tuning cancelled")
-            plan = items
-            if stage:
-                items = stage.prefix(items)
-            skipped = "no earlier source trial"
-            if isinstance(flow, Flow):
-                for name, _, _, item in items:
-                    if name in changes or item.get("keep", 1) > 1 or item.get("adapt"):
-                        break
-                    names.append(name)
-                if self._prefix_source is not None:
-                    skipped = flow.seed_prefix(self._prefix_source, names)
-                if any(r.selected.forked_from and r.selected.input_digest != flow.inputs["digest"]
-                       for r in flow.steps.values()):
-                    # This trial had shared steps. An edit since then makes them run again.
-                    skipped = "shared steps are out of date: " + "; ".join(flow.input_changes)
-            # Keep the reason even when the first attempted step fails.
-            if skipped and isinstance(flow, Flow):
-                row.setdefault("sharing_skipped", skipped)
-            designfile.run_items(flow, items, cfg)
-            if isinstance(flow, Flow):
-                row["shared_steps"] = [name for name, *_ in items
-                                       if (a := flow.result(name)) and a.forked_from]
-                if row["shared_steps"]:
-                    row.pop("sharing_skipped", None)
-                else:
-                    row.setdefault("sharing_skipped", "step revalidation required a rerun")
-            v = _verification(flow, items, plan)
-            row.update(metrics=_metrics(flow, items), execution=v["execution"], verification=v["verification"],
-                       scope=_scope(v))
-            # Steps record some metrics only when they apply (diodes a repair added). A name that an
-            # earlier trial measured is valid: a later trial without it is rejected on its own.
-            measured = self._measured.setdefault(stage.through if stage else None, set())
-            measured.update(row["metrics"])
-            if verdict.exit_code(v):
-                return dict(row, status="failed", reason=f'{v["execution"]}, verification {v["verification"]}')
-            objective = stage.goals if stage else self.goals
-            goals.check_names(measured, objective)
-            return goals.assess(row, objective)
+            tune_trial.measure(trial, config=self.config, opened=self._opened)
         except KeyboardInterrupt:
-            self.cancel()
+            self.stopped.set()
             raise
         finally:
             self.active = None
-            flow.close()
-            # A timeout or step failure leaves earlier selections intact.
-            # A trial that had to rebuild the prefix can replace a damaged
-            # source, and one that ran the common steps its source stopped
-            # before has more to offer. A trial that only borrowed adds nothing.
-            if (isinstance(flow, Flow) and flow.head is not None and not self.stopped.is_set()
-                    and (not any(a.forked_from for a in flow.attempts)
-                         or any((a := flow.result(n)) and not a.forked_from for n in names))):
-                self._prefix_source = flow
+            if trial.supplies and not self.stopped.is_set():
+                self._source = trial.workdir
+        return trial.row
 
     def run(self, resume=False):
         import fcntl
@@ -326,6 +239,69 @@ class Campaign:
         if self.stopped.is_set():
             raise StepCancelled("tuning cancelled")
 
+    def _propose(self, sampler, rows):
+        """Ask for the next batch of points and add a row for each to ``rows``."""
+        batch = []
+        for _ in range(min(self.batch, self.limit - len(rows))):
+            self._check_stop()
+            i = len(rows) + 1
+            point = sampler.ask(i)
+            if point is None:
+                if i <= len(self.initial):
+                    raise ValueError(f"{self.backend} omitted initial trial {i}")
+                break
+            space.validate_point(self.space, point)
+            row = dict(id=i, directory=f"trial-{i:04d}", params=point, status="pending")
+            if i <= len(self.initial):
+                item = self.initial[i - 1]
+                if space.point_key(point) != space.point_key(item["params"]):
+                    raise ValueError(f"{self.backend} did not honor initial trial {i}")
+                row["initial_source"] = item["source"]
+            rows.append(row)
+            batch.append(row)
+        return batch
+
+    def _measure(self, row, resume, stage):
+        """The row with its measurements: an earlier trial's at the same point, or its own."""
+        if (known := self._observations.get(self._key(row, stage))) is not None:
+            origin, evidence = known
+            result = dict(row, **copy.deepcopy(evidence), reused_from=origin)
+            if not result.get("shared_steps"):
+                result["sharing_skipped"] = f"reused measurements from trial {origin}"
+            return result
+        try:
+            # A promoted trial reopens its own graph. Resume the entire
+            # prefix so normal input and checkpoint validation applies.
+            return self.evaluate(row, resume, **({"stage": stage} if stage else {}))
+        except StepCancelled:  # also a StepFailed: it ends the study, not the trial
+            raise
+        except BudgetExceeded as exc:
+            # This scheduler invocation belongs to one candidate.
+            return dict(row, status="failed", execution="budget", reason=str(exc))
+        except StepFailed as exc:
+            return dict(row, status="failed", reason=str(exc))
+
+    @staticmethod
+    def _key(row, stage):
+        return stage.through if stage else None, space.point_key(row["params"])
+
+    def _judge(self, row, stage):
+        """Compare a measured row with the goals. The trials judged before it matter: call this in trial order."""
+        # Steps record some metrics only when they apply (diodes a repair added). A name that an
+        # earlier trial measured is valid: a later trial without it is rejected on its own.
+        names = self._names.setdefault(stage.through if stage else None, set())
+        names.update(row.get("metrics", {}))
+        if row["status"] == "running":
+            objective = stage.goals if stage else self.goals
+            goals.check_names(names, objective)
+            row = goals.assess(row, objective)
+        key = self._key(row, stage)
+        if key not in self._observations and row["status"] in ("feasible", "ineligible"):
+            fields = ("directory", "metrics", "execution", "verification", "scope", "status", "reason", "shared_steps")
+            evidence = {k: row[k] for k in fields if k in row}
+            self._observations[key] = (row["id"], copy.deepcopy(evidence))
+        return row
+
     def _batch(self, batch, resume, save):
         candidates = batch
         for stage in [*self.stages, None]:
@@ -334,32 +310,8 @@ class Campaign:
                 self._check_stop()
                 row.update(status="running", through=stage.through if stage else None)
                 save()
-                key = (row["through"], space.point_key(row["params"]))
-                try:
-                    # Keep stage-local evidence on failure as well as success.
-                    trial = dict(row) if stage else row
-                    # A promoted trial reopens its own graph. Resume the entire
-                    # prefix so normal input and checkpoint validation applies.
-                    if key in self._observations:
-                        origin, evidence = self._observations[key]
-                        result = dict(row, **copy.deepcopy(evidence), reused_from=origin)
-                        if not result.get("shared_steps"):
-                            result["sharing_skipped"] = f"reused measurements from trial {origin}"
-                    elif stage:
-                        result = self.evaluate(trial, resume, stage=stage)
-                    else:
-                        result = self.evaluate(trial, resume)
-                except StepCancelled:
-                    raise
-                except BudgetExceeded as exc:
-                    # This scheduler invocation belongs to one candidate.
-                    result = dict(trial, status="failed", execution="budget", reason=str(exc))
-                except StepFailed as exc:
-                    result = dict(trial, status="failed", reason=str(exc))
-                if key not in self._observations and result["status"] in ("feasible", "ineligible"):
-                    fields = ("directory", "metrics", "execution", "verification", "scope", "status", "reason", "shared_steps")
-                    evidence = {k: result[k] for k in fields if k in result}
-                    self._observations[key] = (row["id"], copy.deepcopy(evidence))
+                # Keep stage-local evidence on failure as well as success.
+                result = self._judge(self._measure(dict(row) if stage else row, resume, stage), stage)
                 if stage:
                     # Make this measurement durable before evaluating another
                     # candidate. Promotion replaces the provisional record.
@@ -386,9 +338,9 @@ class Campaign:
     def _run(self, target, resume):
         # Replay proposals through Flow's normal fingerprint and checkpoint checks.
         # Cached summary scores alone cannot establish that an RTL input is unchanged.
-        self._prefix_source = None
+        self._source = None  # the directory of the trial that supplies the shared steps
         self._observations = {}
-        self._measured = {}  # endpoint -> metric names recorded by any trial so far
+        self._names = {}  # endpoint -> metric names recorded by any trial so far
         rows = []
         report = dict(campaign=self.identity, trials=rows, status="running", winner=None, warnings=self.warnings,
                       design_digest=fingerprint.digest(designfile.read_file(self.design)))
@@ -402,24 +354,7 @@ class Campaign:
                     self.on_update(rows)
 
             while len(rows) < self.limit:
-                batch = []
-                for _ in range(min(self.batch, self.limit - len(rows))):
-                    self._check_stop()
-                    i = len(rows) + 1
-                    point = sampler.ask(i)
-                    if point is None:
-                        if i <= len(self.initial):
-                            raise ValueError(f"{self.backend} omitted initial trial {i}")
-                        break
-                    space.validate_point(self.space, point)
-                    row = dict(id=i, directory=f"trial-{i:04d}", params=point, status="pending")
-                    if i <= len(self.initial):
-                        item = self.initial[i - 1]
-                        if space.point_key(point) != space.point_key(item["params"]):
-                            raise ValueError(f"{self.backend} did not honor initial trial {i}")
-                        row["initial_source"] = item["source"]
-                    rows.append(row)
-                    batch.append(row)
+                batch = self._propose(sampler, rows)
                 if not batch:
                     break
                 self._batch(batch, resume, save)
@@ -439,7 +374,6 @@ class Campaign:
             report.update(status="error", reason=str(exc))
             raise
         finally:
-            self._prefix_source = None
             self._observations.clear()
             for row in rows:
                 if row["status"] == "running":

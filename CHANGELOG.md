@@ -9,6 +9,9 @@ development snapshots. The dates below refer to merges on `main`.
 The following changes are recorded by commit until a tagged release
 includes them.
 
+- **Shared steps after an edit** — When you edit an input and resume a tuning
+  study more than once, its new trials share steps again. The records that an
+  earlier edit left in the source trial's graph no longer prevent it.
 - **Follow-up searches from a tuning study** — `python3 -m sipath refine
   <study>` collects timing, routing and failure evidence with links to the
   attempts, and proposes a changed search space from fixed rules. A person or a
