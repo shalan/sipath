@@ -34,6 +34,8 @@ includes them.
   before the tuned ones. This includes harness designs such as OpenFrame and,
   up to the first signoff check, IHP SG13G2. `sharing_skipped` gives the
   reason when a trial shares none.
+  `signoff.wns`, `signoff.tns` and `signoff.whs` are signoff's measured
+  slacks. They were placement estimates before and could pick a slower layout.
 - **Forks of harness runs** — A fork of a run with a harness or black-box
   models can now be closed, reopened and continued. Its next step used to
   fail because the generated files are in another directory.

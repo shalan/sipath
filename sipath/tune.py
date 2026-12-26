@@ -9,7 +9,7 @@ import sys
 import tempfile
 import threading
 
-from . import designfile, registry, scores, tune_stages, verdict
+from . import designfile, registry, report as run_report, scores, tune_stages, verdict
 from . import tune_goals as goals
 from . import tune_space as space
 from .scheduler import BudgetExceeded, Flow, StepCancelled, StepFailed
@@ -44,6 +44,28 @@ def _write(path, report):
             Path(f.name).unlink(missing_ok=True)
 
 
+def _measured(attempt):
+    """An attempt's metrics with ``wns``, ``tns`` and ``whs`` (and ``wns_<corner>``...) as its step measured them.
+    Every attempt records the slack of its own session, and a step that only reads the layout loads no extracted
+    wires: its slack is a placement estimate. Signoff's STA replaces it. Without STA it is left out, except after
+    ``ppa``, which reports the best parasitics there are."""
+    metrics = attempt.metrics
+    sta = run_report._sta_slacks(metrics)
+    if not sta and (metrics.get("parasitics") != "placement" or verdict._modifies(vars(attempt))
+                    or "ppa" in (attempt.outputs or {})):
+        return metrics
+    out = {}
+    for key, value in metrics.items():
+        name, _, corner = key.partition("_")
+        if name not in ("wns", "tns", "whs"):
+            out[key] = value
+        elif name in sta and not corner:
+            out[key] = min(sta[name].values(), default=None)
+        elif corner in sta.get(name, {}):
+            out[key] = sta[name][corner]
+    return out
+
+
 def _metrics(flow, items):
     # A rejected placement may also have been routed. Only the winning chain counts.
     out = {}
@@ -56,7 +78,7 @@ def _metrics(flow, items):
             while attempt and f"{name}_{n}" not in names and (later := flow.result(f"{name}_{n}")):
                 attempt, n = later, n + 1
         if attempt:
-            for key, value in attempt.metrics.items():
+            for key, value in _measured(attempt).items():
                 if value is None or type(value) in (int, float):  # null: measured, without a usable value
                     out[f"{name}.{key}"] = scores.json_metrics(value)
     return out

@@ -58,6 +58,45 @@ class CampaignTests(Fixture):
                           for c in prep.call_args_list], [0.5, 0.7])
         self.assertNotEqual(prep.call_args_list[0].args[1], prep.call_args_list[1].args[1])
 
+    def test_timing_is_what_the_step_measured(self):
+        from types import SimpleNamespace as NS
+        def measured(step, metrics, **outputs):
+            attempt = NS(step=step, metrics=metrics, outputs=outputs)
+            return tune._metrics(Mock(result=Mock(return_value=attempt)), [(step,)])
+        estimate = {"parasitics": "placement", "wns": 0.2, "tns": 0.0, "whs": 0.3, "wns_ss": 0.2, "wns_ff": 0.9, "drc": 0}
+        sta = {"sta_wns_ss": -0.05, "sta_wns_tt": 0.4, "sta_tns_ss": -0.3, "sta_tns_tt": 0.0,
+               "sta_whs_ss": 0.4, "sta_whs_tt": 0.1}
+        kept = {"signoff.drc": 0}
+        # signoff: the worst corner STA measured, also under a corner's own name
+        got = measured("signoff", {**estimate, **sta}, check_only="signoff")
+        self.assertEqual(got, {**kept, **{f"signoff.{k}": v for k, v in sta.items()}, "signoff.wns": -0.05,
+                               "signoff.tns": -0.3, "signoff.whs": 0.1, "signoff.wns_ss": -0.05})
+        # STA without a finite slack is no measurement, and not the estimate either
+        got = measured("signoff", {**estimate, "sta_wns_ss": None}, check_only="signoff")
+        self.assertEqual(got, {**kept, "signoff.sta_wns_ss": None, "signoff.wns": None})
+        # a step that only reads the layout and has no STA
+        self.assertEqual(measured("signoff", estimate, check_only="signoff"), kept)
+        self.assertEqual(measured("views", estimate), {"views.drc": 0})
+        # these are the steps' own timing: a changed layout, extracted wires, the ppa summary
+        for step, metrics, outputs in (("place", estimate, {}), ("extract", {**estimate, "parasitics": "rcx"}, {}),
+                                       ("ppa", estimate, {"ppa": {}}), ("ppa", {**estimate, "parasitics": "rcx"}, {})):
+            with self.subTest(step=step, parasitics=metrics["parasitics"]):
+                self.assertEqual(measured(step, metrics, **outputs)[f"{step}.wns"], 0.2)
+
+    def test_signoff_objective_ranks_the_measured_slack(self):
+        from types import SimpleNamespace as NS
+        rows = []
+        goal = tune.goals.parse({"objectives": {"signoff.wns": "max"}, "constraints": {"signoff.wns": {"min": 0}}},
+                                {"signoff": {}})
+        # gcd8 at densities 0.55, 0.65 and 0.75, then a layout that misses setup: (estimate, slow corner)
+        for i, (estimate, slack) in enumerate(((4.035, 3.854), (4.458, 4.323), (4.467, 4.288), (0.204, -0.054)), 1):
+            attempt = NS(step="signoff", outputs={"check_only": "signoff"}, metrics={
+                "parasitics": "placement", "wns": estimate, "sta_wns_ss": slack, "sta_wns_tt": slack + 2})
+            metrics = tune._metrics(Mock(result=Mock(return_value=attempt)), [("signoff",)])
+            rows.append(tune.goals.assess({"id": i, "metrics": metrics}, goal))
+        self.assertEqual(tune.goals.select(rows, goal), {"winner": 2, "pareto": [2]})
+        self.assertEqual(rows[3]["reason"], "signoff.wns=-0.054 violates min 0")
+
     def test_repeated_repair_reports_its_last_pass(self):
         from types import SimpleNamespace as NS
         from sipath.scheduler import Flow

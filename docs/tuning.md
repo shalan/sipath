@@ -30,6 +30,18 @@ objectives:
   extract.wns: max
 ```
 
+Slack depends on the step you name:
+
+| Metric | Timing |
+|---|---|
+| `place.wns`, `cts.wns`, `fill.wns` | Estimated from the placement |
+| `extract.wns` | Extracted wires, worst optimization corner |
+| `signoff.wns` | Signoff's own timing check, worst of all signoff corners |
+
+The same holds for `tns` and `whs`. `signoff.sta_wns_<corner>` gives one
+corner. Steps that only read the layout and do not check timing, such as
+`views` and `drc`, offer no slack.
+
 Grid search visits the Cartesian product in file order (last axis fastest)
 up to `max_trials`. Trials run sequentially. Each retains the design's normal
 parallelism and per-run budgets. A tuned step needs one baseline variant
