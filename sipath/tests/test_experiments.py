@@ -88,6 +88,26 @@ class ExperimentExport(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "directory"):
             self.export()
 
+    def test_staged_seed_keeps_its_origin_when_a_later_proposal_wins(self):
+        point = {"params": self.row["params"], "source": "a" * 64}
+        self.study["campaign"]["spec"].update(max_trials=3, stages=[{"through": "floorplan"}],
+                                               initial_trials=[point])
+        final = dict(self.row, id=2)
+        self.row.update(status="pruned", metrics={}, initial_source=point["source"])
+        repeat = dict(final, id=3, reused_from=2)
+        self.study["trials"].extend([final, repeat])
+        observation, = self.export()["trials"]
+        self.assertEqual(observation["trial"], 2)
+        self.assertEqual(observation["initial_source"], point["source"])
+        self.assertEqual(observation["proposal_trials"], [1, 2, 3])
+        repeat["reused_from"] = 3
+        with self.assertRaisesRegex(ValueError, "invalid reused"):
+            self.export()
+        repeat["reused_from"] = 2
+        self.row["initial_source"] = "b" * 64
+        with self.assertRaisesRegex(ValueError, "initial point"):
+            self.export()
+
     def test_retry_that_replaced_a_tuned_parameter(self):
         self.a["params"] = {"density": 0.7}
         with self.assertRaisesRegex(ValueError, "parameter"):
