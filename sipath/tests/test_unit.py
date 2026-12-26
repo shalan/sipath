@@ -1608,7 +1608,7 @@ class Layers(unittest.TestCase):
             "verdict", "convergence", "precheck_inventory"}
     MODEL = {"design", "fields", "pdk", "netlist", "lef", "heatmap", "sdc", "decks", "density"}
     FLOWS = {"designfile", "tune", "tune_space", "tune_goals", "tune_stages", "mcp_server", "__main__", "",
-             "experiments", "tradeoffs"}  # "": the package's __init__ (its public API)
+             "experiments", "tradeoffs", "refine"}  # "": the package's __init__ (its public API)
     ALIASES = {"session", "tcl", "tclquote", "nativetools"}  # = sipath.tools.openroad.*, sipath.tools.native
     FORBIDDEN = {("synth", "signoff")}  # synthesis reaches its tools through sipath.tools
 
@@ -12841,7 +12841,8 @@ class McpProtocol(unittest.TestCase):
         names = {t["name"] for t in c.rpc("tools/list")["result"]["tools"]}
         self.assertEqual(names, {"list_designs", "list_scores", "describe_step", "open_run", "run_step", "run_eco", "list_attempts",
                                  "get_outputs", "query_checkpoint", "query_heatmap", "adapt_step", "draw_checkpoint", "render_checkpoint",
-                                 "job_status", "cancel_job", "list_jobs", "fork_run", "start_tuning", "tuning_results", "close_run"})
+                                 "job_status", "cancel_job", "list_jobs", "fork_run", "start_tuning", "tuning_results", "close_run",
+                                 "diagnose_tuning", "propose_refinement"})
         self.assertIn("resources", init["result"]["capabilities"])
         self.assertEqual(c.rpc("resources/list")["result"], {"resources": []})
         err, out, _ = c.call("list_designs")
