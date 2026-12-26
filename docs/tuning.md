@@ -143,6 +143,10 @@ propose repeats under the usual observation reuse rules. The Optuna
 plugin uses its waiting queue and receives only current measurements.
 Other backends must implement `enqueue(params)` to accept initial trials.
 
+[SiPath Lab](https://github.com/shalan/sipath-lab) keeps a searchable local
+history of [exported studies](#exporting-trusted-experiments). It suggests
+initial trials from compatible ones and explains why it rejects others.
+
 ## Hard constraints and multiple objectives
 
 ```yaml
@@ -171,6 +175,41 @@ This form also works inside stages. Each metric appears once.
 is null if no trial qualifies.
 
 The tuning bounds filter measured results. They never edit the design SDC.
+
+## Plotting trade-offs
+
+```sh
+python3 -m sipath tradeoffs runs/gcd-tune
+python3 -m sipath tradeoffs runs/gcd-tune -o timing-area.svg --x extract.cell_area_um2 --y signoff.wns
+```
+
+The first command writes `tradeoffs.html` in the study's directory. Choose a
+pair of objectives or constrained metrics to compare. The table below the
+plot lists every trial with its settings, measurements, reason for rejection
+and a link to its report. The page works offline. The links work while the
+trial directories stay in the same place relative to the page. An `.svg` name
+writes one plot for a document. `--x` and `--y` accept any metric that a
+trial recorded, and tuned settings that are numbers.
+
+![Setup slack against cell area for eight GCD trials. Trial 3 is chosen, with the highest slack and the largest area.](diagrams/tuning-tradeoffs.svg)
+
+This study tuned `place.density` and `synth.abc` on the `gcd8` example with
+setup slack, cell area and power as objectives.
+
+| Mark | Meaning |
+|---|---|
+| orange diamond | the trial that the study chose |
+| filled circle | Pareto-optimal over all objectives |
+| open circle | feasible |
+| cross | rejected, with its measurements |
+| dashed line | a constraint. An arrow at the edge shows a limit outside the plot |
+| stepped line | the best trade-offs of the two plotted metrics alone |
+
+Trials with equal measurements share one mark, and its label names them.
+Trials that were pruned or failed before a measurement appear only in the
+table. A study without a feasible trial shows its rejected trials and says
+that none was chosen. The command only reads `tuning.json` and never
+changes the choice.
 
 ## Optional samplers
 
