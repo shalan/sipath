@@ -35,6 +35,39 @@ class ExperimentExport(unittest.TestCase):
         (self.root / "tuning.json").write_text(json.dumps(self.study))
         return experiments.export(self.root)
 
+    def test_completion_version_and_additive_metadata(self):
+        # Captured with the unversioned writer on 5b17ea6. This also fixes the v1 digest inputs.
+        old = dict(attempted=1, reason="exhausted", digest="eedacc6794fe1686")
+        current = tune.completion(self.study)
+        self.assertEqual(current, dict(old, version=1))
+        for record in (old, current, dict(current, metadata={"note": "future optional field"})):
+            with self.subTest(record=record):
+                self.study["completion"] = record
+                result = self.export()
+                self.assertEqual(result["schema"], "sipath.experiments/v1")
+                self.assertEqual(result["attempted"], 1)
+        # A future writer may also add a field that earlier reports lack.
+        self.study["completion"] = old
+        with patch.object(tune, "completion", return_value=dict(current, note="new")) as writer:
+            self.export()
+            writer.assert_called_once_with(self.study, version=1)
+
+    def test_completion_rejects_unknown_versions_and_incomplete_evidence(self):
+        record = tune.completion(self.study)
+        for version in (0, 2, True, 1.0, "1", None):
+            self.study["completion"] = dict(record, version=version)
+            with self.subTest(version=version), self.assertRaisesRegex(ValueError, "unsupported.*version"):
+                self.export()
+        for saved in (record, {k: v for k, v in record.items() if k != "version"}):
+            for key in ("attempted", "reason", "digest"):
+                self.study["completion"] = {k: v for k, v in saved.items() if k != key}
+                with self.subTest(key=key), self.assertRaisesRegex(ValueError, "completion record"):
+                    self.export()
+            for bad in (dict(attempted=1.0), dict(attempted=True), dict(reason="max_trials"), dict(digest="")):
+                self.study["completion"] = dict(saved, **bad)
+                with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "completion record"):
+                    self.export()
+
     def test_truncated_duplicate_has_no_missing_graph(self):
         spec = self.study["campaign"]["spec"]
         spec["backend"] = "random"

@@ -44,11 +44,14 @@ def _write(path, report):
             Path(f.name).unlink(missing_ok=True)
 
 
-def completion(report):
-    """Bind the final proposal count to this campaign and its ordered trial history."""
+def completion(report, *, version=1):
+    """Reproduce the completion evidence for a given record version."""
+    if type(version) is not int or version != 1:
+        raise ValueError(f"unsupported tuning completion record version {version!r}")
+    # Version 1 retains the original unversioned digest, including repeated proposals.
     count = len(report["trials"])
     budget = report["campaign"]["spec"]["max_trials"]
-    return dict(attempted=count, reason="max_trials" if count == budget else "exhausted",
+    return dict(version=version, attempted=count, reason="max_trials" if count == budget else "exhausted",
                 digest=fingerprint.digest([report["campaign"], report.get("backend"), report["trials"]]))
 
 
