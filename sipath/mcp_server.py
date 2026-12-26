@@ -33,6 +33,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import sys
 import threading
 import time
@@ -159,6 +160,23 @@ TOOLS = [
      "inputSchema": _obj({"job_id": {"type": "string"}, "offset": {"type": "integer", "minimum": 0},
                           "limit": {"type": "integer", "minimum": 1, "maximum": 100}}, ["job_id"]),
      "annotations": {"readOnlyHint": True}},
+    {"name": "diagnose_tuning", "description": "Evidence of a finished or stopped tuning study in a work directory: "
+     "measurements, timing and routing by attempt, failure reasons, findings of fixed rules, the parameters a "
+     "follow-up may search, and an example proposal if a rule applies. Runs no tool.",
+     "inputSchema": _obj({"workdir": {"type": "string"}}, ["workdir"]), "annotations": {"readOnlyHint": True}},
+    {"name": "propose_refinement", "description": "Submit a changed search space for a completed tuning study. Each "
+     "change names an axis (step.parameter), its new values (a list, or low, high and step), a reason, and the attempts "
+     "that support it as directory/attempt, such as trial-0003/place.0. Objectives, constraints and the budget cannot "
+     "change. The proposal is validated and logged, and starts nothing: a person accepts or rejects it with sipath refine.",
+     "inputSchema": _obj({"workdir": {"type": "string"},
+                          "proposal": _obj({"schema": {"const": "sipath.refinement/v1"}, "study": {"type": "string"},
+                                            "author": {"type": "string"},
+                                            "changes": {"type": "array", "minItems": 1, "items": _obj(
+                                                {"axis": {"type": "string"}, "values": {"type": ["array", "object"]},
+                                                 "reason": {"type": "string"},
+                                                 "evidence": {"type": "array", "minItems": 1, "items": {"type": "string"}}},
+                                                ["axis", "values", "reason", "evidence"])}},
+                                           ["schema", "study", "author", "changes"])}, ["workdir", "proposal"])},
     {"name": "job_status", "description": "State of a step, ECO or tuning job: running, done, failed or cancelled; "
      "the attempt start/end events so far; the result when done.",
      "inputSchema": _obj({"job_id": {"type": "string"}}, ["job_id"]), "annotations": {"readOnlyHint": True}},
@@ -514,6 +532,23 @@ class Server:
             out.update(winner=job["result"]["winner"], pareto=job["result"]["pareto"],
                        winner_scope=job["result"]["winner_scope"])
         return out
+
+    def diagnose_tuning(self, workdir):
+        from . import refine
+        try:
+            return refine.diagnose(workdir)
+        except (ValueError, KeyError, TypeError, OSError) as exc:
+            raise ToolError(str(exc)) from exc
+
+    def propose_refinement(self, workdir, proposal):
+        from . import refine
+        try:
+            result = refine.decide(workdir, proposal, "proposed")
+        except (ValueError, KeyError, TypeError, OSError) as exc:
+            raise ToolError(str(exc)) from exc
+        study, file = shlex.quote(str(workdir)), shlex.quote(result["file"])
+        return dict(result, next=f"A person decides: sipath refine {study} --accept {file} -o next.yaml, "
+                                 f"or sipath refine {study} --reject {file}")
 
     # ----------------------------------------------------------------- jobs
     def _job(self, run_id, kind, body, total, background, campaign=None):

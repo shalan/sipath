@@ -9,6 +9,14 @@ development snapshots. The dates below refer to merges on `main`.
 The following changes are recorded by commit until a tagged release
 includes them.
 
+- **Follow-up searches from a tuning study** — `python3 -m sipath refine
+  <study>` collects timing, routing and failure evidence with links to the
+  attempts, and proposes a changed search space from fixed rules. A person or a
+  language model can propose one from the same evidence, also over MCP. SiPath
+  checks each proposal, keeps the constraints and budget, logs the decision and
+  writes the new search file only when you accept. `tuning.json` now records a
+  digest of the design file. See
+  [the guide](docs/tuning.md#planning-a-follow-up-search).
 - **Trade-off plots** — `python3 -m sipath tradeoffs <study>` plots a tuning
   study's trials for each pair of objectives, with its constraints, the
   chosen trial and links to the reports. It writes one offline HTML page or

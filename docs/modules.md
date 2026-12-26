@@ -14,7 +14,7 @@ on any import that crosses these rules.
 | model | `design`, `fields`, `pdk`, `netlist`, `lef`, `heatmap`, `sdc`, `decks` | core, model |
 | tools | `tools/` | core, model, tools |
 | steps | `steps/` and the libraries they use (everything not listed elsewhere) | core, model, tools, steps |
-| flows | `designfile`, `tune`, `tune_space`, `tune_goals`, `tune_stages`, `experiments`, `tradeoffs`, `mcp_server`, `__main__`, the package's `__init__` | everything |
+| flows | `designfile`, `tune`, `tune_space`, `tune_goals`, `tune_stages`, `experiments`, `tradeoffs`, `refine`, `mcp_server`, `__main__`, the package's `__init__` | everything |
 
 - **Core: no tool knowledge.** The scheduler runs attempts, keeps the graph,
   scores and resumes. A checkpoint is an opaque path to it. The checkpoint
@@ -62,6 +62,7 @@ on any import that crosses these rules.
 | `convergence.py` | read-only diagnostics of a bounded search: compares the artifacts of completed branches; changes no decision |
 | `experiments.py` | exports a finished tuning study, or one run's profile, after rechecking its inputs, artifacts and measurements ([guide](tuning.md#exporting-trusted-experiments)) |
 | `tradeoffs.py` | plots a tuning study: its trials, constraints and best trade-offs, as one HTML page or an SVG ([guide](tuning.md#plotting-trade-offs)) |
+| `refine.py` | collects a tuning study's evidence, checks a proposed follow-up search space and logs the decision ([guide](tuning.md#planning-a-follow-up-search)) |
 
 ## Model
 

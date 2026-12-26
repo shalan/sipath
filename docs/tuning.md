@@ -211,6 +211,116 @@ table. A study without a feasible trial shows its rejected trials and says
 that none was chosen. The command only reads `tuning.json` and never
 changes the choice.
 
+## Planning a follow-up search
+
+```sh
+python3 -m sipath refine runs/gcd-tune
+```
+
+This collects the study's evidence in `runs/gcd-tune/refine/`. It works for
+finished and interrupted studies and runs no tool.
+
+| File | Contents |
+|---|---|
+| `diagnosis.md` | findings, trials, timing and routing by attempt, and failure reasons, with links to the attempts and their reports |
+| `diagnosis.json` | the same evidence for a program or a language model, with the parameters that a follow-up may search |
+| `proposal-rules.json` | a proposed search space, if one of the fixed rules below applies to a completed study |
+
+SiPath calls no language model. A person, a script or a model can read the
+evidence and write a proposal in the same form. Every proposal passes the
+same checks.
+
+```json
+{
+  "schema": "sipath.refinement/v1",
+  "study": "49c6ad62fd0f3d2e",
+  "author": "your name, or the model's",
+  "changes": [
+    {
+      "axis": "route_digital.iters",
+      "values": [64],
+      "reason": "Every trial with 2 iterations stopped with DRC violations.",
+      "evidence": ["trial-0001/route_digital.0", "trial-0003/route_digital.0"]
+    }
+  ]
+}
+```
+
+`study` is the digest from `diagnosis.json`. `values` takes a list, or a
+range with `low`, `high` and `step`, as in the search file. One value fixes a
+parameter. An axis that the study did not search widens the space. Axes that
+the proposal does not name stay as they were.
+
+Decide on a proposal with one of these commands.
+
+```sh
+python3 -m sipath refine runs/gcd-tune --accept proposal.json -o next.yaml --note "narrow the density"
+python3 -m sipath refine runs/gcd-tune --reject proposal.json --note "too narrow"
+```
+
+`--accept` writes a new search file and starts nothing. Run it with
+`sipath tune` in a new directory. The file keeps the objectives, constraints,
+stages, backend, seed and budget. Only you can change the budget, with
+`--max-trials`. If the chosen trial lies in the new space, it becomes the
+first trial and is measured again for comparison. It counts toward the
+budget.
+
+A proposal is refused when any of these applies.
+
+- It has other fields, such as `constraints`, `objectives` or `max_trials`.
+- The study is unfinished, is a different one, or its trials changed.
+- The design file or an input that the trials read has changed. For a study
+  made before SiPath recorded the design file, a warning asks you to check
+  that file yourself.
+- An axis is not a [tunable parameter](#tuning-an-implementation), a value is
+  outside its limits, or the change leaves the axis as it was.
+- A change has no reason, or names an attempt that the study does not have.
+- The new space holds only points that the study already tried.
+
+SiPath checks that the named attempts exist. It cannot judge whether they
+support the reason, so read them before you accept. `refine/decisions.jsonl`
+keeps each proposal that was submitted, accepted, rejected or found invalid,
+with the time, your note and the resulting search.
+
+### What the rules look for
+
+| Finding | Proposed change |
+|---|---|
+| every trial with a value failed, and no other axis explains it equally well | remove the value |
+| the best trial has a number from a list, or from a range tried in full | try values halfway to its neighbors, or one step further at an end |
+| the best trial has a number from a sampled range | keep the half of the range around it |
+| an axis changed no objective or constraint | keep one value |
+| no trial qualified, and all miss the same single bound | search around the closest trial, unless the gap is larger than the spread of all trials |
+
+A trial that ran out of its own time or attempts does not count against its
+settings. The rules look at one axis at a time and do not see interactions.
+
+### Example with the rules and with a model
+
+This study varied `place.density` and `route_digital.iters` on `gcd8`. It
+maximizes setup slack, then minimizes cell area. All three trials with 2 router
+iterations failed with 34 to 43 DRC violations. The best trial had density 0.65
+and 64 iterations. Both proposals come from the same diagnosis and were
+accepted with the original budget of 6 trials.
+
+| | Rules | Language model |
+|---|---|---|
+| `route_digital.iters` | 64 | 64 |
+| `place.density` | 0.6, 0.65, 0.7 | 0.65, 0.7, 0.75 |
+| `place.timing_driven` | not searched | on, off |
+| Reason | values around the best trial | the evidence shows the largest loss of slack at placement, where only density had been searched |
+| Trials run | 3 | 6 |
+| Chosen density | 0.7 | 0.7, timing-driven |
+| Setup slack at signoff (4.3233 ns before) | 4.3374 ns | 4.3374 ns |
+| Cell area (1,662.84 µm² before) | 1,657.84 µm² | 1,657.84 µm² |
+
+Both follow-ups measured the old best trial again with the same result and
+then chose the same point. The model's extra axis did not improve the slack.
+Placement without timing lost 0.28 to 0.57 ns at each density. With density
+0.65 it gave the smallest area, 1,637.82 µm², which is a second Pareto-optimal
+trial. The gain of 0.014 ns is small. This is one small design and does not
+show which approach is better in general.
+
 ## Optional samplers
 
 [Install the Optuna plugin](../plugins/optuna/README.md) for `backend: optuna`.
@@ -328,6 +438,8 @@ design identifiers and measurements. Review them before sharing externally.
 
 [Run the same experiment over MCP](agents.md#running-a-tuning-campaign)
 with `start_tuning`, `job_status`, `tuning_results` and `cancel_job`.
+`diagnose_tuning` and `propose_refinement` let an agent
+[suggest the next search](agents.md#suggesting-the-next-search).
 
 ## Sharing work across different candidates
 

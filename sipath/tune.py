@@ -369,7 +369,8 @@ class Campaign:
         self._observations = {}
         self._measured = {}  # endpoint -> metric names recorded by any trial so far
         rows = []
-        report = dict(campaign=self.identity, trials=rows, status="running", winner=None, warnings=self.warnings)
+        report = dict(campaign=self.identity, trials=rows, status="running", winner=None, warnings=self.warnings,
+                      design_digest=fingerprint.digest(designfile.read_file(self.design)))
         _write(target, report)
         try:
             sampler = self.sampler()
