@@ -5,6 +5,7 @@ import contextlib
 
 from ..tcl import q, tcl_parse
 
+# on the corner in __corner; with several corners, also each one's slacks
 PPA_TCL = r"""
 set __o {}
 set __b [ord::get_db_block]; set __dbu [$__b getDbUnitsPerMicron]
@@ -19,7 +20,16 @@ foreach __i [$__b getInsts] {
 set __c [$__b getCoreArea]
 set __core [expr {double([$__c dx]) * [$__c dy] / $__dbu / $__dbu}]
 lappend __o std_area $__std macro_area $__mac cells $__n core_area $__core
-lappend __o wns [sta::worst_slack -max] tns [sta::total_negative_slack -max] whs [sta::worst_slack -min]
+set __ca [::flow_corner_args $__corner]
+lappend __o wns [sta::worst_slack -max {*}$__ca] tns [sta::total_negative_slack -max {*}$__ca] whs [sta::worst_slack -min {*}$__ca]
+set __cs {}
+if {[llength $__ca]} {
+  foreach __k $::flow_corners {
+    set __ca [::flow_corner_args $__k]
+    lappend __cs [list $__k [sta::worst_slack -max {*}$__ca] [sta::worst_slack -min {*}$__ca]]
+  }
+}
+lappend __o corners $__cs
 set __cl {}
 foreach __k [all_clocks] { lappend __cl [list [get_name $__k] [get_property $__k period]] }
 lappend __o clocks $__cl
@@ -49,14 +59,14 @@ def to_file(s, path: str, cmd: str):
                  "if {$::__rc} { error $::__msg }", check=False)
 
 
-def power(s) -> str:
-    """``report_power`` output."""
-    return s.run("report_power").output
+def power(s, corner: str | None = None) -> str:
+    """``report_power`` output. A session with several corners needs ``corner``."""
+    return s.run(f"report_power -scene {q(corner)}" if corner else "report_power").output
 
 
-def ppa_values(s):
-    """Areas, cells, core, slacks and clocks (PPA_TCL), parsed."""
-    return tcl_parse(s.value(PPA_TCL))
+def ppa_values(s, corner: str):
+    """Areas, cells, core, the slacks at ``corner``, every corner's and the clocks (PPA_TCL), parsed."""
+    return tcl_parse(s.value(f"set __corner {q(corner)}\n{PPA_TCL}"))
 
 
 def evaluated_clocks(s) -> list[dict]:

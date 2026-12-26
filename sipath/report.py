@@ -215,7 +215,8 @@ def markdown(workdir: str, r: dict) -> str:
                 f"| WNS / TNS / WHS | {_fmt(tm['wns_ns'])} / {_fmt(tm['tns_ns'])} / {_fmt(tm['whs_ns'])} ns |"]
         for c in tm.get("clocks", []):
             out.append(f"| clock {c['clock']} | period {c['period_ns']} ns, achievable {c['achievable_period_ns']} ns "
-                       f"(fmax {c['fmax_mhz']} MHz), suggested period {c['suggested_period_ns']} ns |")
+                       f"(fmax {c['fmax_mhz']} MHz), suggested period {c['suggested_period_ns']} ns"
+                       + (f" for corner {c['suggested_corner']} |" if c.get("suggested_corner") else " |"))
         if pw:
             out.append(f"| power | {pw['total_w']:.3e} W (leakage {pw['leakage_w']:.3e}) |")
         if pp.get("wirelength_um"):

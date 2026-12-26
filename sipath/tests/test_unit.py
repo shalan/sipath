@@ -11701,6 +11701,55 @@ class Scheduler(unittest.TestCase):
                                  params.DECLARED.pop("my_threads_step")))
         params.check("my_threads_step", {"threads": 2})
 
+    def test_ppa_uses_one_corner_and_every_corners_parasitics(self):
+        from types import SimpleNamespace as NS
+        from sipath import steps
+        from sipath.fingerprint import file_hash
+        with tempfile.TemporaryDirectory() as td:
+            spefs = {c: os.path.join(td, c + ".spef") for c in ("ss", "tt", "ff", "ss_max")}
+            for c, path in spefs.items():
+                _write_text(path, c)
+            slack = {"ss": 3.9, "tt": 6.0, "ff": 7.0}
+            def run(corners, spefs):
+                ran = []
+                values = ("std_area 80.0 macro_area 0.0 cells 9 core_area 200.0 wns 6.0 tns 0.0 whs 0.3 corners {%s} "
+                          "clocks {{clk 10.0}}" % " ".join("{%s %s 0.5}" % (c, slack[c]) for c in corners if len(corners) > 1))
+                def tcl(script, **kw):
+                    ran.append(script)
+                    return NS(output="Total 1.0e-05 2.0e-05 3.0e-10 3.0e-05 100.0%\n", value=values, rc=0)
+                source = NS(id="extract.0", parent=None, outputs={"spef_corners": spefs},
+                            artifacts={p: file_hash(p) for p in spefs.values()})
+                pdk = NS(analysis_corners=lambda: [NS(name=c) for c in corners], typical=lambda: NS(name="tt"))
+                ctx = NS(parent=source, pdk=pdk, params={}, metrics={"wirelength_um": 9.0}, outputs={},
+                         path=lambda name: os.path.join(td, name),
+                         session=NS(run=tcl, value=lambda script: tcl(script).value))
+                steps.ppa(ctx)
+                with open(os.path.join(td, "ppa.md")) as fh:
+                    return ctx.outputs["ppa"], "\n".join(ran), fh.read()
+            res, ran, md = run(["ss", "tt", "ff"], spefs)
+            for c in ("ss", "tt", "ff"):
+                self.assertRegex(ran, r"flow_read_spef \S*%s\S* \S*%s\.spef" % (c, c))
+            self.assertNotIn("ss_max", ran)  # not an analysis corner
+            self.assertRegex(ran, r"report_power -scene \S*tt")
+            self.assertRegex(ran, r"set __corner \S*tt")
+            self.assertEqual((res["corner"], res["parasitics"]), ("tt", "extracted"))
+            clock = res["timing"]["clocks"][0]  # achievable at tt; the suggestion is one that ss can meet
+            self.assertEqual((clock["achievable_period_ns"], clock["suggested_period_ns"], clock["suggested_corner"]),
+                             (4.0, 6.41, "ss"))
+            self.assertEqual(res["timing"]["corners"]["ss"], {"wns_ns": 3.9, "whs_ns": 0.5})
+            self.assertEqual(res["power"]["total_w"], 3e-05)
+            self.assertIn("corner ss: WNS 3.9 ns, WHS 0.5 ns", md)
+            self.assertIn("suggested `create_clock -name clk -period 6.41 ...` for corner ss", md)
+            # one corner: no corner options, no list of corners
+            res, ran, md = run(["tt"], spefs)
+            self.assertNotIn("-scene", ran.replace(steps.PPA_TCL, ""))
+            self.assertNotIn("corners", res["timing"])
+            self.assertEqual(res["timing"]["clocks"][0]["suggested_period_ns"], 4.2)
+            # a corner without its SPEF is not timed without wires
+            res, ran, _ = run(["ss", "tt"], {"tt": spefs["tt"]})
+            self.assertEqual(res["parasitics"], "placement-estimate")
+            self.assertNotIn("flow_read_spef", ran)
+
     def test_report_shows_the_ppa_first_cut(self):
         ppa = {"parasitics": "global routing", "corner": "tt_nom",
                "area": {"std_cell_um2": 812.5, "macro_um2": 0.0, "cells": 140, "core_um2": 2000.0, "utilization": 0.41},
@@ -11717,7 +11766,7 @@ class Scheduler(unittest.TestCase):
             with open(os.path.join(td, "report.md")) as fh:
                 md = fh.read()
             self.assertIn("## PPA (first cut from route: global routing parasitics, corner tt_nom)", md)
-            self.assertIn("achievable 5.4 ns (fmax 185.2 MHz), suggested period 5.67 ns", md)
+            self.assertIn("achievable 5.4 ns (fmax 185.2 MHz), suggested period 5.67 ns |", md)
             self.assertIn("| wirelength (HPWL) | 9000 um |", md)
 
     def test_failure_writes_no_checkpoint_and_parent_rules(self):

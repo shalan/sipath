@@ -439,24 +439,31 @@ def ppa_summary(ctx, parasitics: str) -> dict:
     """A first cut at power, performance and area from the session's current
     parasitics: cell and macro area, utilization, WNS/TNS, the achievable clock
     period (period - WNS) and fmax, a suggested period for the next SDC
-    (achievable + ``margin``), total power and its parts, wirelength. Written
-    to ppa.json / ppa.md and into the metrics (ppa_*)."""
+    (achievable + ``margin``), total power and its parts, wirelength. Timing and
+    power are the typical corner's. With several corners, each one's slacks are
+    listed and the suggested period is for the slowest. Written to ppa.json /
+    ppa.md and into the metrics (ppa_*)."""
     import math
     s, p = ctx.session, ctx.params
-    v = report_ops.ppa_values(s)
+    typ, multi = ctx.pdk.typical().name, len(ctx.pdk.analysis_corners()) > 1
+    v = report_ops.ppa_values(s, typ)
     kv = dict(zip(v[0::2], v[1::2]))
     num = lambda x: (round(float(x), 4) if abs(float(x)) < 1e29 else None)  # noqa: E731
     wns, tns, whs = num(kv["wns"]), num(kv["tns"]), num(kv["whs"])
+    corners = {c: {"wns_ns": num(w), "whs_ns": num(h)} for c, w, h in (kv["corners"] or [])}
+    slow = min((c for c in corners if corners[c]["wns_ns"] is not None), key=lambda c: corners[c]["wns_ns"], default=None)
     clocks = []
     margin = float(p.get("margin", 0.05))
     for name, period in (kv["clocks"] or []):  # tcl_parse nests: [[name, period], ...]
         period = float(period)
         ach = period - wns if wns is not None else None
-        sug = math.ceil(ach * (1 + margin) * 100) / 100 if ach else None
+        need = period - corners[slow]["wns_ns"] if slow else ach  # a period every corner can meet
+        sug = math.ceil(need * (1 + margin) * 100) / 100 if need else None
         clocks.append({"clock": name, "period_ns": period, "achievable_period_ns": round(ach, 3) if ach else None,
                        "fmax_mhz": round(1000.0 / ach, 1) if ach and ach > 0 else None, "suggested_period_ns": sug,
-                       "sdc": f"create_clock -name {name} -period {sug} ..." if sug else None})
-    pw = report_ops.power(s)
+                       "sdc": f"create_clock -name {name} -period {sug} ..." if sug else None,
+                       **({"suggested_corner": slow} if slow else {})})
+    pw = report_ops.power(s, typ if multi else None)
     power = {}
     m = re.search(r"^Total\s+([\deE.+-]+)\s+([\deE.+-]+)\s+([\deE.+-]+)\s+([\deE.+-]+)", pw, re.M)
     if m:
@@ -467,22 +474,24 @@ def ppa_summary(ctx, parasitics: str) -> dict:
     wl_kind = "routed"
     if not wl:
         wl, wl_kind = parse_metrics(db.flow_metrics(s)).get("hpwl_um"), "HPWL"
-    res = {"parasitics": parasitics, "corner": ctx.pdk.typical().name if len(ctx.pdk.analysis_corners()) == 1 else
-           [c.name for c in ctx.pdk.analysis_corners()],
+    res = {"parasitics": parasitics, "corner": typ,
            "area": {"std_cell_um2": round(std, 1), "macro_um2": round(mac, 1), "cells": int(kv["cells"]),
                     "core_um2": round(core, 1), "utilization": round((std + mac) / core, 4) if core else None},
-           "timing": {"wns_ns": wns, "tns_ns": tns, "whs_ns": whs, "clocks": clocks},
+           "timing": {"wns_ns": wns, "tns_ns": tns, "whs_ns": whs, "clocks": clocks,
+                      **({"corners": corners} if corners else {})},
            "power": power, "wirelength_um": wl, "wirelength_kind": wl_kind}
     with open(ctx.path("ppa.json"), "w") as f:
         json.dump(res, f, indent=1)
-    lines = [f"# PPA (first cut: {parasitics} parasitics)", "",
+    lines = [f"# PPA (first cut: {parasitics} parasitics, corner {typ})", "",
              f"- area: {res['area']['std_cell_um2']} um2 in {res['area']['cells']} cells"
              + (f", macros {res['area']['macro_um2']} um2" if mac else "")
              + f"; utilization {res['area']['utilization']}",
              f"- timing: WNS {wns} ns, TNS {tns} ns, WHS {whs} ns"]
+    lines += [f"- corner {c}: WNS {v['wns_ns']} ns, WHS {v['whs_ns']} ns" for c, v in corners.items()]
     for c in clocks:
         lines.append(f"- clock {c['clock']}: period {c['period_ns']} ns, achievable {c['achievable_period_ns']} ns "
-                     f"(fmax {c['fmax_mhz']} MHz); suggested `{c['sdc']}`")
+                     f"(fmax {c['fmax_mhz']} MHz); suggested `{c['sdc']}`"
+                     + (f" for corner {slow}" if slow else ""))
     if power:
         lines.append(f"- power: total {power['total_w']:.3e} W (internal {power['internal_w']:.3e}, "
                      f"switching {power['switching_w']:.3e}, leakage {power['leakage_w']:.3e})")
