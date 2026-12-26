@@ -59,6 +59,7 @@ on any import that crosses these rules.
 | `report.py` | run reports (`report.md`, `report.html`) from `graph.json` |
 | `toolchain.py`, `toolchain.json` | the locked images and open_pdks release; a PDK tree's release |
 | `convergence.py` | read-only diagnostics of a bounded search: compares the artifacts of completed branches; changes no decision |
+| `experiments.py` | exports a finished tuning study, or one run's profile, after rechecking its inputs, artifacts and measurements ([guide](tuning.md#exporting-trusted-experiments)) |
 
 ## Model
 
