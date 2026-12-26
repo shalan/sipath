@@ -83,7 +83,14 @@ def route_digital(ctx):
         from ..route_feedback import record
         record(ctx, p["feedback_bins"], nums["drc"])
     if nums["drc"] > p.get("max_drc", 0):
-        raise RuntimeError(f"{nums['drc']} DRC violations after detailed routing (see drc.rpt)")
+        reason = f"{nums['drc']} DRC violations after detailed routing (see drc.rpt)"
+        if p.get("feedback_bins"):
+            # Only a completed detailed route refused by the DRC gate may
+            # contribute a diagnostic. No failed checkpoint is reusable.
+            ctx.outputs["route_drc_rejection"] = nums["drc"]
+            ctx.outputs["route_drc_report"] = ctx.path("drc.rpt")
+            raise LayoutRejected(reason)
+        raise RuntimeError(reason)
     _check_unrouted(ctx)
     ctx.metrics["antenna_violations"] = check_antennas(ctx)
     rounds = antenna_loop(ctx, p.get("antenna_rounds", 3) if repair_ant else 0)

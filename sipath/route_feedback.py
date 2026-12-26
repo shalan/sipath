@@ -134,10 +134,19 @@ def retry(flow, route, workdir, *, limit=6, density=70):
     settings = params_mod.resolve("route_digital", route.params, flow.pdk, flow.design)
     if route.operation != "route_digital" or not settings["detailed"]:
         raise ValueError("feedback requires a detailed route")
+    rejected = route.status == "failed"
+    if rejected:
+        count = route.outputs.get("route_drc_rejection")
+        drc = route.outputs.get("route_drc_report")
+        if (type(count) is not int or count <= settings["max_drc"] or route.checkpoint
+                or not drc or os.path.abspath(drc) not in (route.artifacts or {})
+                or not (route.error or "").startswith("LayoutRejected:")):
+            raise ValueError("feedback needs a completed detailed route rejected by the DRC gate")
     chain = []
     a = route
     while a is not None:
-        if (not any(a is t for t in flow.attempts) or a.status not in ("selected", "kept")
+        allowed = ("failed",) if a is route and rejected else ("selected", "kept")
+        if (not any(a is t for t in flow.attempts) or a.status not in allowed
                 or not a.input_digest or a.input_digest != flow.inputs["digest"]):
             raise ValueError("feedback needs a selected route from this run")
         if problem := artifacts_changed(a):
@@ -163,11 +172,19 @@ def retry(flow, route, workdir, *, limit=6, density=70):
     from . import steps
     operations = {"place": steps.place, "cts": steps.cts, "route_analog": steps.route_analog,
                   "route_digital": steps.route_digital}
+    if rejected:
+        for original in chain:
+            if original.fingerprint != flow._attempt_fp(original.step, original.params, original.parent,
+                                                        operations[original.operation]):
+                raise ValueError("feedback replay parameters or implementation changed")
+        if not any(tile["drc"] for tile in report["tiles"]):
+            raise ValueError("no in-core DRC markers on the rejected route")
     branch = flow.fork(a.parent, workdir)
     try:
         # This describes the fork. The actual intervention is fingerprinted in place.params.
         branch.provenance["forked_from"]["route_feedback"] = dict(
-            source=route.id, fingerprint=route.fingerprint, report=path, blockages=additions)
+            source=route.id, fingerprint=route.fingerprint, report=path, blockages=additions,
+            source_status=route.status, rejected_drc=route.outputs.get("route_drc_rejection"))
         parent = branch.head
         for original in reversed(chain):
             params = dict(original.params)

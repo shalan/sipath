@@ -37,6 +37,46 @@ class LiveRtl(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "files differ"):
             route_feedback.retry(flow, route, dst)
 
+    def test_drc_rejected_feedback(self):
+        from sipath import designfile, route_feedback
+        from sipath.scheduler import StepFailed
+        wd, dst = _workdir("failed_source"), _workdir("failed_retry")
+        if not KEEP:
+            self.addCleanup(_rmtree, wd)
+            self.addCleanup(_rmtree, dst)
+        design, steps = designfile.load(os.path.join(os.path.dirname(__file__), "..", "examples", "gcd8.yaml"))
+        steps = steps[:next(i for i, item in enumerate(steps) if item["step"] == "route_digital") + 1]
+        settings = dict(feedback_bins=8, iters=1, max_drc=0, max_antenna=0)
+        steps[-1]["variants"] = [settings]
+        flow, items, cfg = designfile.prepare(design, wd, RUNNER, flow_steps=steps)
+        self.addCleanup(flow.close)
+        with self.assertRaisesRegex(StepFailed, "DRC violations"):
+            designfile.run_items(flow, items, cfg)
+        route = flow.steps["route_digital"].attempts[-1]
+        self.assertIsNone(route.checkpoint)
+        self.assertGreater(route.outputs["route_drc_rejection"], 0)
+        before = _read_json(os.path.join(wd, "graph.json"))
+        try:
+            trial = route_feedback.retry(flow, route, dst, limit=2)
+        except StepFailed as exc:
+            # One router iteration usually fails again under max_drc=0.
+            self.assertIn("DRC violations", str(exc))
+        else:
+            self.assertIsNotNone(trial)
+            trial.close()
+        fork = _read_json(os.path.join(dst, "graph.json"))
+        self.assertEqual(fork["provenance"]["forked_from"]["route_feedback"]["source_status"], "failed")
+        self.assertEqual(fork["attempts"][-1]["params"], settings)
+        self.assertEqual(before, _read_json(os.path.join(wd, "graph.json")))
+        route.params["max_antenna"] = 1
+        with self.assertRaisesRegex(ValueError, "parameters"):
+            route_feedback.retry(flow, route, dst)
+        route.params["max_antenna"] = 0
+        with open(route.outputs["route_feedback"], "a") as out:
+            out.write(" ")
+        with self.assertRaisesRegex(ValueError, "files differ"):
+            route_feedback.retry(flow, route, dst)
+
     def test_gcd8_ordered_edges(self):
         from sipath import designfile
         from sipath.harness import parse_def_pins

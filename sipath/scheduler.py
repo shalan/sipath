@@ -1842,7 +1842,8 @@ class Flow:
                     session.close()
                 except Exception as e:  # recorded, not hidden
                     a.outputs["close_error"] = f"{type(e).__name__}: {e}"
-            if a.status == "ok":  # after its process closed: nothing writes its files any more
+            if a.status == "ok" or (a.status == "failed" and a.outputs.get("route_drc_rejection")):
+                # A rejected detailed route can supply checked diagnostics, never a checkpoint.
                 a.artifacts = artifact_digests(a)
                 if a.input_digest != self._measured_input_digest():
                     a.input_digest = None  # the attempt spanned an edit; a fork cannot certify what it saw

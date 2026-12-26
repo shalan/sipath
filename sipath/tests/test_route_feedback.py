@@ -28,6 +28,21 @@ END NETS"""
         with self.assertRaises(ValueError):
             list(feedback._vias(["NETS 1 ;"], 100))
 
+    def test_reject_incomplete_diagnostics_and_non_drc_failures(self):
+        from unittest.mock import patch
+        route = SimpleNamespace(status="failed", operation="route_digital", params={}, checkpoint=None,
+                                error="LayoutRejected: refused", artifacts={"/drc.rpt": "hash"},
+                                outputs={"route_drc_rejection": 2, "route_drc_report": "/drc.rpt"})
+        flow = SimpleNamespace(pdk=None, design=None, attempts=[route], inputs={"digest": "abc"})
+        with patch.object(feedback.params_mod, "resolve", return_value={"detailed": True, "max_drc": 0}):
+            for change in (dict(error="RuntimeError: tool died"), dict(artifacts=None), dict(outputs={}),
+                           dict(checkpoint="discarded.odb")):
+                with self.subTest(change=change), self.assertRaisesRegex(ValueError, "DRC gate"):
+                    feedback.retry(flow, SimpleNamespace(**{**vars(route), **change}), "unused")
+            route.input_digest = "old"
+            with self.assertRaisesRegex(ValueError, "this run"):
+                feedback.retry(flow, route, "unused")
+
     def test_caps_covered_and_stale(self):
         placement = SimpleNamespace(metrics={"cell_area_um2": 50, "std_util": 0.50}, params={})
         core = [0, 0, 10, 10]
