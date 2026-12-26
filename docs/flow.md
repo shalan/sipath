@@ -699,6 +699,63 @@ routes without violations. Over eight starting placements its setup slack
 after routing changed by −235 to +227 ps with `limit=2` (+15 ps on average),
 and by −261 to +284 ps with two random tiles instead (+27 ps).
 
+### Compare placement retries before continuing
+
+Use `route_feedback.compare` to minimize remaining DRC violations with
+a fixed retry budget. Keep the source flow open and pass the selected
+route or a completed route rejected by the DRC gate. For example, in the
+Python example above, replace the call to `retry` and the handling of
+`trial` with this code inside the `try` block.
+
+```python
+route = baseline.steps["route_digital"].attempts[-1]
+result = route_feedback.compare(baseline, route, "runs/comparison",
+                                limit=2, density=70, max_trials=3)
+print(result["winner"], result["trials"])
+```
+
+Use a fresh directory outside the source run. Each trial repeats the
+work from placement through detailed routing in a separate fork. The
+original router iteration count, DRC and antenna limits stay in force.
+`max_trials` limits the number of forks to 1–3 (default 2). The comparison
+tries these changes in order, skipping duplicates.
+
+- `fixed` uses the same tile set and density cap as `retry`.
+- `focused` caps only the highest-ranked eligible tile.
+- `gentle` keeps the full tile set and moves the cap halfway towards
+  100%, rounded down.
+
+The comparison closes the forks and writes `comparison.json`. A clean
+route needs no trials. A trial must complete detailed routing with all nets
+routed, meet the original limits, have finite extracted setup and hold
+slack, and strictly reduce the DRC count. Against a passing baseline it
+must also preserve or improve antenna count and both slacks. The lowest
+eligible DRC count wins, with earlier trials winning ties.
+
+`winner` is the winning subdirectory name or `baseline` when the original
+passes and no trial improves it. A DRC-rejected source has no final
+timing or antenna result to compare. If none of its retries qualifies,
+`winner` is `None`. A smaller violation count alone cannot rescue a
+rejected route. The decision applies only to `route_digital`. Continue
+with extraction and signoff before drawing conclusions about final quality.
+
+A short SKY130 `gcd8` experiment shows why slack matters. All four routes used
+`place.density=0.50`, `feedback_bins=8`, one detailed routing iteration,
+`max_antenna=0`, and a diagnostic `max_drc=40` throughout. The comparison
+used `limit=2`, `density=55` and `max_trials=3`.
+
+| Route | DRC | Extracted setup (ns) | Extracted hold (ns) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Baseline | 40 | +4.084 | +0.124 | Original |
+| Fixed, 55% | 19 | +3.900 | +0.172 | Lost setup slack |
+| Focused, 55% | 56 | — | — | Failed DRC gate |
+| Gentle, 77% | 20 | +4.461 | +0.146 | Selected |
+
+The high DRC limit let the router reach extraction for this comparison.
+All four layouts still had violations. Keep the normal zero-DRC policy
+for implementation. The [UART experiment](benchmarks.md#placement-feedback-on-a-dense-uart)
+compares full routes and random controls.
+
 ## Adaptive rounds
 - A flow item's `adapt: {rounds: N, ...}` turns what a step's selected
   attempt measured into new attempts of the same step. Each round asks the

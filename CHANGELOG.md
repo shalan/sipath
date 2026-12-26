@@ -77,7 +77,9 @@ includes them.
   [repeats the placement](docs/flow.md#retrying-placement-with-detailed-route-feedback)
   in a fork, with partial blockages on the worst tiles. This is experimental
   and available only from Python. On `gcd8` it did not do better than
-  blockages on random tiles.
+  blockages on random tiles. [`route_feedback.compare`](docs/flow.md#compare-placement-retries-before-continuing)
+  can try up to three interventions, retaining a passing source unless a
+  retry lowers DRC without worse antenna count or extracted timing.
 - **IHP transistor-layer fill** — The Activ and GatPoly filler no longer
   always starts its raster at (0, 0). It uses KLayout's `auto_origin` where
   that fits more squares. Small dies that missed the 35% Activ minimum

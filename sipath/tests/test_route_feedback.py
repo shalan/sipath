@@ -1,5 +1,9 @@
 """Detailed-route feedback without tool or PDK dependencies."""
+import json
+from pathlib import Path
+import tempfile
 from types import SimpleNamespace
+from unittest.mock import Mock, patch
 import unittest
 
 from sipath import route_feedback as feedback
@@ -29,7 +33,6 @@ END NETS"""
             list(feedback._vias(["NETS 1 ;"], 100))
 
     def test_reject_incomplete_diagnostics_and_non_drc_failures(self):
-        from unittest.mock import patch
         route = SimpleNamespace(status="failed", operation="route_digital", params={}, checkpoint=None,
                                 error="LayoutRejected: refused", artifacts={"/drc.rpt": "hash"},
                                 outputs={"route_drc_rejection": 2, "route_drc_report": "/drc.rpt"})
@@ -42,6 +45,71 @@ END NETS"""
             route.input_digest = "old"
             with self.assertRaisesRegex(ValueError, "this run"):
                 feedback.retry(flow, route, "unused")
+
+    def test_bounded_alternatives(self):
+        fixed = [dict(box=[i, 0, i + 1, 1], max_density=60) for i in range(2)]
+        proposals = dict(feedback._alternatives(fixed))
+        self.assertEqual(list(proposals), ["fixed", "focused", "gentle"])
+        self.assertEqual(proposals["focused"], fixed[:1])
+        self.assertEqual([b["max_density"] for b in proposals["gentle"]], [80, 80])
+        self.assertEqual(fixed[0]["max_density"], 60)
+        self.assertEqual(len(list(feedback._alternatives([dict(fixed[0], max_density=99)]))), 1)
+        self.assertFalse(list(feedback._alternatives([])))
+        for bad in (True, 1.5, 0, 4):
+            with self.assertRaisesRegex(ValueError, "max_trials"):
+                feedback.compare(None, None, "unused", max_trials=bad)
+
+    def test_route_evidence(self):
+        settings = dict(max_drc=4, max_antenna=0)
+        metrics = dict(drc=4, antenna_violations=0, unrouted_nets=0, parasitics="rcx", wns=1.2, whs=.2)
+        route = SimpleNamespace(status="selected", operation="route_digital", metrics=metrics)
+        self.assertEqual(feedback._measure(route, settings)["drc"], 4)
+        for change in (dict(drc=True), dict(drc=-1), dict(drc=5), dict(antenna_violations=1),
+                       dict(unrouted_nets=1), dict(parasitics="placement"), dict(wns=float("nan")), dict(whs=None)):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                feedback._measure(SimpleNamespace(**{**vars(route), "metrics": {**metrics, **change}}), settings)
+
+    def test_keep_baseline_or_decline_failed_routes(self):
+        base = dict(drc=4, antenna_violations=1, wns=0.2, whs=0.1)
+        accepted = dict(base, eligible=True)
+        for change in (dict(drc=5), {}, dict(drc=3, wns=0.19999), dict(drc=2, whs=0.09),
+                       dict(drc=1, antenna_violations=2), dict(drc=0, error="failed")):
+            with self.subTest(change=change):
+                self.assertEqual(feedback._choice(accepted, [dict(base, name="test", **change)]), "baseline")
+        trials = [dict(base, name=name, drc=n) for name, n in (("fixed", 3), ("focused", 1), ("gentle", 1))]
+        self.assertEqual(feedback._choice(accepted, trials), "focused")
+        self.assertEqual(trials[1]["reason"], "selected")
+        rejected = dict(eligible=False, drc=40)
+        self.assertIsNone(feedback._choice(rejected, [dict(name="fixed", drc=10, error="failed")]))
+        self.assertEqual(feedback._choice(rejected, [dict(base, name="fixed")]), "fixed")
+
+    def test_compare_closes_forks_and_propagates_resource_stops(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            flow = Mock(workdir=str(Path(tmp) / "source"))
+            route = SimpleNamespace(id="route.0", status="failed", parent=object(), fingerprint="abc", artifacts={},
+                                    outputs={"route_drc_rejection": 40})
+            branch = flow.fork.return_value
+            branch.attempts = [SimpleNamespace(outputs={"route_drc_rejection": 22})]
+            boxes = [dict(max_density=70, box=[0, 0, 1, 1])]
+            plan = ([route], [], boxes, dict(max_drc=0, max_antenna=0, iters=1))
+            with patch.object(feedback, "_prepare", return_value=plan), patch.object(feedback, "_replay") as replay:
+                dest = Path(tmp) / "out"
+                replay.side_effect = feedback.StepFailed("DRC rejection")
+                result = feedback.compare(flow, route, dest, max_trials=1)
+                self.assertEqual(json.loads((dest / "comparison.json").read_text()), result)
+                self.assertEqual(result["trials"][0]["drc"], 22)
+                self.assertIsNone(result["winner"])
+                branch.close.assert_called_once()
+                with self.assertRaises(FileExistsError):
+                    feedback.compare(flow, route, dest)
+                with self.assertRaisesRegex(ValueError, "outside"):
+                    feedback.compare(flow, route, Path(flow.workdir) / "child")
+                for stop in (feedback.StepCancelled, feedback.BudgetExceeded):
+                    replay.side_effect = stop("stop")
+                    with self.assertRaises(stop):
+                        feedback.compare(flow, route, Path(tmp) / stop.__name__)
+                self.assertEqual(branch.close.call_count, 3)
+                self.assertEqual(replay.call_count, 3)
 
     def test_caps_covered_and_stale(self):
         placement = SimpleNamespace(metrics={"cell_area_um2": 50, "std_util": 0.50}, params={})
