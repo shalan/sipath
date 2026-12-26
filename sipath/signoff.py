@@ -1523,7 +1523,7 @@ def run(ctx) -> dict:
     if "timing" in summary:
         st = summary["timing"]
         for c, v in st["corners"].items():
-            m[f"sta_wns_{c}"], m[f"sta_whs_{c}"] = v["wns"], v["whs"]
+            m[f"sta_wns_{c}"], m[f"sta_tns_{c}"], m[f"sta_whs_{c}"] = v["wns"], v["tns"], v["whs"]
         m["sta_drv_clean"] = st["drv_clean"]
         m["sta_drv_excluded"] = st.get("drv_excluded")
         m["unannotated_loaded"] = len(st["unannotated_loaded"])

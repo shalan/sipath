@@ -2701,8 +2701,7 @@ class LiveRouteSearchMacro(unittest.TestCase):
         # Exporting views and resuming must preserve the actual STA values, including non-worst corners.
         corners = _read_json(f.result("signoff").outputs["signoff"])["timing"]["corners"]
         metrics = _read_json(os.path.join(f.workdir, "metrics.json"))
-        for kind, key in (("setup", "wns"), ("hold", "whs")):
-            base = f"timing__{kind}__ws"
+        for base, key in (("timing__setup__ws", "wns"), ("timing__setup__tns", "tns"), ("timing__hold__ws", "whs")):
             self.assertEqual(metrics[base], min(row[key] for row in corners.values()))
             for corner, row in corners.items():
                 self.assertEqual(metrics[f"{base}__corner:{corner}"], row[key])

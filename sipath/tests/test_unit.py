@@ -5228,6 +5228,40 @@ class Metrics2(unittest.TestCase):
         self.assertNotIn("timing__setup__ws__corner:ss", m)
         self.assertEqual(m["timing__hold__ws"], 0.1)  # no hold STA was recorded
 
+    def test_extracted_timing_survives_checks_without_sta(self):
+        from sipath import report
+        extract = {"id": "x", "step": "extract", "metrics": {
+            "parasitics": "rcx", "wns": -0.2, "tns": -0.5, "whs": 0.1, "wns_ss": -0.2, "wns_tt": 0.4, "whs_ss": 0.1}}
+        estimate = {"parasitics": "placement", "wns": 0.3, "tns": 0.0, "whs": 0.2, "wns_ss": 0.3, "wns_ff": 0.9}
+        drc = {"id": "d", "step": "drc", "parent": "x", "outputs": {"check_only": "drc"}, "metrics": estimate}
+        fill = {"id": "f", "step": "fill", "parent": "d", "metrics": estimate}
+        m = report.metrics2({"head": "d", "attempts": [extract, drc]})
+        self.assertEqual({k: v for k, v in m.items() if k.startswith("timing__")},
+                         {"timing__setup__ws": -0.2, "timing__setup__tns": -0.5, "timing__hold__ws": 0.1,
+                          "timing__setup__ws__corner:ss": -0.2, "timing__setup__ws__corner:tt": 0.4,
+                          "timing__hold__ws__corner:ss": 0.1})
+        self.assertEqual(m["drc__timing__setup__ws"], 0.3)  # the estimate keeps its prefix
+        m = report.metrics2({"head": "f", "attempts": [extract, drc, fill]})  # an edit: only the estimate is left
+        self.assertEqual((m["timing__setup__ws"], m["timing__setup__tns"]), (0.3, 0.0))
+
+    def test_signoff_total_slack_and_corners_outlast_later_analyses(self):
+        from sipath import report
+        extract = {"id": "x", "step": "extract", "metrics": {"parasitics": "rcx", "wns": 0.1, "tns": 0.0, "whs": 0.1}}
+        ppa = {"id": "p", "step": "ppa", "parent": "s", "metrics": {
+            "parasitics": "rcx", "wns": 0.8, "tns": 0.0, "whs": 0.3, "wns_tt": 0.8}}
+        for sta, tns in (({"sta_wns_ss": -0.2, "sta_wns_tt": 0.4, "sta_tns_ss": -0.7, "sta_tns_tt": 0.0}, -0.7),
+                         ({"sta_wns_ss": -0.2, "sta_wns_tt": 0.4}, None),  # recorded before signoff kept it
+                         ({"sta_wns_ss": 0.2, "sta_wns_tt": 0.4}, 0.0)):
+            with self.subTest(sta=sta):
+                signoff = {"id": "s", "step": "signoff", "parent": "x", "outputs": {"check_only": "signoff"},
+                           "metrics": dict(sta, sta_whs_ss=0.05, parasitics="placement", wns=0.5, tns=0.0, whs=0.6)}
+                m = report.metrics2({"head": "p", "attempts": [extract, signoff, ppa]})
+                for prefix in ("", "finish__"):
+                    self.assertEqual(m[prefix + "timing__setup__ws"], sta["sta_wns_ss"])
+                    self.assertEqual(m[prefix + "timing__hold__ws"], 0.05)
+                    self.assertEqual(m.get(prefix + "timing__setup__tns"), tns)
+                    self.assertEqual(m.get(prefix + "timing__setup__tns__corner:ss"), tns)
+
 
 class SdcDependencies(unittest.TestCase):
     """What a resume must hash for a constraints script, and when it cannot tell (sipath.sdc.dependencies)."""

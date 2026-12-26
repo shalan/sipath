@@ -535,11 +535,14 @@ evidence without rerunning the tools or rewriting `graph.json`.
   per ORFS stage (synth, floorplan, detailedplace, cts, globalroute,
   detailedroute, finish), then the final values without a stage prefix.
   Synthesis estimates keep their prefix.
-  For setup and hold, the latest static timing analysis on the selected
-  layout supplies the corner values and their minimum. Read-only steps
-  such as `views` keep their own estimates under their stage prefix.
-  A layout change invalidates earlier signoff slack. If a new analysis
-  reports no finite slack for a check, the summary omits that value.
+  For setup and hold, the latest signoff timing check on the selected
+  layout supplies the corner values and their minimum. Without one, the
+  extraction does. Read-only steps such as `drc` and `views` keep their
+  own placement estimates under their stage prefix. A layout change
+  invalidates earlier measurements. If a new analysis reports no finite
+  slack for a check, the summary omits that value. It also omits total
+  negative slack for a failed setup check in runs recorded before signoff
+  kept that number.
   Run `python3 -m sipath report runs/gcd8-search` to regenerate reports
   and metrics for an existing search without rerunning implementation.
   Examples: `cts__timing__setup__ws`, `timing__setup__ws__corner:ss_max`,
