@@ -100,6 +100,7 @@ on any import that crosses these rules.
 | `analog.py`, `shield.py` | analog freeze, restore and coupling report; shields, guard and keep-away |
 | `datapath.py`, `congestion.py`, `minarea.py` | structured placement and re-abut; congestion reports; post-route minimum-area safety net |
 | `eco.py`, `equiv.py`, `liberty.py`, `wires.py` | ECOs and post-route repair; structural equivalence on Liberty functions; Liberty models; wire re-encoding and restore after RCX |
+| `repair_guard.py` | the opt-in `guard_repair` rule: extracted timing and electrical limits before and after a post-route repair, and the return to its parent |
 | `signoff.py`, `lvs_full.py`, `precheck.py`, `klayout/` | signoff checks; full-device LVS; ChipFoundry's cf-precheck; GDS stream-out, chip check, seal ring and XOR scripts |
 | `macro_export.py`, `timing_views.py` | publishing a verified hard-macro directory in one operation (`harden`); checks of the per-corner Liberty timing models the `views` step writes |
 | `harness.py`, `harnesses/`, `templates.py`, `templates/` | frames (OpenFrame, Caravel) and their pinned sources; design templates |

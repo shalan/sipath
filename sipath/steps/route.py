@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 
 from .. import analog
+from ..scheduler import LayoutRejected
 from ..tools.openroad import heatmap as heatmaps
 from ..tools.openroad.ops import place as place_ops, route as route_ops
 from .common import _check_unrouted, _drt_numbers, _global_route, _timing_gate, antenna_loop, antenna_release, check_antennas, check_placement, insert_fillers, min_area_repair, ppa_summary, reconnect_supplies, reports, run_rcx
@@ -122,9 +123,25 @@ def route_repair(ctx):
     route_ops.set_routing_layers(s, ctx.design, ctx.pdk)
     route_ops.set_extension(s, ctx.design.global_routing)
     run_rcx(ctx, ctx.path("route_rcx.spef"), tag="repair_rcx")
+    if p.get("guard_repair") and p.get("rounds", 2):
+        from ..repair_guard import guarded
+        guarded(ctx, lambda: _repair(ctx))
+    else:
+        _repair(ctx)
+    _timing_gate(ctx)
+    if targets:
+        route_ops.verify_rules(s, targets)
+        ctx.outputs["digital_rule_targets"] = targets
+    reports(ctx, "repair")
+    reconnect_supplies(ctx)  # cells added by this step on the supply nets
+
+
+def _repair(ctx):
     from ..eco import post_route_repair
-    ctx.outputs["post_route_repair"] = post_route_repair(ctx, p.get("rounds", 2), p.get("max_patch_nets"),
-                                                         p.get("drv_sizing", True), p.get("setup_repair", True))
+    s, p = ctx.session, ctx.params
+    ctx.outputs["post_route_repair"] = post_route_repair(
+        ctx, p.get("rounds", 2), p.get("max_patch_nets"), p.get("drv_sizing", True),
+        p.get("setup_repair", True), guarded=p.get("guard_repair", False))
     if ctx.attempt.retry_reason and (p.get("rounds", 2) == 0 or p.get("setup_repair", True) is False):
         # a retry without (setup) repair says why
         ctx.outputs["post_route_repair"]["skipped_because"] = f"{ctx.attempt.retry_of}: {ctx.attempt.retry_reason}"
@@ -139,13 +156,7 @@ def route_repair(ctx):
     if frozen and analog.signature(s, frozen) != before:
         raise RuntimeError("antenna repair modified frozen analog nets")
     if repair_ant and ctx.metrics["antenna_violations"] > p.get("max_antenna", 0):
-        raise RuntimeError(f"{ctx.metrics['antenna_violations']} antenna violations after post-route repair")
+        raise LayoutRejected(f"{ctx.metrics['antenna_violations']} antenna violations after post-route repair")
     min_area_repair(ctx, "repair")
     insert_fillers(ctx, p.get("fillers"))
     check_placement(ctx)
-    _timing_gate(ctx)
-    if targets:
-        route_ops.verify_rules(s, targets)
-        ctx.outputs["digital_rule_targets"] = targets
-    reports(ctx, "repair")
-    reconnect_supplies(ctx)  # cells added by this step on the supply nets
