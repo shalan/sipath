@@ -8,7 +8,7 @@ import math
 from pathlib import Path
 from types import SimpleNamespace
 
-from . import fingerprint, tune, tune_goals, verdict
+from . import fingerprint, tune, tune_goals, tune_space, verdict
 from .scheduler import run_chain
 
 
@@ -117,6 +117,25 @@ def _trial(row, graph, identity, goals):
     return item
 
 
+def _check_completion(study):
+    """Check proposal accounting before collapsing rows that share a graph."""
+    spec = study["campaign"]["spec"]
+    limit, count = spec["max_trials"], len(study["trials"])
+    _require(type(limit) is int and 0 < count <= limit, "invalid trial count or budget")
+    if "completion" in study:
+        saved = study["completion"]
+        _require(isinstance(saved, dict) and type(saved.get("attempted")) is int
+                 and saved == tune.completion(study), "trial history differs from the completion record")
+    backend = spec.get("backend", "grid")
+    _require(study.get("backend", {}).get("name", backend) == backend, "inconsistent study backend")
+    if backend == "grid":
+        _require(count == min(limit, tune_space.grid_size(spec["space"])), "incomplete grid trial history")
+    elif backend == "random":
+        _require(count == limit, "incomplete random trial history")
+    elif count < limit and "completion" not in study:
+        raise ValueError("unknown final trial count for this plugin study. Run sipath tune --resume before export")
+
+
 def _originals(study):
     """The row that describes each trial graph, by the number of its directory. In a staged study a repeated point
     goes on in the directory of the trial that measured it first, and may be the one promoted there."""
@@ -165,6 +184,7 @@ def export(workdir, *, target=False):
         return dict(schema="sipath.profile/v1", profile=profile(graph))
     study, study_id = _load(root / "tuning.json")
     _require(study["status"] == "completed", "study is incomplete")
+    _check_completion(study)
     spec = study["campaign"]["spec"]
     names = {k.rpartition(".")[0] for k in study["campaign"]["priorities"]}
     names.update(k.rpartition(".")[0] for k in spec.get("constraints", {}))

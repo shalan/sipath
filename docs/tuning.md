@@ -277,6 +277,19 @@ python -m sipath.experiments --profile runs/gcd-tune/trial-0001 > profile.json
 ```
 
 The offline exporter accepts completed studies from a trusted worker.
+A completed `tuning.json` records the number of proposals in
+`completion.attempted`, the reason sampling ended (`max_trials` or
+`exhausted`) and a digest of the campaign, sampler and ordered trials.
+Export checks this record before combining repeated measurements.
+Dropping the last row invalidates it even if that row reused a graph.
+
+For both current and older reports, a random search must reach its budget.
+A grid may end sooner when it visits every point. Initial points move to
+the front of that same grid and count once. An older plugin report below
+budget has no evidence of sampler exhaustion. Run `sipath tune` with
+the original arguments and `--resume` to replay the study and publish
+the completion record. The replay can rerun steps if inputs changed.
+
 `sipath.experiments/v1` records study and graph identities, trial parameters,
 declared objectives and bounds, selected metric producers, verification
 status and a design profile. Each point that reused an earlier measurement

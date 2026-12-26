@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from sipath import experiments, fingerprint
+from sipath import experiments, fingerprint, tune
 
 
 class ExperimentExport(unittest.TestCase):
@@ -26,13 +26,63 @@ class ExperimentExport(unittest.TestCase):
         self.row = dict(status="feasible", id=1, params={"place.density": 0.5}, directory="trial-0001",
                         metrics={"place.hpwl_um": 55})
         self.study = dict(status="completed", trials=[self.row],
-                          campaign=dict(spec=dict(objectives={"place.hpwl_um": "min"}, max_trials=2),
+                          campaign=dict(spec=dict(objectives={"place.hpwl_um": "min"}, max_trials=2,
+                                                  space={"place.density": [0.5]}),
                                         priorities=["place.hpwl_um"]))
 
     def export(self):
         (self.run / "graph.json").write_text(json.dumps(self.graph))
         (self.root / "tuning.json").write_text(json.dumps(self.study))
         return experiments.export(self.root)
+
+    def test_truncated_duplicate_has_no_missing_graph(self):
+        spec = self.study["campaign"]["spec"]
+        spec["backend"] = "random"
+        self.study["trials"].append(dict(self.row, id=2, reused_from=1))
+        saved = self.study["completion"] = tune.completion(self.study)
+        result = self.export()
+        self.assertEqual((result["attempted"], len(result["trials"])), (2, 1))
+        self.study["trials"].pop()
+        for completion in (saved, dict(saved, attempted=1), None):
+            self.study["completion"] = completion
+            with self.assertRaisesRegex(ValueError, "completion record"):
+                self.export()
+        # Even without a completion record the built-in samplers have known lengths.
+        del self.study["completion"]
+        with self.assertRaisesRegex(ValueError, "random trial history"):
+            self.export()
+
+    def test_grid_exhaustion_and_truncated_legacy_studies(self):
+        spec = self.study["campaign"]["spec"]
+        self.assertEqual(self.export()["attempted"], 1)  # one possible point, budget two
+        spec["space"].update({"place.seed": dict(low=1, high=3),
+                              "place.density": dict(low=0.5, high=0.8, step=0.1)})
+        spec["max_trials"] = 100
+        self.assertEqual(tune.space.grid_size(spec["space"]), 12)
+        with self.assertRaisesRegex(ValueError, "grid trial history"):
+            self.export()
+        self.study["completion"] = tune.completion(self.study)
+        with self.assertRaisesRegex(ValueError, "grid trial history"):
+            self.export()
+        spec["space"] = {"place.density": [0.5, 0.6]}
+        spec["max_trials"] = 1
+        del self.study["completion"]
+        self.assertEqual(self.export()["attempted"], 1)  # budget binds first
+
+    def test_plugin_exhaustion_requires_evidence(self):
+        self.study["campaign"]["spec"]["backend"] = "plugin"
+        with self.assertRaisesRegex(ValueError, "resume"):
+            self.export()
+        record = self.study["completion"] = tune.completion(self.study)
+        self.assertEqual(self.export()["attempted"], 1)
+        for bad in (dict(record, attempted=True), dict(record, reason="max_trials"), dict(record, digest="")):
+            self.study["completion"] = bad
+            with self.assertRaisesRegex(ValueError, "completion record"):
+                self.export()
+        self.study["completion"] = record
+        self.row["status"] = "pruned"
+        with self.assertRaisesRegex(ValueError, "completion record"):
+            self.export()
 
     def test_missing_signoff_does_not_become_verified(self):
         self.assertEqual(self.export()["trials"][0]["status"], "unverified")
@@ -80,7 +130,7 @@ class ExperimentExport(unittest.TestCase):
         self.a.update(operation="signoff", metrics={"wns": 50, "sta_wns_ss": -0.5, "sta_wns_tt": 0.2})
         campaign = self.study["campaign"]
         campaign.update(priorities=["place.wns"])
-        campaign["spec"]["objectives"] = {"place.wns": "max"}
+        campaign["spec"].update(objectives={"place.wns": "max"}, backend="random")
         self.row["metrics"] = {"place.wns": -0.5}
         self.study["trials"].append(dict(self.row, id=2, reused_from=1))
         with patch.object(experiments.verdict, "verify", return_value={
@@ -91,6 +141,7 @@ class ExperimentExport(unittest.TestCase):
             self.assertNotIn(str(self.root), json.dumps(result))
         self.row["status"] = "failed"
         self.study["trials"].pop()  # failed trials are not reused
+        campaign["spec"]["max_trials"] = 1
         item = self.export()["trials"][0]
         self.assertEqual(item["status"], "failed")
         self.assertEqual(item["metrics"], {})
@@ -100,7 +151,7 @@ class ExperimentExport(unittest.TestCase):
         self.row.update(status="pruned", metrics={})
         final = dict(self.row, id=2, status="feasible", metrics={"place.hpwl_um": 55})
         self.study["trials"] += [final, dict(self.row, id=3)]
-        self.study["campaign"]["spec"].update(max_trials=3, stages=[{"through": "floorplan"}])
+        self.study["campaign"]["spec"].update(max_trials=3, backend="random", stages=[{"through": "floorplan"}])
         result = self.export()
         self.assertEqual([(t["trial"], t["metrics"]) for t in result["trials"]], [(2, {"place.hpwl_um": 55})])
         self.assertEqual(result["attempted"], 3)
@@ -114,7 +165,7 @@ class ExperimentExport(unittest.TestCase):
 
     def test_staged_seed_keeps_its_origin_when_a_later_proposal_wins(self):
         point = {"params": self.row["params"], "source": "a" * 64}
-        self.study["campaign"]["spec"].update(max_trials=3, stages=[{"through": "floorplan"}],
+        self.study["campaign"]["spec"].update(max_trials=3, backend="random", stages=[{"through": "floorplan"}],
                                                initial_trials=[point])
         final = dict(self.row, id=2)
         self.row.update(status="pruned", metrics={}, initial_source=point["source"])

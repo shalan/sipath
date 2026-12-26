@@ -64,6 +64,17 @@ class CampaignTests(Fixture):
         self.assertEqual(self.job(search(backend="random", initial_trials=[first])).sampler().ask(1),
                          first["params"])
 
+    def test_grid_exhaustion_counts_the_seed_once_on_resume(self):
+        seed = {"source": "old-run", "params": {"place.density": 0.8}}
+        for resume in (False, True):
+            job = self.job(search(max_trials=9, initial_trials=[seed]))
+            job.evaluate = lambda r, replay: dict(r, status="feasible", metrics={"extract.wns": 0})
+            result = job.run(resume)
+            saved = self.report()
+            self.assertEqual(saved["completion"], tune.completion(result))
+            self.assertEqual(saved["completion"]["attempted"], 3)
+            self.assertEqual(saved["completion"]["reason"], "exhausted")
+
     def test_initial_trials_reject_bad_or_duplicate_params(self):
         point = dict(source="x", params={"place.density": 0.5})
         for seeds in (None, {}, [point, point], [point] * 3, [dict(point, metrics={})],
@@ -206,6 +217,7 @@ class CampaignTests(Fixture):
             with self.assertRaisesRegex(FileNotFoundError, "OpenROAD"):
                 job.run(resume=True)
         self.assertEqual(json.loads(replay.read_text())["status"], "error")
+        self.assertNotIn("completion", json.loads(replay.read_text()))
         self.assertEqual(target.read_bytes(), previous)
         job.cancel()
         self.assertEqual(job.run(resume=True)["status"], "cancelled")
@@ -694,6 +706,8 @@ class FeedbackTests(Fixture):
         for resume in (False, True):
             report = job.run(resume)
             self.assertEqual(report["pareto"], [1, 2, 3, 4])
+            self.assertEqual(report["completion"]["attempted"], 4)
+            self.assertEqual(report["completion"]["reason"], "max_trials")
             self.assertEqual(report["trials"][3]["reused_from"], 1)
             self.assertEqual(report["trials"][3]["directory"], "trial-0001")
         self.assertEqual(job.evaluate.call_count, 2)

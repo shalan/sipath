@@ -9,7 +9,7 @@ import sys
 import tempfile
 import threading
 
-from . import designfile, registry, report as run_report, scores, tune_stages, verdict
+from . import designfile, fingerprint, registry, report as run_report, scores, tune_stages, verdict
 from . import tune_goals as goals
 from . import tune_space as space
 from .scheduler import BudgetExceeded, Flow, StepCancelled, StepFailed
@@ -42,6 +42,14 @@ def _write(path, report):
             os.replace(f.name, path)
         finally:
             Path(f.name).unlink(missing_ok=True)
+
+
+def completion(report):
+    """Bind the final proposal count to this campaign and its ordered trial history."""
+    count = len(report["trials"])
+    budget = report["campaign"]["spec"]["max_trials"]
+    return dict(attempted=count, reason="max_trials" if count == budget else "exhausted",
+                digest=fingerprint.digest([report["campaign"], report.get("backend"), report["trials"]]))
 
 
 _measured = run_report.measured
@@ -411,11 +419,12 @@ class Campaign:
         finally:
             self._prefix_source = None
             self._observations.clear()
-            if report["status"] == "completed":
-                report["winner_scope"] = next((r.get("scope") for r in rows if r["id"] == report["winner"]), None)
             for row in rows:
                 if row["status"] == "running":
                     row.update(status=report["status"], reason=report.get("reason", "stopped"))
+            if report["status"] == "completed":
+                report["winner_scope"] = next((r.get("scope") for r in rows if r["id"] == report["winner"]), None)
+                report["completion"] = completion(report)
             _write(target, report)
             if self.on_update:  # the end reaches viewers too, also when an error stops the study
                 self.on_update(rows)

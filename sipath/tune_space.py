@@ -35,6 +35,24 @@ def parameter(name, steps):
     return params.DECLARED[ref][key]
 
 
+def _range_size(low, high, step):
+    if step <= 0 or high < low:
+        raise ValueError("invalid grid range")
+    return 1 + (Fraction(str(high)) - Fraction(str(low))) // Fraction(str(step))
+
+
+def grid_size(space):
+    """Size of a saved grid, without the original design file or an enumeration.
+
+    Seeds move existing points to the front. Only integer ranges can omit
+    the stride on a grid.
+    """
+    if not isinstance(space, dict) or not space:
+        raise ValueError("missing grid axes")
+    return math.prod(len(a) if isinstance(a, list) else _range_size(a["low"], a["high"], a.get("step", 1))
+                     for a in space.values())
+
+
 @dataclass(frozen=True)
 class Axis:
     kind: str
@@ -48,7 +66,7 @@ class Axis:
         if self.choices:
             return len(self.choices)
         if self.step is not None:
-            return 1 + (Fraction(str(self.high)) - Fraction(str(self.low))) // Fraction(str(self.step))
+            return _range_size(self.low, self.high, self.step)
         return None
 
     def at(self, index):
