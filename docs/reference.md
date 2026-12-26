@@ -453,6 +453,7 @@ Set per attempt in `variants` (design file `flow:` or MCP `run_step`), or as def
 
 | parameter | type | default | allowed | description |
 |---|---|---|---|---|
+| `feedback_bins` | int | 0 | 0..128 | collect pre-antenna detailed-route vias and DRC markers for a placement retry (bins per core side, 0 disables) |
 | `detailed` | bool | true |  | detailed routing; off: stop after global routing and its repair, with PPA from global-route parasitics (explore mode) |
 | `iters` | int | 64 | 1.. | detailed-router iterations |
 | `max_drc` | int | 0 | 0.. | routing DRC violations allowed |

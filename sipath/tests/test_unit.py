@@ -1432,6 +1432,7 @@ END NETS
 
 
 from .test_digital_rules import DigitalRules
+from .test_route_feedback import RouteFeedback
 
 
 class TclGen(unittest.TestCase):

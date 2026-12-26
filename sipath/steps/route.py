@@ -78,6 +78,9 @@ def route_digital(ctx):
     if "drc" not in nums:
         raise RuntimeError("detailed_route reported no violation count")
     ctx.metrics.update(nums)
+    if p.get("feedback_bins"):
+        from ..route_feedback import record
+        record(ctx, p["feedback_bins"], nums["drc"])
     if nums["drc"] > p.get("max_drc", 0):
         raise RuntimeError(f"{nums['drc']} DRC violations after detailed routing (see drc.rpt)")
     _check_unrouted(ctx)
