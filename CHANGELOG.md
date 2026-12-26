@@ -25,6 +25,9 @@ includes them.
   5 × 10 µm rectangle turned and 5 µm squares where the first shape does not
   fit. Small dies with a core ring that missed the 25% TopMetal1 minimum
   (`TM1.c`) can now pass. Signoff GDS files on `ihp-sg13g2` change.
+- **Comparing finished runs** — `python3 -m sipath.evaluate` checks finished
+  runs against a policy fixed beforehand and ranks those that pass. See
+  [the guide](docs/evaluation.md).
 - **Implementation tuning** — [`sipath tune`](docs/tuning.md) runs bounded
   grids and seeded searches with hard measurement bounds and ordered
   objectives. The [Optuna plugin](plugins/optuna/README.md) adds TPE sampling.

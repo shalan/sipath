@@ -76,6 +76,11 @@ class Evaluation(unittest.TestCase):
         self.assertEqual(result["runs"][1]["delta"]["cell_area_um2"], 3)
         self.assertEqual(result["runs"][1]["producers"]["setup_ns"]["corner"], "ss")
         self.assertEqual(evaluate.compare(self.policy, [a, b])["winner"], "a")
+        # less than 1 ps of slack decides nothing: the smaller layout wins, and the baseline a tie
+        noise = [self.run_record("noise", setup=1.0002), self.run_record("small", setup=0.9998, area=20)]
+        result = evaluate.compare(self.policy, noise)
+        self.assertEqual(result["order"], ["small", "base", "noise"])
+        self.assertAlmostEqual(result["runs"][1]["delta"]["setup_ns"], 0.0002)
         with self.assertRaises(ValueError):
             evaluate.compare(dict(self.policy, rank=["wns"]), [])
         with self.assertRaises(ValueError):

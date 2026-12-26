@@ -18,6 +18,7 @@ GATES = ("equivalence", "drc", "density", "lvs", "antenna", "setup", "hold", "dr
 # Multipliers for a lexicographic minimum. Only fixed producers are eligible.
 DIRECTION = {"setup_ns": -1, "hold_ns": -1, "cell_area_um2": 1, "power_total_w": 1}
 DEFAULT_RANK = ["setup_ns", "hold_ns", "cell_area_um2"]
+SLACK_DIGITS = 3  # slacks rank to 1 ps, as in the flow's own scores: less leaves it to the next objective
 INVALID = (OSError, ValueError, TypeError, KeyError, AttributeError, IndexError, OverflowError)
 
 
@@ -159,7 +160,7 @@ def measure(pin, rank, require):
 
 
 def compare(policy, candidates):
-    """Rank only comparable runs. The baseline must qualify and wins exact ties."""
+    """Rank only comparable runs. The baseline must qualify and wins ties."""
     _require(set(policy) == {"baseline", "rank", "require"}, "policy needs baseline, rank and require")
     rank, required = policy["rank"], policy["require"]
     _require(isinstance(rank, list) and rank and all(isinstance(n, str) and n in DIRECTION for n in rank)
@@ -184,7 +185,8 @@ def compare(policy, candidates):
             row.update(measured)
             values = measured["values"]
             row["delta"] = {n: values[n] - rows[0]["values"][n] for n in rank}
-            score = tuple(DIRECTION[n] * values[n] for n in rank)
+            score = tuple(DIRECTION[n] * (round(values[n], SLACK_DIGITS) if n.endswith("_ns") else values[n])
+                          for n in rank)
             eligible.append((score, index != 0, pin["name"]))
             row["eligible"] = True
         except INVALID as exc:

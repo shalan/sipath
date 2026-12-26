@@ -53,7 +53,9 @@ The existing physical checks still determine what the layout proves.
 ## Pin, then compare
 
 You can also use two completed reference runs from the trusted verification
-worker. Keep each run and the files its fork references in place.
+worker. Keep each run and the files its fork references in place. Do not
+resume a pinned run. The first `--resume` changes `graph.json` even when no
+step runs again, and the receipt no longer matches.
 
 1. Before launching the trials, pin the qualified reference and choose
    the objective order. Use `--require` for additional gates such as
@@ -80,7 +82,8 @@ reference. This deliberately excludes comparisons between tool versions
 or design revisions.
 
 The first objective takes precedence. Higher worst-corner setup and hold
-slacks win. Lower cell area and optional `power_total_w` win. Slack comes
+slacks win, compared to 1 ps: a smaller difference leaves the decision to
+the next objective. Lower cell area and optional `power_total_w` win. Slack comes
 from the corner table in the final signoff report. Area and reported power
 come from the matching extraction attempt. Use comparable activity inputs
 when ranking power. The result lists producers, limiting corners, signed
