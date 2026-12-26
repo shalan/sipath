@@ -21,6 +21,10 @@ class Backend:
         directions = ["maximize" if d == "max" else "minimize" for d in goals.directions.values()]
         self.study = optuna.create_study(sampler=sampler, directions=directions)
 
+    def enqueue(self, params):
+        """A waiting trial receives feedback only after SiPath measures it here."""
+        self.study.enqueue_trial(params)
+
     def ask(self, trial_id):
         trial = self.study.ask()
         self.pending[trial_id] = trial

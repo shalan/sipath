@@ -123,12 +123,38 @@ class Builtin:
         pass
 
 
+def initial_trials(entries, axes, limit):
+    """Import parameters, never scores, files, or execution settings."""
+    if not isinstance(entries, list) or len(entries) > limit:
+        raise ValueError("initial_trials must be a list within max_trials")
+    pending, seen = [], set()
+    for i, item in enumerate(entries, 1):
+        key = f"initial_trials[{i - 1}]"
+        if not isinstance(item, dict) or set(item) != {"params", "source"}:
+            raise ValueError(f"{key}: expected exactly params and source")
+        source = item["source"]
+        if not isinstance(source, str) or not source.strip() or len(source) > 128 or not source.isprintable():
+            raise ValueError(f"{key}: expected a short printable source identifier")
+        point = copy.deepcopy(item["params"])
+        try:
+            space.validate_point(axes, point)
+        except (ValueError, OverflowError) as exc:
+            raise ValueError(f"{key}: {exc}") from exc
+        identity = space.point_key(point)
+        if identity in seen:
+            raise ValueError(f"{key}: duplicate initial point")
+        seen.add(identity)
+        pending.append(dict(params=point, source=source))
+    return pending
+
+
 class Campaign:
     def __init__(self, design, spec, workdir, *, config=None):
         self.config = config
         if not isinstance(spec, dict):
             raise ValueError("expected a tuning specification mapping")
-        extra = spec.keys() - {"max_trials", "space", "objectives", "constraints", "backend", "seed", "stages", "batch_size"}
+        extra = spec.keys() - {"max_trials", "space", "objectives", "constraints", "backend", "seed",
+                               "stages", "batch_size", "initial_trials"}
         if extra:
             raise ValueError(f"unknown tuning options: {sorted(extra)}")
         self.limit = spec.get("max_trials")
@@ -148,6 +174,7 @@ class Campaign:
         if type(self.seed) is not int or not 0 <= self.seed < 2**32:
             raise ValueError("seed must be an unsigned 32-bit integer")
         self.space = space.parse(spec.get("space"), self.steps, self.backend)
+        self.initial = initial_trials(spec.get("initial_trials", []), self.space, self.limit)
         self.goals = goals.parse(spec, self.steps)
         self.stages, self.batch = tune_stages.parse(spec, self.steps, self.limit)
         self.warnings = []
@@ -172,8 +199,23 @@ class Campaign:
 
     def sampler(self):
         if self.backend in registry.TUNERS:
-            return registry.TUNERS[self.backend](self.space, self.goals, self.seed)
-        return Builtin(space.grid(self.space) if self.backend == "grid" else space.sampled(self.space, self.seed))
+            sampler = registry.TUNERS[self.backend](self.space, self.goals, self.seed)
+            if self.initial:
+                if not callable(getattr(sampler, "enqueue", None)):
+                    raise ValueError(f"{self.backend} does not support initial_trials")
+                for item in self.initial:
+                    sampler.enqueue(dict(item["params"]))
+            return sampler
+
+        def points():
+            for item in self.initial:
+                yield dict(item["params"])
+            if self.backend == "grid":
+                queued = {space.point_key(item["params"]) for item in self.initial}
+                yield from (p for p in space.grid(self.space) if space.point_key(p) not in queued)
+            else:
+                yield from space.sampled(self.space, self.seed)
+        return Builtin(points())
 
     def cancel(self):
         self.stopped.set()
@@ -355,9 +397,16 @@ class Campaign:
                     i = len(rows) + 1
                     point = sampler.ask(i)
                     if point is None:
+                        if i <= len(self.initial):
+                            raise ValueError(f"{self.backend} omitted initial trial {i}")
                         break
                     space.validate_point(self.space, point)
                     row = dict(id=i, directory=f"trial-{i:04d}", params=point, status="pending")
+                    if i <= len(self.initial):
+                        item = self.initial[i - 1]
+                        if space.point_key(point) != space.point_key(item["params"]):
+                            raise ValueError(f"{self.backend} did not honor initial trial {i}")
+                        row["initial_source"] = item["source"]
                     rows.append(row)
                     batch.append(row)
                 if not batch:
