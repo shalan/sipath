@@ -44,26 +44,7 @@ def _write(path, report):
             Path(f.name).unlink(missing_ok=True)
 
 
-def _measured(attempt):
-    """An attempt's metrics with ``wns``, ``tns`` and ``whs`` (and ``wns_<corner>``...) as its step measured them.
-    Every attempt records the slack of its own session, and a step that only reads the layout loads no extracted
-    wires: its slack is a placement estimate. Signoff's STA replaces it. Without STA it is left out, except after
-    ``ppa``, which reports the best parasitics there are."""
-    metrics = attempt.metrics
-    sta = run_report._sta_slacks(metrics)
-    if not sta and (metrics.get("parasitics") != "placement" or verdict._modifies(vars(attempt))
-                    or "ppa" in (attempt.outputs or {})):
-        return metrics
-    out = {}
-    for key, value in metrics.items():
-        name, _, corner = key.partition("_")
-        if name not in ("wns", "tns", "whs"):
-            out[key] = value
-        elif name in sta and not corner:
-            out[key] = min(sta[name].values(), default=None)
-        elif corner in sta.get(name, {}):
-            out[key] = sta[name][corner]
-    return out
+_measured = run_report.measured
 
 
 def _metrics(flow, items):
