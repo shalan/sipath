@@ -43,8 +43,9 @@ class LiveRtl(unittest.TestCase):
             route_feedback.retry(flow, route, dst)
 
     def test_drc_rejected_feedback(self):
+        from dataclasses import replace
         from sipath import designfile, route_feedback
-        from sipath.scheduler import StepFailed
+        from sipath.scheduler import BudgetExceeded, StepFailed
         wd, dst = _workdir("failed_source"), _workdir("failed_retry")
         if not KEEP:
             self.addCleanup(_rmtree, wd)
@@ -73,7 +74,17 @@ class LiveRtl(unittest.TestCase):
         self.assertEqual(fork["provenance"]["forked_from"]["route_feedback"]["source_status"], "failed")
         self.assertEqual(fork["attempts"][-1]["params"], settings)
         dest = os.path.join(dst, "comparison")
-        result = route_feedback.compare(flow, route, dest, limit=2)
+        # Exhaust the attempt budget after placement, then continue from its checkpoint.
+        with unittest.mock.patch.object(flow, "config", replace(flow.config, max_attempts=1)):
+            with self.assertRaises(BudgetExceeded):
+                route_feedback.compare(flow, route, dest, limit=2)
+        partial = _read_json(os.path.join(dest, "comparison.json"))
+        self.assertEqual((partial["status"], partial["winner"]), ("budget", None))
+        result = route_feedback.compare(flow, route, dest, limit=2, resume=True)
+        fixed = _read_json(os.path.join(dest, "fixed", "graph.json"))
+        self.assertTrue(next(a for a in fixed["attempts"] if a["operation"] == "place")["resumed"])
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(result, route_feedback.compare(flow, route, dest, limit=2, resume=True))
         self.assertEqual(result, _read_json(os.path.join(dest, "comparison.json")))
         self.assertFalse(result["baseline"]["eligible"])
         self.assertEqual(result["baseline"]["drc"], route.outputs["route_drc_rejection"])

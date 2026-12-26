@@ -6,11 +6,14 @@ import math
 import os
 import re
 from collections import Counter
+from contextlib import closing
 from pathlib import Path
 from statistics import median
+from types import SimpleNamespace
 
-from . import params as params_mod, wires
-from .scheduler import BudgetExceeded, StepCancelled, StepFailed, artifacts_changed
+from . import fingerprint, params as params_mod, wires
+from .report import write_snapshot
+from .scheduler import BudgetExceeded, Flow, StepCancelled, StepFailed, artifacts_changed
 from .steps.adapt import _covered, _fitting
 from .tools.openroad.ops import db, route as route_ops
 
@@ -179,13 +182,15 @@ def _prepare(flow, route, limit, density, *, compare=False):
     return chain, existing, additions, settings
 
 
+def _intervention(route, additions):
+    return dict(source=route.id, fingerprint=route.fingerprint, report=route.outputs["route_feedback"],
+                blockages=additions, source_status=route.status, rejected_drc=route.outputs.get("route_drc_rejection"))
+
+
 def _replay(branch, chain, existing, additions, *, compare=False):
     from . import steps
-    route = chain[0]
     # This describes the fork. The actual intervention is fingerprinted in place.params.
-    branch.provenance["forked_from"]["route_feedback"] = dict(
-        source=route.id, fingerprint=route.fingerprint, report=route.outputs["route_feedback"], blockages=additions,
-        source_status=route.status, rejected_drc=route.outputs.get("route_drc_rejection"))
+    branch.provenance["forked_from"]["route_feedback"] = _intervention(chain[0], additions)
     parent = branch.head
     for original in reversed(chain):
         params = dict(original.params)
@@ -269,13 +274,123 @@ def _choice(baseline, trials):
     return best["name"]
 
 
-def compare(flow, route, workdir, *, limit=6, density=70, max_trials=3):
+def _snapshot(path, header, finished, status, pending=None):
+    """Only finished trials participate in ranking, even if the last fork stopped after routing."""
+    rows = [dict(t) for t in finished]
+    best = _choice(header["baseline"], rows)
+    complete = status == "completed"
+    if not complete:
+        for row in rows:
+            if row["reason"] == "selected":
+                row["reason"] = "best so far"
+    if pending is not None:
+        rows.append(pending)
+    result = dict(header, status=status, trials=rows, winner=best if complete else None)
+    if not complete:
+        result["best_so_far"] = best
+    result["digest"] = fingerprint.digest(result)
+    write_snapshot(path, result)
+    return result
+
+
+def _restore(path, header, plan):
+    """Check the report and each finished fork before changing any of them."""
+    saved = json.loads(path.read_text())
+    if (not isinstance(saved, dict) or saved.get("digest") != fingerprint.digest(
+            {k: v for k, v in saved.items() if k != "digest"})):
+        raise ValueError("invalid or changed comparison.json")
+    if any(saved.get(k) != v for k, v in header.items()):
+        raise ValueError("resume needs the same source route, settings and comparison plan")
+    rows = saved["trials"]
+    finished = []
+    for i, row in enumerate(rows):
+        if i >= len(plan) or (row["name"], row["blockages"]) != plan[i]:
+            raise ValueError("trial does not match the comparison plan")
+        folder = path.parent / row["name"]
+        graph = folder / "graph.json"
+        if folder.is_symlink() or graph.is_symlink():
+            raise ValueError(f"unexpected link in comparison fork {folder}")
+        done = row["status"] in ("completed", "failed")
+        if done or row.get("graph_digest"):
+            if not graph.is_file() or fingerprint.file_hash(str(graph)) != row["graph_digest"]:
+                raise ValueError(f"missing or changed comparison graph in {folder}")
+            for attempt in json.loads(graph.read_text())["attempts"]:
+                if attempt.get("artifacts") is not None:
+                    if problem := artifacts_changed(SimpleNamespace(**attempt)):
+                        raise ValueError(problem)
+        if not done:
+            if i != len(rows) - 1 or saved["status"] == "completed":
+                raise ValueError("unexpected unfinished comparison trial")
+            break
+        finished.append(row)
+    if saved["status"] == "completed" and len(finished) != len(plan):
+        raise ValueError("incomplete comparison plan")
+    return saved, finished
+
+
+def _resume_fork(flow, folder, chain, boxes):
+    """Re-enter the fork at its borrowed parent. Flow.step reuses each verified selection."""
+    prefix = chain[-1].parent
+    path = folder / "graph.json"
+    if not path.is_file():
+        raise ValueError(f"missing interrupted comparison graph in {folder}")
+    graph = json.loads(path.read_text())
+    origin = graph.get("provenance", {}).get("forked_from", {})
+    expected = dict(run=flow.workdir, attempt=prefix.id)
+    # A stop between fork() and the first step leaves only the borrowed prefix.
+    if "route_feedback" in origin or any(not a.get("forked_from") for a in graph["attempts"]):
+        expected["route_feedback"] = _intervention(chain[0], boxes)
+    if (origin != expected or graph["inputs"]["digest"] != flow.inputs["digest"]
+            or any(not Path(a["dir"]).resolve().is_relative_to(folder)
+                   for a in graph["attempts"] if not a.get("forked_from"))):
+        raise ValueError(f"interrupted fork does not match the comparison in {folder}")
+    if flow.runner is not None and hasattr(flow.runner, "mount"):
+        flow.runner.mount(str(folder))
+    branch = Flow(flow.design, flow.pdk, str(folder), flow.session_factory, validate_inputs=False,
+                  config=flow.config, provenance=dict(flow.provenance, forked_from=origin),
+                  runner=flow.runner, checkpoints=flow.checkpoints, resume=True)
+    try:
+        parent = branch.steps[prefix.step].selected if prefix.step in branch.steps else None
+        if (branch.inputs["digest"] != flow.inputs["digest"] or not parent or parent.id != prefix.id
+                or parent.fingerprint != prefix.fingerprint or parent.forked_from != f"{flow.workdir}:{prefix.id}"):
+            raise ValueError(f"invalid placement parent in {folder}")
+        branch.head = parent
+        return branch
+    except BaseException:
+        branch.close()
+        raise
+
+
+def _trial(branch, chain, existing, boxes, settings):
+    try:
+        _replay(branch, chain, existing, boxes, compare=True)
+        branch.verify_active_inputs(branch.head, publishing=True)
+        return dict(status="completed", **_measure(branch.head, settings))
+    except (BudgetExceeded, StepCancelled):
+        raise
+    except StepFailed as exc:
+        failure = dict(status="failed", error=str(exc))
+        drc = branch.attempts[-1].outputs.get("route_drc_rejection")
+        if drc is not None:
+            failure["drc"] = drc
+        return failure
+    except ValueError as exc:
+        return dict(status="failed", error=str(exc))
+
+
+def compare(flow, route, workdir, *, limit=6, density=70, max_trials=3, resume=False):
     """Compare a bounded set of placement interventions at route_digital, before signoff.
 
     Try all distinct proposals by default. Set max_trials to 1 or 2 to cap the work.
     Return and write comparison.json. All new runs are closed. The winner names a
     child directory, 'baseline' for the original, or None if no route qualified.
+    Interruptions propagate after saving progress. Pass resume=True with the
+    original arguments to reuse completed trials and continue an interrupted fork.
     """
+    import fcntl
+
+    if type(resume) is not bool:
+        raise ValueError("resume must be a boolean")
     if type(max_trials) is not int or not 1 <= max_trials <= 3:
         raise ValueError("max_trials must be an integer from 1 to 3")
     chain, existing, additions, settings = _prepare(flow, route, limit, density, compare=True)
@@ -286,39 +401,56 @@ def compare(flow, route, workdir, *, limit=6, density=70, max_trials=3):
     else:
         baseline = dict(eligible=True, **_measure(route, settings))
     root = Path(workdir).resolve()
-    if root.is_relative_to(Path(flow.workdir).resolve()):
+    source = Path(flow.workdir).resolve()
+    if root.is_relative_to(source):
         raise ValueError("comparison needs a fresh directory outside the source run")
-    root.mkdir(parents=True)
-    trials = []
-    if baseline["drc"]:
-        for name, boxes in _alternatives(additions):
-            if len(trials) >= max_trials:
-                break
-            trial = dict(name=name, blockages=boxes)
-            trials.append(trial)
-            branch = flow.fork(chain[-1].parent, str(root / name))
+    plan = list(_alternatives(additions))[:max_trials] if baseline["drc"] else []
+    header = dict(version=1, source=route.id, fingerprint=route.fingerprint, stage="route_digital",
+                  baseline=baseline, max_trials=max_trials, limit=limit, density=density,
+                  limits={key: settings[key] for key in ("max_drc", "max_antenna", "iters")},
+                  plan_digest=fingerprint.digest([str(source), str(root), route.artifacts, settings, existing, plan]))
+    path = root / "comparison.json"
+    if not resume:
+        root.mkdir(parents=True)
+    elif not path.is_file() or path.is_symlink():
+        raise ValueError("resume needs the original comparison.json")
+    with (root / ".comparison.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ValueError(f"{root} already has an active comparison") from None
+        saved, finished = _restore(path, header, plan) if resume else (None, [])
+        if saved and saved["status"] == "completed":
+            return saved
+        for i in range(len(finished), len(plan)):
+            name, boxes = plan[i]
+            folder = root / name
+            graph = str(folder / "graph.json")
+            pending = dict(name=name, blockages=boxes, status="running")
             try:
-                _replay(branch, chain, existing, boxes, compare=True)
-                branch.verify_active_inputs(branch.head, publishing=True)
-                trial.update(_measure(branch.head, settings))
-            except (BudgetExceeded, StepCancelled):
+                reopen = folder.exists() or folder.is_symlink()
+                if reopen:
+                    if not saved or i >= len(saved["trials"]):
+                        raise ValueError(f"unexpected existing comparison fork {folder}")
+                    branch = _resume_fork(flow, folder, chain, boxes)
+                else:
+                    _snapshot(path, header, finished, "running", pending)
+                    branch = flow.fork(chain[-1].parent, str(folder))
+                with closing(branch):
+                    if reopen:
+                        # Keep the previous snapshot until the saved fork passes validation.
+                        _snapshot(path, header, finished, "running", pending)
+                    outcome = _trial(branch, chain, existing, boxes, settings)
+            except (BudgetExceeded, StepCancelled, KeyboardInterrupt) as exc:
+                status = ("budget" if isinstance(exc, BudgetExceeded) else
+                          "cancelled" if isinstance(exc, StepCancelled) else "interrupted")
+                pending.update(status=status, message=str(exc), graph_digest=fingerprint.file_hash(graph))
+                _snapshot(path, header, finished, status, pending)
                 raise
-            except StepFailed as exc:
-                trial["error"] = str(exc)
-                failed = branch.attempts[-1]
-                if failed.outputs.get("route_drc_rejection") is not None:
-                    trial["drc"] = failed.outputs["route_drc_rejection"]
-            except ValueError as exc:
-                trial["error"] = str(exc)
-            finally:
-                branch.close()
-    if trials:
-        flow.verify_active_inputs(route.parent if rejected else route, publishing=True)
-        if rejected and (problem := artifacts_changed(route)):
-            raise ValueError(problem)
-    winner = _choice(baseline, trials)
-    result = dict(source=route.id, fingerprint=route.fingerprint, stage="route_digital",
-                  baseline=baseline, trials=trials, winner=winner, max_trials=max_trials,
-                  limits={key: settings[key] for key in ("max_drc", "max_antenna", "iters")})
-    (root / "comparison.json").write_text(json.dumps(result, allow_nan=False, indent=2) + "\n")
-    return result
+            finished.append(dict(pending, **outcome, graph_digest=fingerprint.file_hash(graph)))
+            _snapshot(path, header, finished, "running")
+        if finished:
+            flow.verify_active_inputs(route.parent if rejected else route, publishing=True)
+            if rejected and (problem := artifacts_changed(route)):
+                raise ValueError(problem)
+        return _snapshot(path, header, finished, "completed")
