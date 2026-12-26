@@ -57,9 +57,10 @@ includes them.
   objectives. The [Optuna plugin](plugins/optuna/README.md) adds TPE sampling.
   `initial_trials` starts a study [with points from earlier ones](docs/tuning.md#starting-from-previous-experiments).
   Promote candidates in stages and [manage campaigns through MCP](docs/agents.md#running-a-tuning-campaign).
-  Completed studies record the final proposal count. The
-  [exporter](docs/tuning.md) rejects truncated histories, including a
-  missing last proposal that reused an earlier measurement.
+  Completed studies now write version 1 of the completion record. The
+  [exporter](docs/tuning.md#exporting-trusted-experiments) accepts earlier
+  unversioned records and ignores additional metadata. It rejects truncated
+  histories, including a missing last proposal that reused a measurement.
   The winner retains the verification scope of its design flow. Trials
   [share the steps](docs/tuning.md#sharing-work-across-different-candidates)
   before the tuned ones. This includes harness designs such as OpenFrame and,

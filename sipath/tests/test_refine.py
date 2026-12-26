@@ -164,6 +164,18 @@ class Evidence(Study):
         with self.assertRaisesRegex(ValueError, "completion record"):
             refine.diagnose(self.root)
 
+    def test_completion_records_are_read_as_the_exporter_reads_them(self):
+        doc = self.densities(0.1, 0.3, 0.2)
+        path, study = self.root / "tuning.json", doc["completion"]["digest"]
+        noted = dict(doc["completion"], note="a later release")
+        for change in (dict(completion_version=1), dict(completion=noted), dict(completion=noted, completion_version=1)):
+            path.write_text(json.dumps(dict(doc, **change)))
+            self.assertEqual(refine.diagnose(self.root)["study"], study)
+            refine.check(self.root, self.proposal())
+        path.write_text(json.dumps(dict(doc, completion_version=2)))
+        with self.assertRaisesRegex(ValueError, "unsupported tuning completion record version 2"):
+            refine.diagnose(self.root)
+
 
 class Rules(Study):
     def test_search_around_the_best_value(self):

@@ -64,6 +64,18 @@ class CampaignTests(Fixture):
         self.assertEqual(self.job(search(backend="random", initial_trials=[first])).sampler().ask(1),
                          first["params"])
 
+    def test_resume_republishes_an_unversioned_completion_record(self):
+        job = self.simulate(lambda density: {"extract.wns": density})
+        job.run()
+        old = self.report()
+        self.assertEqual(old.pop("completion_version"), 1)
+        (self.wd / "tuning.json").write_text(json.dumps(old))
+        job.run(resume=True)
+        replay = self.report()
+        self.assertEqual(replay["completion_version"], 1)
+        self.assertEqual(replay["completion"], old["completion"])
+        self.assertEqual(replay["winner"], old["winner"])
+
     def test_grid_exhaustion_counts_the_seed_once_on_resume(self):
         seed = {"source": "old-run", "params": {"place.density": 0.8}}
         for resume in (False, True):
@@ -218,6 +230,7 @@ class CampaignTests(Fixture):
                 job.run(resume=True)
         self.assertEqual(json.loads(replay.read_text())["status"], "error")
         self.assertNotIn("completion", json.loads(replay.read_text()))
+        self.assertNotIn("completion_version", json.loads(replay.read_text()))
         self.assertEqual(target.read_bytes(), previous)
         job.cancel()
         self.assertEqual(job.run(resume=True)["status"], "cancelled")

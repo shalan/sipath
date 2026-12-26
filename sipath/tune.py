@@ -44,12 +44,33 @@ def _write(path, report):
             Path(f.name).unlink(missing_ok=True)
 
 
-def completion(report):
-    """Bind the final proposal count to this campaign and its ordered trial history."""
+COMPLETION_VERSION = 1
+
+
+def completion(report, *, version=COMPLETION_VERSION):
+    """Reproduce the completion evidence for a given record version."""
+    if type(version) is not int or version != 1:
+        raise ValueError(f"unsupported tuning completion record version {version!r}")
+    # Version 1 retains the original unversioned digest, including repeated proposals.
     count = len(report["trials"])
     budget = report["campaign"]["spec"]["max_trials"]
     return dict(attempted=count, reason="max_trials" if count == budget else "exhausted",
                 digest=fingerprint.digest([report["campaign"], report.get("backend"), report["trials"]]))
+
+
+def check_completion(study):
+    """Raise ValueError if a study's completion record does not fit its trials. Does nothing without a record."""
+    if "completion" not in study and "completion_version" not in study:
+        return
+    saved = study.get("completion")
+    if not isinstance(saved, dict):
+        raise ValueError("invalid tuning completion record")
+    # Check only the evidence required by the saved format. Absent version means
+    # the original three-field record. Extra metadata can vary between releases.
+    expected = completion(study, version=study.get("completion_version", 1))
+    if type(saved.get("attempted")) is not int or any(
+            saved.get(key) != expected[key] for key in ("attempted", "reason", "digest")):
+        raise ValueError("trial history differs from the completion record")
 
 
 _measured = run_report.measured
@@ -425,6 +446,8 @@ class Campaign:
                     row.update(status=report["status"], reason=report.get("reason", "stopped"))
             if report["status"] == "completed":
                 report["winner_scope"] = next((r.get("scope") for r in rows if r["id"] == report["winner"]), None)
+                # Older readers compare the entire completion dict. Keep the version beside it.
+                report["completion_version"] = COMPLETION_VERSION
                 report["completion"] = completion(report)
             _write(target, report)
             if self.on_update:  # the end reaches viewers too, also when an error stops the study

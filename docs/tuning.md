@@ -387,16 +387,26 @@ python -m sipath.experiments --profile runs/gcd-tune/trial-0001 > profile.json
 ```
 
 The offline exporter accepts completed studies from a trusted worker.
-A completed `tuning.json` records the number of proposals in
-`completion.attempted`, the reason sampling ended (`max_trials` or
-`exhausted`) and a digest of the campaign, sampler and ordered trials.
-Export checks this record before combining repeated measurements.
-Dropping the last row invalidates it even if that row reused a graph.
+Completed studies set `completion_version` to 1 alongside `completion` in
+`tuning.json`. Keeping the version outside the record lets earlier
+exporters read the same three fields. The record requires the proposal
+count (`attempted`), the reason sampling ended (`reason`, either
+`max_trials` or `exhausted`) and a `digest` of the campaign, sampler
+and ordered trials. Export checks these fields before combining repeated
+measurements. Dropping the last row invalidates the record even if that
+row reused a graph.
+
+An existing completion record without a version uses the same three
+fields and digest as version 1. Export ignores additional metadata in
+the record and rejects unknown or malformed versions. A successful
+replay writes the current version. This version applies only to the
+local completion record. Lab still receives `sipath.experiments/v1`.
 
 For both current and older reports, a random search must reach its budget.
 A grid may end sooner when it visits every point. Initial points move to
 the front of that same grid and count once. An older plugin report below
-budget has no evidence of sampler exhaustion. Run `sipath tune` with
+budget needs a completion record to establish sampler exhaustion.
+If that entire record is missing, run `sipath tune` with
 the original arguments and `--resume` to replay the study and publish
 the completion record. The replay can rerun steps if inputs changed.
 

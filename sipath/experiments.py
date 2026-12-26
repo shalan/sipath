@@ -122,10 +122,7 @@ def _check_completion(study):
     spec = study["campaign"]["spec"]
     limit, count = spec["max_trials"], len(study["trials"])
     _require(type(limit) is int and 0 < count <= limit, "invalid trial count or budget")
-    if "completion" in study:
-        saved = study["completion"]
-        _require(isinstance(saved, dict) and type(saved.get("attempted")) is int
-                 and saved == tune.completion(study), "trial history differs from the completion record")
+    tune.check_completion(study)
     backend = spec.get("backend", "grid")
     _require(study.get("backend", {}).get("name", backend) == backend, "inconsistent study backend")
     if backend == "grid":
