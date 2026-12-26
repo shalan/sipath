@@ -70,3 +70,37 @@ class ExperimentExport(unittest.TestCase):
         item = self.export()["trials"][0]
         self.assertEqual(item["status"], "failed")
         self.assertEqual(item["metrics"], {})
+
+    def test_repeated_point_of_a_staged_study(self):
+        # Trial 1 is pruned. Its point comes back twice, shares its directory and is promoted once.
+        self.row.update(status="pruned", metrics={})
+        final = dict(self.row, id=2, status="feasible", metrics={"place.hpwl_um": 55})
+        self.study["trials"] += [final, dict(self.row, id=3)]
+        self.study["campaign"]["spec"].update(max_trials=3, stages=[{"through": "floorplan"}])
+        result = self.export()
+        self.assertEqual([(t["trial"], t["metrics"]) for t in result["trials"]], [(2, {"place.hpwl_um": 55})])
+        self.assertEqual(result["attempted"], 3)
+        final["params"] = {"place.density": 0.6}
+        with self.assertRaisesRegex(ValueError, "directory"):
+            self.export()
+        final["params"] = self.row["params"]
+        del self.study["campaign"]["spec"]["stages"]
+        with self.assertRaisesRegex(ValueError, "directory"):
+            self.export()
+
+    def test_retry_that_replaced_a_tuned_parameter(self):
+        self.a["params"] = {"density": 0.7}
+        with self.assertRaisesRegex(ValueError, "parameter"):
+            self.export()
+        self.a["retry_of"] = "place.0"
+        item = self.export()["trials"][0]
+        self.assertEqual((item["status"], item["replaced"], item["metrics"]), ("unverified", {"place.density": 0.7}, {}))
+
+    def test_failed_trial_with_a_passed_run(self):
+        self.row.update(status="failed")
+        with patch.object(experiments.verdict, "verify", return_value={
+                "verification": "passed", "execution": "completed", "checks": {}}):
+            with self.assertRaisesRegex(ValueError, "its run passed"):
+                self.export()
+            self.row.update(status="pruned")  # a stage can end after signoff
+            self.assertEqual(self.export()["trials"][0]["status"], "pruned")

@@ -216,6 +216,11 @@ status and a design profile. Each point that reused an earlier measurement
 is counted in the attempted budget without creating another observation.
 Failed and pruned trials carry no reusable metrics. A completed placement
 with no signoff is unverified. Signoff slack uses measured STA as in tuning.
+In a staged study, a repeated point continues in the directory of the trial
+that measured it first. Each directory is exported once, with the final
+measurement if there is one. If a step's own retry replaced a tuned
+parameter, the trial is unverified and has no metrics. `replaced` gives the
+value that was used.
 
 The exporter checks recorded inputs and selected-chain artifacts against
 the files on disk. Keep the original files and directories available.

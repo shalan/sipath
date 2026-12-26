@@ -78,12 +78,20 @@ def _trial(row, graph, identity, goals):
     item = dict(id=identity, trial=row["id"], params=row["params"], status=state,
                 execution=result["execution"], verification=result["verification"], metrics={}, producers={})
     if state in ("failed", "pruned"):
+        _require(state == "pruned" or (result["execution"], result["verification"]) != ("completed", "passed"),
+                 f"trial {row['id']} is failed but its run passed")
         return item
+    replaced = {}
     for key, value in row["params"].items():
         step, _, knob = key.rpartition(".")
         producer = _producer(chain, step)
-        _require(producer and knob in producer["params"] and producer["params"][knob] == value
-                 and type(producer["params"][knob]) is type(value), f"trial parameter mismatch: {key}")
+        _require(producer and knob in producer["params"], f"trial parameter mismatch: {key}")
+        used = producer["params"][knob]
+        if type(used) is not type(value) or used != value:
+            _require(producer.get("retry_of"), f"trial parameter mismatch: {key}")
+            replaced[key] = used
+    if replaced:  # a step's own retry (RetryWith) measured another point than the trial asked for
+        return dict(item, status="unverified", replaced=replaced)
     for key in dict.fromkeys([*goals.directions, *goals.bounds]):
         step, _, metric = key.rpartition(".")
         a = _producer(chain, step)
@@ -108,6 +116,24 @@ def _trial(row, graph, identity, goals):
     return item
 
 
+def _originals(study):
+    """The row that describes each trial graph, by the number of its directory. In a staged study a repeated point
+    goes on in the directory of the trial that measured it first, and may be the one promoted there."""
+    rows = {}
+    for n, row in enumerate(study["trials"], 1):
+        _require(row["id"] == n, "unexpected trial order")
+        if row.get("reused_from") is not None:
+            continue
+        source = n
+        if study["campaign"]["spec"].get("stages"):
+            source = next((k for k, first in rows.items() if row["directory"] == f"trial-{k:04d}"
+                           and row["params"] == first["params"]), n)
+        _require(row["directory"] == f"trial-{source:04d}", "unexpected trial directory")
+        if source == n or row["status"] != "pruned":
+            rows[source] = row
+    return rows
+
+
 def export(workdir, *, target=False):
     root = Path(workdir)
     if target:
@@ -123,11 +149,7 @@ def export(workdir, *, target=False):
     goals = tune_goals.parse(spec, names)
     _require(list(goals.directions) == study["campaign"]["priorities"], "changed objective order")
     records, reference, seen = [], None, set()
-    for n, row in enumerate(study["trials"], 1):
-        _require(row["id"] == n, "unexpected trial order")
-        if row.get("reused_from") is not None:
-            continue
-        _require(row["directory"] == f"trial-{n:04d}", "unexpected trial directory")
+    for row in _originals(study).values():
         graph, identity = _load(root / row["directory"] / "graph.json")
         _require(identity not in seen, "duplicate trial graph")
         seen.add(identity)

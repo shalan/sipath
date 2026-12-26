@@ -40,6 +40,10 @@ includes them.
   reason when a trial shares none.
   `signoff.wns`, `signoff.tns` and `signoff.whs` are signoff's measured
   slacks. They were placement estimates before and could pick a slower layout.
+- **Exporting tuning studies** — `python3 -m sipath.experiments` writes a
+  finished study, or the profile of one run, as versioned JSON. It rechecks
+  the inputs, artifacts and measurements first. See
+  [the guide](docs/tuning.md#exporting-trusted-experiments).
 - **Forks of harness runs** — A fork of a run with a harness or black-box
   models can now be closed, reopened and continued. Its next step used to
   fail because the generated files are in another directory.
