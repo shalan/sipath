@@ -41,6 +41,12 @@ class ExperimentExport(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "artifacts"):
             self.export()
 
+    def test_technology_comes_from_the_graph(self):
+        old = self.export()["profile"]["technology"]
+        self.assertEqual(old, fingerprint.digest({}))  # a graph from before the identity was recorded
+        self.graph["inputs"]["pdk"]["technology"] = "0123456789abcdef"
+        self.assertEqual(self.export()["profile"]["technology"], "0123456789abcdef")
+
     def test_changed_params_measurements_or_study(self):
         self.row["params"]["place.density"] = 0.7
         with self.assertRaisesRegex(ValueError, "parameter"):

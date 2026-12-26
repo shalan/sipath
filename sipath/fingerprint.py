@@ -246,6 +246,35 @@ def _prepared_identity(design, files, prov):
     return identity
 
 
+def technology(pdk, release=None, decks=()) -> str:
+    """The PDK without its location, so studies from two folders or computers can be compared (#625): each file its
+    description names counts by content, and a file missing here by its place in the PDK or the package.
+    ``decks``: the files its rule decks include."""
+    tree = (getattr(pdk, "release", None) or {}).get("tree")
+    roots = {os.path.dirname(os.path.abspath(__file__)): "@sipath"}
+    if tree:
+        roots.update({os.path.abspath(tree): "@pdk", os.path.realpath(tree): "@pdk"})
+
+    def portable(x):
+        if isinstance(x, dict):
+            return {k: portable(v) for k, v in x.items()}
+        if isinstance(x, (list, tuple)):
+            return [portable(v) for v in x]
+        if not isinstance(x, str) or not os.path.isabs(x):
+            return x
+        content = file_hash(x)
+        if content:
+            return "@file/" + content
+        for root, name in roots.items():
+            if x == root or x.startswith(root + os.sep):
+                return name + x[len(root):]
+        return x  # only the tools see it: their image is in the run's tools
+
+    return digest([getattr(pdk, "name", None), {k: (release or {}).get(k) for k in ("family", "version")},
+                   portable(dataclasses.asdict(pdk) if dataclasses.is_dataclass(pdk) else pdk),
+                   sorted(file_hash(f) or "" for f in decks)])
+
+
 def inputs(design, pdk, config=None, provenance: dict | None = None, *, allow_missing_sdc=False) -> dict:
     """The run's description: {design, files, pdk, tools, config, digest}."""
     from .sdc import dependencies
@@ -297,6 +326,8 @@ def inputs(design, pdk, config=None, provenance: dict | None = None, *, allow_mi
                               ("strict_reproducibility", "threads", "container_cpus", "container_memory")})
         out["execution_resources"] = {k: (provenance or {}).get(k) for k in ("threads", "cpus", "memory")}
     out["digest"] = digest({k: v for k, v in out.items() if k != "digest"})
+    # For comparing runs, not for resuming one: the digest above holds the same files with their paths.
+    out["pdk"]["technology"] = technology(pdk, prov.get("pdk_release"), included)
     return out
 
 
