@@ -692,14 +692,14 @@ class FeedbackTests(Fixture):
 
 
 class PreparedInputTests(Fixture):
-    def flow(self, name, *, harness=False, model=False, deck=None, template=None):
+    def flow(self, name, *, harness=False, model=False, deck=None, template=None, resume=False):
         from types import SimpleNamespace
         from sipath import Design, Flow, demo
         from sipath.design import Macro
         from sipath.harness import get
         from sipath.tests.common import sky130hd
         wd = self.root / name
-        wd.mkdir()
+        wd.mkdir(exist_ok=resume)
         pdk = sky130hd("/p")
         if deck:
             pdk.signoff["drc_deck"] = str(deck)
@@ -715,11 +715,12 @@ class PreparedInputTests(Fixture):
             design.floorplan_def = str(path)
         if model:
             path = wd / "models" / "unit.lib"
-            path.parent.mkdir()
+            path.parent.mkdir(exist_ok=resume)
             path.write_text("unit")
             design.macros = [Macro("u", "unit.lef", lib=str(path))]
             prov["blackbox_models"] = {"u": {"lib": str(path)}}
-        flow = Flow(design, pdk, str(wd), demo.fake_factory(), validate_inputs=False, provenance=prov)
+        flow = Flow(design, pdk, str(wd), demo.fake_factory(), validate_inputs=False, provenance=prov,
+                    resume=resume)
         self.addCleanup(flow.close)
         return flow
 
@@ -744,6 +745,24 @@ class PreparedInputTests(Fixture):
         Path(c.design.macros[0].lib).write_text("modified")
         with self.assertRaisesRegex(StepFailed, "unit.lib changed"):
             c.verify_active_inputs()
+
+    def test_reopened_fork_continues_with_its_own_prepared_files(self):
+        from sipath import demo
+        fn = demo.fake_step(delay=0)
+        source = self.flow("source", harness=True, model=True)
+        first = source.step("first", fn).selected
+        fork = source.fork(first, str(self.root / "fork"))
+        second = fork.step("second", fn, parent=fork.head).selected
+        fork.close()
+        # Opening the directory prepares the harness and the models there, as designfile.prepare does.
+        again = self.flow("fork", harness=True, model=True, resume=True)
+        self.assertEqual(again.input_changes, [])
+        for path in (again.design.floorplan_def, again.design.macros[0].lib):
+            self.assertIn(self.root / "fork", Path(path).parents)
+        self.assertEqual(again.head.checkpoint, second.checkpoint)
+        repeated = again.step("second", fn, parent=again.steps["first"].selected).selected
+        self.assertEqual(repeated.finished_at, second.finished_at)
+        self.assertEqual(again.step("third", fn, parent=repeated).selected.status, "selected")
 
     def test_failed_stage_reports_why_no_steps_were_shared(self):
         from sipath import demo
@@ -819,6 +838,23 @@ class SharedPrefixTests(Fixture):
             self.assertNotEqual(self.graph(2)[-1]["finished_at"], second[-1]["finished_at"])
             self.assertNotEqual(self.graph(2)[-1]["input_digest"], second[-1]["input_digest"])
 
+    def test_resume_names_the_edit_that_ended_sharing(self):
+        rtl = self.root / "x.v"
+        # The edit may also break the first step, of this trial or of every trial.
+        for broken in ((), ("trial-0002",), ("trial-0001", "trial-0002")):
+            with self.subTest(broken=broken), patch.object(designfile, "prepare", self.prepare):
+                self.wd = self.root / f"edit-{len(broken)}"
+                rtl.write_text("version one")
+                self.assertEqual(self.job().run()["trials"][1]["shared_steps"], ["initial", "common"])
+                self.assertNotIn("sharing_skipped", self.job().run(resume=True)["trials"][1])
+                rtl.write_text("version two")
+                with self.interrupt(broken, "initial", StepFailed):
+                    first, second = self.job().run(resume=True)["trials"]
+                self.assertEqual(second["status"], "failed" if broken else "feasible")
+                self.assertFalse(second.get("shared_steps"))
+                self.assertEqual(second["sharing_skipped"], "shared steps are out of date: x.v changed")
+                self.assertEqual(first["sharing_skipped"], "no earlier source trial")
+
     def test_trial_with_shared_steps_opens_on_its_own(self):
         with patch.object(designfile, "prepare", self.prepare):
             self.job().run()
@@ -836,13 +872,16 @@ class SharedPrefixTests(Fixture):
             self.assertTrue(any(p in checkpoint.parents for p in mounted), (checkpoint, mounted))
 
     def interrupt_first(self, step, error):
+        return self.interrupt(["trial-0001"], step, error)
+
+    def interrupt(self, trials, step, error):
         original = designfile.run_items
         def run(flow, items, cfg):
-            if Path(flow.workdir).name == "trial-0001":
+            if (trial := Path(flow.workdir).name) in trials:
                 stop = next(i for i, item in enumerate(items) if item[0] == step)
                 if stop:
                     original(flow, items[:stop], cfg)
-                raise error("first trial stopped")
+                raise error(f"{trial} stopped")
             return original(flow, items, cfg)
         return patch.object(designfile, "run_items", run)
 
@@ -857,7 +896,7 @@ class SharedPrefixTests(Fixture):
                         report = self.job().run(resume)
                         failed, winner = report["trials"]
                         self.assertEqual(failed["status"], "failed")
-                        self.assertIn("first trial stopped", failed["reason"])
+                        self.assertIn("trial-0001 stopped", failed["reason"])
                         self.assertEqual(report["winner"], 2)
                         self.assertEqual(winner["shared_steps"], expected)
                         self.assertEqual([a["step"] for a in self.graph(2) if a.get("forked_from")], expected)

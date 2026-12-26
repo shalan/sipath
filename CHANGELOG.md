@@ -23,7 +23,14 @@ includes them.
   grids and seeded searches with hard measurement bounds and ordered
   objectives. The [Optuna plugin](plugins/optuna/README.md) adds TPE sampling.
   Promote candidates in stages and [manage campaigns through MCP](docs/agents.md#running-a-tuning-campaign).
-  The winner retains the verification scope of its design flow.
+  The winner retains the verification scope of its design flow. Trials
+  [share the steps](docs/tuning.md#sharing-work-across-different-candidates)
+  before the tuned ones. This includes harness designs such as OpenFrame and,
+  up to the first signoff check, IHP SG13G2. `sharing_skipped` gives the
+  reason when a trial shares none.
+- **Forks of harness runs** — A fork of a run with a harness or black-box
+  models can now be closed, reopened and continued. Its next step used to
+  fail because the generated files are in another directory.
 - **IHP transistor-layer fill** — The Activ and GatPoly filler no longer
   always starts its raster at (0, 0). It uses KLayout's `auto_origin` where
   that fits more squares. Small dies that missed the 35% Activ minimum
