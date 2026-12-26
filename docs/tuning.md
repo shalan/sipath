@@ -246,7 +246,13 @@ Failed and pruned trials carry no reusable metrics. A completed placement
 with no signoff is unverified. Signoff slack uses measured STA as in tuning.
 In a staged study, a repeated point continues in the directory of the trial
 that measured it first. Each directory is exported once, with the final
-measurement if there is one. If a step's own retry replaced a tuned
+measurement if there is one. In that record, `trial` identifies the measured
+row. When multiple proposals share the graph, `proposal_trials` lists all
+their trial numbers in order. The first one owns any `initial_source`, even
+when it was pruned and a later proposal reached signoff. Count this as
+one observation and charge every proposal. For an ordinary single proposal,
+the field is omitted and its list is implicitly `[trial]`.
+If a step's own retry replaced a tuned
 parameter, the trial is unverified and has no metrics. `replaced` gives the
 value that was used.
 

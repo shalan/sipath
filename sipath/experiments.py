@@ -119,18 +119,39 @@ def _trial(row, graph, identity, goals):
 def _originals(study):
     """The row that describes each trial graph, by the number of its directory. In a staged study a repeated point
     goes on in the directory of the trial that measured it first, and may be the one promoted there."""
-    rows = {}
+    spec = study["campaign"]["spec"]
+    initial = spec.get("initial_trials", [])
+    _require(len(initial) <= len(study["trials"]), "missing initial trials")
+    rows, origins, directories = {}, {}, {}
     for n, row in enumerate(study["trials"], 1):
-        _require(row["id"] == n, "unexpected trial order")
-        if row.get("reused_from") is not None:
-            continue
-        source = n
-        if study["campaign"]["spec"].get("stages"):
-            source = next((k for k, first in rows.items() if row["directory"] == f"trial-{k:04d}"
-                           and row["params"] == first["params"]), n)
+        _require(type(row["id"]) is int and row["id"] == n, "unexpected trial order")
+        seed = initial[n - 1] if n <= len(initial) else None
+        if seed is None:
+            _require("initial_source" not in row, "unexpected initial source")
+        else:
+            _require(row.get("initial_source") == seed["source"] and row["params"] == seed["params"],
+                     "initial point or source differs from the campaign")
+        reused = row.get("reused_from")
+        if reused is not None:
+            _require(type(reused) is int and reused in origins, "invalid reused trial")
+            first = study["trials"][reused - 1]
+            _require(all(row.get(k) == first.get(k) for k in ("status", "metrics")),
+                     "reused trial differs from the trial that measured it")
+            source = origins[reused]
+        else:
+            source = directories.get(row["directory"], n) if spec.get("stages") else n
         _require(row["directory"] == f"trial-{source:04d}", "unexpected trial directory")
-        if source == n or row["status"] != "pruned":
-            rows[source] = row
+        origins[n] = source
+        if source == n:
+            directories[row["directory"]] = n
+            rows[n] = (row, [n])
+            continue
+        prior, proposals = rows[source]
+        _require(row["params"] == prior["params"], "trial directory reused for different parameters")
+        _require(seed is None, "initial trials must be distinct")
+        proposals.append(n)
+        if reused is None and row["status"] != "pruned":
+            rows[source] = (row, proposals)
     return rows
 
 
@@ -149,7 +170,7 @@ def export(workdir, *, target=False):
     goals = tune_goals.parse(spec, names)
     _require(list(goals.directions) == study["campaign"]["priorities"], "changed objective order")
     records, reference, seen = [], None, set()
-    for row in _originals(study).values():
+    for row, proposals in _originals(study).values():
         graph, identity = _load(root / row["directory"] / "graph.json")
         _require(identity not in seen, "duplicate trial graph")
         seen.add(identity)
@@ -159,8 +180,11 @@ def export(workdir, *, target=False):
         if reference is None or len(p["features"]) > len(reference["features"]):
             reference = p
         item = _trial(row, graph, identity, goals)
-        if "initial_source" in row:
-            item["initial_source"] = row["initial_source"]
+        if len(proposals) > 1:
+            item["proposal_trials"] = proposals
+        first = study["trials"][proposals[0] - 1]
+        if "initial_source" in first:
+            item["initial_source"] = first["initial_source"]
         records.append(item)
     _require(records, "study contains no original trials")
     return dict(schema="sipath.experiments/v1", study=study_id, profile=reference,
