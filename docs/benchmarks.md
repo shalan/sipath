@@ -452,6 +452,46 @@ after the other on an idle 18-core Apple M5 Max, 12 threads (wall seconds):
   a step can take its own, e.g. `step_defaults: {place: {threads: 8}}`);
   12 threads also made the amd64 runs 3–34% faster than 18.
 
+## Placement feedback on a dense UART
+
+Run `python3 -m bench.route_feedback runs/uart-feedback --jobs 3` from
+the repository root with a fresh output directory. Use one job for
+sequential execution. The experiment uses the public SKY130 `uart_fifo`
+design at 60% target core utilization. It varies placement density across
+three starts. Each start shares its implementation through physical setup.
+
+Each arm has a separate diagnostic fork with one detailed routing iteration
+and an 8 × 8 marker grid. The feedback arm adds at most two partial placement
+blockages from the baseline probe. The control samples the same number of
+equal-area tiles uniformly without replacement, including empty tiles.
+Both use a 55% density cap. Seeds are 621, 622 and 623 in start order.
+All three arms run the full router separately from the diagnostic fork.
+The DRC limit stays at zero. No diagnostic route supplies a scored layout.
+
+| Density | First-iteration DRC markers | Worst setup (ns) | Cell area (µm²) |
+| --- | --- | --- | --- |
+| 72% | 126 / 183 / 208 | 12.915 / 12.912 / 12.955 | 6471 / 6482 / 6464 |
+| 77% | 237 / 194 / 210 | 13.112 / 12.908 / 12.989 | 6476 / 6462 / 6500 |
+| 82% | 271 / 266 / 294 | 13.162 / 12.995 / 12.741 | 6465 / 6511 / 6505 |
+
+Each cell lists baseline, feedback and random in that order. All nine full
+routes finished with zero DRC violations and passed embedded-macro signoff.
+Density is informational in this flow. The [measurement record](data/uart-route-feedback.json)
+includes hold slack, intervention boxes, image and PDK revisions and paired
+deltas. SiPath base `2330713`, linux/arm64, 12 tool threads per job.
+
+Feedback produced fewer early markers than random in all three starts, but
+beat the untouched baseline in only two. Against baseline it averaged three
+additional markers, 125 ps less setup slack and 14.6 µm² more cell area.
+There is no demonstrated signoff benefit. Early routing pressure does not
+establish persistent congestion. Test more designs and seeds before drawing
+a general conclusion.
+
+The runner writes a per-start report as arms finish and a final
+`comparison.json`. Read the failed and skipped counts alongside the number
+of pairs. A failed run contributes no invented timing or area and makes
+the command return nonzero.
+
 ## Strategies, judged by the final result
 
 `python3 bench/strategy_compare.py gcd8_crowded dp8 aes --repeats 2` runs each
