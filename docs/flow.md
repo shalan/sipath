@@ -859,7 +859,10 @@ global-routing parasitics (placement estimates when the flow stops before
 routing). `ppa.json` / `ppa.md` and the run report give cell area,
 utilization, WNS/TNS/WHS, total power, wirelength, and per clock the
 achievable period (period − WNS), fmax and a suggested `create_clock` period
-(achievable + 5%, the `ppa` step's `margin`).
+(achievable + 5%, the `ppa` step's `margin`). A `ppa` step in a full flow
+sees several corners. Its slack, achievable period, fmax and power are then
+the typical corner's. It also lists setup and hold slack at each corner, and
+the suggested period is for the slowest one.
 
 
 For route-aware placement searches that compare extracted setup slack,

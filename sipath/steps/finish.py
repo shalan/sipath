@@ -487,16 +487,16 @@ def check_step(name: str):
 
 def ppa(ctx):
     """PPA summary (first cut) on the best parasitics the parent left: its
-    extracted SPEF when there is one (typical corner), else placement
-    estimates. params: margin (suggested period = achievable x (1 + margin))."""
+    extracted SPEFs when there are any (one per analysis corner), else placement
+    estimates. params: margin (suggested period = achievable x (1 + margin), at the slowest corner)."""
     from ..signoff import _current_extraction, _spef_digests
     source = _current_extraction(ctx.parent)
     spefs = source.outputs["spef_corners"] if source else {}
-    typ = ctx.pdk.typical().name
-    if spefs.get(typ):
-        _spef_digests(source, {typ: spefs[typ]})
-        multi = len(ctx.pdk.analysis_corners()) > 1
-        finish_ops.load_extracted_parasitics(ctx.session, spefs[typ], typ if multi else None)
+    corners = [c.name for c in ctx.pdk.analysis_corners()]
+    if all(spefs.get(c) for c in corners):  # a corner without its SPEF would be timed without wires
+        _spef_digests(source, {c: spefs[c] for c in corners})
+        for c in corners:
+            finish_ops.load_extracted_parasitics(ctx.session, spefs[c], c if len(corners) > 1 else None)
         ppa_summary(ctx, "extracted")
     else:
         finish_ops.timing_prep(ctx.session)

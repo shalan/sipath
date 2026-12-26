@@ -94,6 +94,19 @@ class LiveRtl(unittest.TestCase):
         self.assertEqual((v["execution"], v["verification"], v["omitted"]), ("completed", "passed", []), v)
         self.assertEqual(v["checks"]["equivalence"]["status"], "passed")
         _check_limits(self, wd, "gcd8")
+        # ppa on several corners (#598): extraction's slack at each, its typical power, a period the slowest can meet
+        from sipath import steps
+        ex, ppa = f.result("extract").metrics, f.step("ppa", steps.ppa, parent=f.head).selected
+        res, typ = ppa.outputs["ppa"], f.pdk.typical().name
+        self.assertEqual((res["corner"], res["parasitics"]), (typ, "extracted"))
+        self.assertEqual(res["timing"]["corners"], {
+            c.name: {f"{k}_ns": round(ex[f"{k}_{c.name}"], 4) for k in ("wns", "whs")} for c in f.pdk.analysis_corners()})
+        self.assertEqual(res["timing"]["wns_ns"], round(ex[f"wns_{typ}"], 4))
+        self.assertEqual(res["power"]["total_w"], ex[f"power_total_w_{typ}"])
+        self.assertEqual({k: ppa.metrics[k] for k in ("parasitics", "wns", "tns", "whs")},
+                         {k: ex[k] for k in ("parasitics", "wns", "tns", "whs")})
+        clock = res["timing"]["clocks"][0]
+        self.assertGreater(clock["suggested_period_ns"], clock["period_ns"] - ex["wns"])
 
     BASE_RTL = """module check_base(input clk, rst_n, data, en, output reg echo, output reg hold, output alarm);
   always @(posedge clk or negedge rst_n)

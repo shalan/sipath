@@ -15,6 +15,10 @@ includes them.
   such as `drc` could replace them with placement estimates. The step table
   labels those estimates. To correct an existing run, use
   `python3 -m sipath report <run-directory>`.
+- **`ppa` with several corners** — The step failed with `STA-0103` in a flow
+  with more than one timing corner. It now reads every corner's extracted
+  parasitics, reports slack and power at the typical corner and lists the
+  slack at each corner. The suggested clock period is for the slowest corner.
 - **Density headroom** — Signoff now gives each layer's density limits and,
   outside them, the missing or excess area (`density.layers` in
   `signoff.json`). The run report shows the headroom, also for a failed
