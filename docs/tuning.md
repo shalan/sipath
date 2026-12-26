@@ -115,6 +115,32 @@ with an empty observation cache and validates checkpoints normally.
 A fixed seed and axis order reproduce the parameter sequence. A fixed
 parameter sequence does not guarantee identical EDA measurements.
 
+## Starting from previous experiments
+
+Add an ordered list of complete points to the target study. The CLI and
+MCP `start_tuning` read the same specification.
+
+```yaml
+max_trials: 3
+space:
+  place.density: [0.55, 0.65, 0.75]
+objectives: {signoff.wns: max}
+initial_trials:
+  - source: "study-14/trial-2"
+    params: {place.density: 0.65}
+```
+
+Each point counts toward the existing budget and goes through normal
+evaluation, promotion and verification. Historical scores and checkpoints
+cannot be supplied. The campaign rejects duplicate initial points, extra
+fields, missing axes and values outside the search space. It records
+`initial_source` in the trial and binds the complete list to resume.
+Use a short non-sensitive source identifier. The grid skips queued points
+when enumerating the remaining grid. Random sampling and Optuna can
+propose repeats under the usual observation reuse rules. The Optuna
+plugin uses its waiting queue and receives only current measurements.
+Other backends must implement `enqueue(params)` to accept initial trials.
+
 ## Hard constraints and multiple objectives
 
 ```yaml

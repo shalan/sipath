@@ -140,7 +140,7 @@ def overrides(point, steps):
 def validate_point(axes, point):
     """Plugins can propose only values from the user's validated space."""
     if not isinstance(point, dict) or point.keys() != axes.keys():
-        raise ValueError("backend returned a different set of parameters")
+        raise ValueError(f"expected exactly the parameters {', '.join(axes)}")
     for name, axis in axes.items():
         v = point[name]
         if axis.choices:
@@ -155,4 +155,4 @@ def validate_point(axes, point):
                 if ok:
                     point[name] = axis.at(i)
         if not ok:
-            raise ValueError(f"{name}: backend proposed {v!r} outside the search space")
+            raise ValueError(f"{name}: {v!r} is outside the search space")

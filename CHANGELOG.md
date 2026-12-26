@@ -39,6 +39,7 @@ includes them.
 - **Implementation tuning** — [`sipath tune`](docs/tuning.md) runs bounded
   grids and seeded searches with hard measurement bounds and ordered
   objectives. The [Optuna plugin](plugins/optuna/README.md) adds TPE sampling.
+  `initial_trials` starts a study [with points from earlier ones](docs/tuning.md#starting-from-previous-experiments).
   Promote candidates in stages and [manage campaigns through MCP](docs/agents.md#running-a-tuning-campaign).
   The winner retains the verification scope of its design flow. Trials
   [share the steps](docs/tuning.md#sharing-work-across-different-candidates)
