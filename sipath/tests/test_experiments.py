@@ -67,6 +67,7 @@ class ExperimentExport(unittest.TestCase):
             self.assertEqual(result["trials"][0]["metrics"]["place.wns"], -0.5)
             self.assertNotIn(str(self.root), json.dumps(result))
         self.row["status"] = "failed"
+        self.study["trials"].pop()  # failed trials are not reused
         item = self.export()["trials"][0]
         self.assertEqual(item["status"], "failed")
         self.assertEqual(item["metrics"], {})
@@ -104,6 +105,10 @@ class ExperimentExport(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "invalid reused"):
             self.export()
         repeat["reused_from"] = 2
+        final["reused_from"] = 1  # would hide its measurement behind the pruned trial
+        with self.assertRaisesRegex(ValueError, "reused trial differs"):
+            self.export()
+        del final["reused_from"]
         self.row["initial_source"] = "b" * 64
         with self.assertRaisesRegex(ValueError, "initial point"):
             self.export()

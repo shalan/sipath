@@ -55,7 +55,9 @@ includes them.
 - **Exporting tuning studies** — `python3 -m sipath.experiments` writes a
   finished study, or the profile of one run, as versioned JSON. It rechecks
   the inputs, artifacts and measurements first. See
-  [the guide](docs/tuning.md#exporting-trusted-experiments).
+  [the guide](docs/tuning.md#exporting-trusted-experiments). When several
+  trials of a staged study share one layout, `proposal_trials` lists them, and
+  a warm-start point keeps its source.
 - **Forks of harness runs** — A fork of a run with a harness or black-box
   models can now be closed, reopened and continued. Its next step used to
   fail because the generated files are in another directory.

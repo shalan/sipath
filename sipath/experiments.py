@@ -134,6 +134,9 @@ def _originals(study):
         reused = row.get("reused_from")
         if reused is not None:
             _require(type(reused) is int and reused in origins, "invalid reused trial")
+            first = study["trials"][reused - 1]
+            _require(all(row.get(k) == first.get(k) for k in ("status", "metrics")),
+                     "reused trial differs from the trial that measured it")
             source = origins[reused]
         else:
             source = directories.get(row["directory"], n) if spec.get("stages") else n
