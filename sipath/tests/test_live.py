@@ -111,6 +111,27 @@ endmodule
 endmodule
 """
 
+    def test_gcd8_independent_evaluation(self):
+        from sipath import designfile, evaluate
+        wd, verified = _workdir("eval_source"), _workdir("eval_worker")
+        if not KEEP:
+            self.addCleanup(_rmtree, wd)
+            self.addCleanup(_rmtree, verified)
+        design, spec = designfile.load(os.path.join(os.path.dirname(__file__), "..", "examples", "gcd8.yaml"))
+        spec = spec[:next(i for i, item in enumerate(spec) if item["step"] == "extract")]
+        flow = designfile.run(design, wd, RUNNER, flow_steps=spec)
+        self.addCleanup(flow.close)
+        original = flow.head
+        pin = evaluate.verify_layout(flow, verified, "baseline")
+        self.assertIs(flow.head, original)
+        result = evaluate.compare(dict(baseline=pin, rank=evaluate.DEFAULT_RANK, require=[]), [])
+        self.assertEqual(result["winner"], "baseline", result)
+        row = result["runs"][0]
+        self.assertEqual(row["head"], "evaluate_signoff.0")
+        self.assertEqual(row["producers"]["cell_area_um2"]["attempt"], "evaluate_extract.0")
+        self.assertGreaterEqual(row["values"]["hold_ns"], 0)
+        self.assertGreaterEqual(row["values"]["setup_ns"], 0)
+
     def test_rtl_data_comparator_cannot_initialize_two_reference_registers(self):
         from pathlib import Path
         from sipath import synth
