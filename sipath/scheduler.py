@@ -593,6 +593,7 @@ class Flow:
         self._step_deadline: dict[str, float] = {}  # step -> its time box's end (step_budget_s)
         self._run_timer = None
         self.allocation: dict[str, dict] = {}  # step -> how many attempts ran at once, with how many threads, why
+        self._loaded_head: Attempt | None = None  # the head of the graph a resume opened
         self.decisions: list[dict] = []  # bounded search: where branches were compared and which one won
         # the run's result: the latest selection on the main chain, a search's winner, an accepted ECO. Every
         # consumer (verdict, report, CLI, benchmark export) reads the result through this head's ancestry.
@@ -760,7 +761,7 @@ class Flow:
         self.decisions = list(g.get("decisions") or [])
         for a in lost:
             self.stale.append({"step": a.step, "reason": a.stale_reason})
-        self.head = self._valid_tip(by_id.get(g.get("head")) if g.get("head") else None)
+        self.head = self._loaded_head = self._valid_tip(by_id.get(g.get("head")) if g.get("head") else None)
         for name, s in (g.get("steps") or {}).items():
             atts = [a for a in self.attempts if a.step == name]
             sel = by_id.get(s.get("selected")) if s.get("selected") else None
@@ -842,6 +843,29 @@ class Flow:
             return None
         self.verify_active_inputs(parent)
         pid = parent.id if parent else None
+        if run.score_name == "fork" and run.selected and run.selected.forked_from:
+            # Forking pins one attempt. Never replay a sweep from its winner
+            # alone or silently overwrite the borrowed files. Older forks
+            # only have an attempt fingerprint.
+            a = run.selected
+            if (len(variants) != 1 or not _same([a.params], variants)
+                    or a.parent is not parent or run.parent != pid
+                    or a.input_digest != self.inputs["digest"] or not a.fingerprint
+                    or a.fingerprint != self._attempt_fp(name, variants[0], parent, fn)
+                    or run.fingerprint and run.fingerprint != self._step_fp(name, variants, score, parent, fn)):
+                # Replaying the steps before this one moved the head back to them. The fork still ends where it did.
+                x = self._loaded_head
+                while x is not None and x is not self.head:
+                    x = x.parent
+                if x is not None and x is not self._loaded_head:
+                    self.head = self._loaded_head
+                    self.save_graph()
+                raise ValueError(f"forked step {name} differs from the requested plan. Resume with the same inputs "
+                                 "and single variant, continue the fork in Python or use a fresh workdir")
+            self.verify_active_inputs(a)
+            run.reused = True
+            self._advance_head(a, name, save=True)
+            return run
         same_call = _same(run.variants, variants) and run.score_name == score and run.parent == pid
         if run.reused or run.fingerprint is None:  # handed out already, or a graph without fingerprints
             if not same_call:
@@ -1498,7 +1522,7 @@ class Flow:
     def seed_prefix(self, source: "Flow", names: list[str]) -> str | None:
         """Offer an independent trial the source's single-selection prefix.
 
-        Unlike fork(), this imports the recorded step fingerprints. The
+        Unlike a pinned fork, a trial may rebuild the recorded steps. The
         caller replays the normal plan from its root, so _recorded still
         checks the implementation, options, parent and scoring policy.
         Return a reason if no steps were offered. Existing runs always
@@ -1561,7 +1585,9 @@ class Flow:
         """A new run in ``workdir`` that continues from ``attempt`` (an id or an Attempt): any finished attempt of
         this run, a rejected one included. The new run's graph starts with that attempt and its ancestors, each
         selected there and pointing at this run's checkpoints (read, never written; ``forked_from`` names the
-        original); this run's graph is not touched. The fork resumes like any run."""
+        original); this run's graph is not touched. A design-file resume must request each borrowed
+        step with the same inputs, implementation and single variant. To keep a particular branch of
+        a sweep, continue from the fork's head in Python or supply the pinned variant explicitly."""
         self._check_owner()
         a = attempt if isinstance(attempt, Attempt) else next((x for x in self.attempts if x.id == attempt), None)
         if a is None:
@@ -1611,8 +1637,11 @@ class Flow:
                         adapt_reason=x.adapt_reason, artifacts=x.artifacts)
             copies[x.id] = c
             f.attempts.append(c)
+            origin = self.steps.get(x.step)
+            policy = (origin.fingerprint if origin and origin.selected is x and not origin.rounds
+                      and _same(origin.variants, [x.params]) else None)
             f.steps[x.step] = StepRun(x.step, [c], "fork", c, x.parent.id if x.parent else None, [dict(x.params)],
-                                      fingerprint=None, reused=True)
+                                      fingerprint=policy, reused=True)
         f.head = copies[a.id]  # the fork's result, until a step continues from it
         f.save_graph()
         log.info("forked %s from %s:%s (%d attempts in its chain)", workdir, self.workdir, a.id, len(chain))

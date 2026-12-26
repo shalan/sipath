@@ -6945,6 +6945,41 @@ class Budgets(unittest.TestCase):
 class Fork(unittest.TestCase):
     """B2.3: a new run from any finished attempt, rejected ones included; the original run is never written."""
 
+    def test_resume_plan_reuses_intact_pinned_steps_only(self):
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as td:
+            design = Design("fake", "fake", "x.v", "x.sdc", "macro", floorplan_def="x.def")
+            def run(name, **options):
+                return Flow(design, sky130hd("/p"), str(Path(td, name)), demo.fake_factory(),
+                            validate_inputs=False, **options)
+            source = run("source")
+            self.addCleanup(source.close)
+            first, second = demo.fake_step(), demo.fake_step()
+            a = source.step("first", first, variants=[{"value": 2}], score="setup_wns").selected
+            b = source.step("second", second, parent=a).selected
+            child = source.fork(b, str(Path(td, "child")))
+            child.close()
+            before = Path(td, "source", "graph.json").read_bytes()
+            reopened = run("child", resume=True)
+            self.addCleanup(reopened.close)
+            with self.assertRaisesRegex(ValueError, "forked step first"):
+                reopened.step("first", first, variants=[{"value": 3}], score="setup_wns")
+            with self.assertRaisesRegex(ValueError, "single variant"):
+                reopened.step("first", first, variants=[{"value": 2}, {"value": 3}], score="setup_wns")
+            with self.assertRaisesRegex(ValueError, "forked step first"):
+                reopened.step("first", first, variants=[{"value": 2}], score="auto")
+            saved = reopened.step("first", first, variants=[{"value": 2}], score="setup_wns").selected
+            self.assertEqual(saved.dir, a.dir)
+            # A plan refused at a later step leaves the fork where it was.
+            with self.assertRaisesRegex(ValueError, "forked step second"):
+                reopened.step("second", second, parent=saved, variants=[{"value": 9}])
+            self.assertEqual(json.loads(Path(td, "child", "graph.json").read_text())["head"], b.id)
+            self.assertEqual(reopened.head.id, b.id)
+            self.assertTrue(saved.resumed)
+            self.assertIs(reopened.step("second", second, parent=saved).selected, reopened.head)
+            self.assertEqual([x.id for x in reopened.attempts], [a.id, b.id])
+            self.assertEqual(Path(td, "source", "graph.json").read_bytes(), before)
+
     def test_fork_compares_measured_inputs_even_after_reopening_source(self):
         from pathlib import Path
         with tempfile.TemporaryDirectory() as td:
