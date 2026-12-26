@@ -12,6 +12,31 @@ class LiveRtl(unittest.TestCase):
     """RTL to signoff: Yosys lint + synthesis, a floorplan from the utilization
     with pins placed by the flow, PDK straps scaled to the small core."""
 
+    def test_gcd8_route_feedback(self):
+        from sipath import designfile, route_feedback
+        wd, dst = _workdir("feedback_source"), _workdir("feedback_retry")
+        if not KEEP:
+            self.addCleanup(_rmtree, wd)
+            self.addCleanup(_rmtree, dst)
+        design, steps = designfile.load(os.path.join(os.path.dirname(__file__), "..", "examples", "gcd8.yaml"))
+        steps = steps[:next(i for i, item in enumerate(steps) if item["step"] == "route_digital") + 1]
+        steps[-1]["variants"] = [{"feedback_bins": 8}]
+        flow = designfile.run(design, wd, RUNNER, flow_steps=steps)
+        self.addCleanup(flow.close)
+        route = flow.steps["route_digital"].selected
+        before = _read_json(os.path.join(wd, "graph.json"))
+        branch = route_feedback.retry(flow, route, dst, limit=2)
+        self.assertIsNotNone(branch)
+        self.addCleanup(branch.close)
+        self.assertEqual(before, _read_json(os.path.join(wd, "graph.json")))
+        self.assertEqual(branch.head.operation, "route_digital")
+        self.assertTrue(0 < len(branch.steps["place"].selected.params["blockages"]) <= 2)
+        self.assertEqual(branch.provenance["forked_from"]["route_feedback"]["source"], route.id)
+        with open(route.outputs["route_feedback"], "a") as f:
+            f.write(" ")
+        with self.assertRaisesRegex(ValueError, "files differ"):
+            route_feedback.retry(flow, route, dst)
+
     def test_gcd8_ordered_edges(self):
         from sipath import designfile
         from sipath.harness import parse_def_pins

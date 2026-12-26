@@ -286,6 +286,8 @@ STEP_PARAMS: dict[str, list[Param]] = {
               "it (analog_shield)", unit="um", min=0),
     ],
     "route_digital": [
+        Param("feedback_bins", "int", 0, "collect pre-antenna detailed-route vias and DRC markers for a "
+              "placement retry (bins per core side, 0 disables)", min=0, max=128),
         Param("detailed", "bool", True, "detailed routing; off: stop after global routing and its repair, with "
               "PPA from global-route parasitics (explore mode)"),
         Param("iters", "int", 64, _ITERS, min=1),

@@ -588,6 +588,52 @@ for all, `box` for those in a box).
   `extract`, RUDY reads higher than on `route_digital` when `fill` ran in
   between: metal fill takes routing capacity.
 
+## Retrying placement with detailed-route feedback
+
+Set `feedback_bins: 8` in a `route_digital` variant to collect an 8 × 8
+grid over the core at the first detailed route, before antenna fixes. The
+default (0) disables collection. Global-only runs produce no evidence.
+The attempt writes `route_feedback.json` with micron boxes, via counts by
+via name from ordinary DEF nets (excluding supplies), and DRC marker
+centers from that same pass. Objects outside the core are ignored. This
+snapshot describes that pass only, including any DRCs allowed by the run.
+
+For example, from the repository root, with the normal SKY130 runtime
+and two fresh work directories, use the Python API:
+
+```python
+from sipath import designfile, route_feedback
+
+design, spec = designfile.load("sipath/examples/gcd8.yaml")
+end = next(i for i, item in enumerate(spec) if item["step"] == "route_digital")
+spec[end]["variants"] = [{"feedback_bins": 8}]
+baseline = designfile.run(design, "runs/base", flow_steps=spec[:end + 1])
+try:
+    trial = route_feedback.retry(baseline, baseline.head, "runs/retry", limit=2)
+    if trial is not None:
+        try:
+            print(baseline.head.metrics, trial.head.metrics)
+        finally:
+            trial.close()
+finally:
+    baseline.close()
+```
+
+The helper checks the selected chain, recorded files and core area. It
+prioritizes DRC tiles, then tiles with at least two vias and at least
+1.5 times the median count across the grid. It adds up to `limit`
+(default 6) partial blockages at `density` (default 70 percent), skips
+already covered regions and keeps estimated utilization at or below 85
+percent. It returns `None` if there is no intervention to try.
+
+The new run forks immediately before placement. It repeats placement,
+any intervening reference CTS and analog routing, and detailed routing
+with the same parameters plus the selected blockages. See
+`provenance.forked_from.route_feedback` in its graph. The baseline stays
+intact. Extend both candidates through the same extraction and signoff
+steps before choosing a result. A via hotspot alone does not establish
+a routing problem.
+
 ## Adaptive rounds
 - A flow item's `adapt: {rounds: N, ...}` turns what a step's selected
   attempt measured into new attempts of the same step. Each round asks the
