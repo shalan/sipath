@@ -6970,6 +6970,11 @@ class Fork(unittest.TestCase):
                 reopened.step("first", first, variants=[{"value": 2}], score="auto")
             saved = reopened.step("first", first, variants=[{"value": 2}], score="setup_wns").selected
             self.assertEqual(saved.dir, a.dir)
+            # A plan refused at a later step leaves the fork where it was.
+            with self.assertRaisesRegex(ValueError, "forked step second"):
+                reopened.step("second", second, parent=saved, variants=[{"value": 9}])
+            self.assertEqual(json.loads(Path(td, "child", "graph.json").read_text())["head"], b.id)
+            self.assertEqual(reopened.head.id, b.id)
             self.assertTrue(saved.resumed)
             self.assertIs(reopened.step("second", second, parent=saved).selected, reopened.head)
             self.assertEqual([x.id for x in reopened.attempts], [a.id, b.id])

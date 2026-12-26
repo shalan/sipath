@@ -59,6 +59,10 @@ includes them.
 - **Forks of harness runs** — A fork of a run with a harness or black-box
   models can now be closed, reopened and continued. Its next step used to
   fail because the generated files are in another directory.
+- **Resuming a fork from a design file** — `sipath run <design> <fork>
+  --resume` now reuses the steps a fork took from its source run when the
+  design file asks for the same inputs and the same single variants. Otherwise
+  it stops and leaves the fork as it was.
 - **Detailed-route feedback** — `feedback_bins` in `route_digital` records
   vias and DRC markers per core tile. `route_feedback.retry` then
   [repeats the placement](docs/flow.md#retrying-placement-with-detailed-route-feedback)

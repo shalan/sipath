@@ -592,6 +592,7 @@ class Flow:
         self._step_deadline: dict[str, float] = {}  # step -> its time box's end (step_budget_s)
         self._run_timer = None
         self.allocation: dict[str, dict] = {}  # step -> how many attempts ran at once, with how many threads, why
+        self._loaded_head: Attempt | None = None  # the head of the graph a resume opened
         self.decisions: list[dict] = []  # bounded search: where branches were compared and which one won
         # the run's result: the latest selection on the main chain, a search's winner, an accepted ECO. Every
         # consumer (verdict, report, CLI, benchmark export) reads the result through this head's ancestry.
@@ -759,7 +760,7 @@ class Flow:
         self.decisions = list(g.get("decisions") or [])
         for a in lost:
             self.stale.append({"step": a.step, "reason": a.stale_reason})
-        self.head = self._valid_tip(by_id.get(g.get("head")) if g.get("head") else None)
+        self.head = self._loaded_head = self._valid_tip(by_id.get(g.get("head")) if g.get("head") else None)
         for name, s in (g.get("steps") or {}).items():
             atts = [a for a in self.attempts if a.step == name]
             sel = by_id.get(s.get("selected")) if s.get("selected") else None
@@ -851,6 +852,13 @@ class Flow:
                     or a.input_digest != self.inputs["digest"] or not a.fingerprint
                     or a.fingerprint != self._attempt_fp(name, variants[0], parent, fn)
                     or run.fingerprint and run.fingerprint != self._step_fp(name, variants, score, parent, fn)):
+                # Replaying the steps before this one moved the head back to them. The fork still ends where it did.
+                x = self._loaded_head
+                while x is not None and x is not self.head:
+                    x = x.parent
+                if x is not None and x is not self._loaded_head:
+                    self.head = self._loaded_head
+                    self.save_graph()
                 raise ValueError(f"forked step {name} differs from the requested plan. Resume with the same inputs "
                                  "and single variant, continue the fork in Python or use a fresh workdir")
             self.verify_active_inputs(a)
