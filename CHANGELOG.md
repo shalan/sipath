@@ -48,6 +48,11 @@ includes them.
   that fits more squares. Small dies that missed the 35% Activ minimum
   (`AFil.g`) by a point or two can now pass. Signoff GDS files and measured
   densities on `ihp-sg13g2` change.
+- **Bus-aware macro placement** — `method: bus` in the `macros` step puts
+  banks of the same memory in facing rows or columns when their data inputs
+  share nets. If the other macros do not fit beside them, it places every
+  macro as `random` does. The default method is unchanged. Compare it with
+  other variants: on `sram8.yaml`, `macro_quick` chose a `random` placement.
 - **Core geometry** — SiPath now rejects a scalar `core_margin` that leaves
   zero or negative core width or height inside an explicit die, even when
   `row_rules` is absent. For a 10 µm square die the margin must be below

@@ -515,6 +515,9 @@ class Packing(unittest.TestCase):
 from .test_core_geometry import CoreGeometry
 
 
+from .test_busplace import BusPlacement
+
+
 class MacroRules(unittest.TestCase):
     """sipath.macroplace geometry: orientation of pin sides and placement rules."""
 

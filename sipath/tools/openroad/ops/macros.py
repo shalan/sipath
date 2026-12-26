@@ -129,6 +129,20 @@ def macro_nets(s, inst: str) -> list[str]:
     return tcl_words(s.value(f"::flow_macro_nets {q(inst)}"))
 
 
+def signal_inputs(s, inst: str) -> dict[str, str]:
+    """Master pin -> actual connected signal net, before trial orientations."""
+    pairs = tcl_words(s.value("set pins {}\nforeach t [[::flow_inst " + q(inst) + """] getITerms] {
+        set mt [$t getMTerm]
+        set net [$t getNet]
+        if {$net ne "NULL" && [$mt getIoType] eq "INPUT" && [$net getSigType] eq "SIGNAL"
+            && [$mt getSigType] eq "SIGNAL"} {
+            lappend pins [$mt getName] [$net getName]
+        }
+    }
+    set pins"""))
+    return dict(zip(pairs[::2], pairs[1::2], strict=True))
+
+
 def master_name(s, inst: str) -> str:
     return s.value(f"[[::flow_inst {q(inst)}] getMaster] getName")
 
@@ -220,6 +234,10 @@ def orient_and_status(s, inst: str) -> list[str]:
 
 def set_firm(s, inst: str):
     s.run(f"[::flow_inst {q(inst)}] setPlacementStatus FIRM")
+
+
+def unplace(s, insts):
+    s.run("\n".join(f"[::flow_inst {q(i)}] setPlacementStatus NONE" for i in insts))
 
 
 def set_orient(s, inst: str, orient: str):

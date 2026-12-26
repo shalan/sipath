@@ -216,7 +216,11 @@ STEP_PARAMS: dict[str, list[Param]] = {
     "macros": [
         Param("method", "str", "random", "macro placement: seeded random search with orientation search (random), "
               "OpenROAD's rtl_macro_placer (mpl), or Team Macro Polo's CD-LNS placer from the Partcl/HRT challenge "
-              "(cdlns; needs placer_python)", choices=("random", "mpl", "cdlns")),
+              "(cdlns; needs placer_python), or facing banks sharing input bits (bus)",
+              choices=("random", "mpl", "cdlns", "bus")),
+        Param("bus_min_bits", "int", 4, "distinct shared data nets needed to form a facing group (bus)", min=2),
+        Param("bus_ports", "list[str]", None, "input bus names without bit indices (bus). Default matches "
+              "D, DI, DIN, DATA, WDATA, DATA_IN and D_IN, including port numbers, ignoring case"),
         Param("placer_seconds", "float", 120.0, "budget of the cdlns placer (seconds of work: see placer_budget)",
               unit="s", min=1),
         Param("placer_budget", "str", "work", "how the cdlns placer counts its budget: work (a clock that advances "

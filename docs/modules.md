@@ -95,7 +95,7 @@ on any import that crosses these rules.
 | `steps/` | one module per stage: `floorplan` (floorplan, macros, physical), `place` (place, cts), `analog_route`, `route` (route_digital, route_repair), `finish` (fill, extract, signoff and the check steps, views, integrate, ppa), helpers in `common` and `structure` |
 | `synth.py`, `blackbox.py` | the synth step (Yosys, Verilator, a timing check); black-box Liberty models |
 | `chip.py`, `padplan.py`, `powerconnect.py` | pad ring (ICeWall); pad plan rules; straps from supply tabs to the grid |
-| `macroplace.py`, `third_party/` | hard macro placement (random, mpl, cdlns) and its rules; the vendored CD-LNS placer |
+| `macroplace.py`, `busplace.py`, `third_party/` | hard macro placement (random, bus, mpl, cdlns), placement rules and the vendored CD-LNS placer |
 | `analog.py`, `shield.py` | analog freeze, restore and coupling report; shields, guard and keep-away |
 | `datapath.py`, `congestion.py`, `minarea.py` | structured placement and re-abut; congestion reports; post-route minimum-area safety net |
 | `eco.py`, `equiv.py`, `liberty.py`, `wires.py` | ECOs and post-route repair; structural equivalence on Liberty functions; Liberty models; wire re-encoding and restore after RCX |

@@ -385,7 +385,9 @@ Set per attempt in `variants` (design file `flow:` or MCP `run_step`), or as def
 
 | parameter | type | default | allowed | description |
 |---|---|---|---|---|
-| `method` | str | random | random, mpl, cdlns | macro placement: seeded random search with orientation search (random), OpenROAD's rtl_macro_placer (mpl), or Team Macro Polo's CD-LNS placer from the Partcl/HRT challenge (cdlns; needs placer_python) |
+| `method` | str | random | random, mpl, cdlns, bus | macro placement: seeded random search with orientation search (random), OpenROAD's rtl_macro_placer (mpl), or Team Macro Polo's CD-LNS placer from the Partcl/HRT challenge (cdlns; needs placer_python), or facing banks sharing input bits (bus) |
+| `bus_min_bits` | int | 4 | 2.. | distinct shared data nets needed to form a facing group (bus) |
+| `bus_ports` | list[str] | – |  | input bus names without bit indices (bus). Default matches D, DI, DIN, DATA, WDATA, DATA_IN and D_IN, including port numbers, ignoring case |
 | `placer_seconds` | float | 120.0 | 1.. | budget of the cdlns placer (seconds of work: see placer_budget) [s] |
 | `placer_budget` | str | work | work, time | how the cdlns placer counts its budget: work (a clock that advances with the placer's own work: the same input and seed give the same placement on any machine) or time (the wall clock, as the placer was written: results vary with the machine's speed and load) |
 | `seed` | int | 0 |  | random seed of the search |
