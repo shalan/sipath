@@ -52,6 +52,12 @@ includes them.
   reason when a trial shares none.
   `signoff.wns`, `signoff.tns` and `signoff.whs` are signoff's measured
   slacks. They were placement estimates before and could pick a slower layout.
+- **Searches that decide at signoff** — With `decide_at: signoff`, a slack
+  score such as `setup_wns` now uses signoff's worst measured corner. It used a
+  placement estimate before and could keep a slower layout. At a check or
+  `views` step without its own timing, the search stops, because slack is not
+  measured there. Decide at `extract` or `signoff` instead and resume. The
+  verdict of such a run now says `execution failed`, not `completed`.
 - **Exporting tuning studies** — `python3 -m sipath.experiments` writes a
   finished study, or the profile of one run, as versioned JSON. It rechecks
   the inputs, artifacts and measurements first. See

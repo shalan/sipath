@@ -747,6 +747,10 @@ def run_items(flow, items, cfg=None):
     snapshots = getattr(cfg, "snapshots", "off") if cfg is not None else "off"
     check_search(items)
     names = [n for n, _, _, _ in items]
+    # A search without a winner is replaced when it is decided again. One whose decide_at or verify_at has moved
+    # since then would not be, and would keep the finished run from verifying.
+    ends = {item.get(k) for *_, item in items for k in ("decide_at", "verify_at")}
+    flow.decisions = [d for d in flow.decisions if d.get("complete") is not False or d["at"] in ends]
     parent, branches, decide = None, None, None  # branches: [(suffix, attempt)] while a bounded search runs
     skip_through = None  # the steps verify_branches ran on the winner's branch
     for i, (name, ref, fn, item) in enumerate(items):

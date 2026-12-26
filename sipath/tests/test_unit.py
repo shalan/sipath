@@ -7857,6 +7857,37 @@ class BoundedSearch(unittest.TestCase):
             with self.assertRaisesRegex(StepFailed, "not measured there"):
                 flow.decide("views", [a, b], "setup_wns")
 
+    def test_search_without_a_winner_is_unfinished_until_it_is_decided(self):
+        from sipath import designfile, verdict
+
+        def check(ctx):
+            ctx.metrics.pop("wns", None)
+            ctx.outputs["check_only"] = "views"
+
+        with tempfile.TemporaryDirectory() as td:
+            def items(at):
+                return [*self.items(keep=2, decide_at=at, decide_score="setup_wns")[:2],
+                        ("views", "views", check, {"step": "views", "score": "constant"})]
+
+            with unittest.mock.patch.dict("sipath.scores.SCORES", constant=lambda m: 1):
+                flow = self.flow(td)
+                with self.assertRaisesRegex(StepFailed, "decide at views: no branch has a setup_wns score"):
+                    designfile.run_items(flow, items("views"))
+                graph = flow.graph()
+                self.assertEqual([(d["at"], d["winner"], d["complete"]) for d in graph["decisions"]],
+                                 [("views", None, False)])
+                result = verdict.verify(graph)
+                self.assertEqual(result["execution"], "failed")
+                self.assertTrue(any("search at views: no winner" in n for n in result["notes"]))
+                flow.close()
+                # Resume the same work, decided where the slack is measured.
+                flow = Flow(Design("fake", "fake", "x.v", "x.sdc", "macro", floorplan_def="x.def"), sky130hd("/p"),
+                            td, demo.fake_factory(), validate_inputs=False, resume=True)
+                designfile.run_items(flow, items("route"))
+                self.assertEqual([(d["at"], d["complete"]) for d in flow.decisions], [("route", True)])
+                self.assertEqual(verdict.verify(flow.graph())["execution"], "completed")
+                flow.close()
+
     def test_nonfinite_value_scores_are_missing_in_search_and_json(self):
         import json
         from sipath import designfile, scores

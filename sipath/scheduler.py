@@ -1365,25 +1365,29 @@ class Flow:
                 self.save_graph()
             return best
         self.decisions = [d for d in self.decisions if d["at"] != at]
-        why = None
+        why = reason = None
         if getattr(fn, "selector", False):  # a rule over the attempts (synth_select): applied to the branches, as
             best, why = fn(list(candidates))  # a step's selection applies it to its attempts
-            if best is None:
-                raise StepFailed(f"decide at {at}: {score} picked no branch ({why})")
             scored = [(None, a) for a in candidates]
+            if best is None:
+                reason = f"{score} picked no branch ({why})"
         else:
             scored = [(score_mod.finite_score(fn(measured(a))), a) for a in candidates]
             ok = [(s, a) for s, a in scored if s is not None]
-            if not ok:
-                raise StepFailed(f"decide at {at}: no branch has a {score} score: the objective is not measured there")
-            best = max(ok, key=lambda x: x[0])[1]
+            best = max(ok, key=lambda x: x[0])[1] if ok else None
+            if best is None:
+                reason = (f"no branch has a {score} score: the objective is not measured there; decide at a step "
+                          "that measures it (decide_at) or choose another decide_score")
         self.decisions.append({"at": at, "score": score, "score_code": score_code,
-                               "winner": best.id, "complete": True,
-                               **({"why": why} if why else {}),
+                               "winner": best.id if best is not None else None, "complete": best is not None,
+                               **({"why": why} if why else {}), **({"reason": reason} if reason else {}),
                                "candidates": [{"attempt": a.id, "score": s if isinstance(s, (int, float, type(None)))
                                                else list(s), "fingerprint": a.fingerprint,
                                                "finished_at": a.finished_at} for s, a in scored],
                                **({"failed_branches": failed} if failed else {})})
+        if best is None:  # recorded as unfinished: every step passed, but the run did not choose a layout
+            self.save_graph()
+            raise StepFailed(f"decide at {at}: {reason}")
         self.head = best
         self.save_graph()
         log.info("decide at %s by %s: %s", at, score, best.id)
