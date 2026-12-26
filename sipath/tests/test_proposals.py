@@ -102,6 +102,13 @@ class ProposalTests(unittest.TestCase):
             check.assert_called_once_with({}, require_digests=True)
             self.assertEqual(row["metrics"], {"signoff.wns": 1})
             self.assertEqual(row["producers"], {"signoff.wns": "signoff.0"})
+            place["outputs"] = dict(equiv=dict(result="equivalent for 10 cycles from reset"))
+            self.assertEqual(p.assess(self.point, {}, target, goals)["status"], "feasible")
+            place["outputs"]["equiv"].update(result="inconclusive (timeout)", on_timeout="pass")
+            row = p.assess(self.point, {}, target, goals)
+            self.assertEqual((row["status"], row["reason"]),
+                             ("failed", "equivalence was not established: inconclusive (timeout)"))
+            del place["outputs"]
             place["params"]["density"] = 0.7  # a step's own retry can replace it: this candidate fails, not the run
             row = p.assess(self.point, {}, target, goals)
             self.assertEqual((row["status"], row["metrics"]), ("failed", {}))

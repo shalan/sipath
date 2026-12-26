@@ -21,8 +21,8 @@ includes them.
   slack at each corner. The suggested clock period is for the slowest corner.
 - **Checking suggested parameters** — `python3 -m sipath.proposals` runs a
   baseline and parameter sets suggested by another program under your own
-  design and policy, and ranks those that pass every check. See
-  [the guide](docs/proposals.md).
+  design and policy, and ranks those that pass every check. An undecided
+  equivalence check does not pass. See [the guide](docs/proposals.md).
 - **Density headroom** — Signoff now gives each layer's density limits and,
   outside them, the missing or excess area (`density.layers` in
   `signoff.json`). The run report shows the headroom, also for a failed
