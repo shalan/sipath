@@ -8,6 +8,10 @@
                                       optimize step parameters and write tuning.json
     python3 -m sipath tradeoffs <study> [--x metric] [--y metric] [-o out.html|out.svg]
                                       plot a tuning study's trials, constraints and best trade-offs
+    python3 -m sipath refine <study>  collect a tuning study's evidence and propose a follow-up search space
+    python3 -m sipath refine <study> --accept proposal.json -o next.yaml [--max-trials N] [--note text]
+    python3 -m sipath refine <study> --reject proposal.json [--note text]
+                                      decide on a proposal, log the decision, write the accepted search file
     python3 -m sipath run <design.yaml|dp8|mcu8|ihp_add8> [workdir] [--resume|--fresh] [--explore]
                                       [--snapshots[=all]] [--plan] [--config file] [-v]
                                       real OpenROAD run -> routed DEF + SPEF; --resume continues the
@@ -357,6 +361,19 @@ def _main(argv) -> int:
             print(f"sipath tradeoffs: {exc}", file=sys.stderr)
             return 2
         return 0
+    if cmd == "refine":
+        from .refine import command
+        args, opts = options(argv[1:], values=("--accept", "--reject", "-o", "--max-trials", "--note"))
+        accept, reject, limit = opts.get("--accept"), opts.get("--reject"), opts.get("--max-trials")
+        if len(args) != 1 or (accept and reject):
+            raise Usage("expected one tuning study and at most one of --accept and --reject")
+        if bool(accept) != ("-o" in opts) or (limit and not accept) or ("--note" in opts and not (accept or reject)):
+            raise Usage("--accept needs -o for the new search file, --max-trials needs --accept, "
+                        "--note needs --accept or --reject")
+        if limit is not None and not (limit.isascii() and limit.isdigit() and int(limit)):
+            raise Usage("--max-trials: expected a positive integer")
+        return command(args[0], accept=accept, reject=reject, out=opts.get("-o"),
+                       max_trials=int(limit) if limit else None, note=opts.get("--note", ""))
     if cmd == "run":
         import logging
         from . import designfile
