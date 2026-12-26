@@ -34,7 +34,9 @@ the reference `extract` and `signoff` steps and these measurements only.
 
 An example `proposals.json` follows. Replace the placeholder target with
 `inputs.digest` from a trusted checkpoint of this design on this worker.
-The digest includes tool and code identity. Use a 64-character lowercase hex
+The digest includes tool and code identity and the absolute paths of the input
+and PDK files, so a proposal is valid only in the checkout that produced the
+digest. Another folder or computer refuses it. Use a 64-character lowercase hex
 source identifier for traceability. An identifier alone cannot prove origin.
 
 ```json
@@ -54,7 +56,9 @@ scores or paths are rejected. A fresh worker run supplies measurement and
 verification evidence for each point. Setup, hold, unconstrained paths, DRV,
 parasitic annotation, DRC, LVS, antenna and density checks must pass, as must
 the flow's overall verdict and any other required checks. A flow omitting any
-of these checks cannot qualify in this version.
+of these checks cannot qualify in this version. In a flow from RTL, synthesis
+equivalence must be established. An undecided check does not qualify, even if
+the design accepts it with `equiv_on_timeout: pass`.
 
 Read `evaluation.json` and the individual trial graphs in the output directory.
 The report records policy, source labels, graph digests, metric producers,
@@ -66,3 +70,20 @@ Exit 0 means a comparison completed, including when the baseline won.
 Exit 1 means the baseline failed to qualify. Exit 2 means invalid input
 or a worker error. Exit 3 means it was interrupted. A stopped comparison
 cannot be resumed. This command never installs a plugin or changes a design.
+
+## Confirm the result with the independent evaluator
+
+[`sipath.evaluate`](evaluation.md) reads the signoff report and the extraction
+files itself and compares the proof scope of the runs. Its receipt for a trial
+has the same digest as `graph_sha256` in `evaluation.json`. To check a winner
+from trial 1 against the baseline:
+
+```sh
+python -m sipath.evaluate policy runs/compare/trial-0000 --rank setup_ns cell_area_um2 > reference.json
+python -m sipath.evaluate record trial-1 runs/compare/trial-0001 > trial-1.json
+python -m sipath.evaluate compare reference.json trial-1.json
+```
+
+This needs a flow from RTL that ends with `extract` and `signoff`, such as
+`gcd8`. `uart_fifo` continues with `views` and is refused there. Use the same
+objective order in both policies.

@@ -81,6 +81,10 @@ def assess(row, graph, target, goals):
         _require(a["input_digest"] == target and a["status"] in ("selected", "kept"),
                  "mixed input identity or unselected evidence")
         _require(a["checkpoint"] in a["artifacts"], "missing checkpoint evidence")
+        equiv = (a.get("outputs") or {}).get("equiv")
+        if equiv and not str(equiv.get("result")).startswith("equivalent"):
+            # equiv_on_timeout: pass counts an undecided check as passed. sipath.evaluate does not accept it either.
+            return dict(row, status="failed", reason=f"equivalence was not established: {equiv.get('result')}")
         by_step[a["step"].partition("@")[0]] = a
     for key, value in row["params"].items():
         step, _, knob = key.rpartition(".")
