@@ -660,6 +660,15 @@ finally:
     baseline.close()
 ```
 
+If detailed routing finished but failed the DRC gate, keep the flow open
+with `designfile.prepare` and catch `StepFailed` from `designfile.run_items`.
+Pass the failed attempt from `flow.steps["route_digital"].attempts` to
+`retry`. It can supply markers only when the DRC rejection, input identity,
+replay parameters, feedback and DRC report digests all match. It supplies
+no checkpoint. The trial starts before placement with the original limits
+and iteration budget and can itself fail the DRC gate. A tool error,
+cancellation or missing diagnostic is ineligible.
+
 The helper checks the selected chain, recorded files and core area. It
 prioritizes DRC tiles, then tiles with at least two vias and at least
 1.5 times the median count across the grid. It adds up to `limit`
