@@ -1025,6 +1025,9 @@ class SharedPrefixTests(Fixture):
         self.assertTrue(all("forked_from" not in a for a in self.graph(2)))
 
 
+from .test_proposals import ProposalTests
+
+
 class CommandTests(Fixture):
     def test_example_name_config_priority_and_progress(self):
         import os
