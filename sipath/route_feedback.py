@@ -237,7 +237,10 @@ def _measure(route, settings):
     if metrics.get("parasitics") != "rcx" or not all(
             type(metrics.get(k)) in (int, float) and math.isfinite(metrics[k]) for k in ("wns", "whs")):
         raise ValueError("missing extracted setup or hold slack")
-    return {k: metrics[k] for k in ("drc", "antenna_violations", "wns", "whs")}
+    tns = metrics.get("tns")
+    if type(tns) not in (int, float) or not math.isfinite(tns) or tns > 0:
+        raise ValueError("missing or invalid extracted setup TNS")
+    return {k: metrics[k] for k in ("drc", "antenna_violations", "wns", "whs", "tns")}
 
 
 def _choice(baseline, trials):
@@ -253,11 +256,13 @@ def _choice(baseline, trials):
             trial["reason"] = "setup slack regression"
         elif baseline["eligible"] and trial["whs"] < baseline["whs"]:
             trial["reason"] = "hold slack regression"
+        elif baseline["eligible"] and trial["tns"] < baseline["tns"]:
+            trial["reason"] = "setup TNS regression"
         else:
             trial["reason"] = "eligible"
     # Under max_drc=0 every qualified retry of a rejected route has zero DRC. Timing then separates them.
     best = min((t for t in trials if t["reason"] == "eligible"), default=None,
-               key=lambda t: (t["drc"], t["antenna_violations"], max(0, -t["wns"], -t["whs"])))
+               key=lambda t: (t["drc"], t["antenna_violations"], max(0, -t["wns"], -t["whs"]), -t["tns"]))
     if best is None:
         return "baseline" if baseline["eligible"] else None
     best["reason"] = "selected"
