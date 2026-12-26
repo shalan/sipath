@@ -2,6 +2,8 @@
 
 A campaign runs the design's own flow for each parameter set. Run from the
 repository root with the same EDA tools and PDK as for `sipath run`.
+For a fixed baseline and externally suggested points, see
+[Evaluate parameter suggestions](proposals.md).
 
 ```sh
 sipath tune sipath/examples/gcd8.yaml bench/tuning/gcd8.yaml runs/gcd-tune
