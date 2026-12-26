@@ -61,16 +61,38 @@ END NETS"""
 
     def test_route_evidence(self):
         settings = dict(max_drc=4, max_antenna=0)
-        metrics = dict(drc=4, antenna_violations=0, unrouted_nets=0, parasitics="rcx", wns=1.2, whs=.2)
+        metrics = dict(drc=4, antenna_violations=0, unrouted_nets=0, parasitics="rcx", wns=-.2, whs=.2, tns=-1.25)
         route = SimpleNamespace(status="selected", operation="route_digital", metrics=metrics)
         self.assertEqual(feedback._measure(route, settings)["drc"], 4)
+        self.assertEqual(feedback._measure(route, settings)["tns"], -1.25)
+        for value in (None, True, "0", float("inf"), float("-inf"), float("nan"), .1):
+            route.metrics = dict(metrics, tns=value)
+            with self.subTest(tns=value), self.assertRaisesRegex(ValueError, "setup TNS"):
+                feedback._measure(route, settings)
+        del route.metrics["tns"]
+        with self.assertRaisesRegex(ValueError, "setup TNS"):
+            feedback._measure(route, settings)
+        route.metrics = metrics
         for change in (dict(drc=True), dict(drc=-1), dict(drc=5), dict(antenna_violations=1),
                        dict(unrouted_nets=1), dict(parasitics="placement"), dict(wns=float("nan")), dict(whs=None)):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 feedback._measure(SimpleNamespace(**{**vars(route), "metrics": {**metrics, **change}}), settings)
 
+    def test_setup_tns_guard_and_tie_break(self):
+        baseline = dict(eligible=True, drc=4, antenna_violations=1, wns=-.2, whs=.1, tns=-1.5)
+        fixed = dict(name="fixed", drc=0, antenna_violations=0, wns=-.2, whs=.1, tns=-1.50001)
+        self.assertEqual(feedback._choice(baseline, [fixed]), "baseline")
+        self.assertEqual(fixed["reason"], "setup TNS regression")
+        for source in (baseline, dict(eligible=False, drc=40)):
+            first = dict(fixed, tns=-1.5)
+            second = dict(first, name="gentle", tns=-.9)
+            self.assertEqual(feedback._choice(source, [first, second]), "gentle")
+            self.assertEqual(feedback._choice(source, [first, dict(second, tns=-1.5)]), "fixed")
+            # Improved TNS cannot displace another trial with a smaller worst violation.
+            self.assertEqual(feedback._choice(source, [dict(first, wns=-.1), second]), "fixed")
+
     def test_keep_baseline_or_decline_failed_routes(self):
-        base = dict(drc=4, antenna_violations=1, wns=0.2, whs=0.1)
+        base = dict(drc=4, antenna_violations=1, wns=0.2, whs=0.1, tns=0)
         accepted = dict(base, eligible=True)
         for change in (dict(drc=5), {}, dict(drc=3, wns=0.19999), dict(drc=2, whs=0.09),
                        dict(drc=1, antenna_violations=2), dict(drc=0, error="failed")):

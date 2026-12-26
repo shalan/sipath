@@ -727,12 +727,17 @@ tries these changes in order, skipping duplicates.
 
 The comparison closes the forks and writes `comparison.json`. A clean
 route needs no trials. A trial must complete detailed routing with all nets
-routed, meet the original limits, have finite extracted setup and hold
-slack, and strictly reduce the DRC count. Against a passing baseline it
-must also preserve or improve antenna count and both slacks. The lowest
-eligible DRC count wins. Ties go to fewer antenna violations, then to the
-smaller setup or hold violation, then to the earlier trial. With the
-normal zero-DRC limit every qualified retry ties on DRC.
+routed, meet the original limits, and strictly reduce the DRC count.
+Each completed route needs finite extracted worst setup and hold slack
+and setup total negative slack (`tns`, in ns). A more negative TNS means
+the sum of setup violations grew, even if the worst endpoint is unchanged.
+Against a passing baseline a retry must preserve or improve all three
+timing measurements and the antenna count.
+
+The lowest eligible DRC count wins. Ties go to fewer antenna violations,
+then to the smaller worst setup or hold violation, then to TNS closer to
+zero. An exact tie keeps the earlier trial. With the normal zero-DRC
+limit every qualified retry ties on DRC.
 
 `winner` is the winning subdirectory name or `baseline` when the original
 passes and no trial improves it. A DRC-rejected source has no final

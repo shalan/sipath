@@ -35,6 +35,7 @@ class LiveRtl(unittest.TestCase):
         # A clean source cannot reduce the DRC count. Via density alone does not justify a trial.
         result = route_feedback.compare(flow, route, os.path.join(dst, "comparison"))
         self.assertEqual((result["winner"], result["trials"]), ("baseline", []))
+        self.assertEqual(result["baseline"]["tns"], route.metrics["tns"])
         self.assertEqual(before, _read_json(os.path.join(wd, "graph.json")))
         with open(route.outputs["route_feedback"], "a") as f:
             f.write(" ")
@@ -85,6 +86,7 @@ class LiveRtl(unittest.TestCase):
             self.assertEqual(final["params"], settings)
             if final["status"] == "selected":
                 self.assertEqual(final["metrics"]["drc"], 0)
+                self.assertEqual(trial["tns"], final["metrics"]["tns"])
                 qualified.append(trial["name"])
         self.assertIn(result["winner"], qualified or [None])
         self.assertEqual(before, _read_json(os.path.join(wd, "graph.json")))
