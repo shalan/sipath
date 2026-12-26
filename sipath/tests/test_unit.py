@@ -1648,7 +1648,7 @@ class Layers(unittest.TestCase):
             return "model"
         if m == "tools" or m.startswith("tools."):
             return "tools"
-        if m in self.FLOWS:
+        if m in self.FLOWS or m == "proposals":
             return "flows"
         if m in self.ALIASES:
             return "alias"
