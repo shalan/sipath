@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 
 from .. import analog
+from ..scheduler import LayoutRejected
 from ..tools.openroad import heatmap as heatmaps
 from ..tools.openroad.ops import place as place_ops, route as route_ops
 from .common import _check_unrouted, _drt_numbers, _global_route, _timing_gate, antenna_loop, antenna_release, check_antennas, check_placement, insert_fillers, min_area_repair, ppa_summary, reconnect_supplies, reports, run_rcx
@@ -152,7 +153,7 @@ def _repair(ctx):
     if frozen and analog.signature(s, frozen) != before:
         raise RuntimeError("antenna repair modified frozen analog nets")
     if repair_ant and ctx.metrics["antenna_violations"] > p.get("max_antenna", 0):
-        raise RuntimeError(f"{ctx.metrics['antenna_violations']} antenna violations after post-route repair")
+        raise LayoutRejected(f"{ctx.metrics['antenna_violations']} antenna violations after post-route repair")
     min_area_repair(ctx, "repair")
     insert_fillers(ctx, p.get("fillers"))
     check_placement(ctx)

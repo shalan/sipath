@@ -101,6 +101,11 @@ class RetryWith(RuntimeError):
         self.params, self.reason = dict(params), reason
 
 
+class LayoutRejected(RuntimeError):
+    """A step's own checks refused the layout it made (DRC violations, antennas, unrouted nets, fences); the tools
+    ran normally. The attempt fails as for any error, unless the step can go back to its parent (repair_guard)."""
+
+
 class StepCancelled(StepFailed):
     pass
 

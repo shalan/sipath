@@ -6,10 +6,11 @@ import math
 from pathlib import Path
 
 from .eco import SLACK_TOLERANCE_NS, _slacks
-from .scheduler import RetryWith
+from .scheduler import LayoutRejected, RetryWith
 from .tools.openroad.ops import report as report_ops
 
 KINDS = {"max slew": "slew", "max capacitance": "cap", "max fanout": "fanout"}
+MARGIN_TOLERANCE = 0.001  # ns of slew, pF of load: a smaller change decides nothing, as with the slacks
 
 
 def electrical(text):
@@ -50,19 +51,20 @@ def snapshot(ctx, stage):
 def decide(before, after):
     """Keep positive headroom available to repair other paths. Never spend it past zero."""
     gains, loss = [], []
+
+    def margin(name, a, b, tolerance):
+        a, b = min(a, 0), min(b, 0)
+        if (a == 0 and b < 0) or b < a - tolerance:
+            loss.append(name)
+        elif a < 0 and (b == 0 or b > a + tolerance):
+            gains.append(name)
     for key in ("setup_ns", "hold_ns"):
-        a, b = min(before[key], 0), min(after[key], 0)
-        if (a == 0 and b < 0) or b < a - SLACK_TOLERANCE_NS:
-            loss.append(key)
-        elif a < 0 and (b == 0 or b > a + SLACK_TOLERANCE_NS):
-            gains.append(key)
+        margin(key, before[key], after[key], SLACK_TOLERANCE_NS)
     for kind in KINDS.values():
-        for field, direction in (("count", -1), ("worst", 1)):
-            delta = direction * (after[kind][field] - before[kind][field])
-            if delta < 0:
-                loss.append(f"{kind}.{field}")
-            elif delta > 0:
-                gains.append(f"{kind}.{field}")
+        a, b = before[kind], after[kind]
+        if a["count"] != b["count"]:
+            (gains if b["count"] < a["count"] else loss).append(f"{kind}.count")
+        margin(f"{kind}.worst", a["worst"], b["worst"], MARGIN_TOLERANCE)
     if loss:
         return False, "regressed " + ", ".join(loss)
     if not gains:
@@ -71,7 +73,7 @@ def decide(before, after):
 
 
 def guarded(ctx, repair):
-    """Reserve the scheduler's single retry for the unmodified parent, including patch failures."""
+    """Reserve the scheduler's single retry for the unmodified parent, including a repair whose layout is refused."""
     from .steps.common import run_rcx
     evidence = {"parent": ctx.parent.id}
     path = Path(ctx.path("repair_guard.json"))
@@ -94,6 +96,8 @@ def guarded(ctx, repair):
         repair()
     except RetryWith as exc:
         finish("rollback", exc.reason)
+    except LayoutRejected as exc:  # the repaired layout failed a routing check that the parent passed
+        finish("rollback", str(exc).splitlines()[0])
     history = ctx.outputs["post_route_repair"]["rounds"]
     if not any(r.get("resized_or_added") or r.get("moved") for r in history):
         finish("unchanged", "no cell changed")

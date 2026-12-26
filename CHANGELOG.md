@@ -21,6 +21,10 @@ includes them.
   signoff, and a density failure names the layers that caused it. SKY130
   limits come from the PDK description's new `signoff.density_limits`.
   `metal_density` is unchanged.
+- **Guarded repair** — With `guard_repair: true`, `route_repair` compares
+  extracted timing and electrical limits before and after the repair. It goes
+  back to the unmodified parent when a violation got worse, when none
+  improved, or when the repaired layout fails a routing check.
 - **IHP TopMetal fill** — TopMetal1 and TopMetal2 fill now also uses the
   5 × 10 µm rectangle turned and 5 µm squares where the first shape does not
   fit. Small dies with a core ring that missed the 25% TopMetal1 minimum

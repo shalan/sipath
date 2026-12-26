@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from sipath import repair_guard as guard
-from sipath.scheduler import RetryWith
+from sipath.scheduler import LayoutRejected, RetryWith
 
 
 def reading(setup=-0.3, hold=0.05, *violators):
@@ -26,6 +26,12 @@ class RepairGuard(unittest.TestCase):
         moved = reading(-0.2)
         moved["cap"] = {"count": 1, "worst": -0.02}
         self.assertFalse(guard.decide(before, moved)[0])
+        # a re-route moves the slew of untouched pins by femtoseconds: neither a loss nor a gain
+        noise = reading(-0.3, 0.05, -0.11, -0.120001)
+        self.assertTrue(guard.decide(before, reading(-0.2, 0.05, -0.11, -0.120001))[0])
+        self.assertEqual(guard.decide(noise, before), (False, "no measured violation improved"))
+        self.assertFalse(guard.decide(before, reading(-0.2, 0.05, -0.11, -0.122))[0])
+        self.assertFalse(guard.decide(reading(-0.3), reading(-0.2, 0.05, -0.0001))[0])
         with self.assertRaises(ValueError):
             guard.electrical("max fanout\nu/P 10 11 NaN (VIOLATED)")
         with self.assertRaises(ValueError):
@@ -60,3 +66,10 @@ class RepairGuard(unittest.TestCase):
                 with self.assertRaisesRegex(RetryWith, "routing") as exc:
                     guard.guarded(ctx, Mock(side_effect=RetryWith({"max_patch_nets": 0}, "routing")))
                 self.assertEqual(exc.exception.params, {"rounds": 0})
+                # a repaired layout the routing checks refuse goes back to the parent and leaves its evidence
+                with self.assertRaisesRegex(RetryWith, "5 DRC violations") as exc:
+                    guard.guarded(ctx, Mock(side_effect=LayoutRejected("5 DRC violations after patch route")))
+                self.assertEqual(exc.exception.params, {"rounds": 0})
+                self.assertEqual(json.loads(Path(tmp, "repair_guard.json").read_text())["decision"], "rollback")
+                with self.assertRaisesRegex(RuntimeError, "not equivalent"):  # a wrong netlist still fails the step
+                    guard.guarded(ctx, Mock(side_effect=RuntimeError("not equivalent")))

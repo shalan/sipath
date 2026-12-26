@@ -8,6 +8,7 @@ import logging
 import os
 import re
 
+from ..scheduler import LayoutRejected
 from ..tools.openroad.ops import db, place as place_ops, power as power_ops, report as report_ops, route as route_ops
 from ..tools.openroad.ops.report import PPA_TCL  # noqa: F401 (re-exported)
 from ..tools.openroad.session import TclError
@@ -535,14 +536,14 @@ def antenna_loop(ctx, max_rounds: int = 3, tag: str = "antenna") -> int:
             raise RuntimeError("detailed_route reported no violation count")
         ctx.metrics.update(nums)
         if nums["drc"] > p.get("max_drc", 0):
-            raise RuntimeError(f"{nums['drc']} DRC violations after antenna re-route")
+            raise LayoutRejected(f"{nums['drc']} DRC violations after antenna re-route")
         left = db.unwired_nets(s)
         entry["unwired_after_route"] = [[n, g] for n, g in left][:200]
         if left:
             left = _recover_unwired(ctx, entry, left, f"{tag}{rounds}")
         ctx.metrics["unrouted_nets"] = len(left)
         if left:
-            raise RuntimeError(f"{len(left)} nets left unrouted after antenna re-route round {rounds} and its "
+            raise LayoutRejected(f"{len(left)} nets left unrouted after antenna re-route round {rounds} and its "
                                f"recovery route (net, guides): {left[:8]}; {entry['unwired_after_repair']} were "
                                f"without wires after the repair, {entry['unwired_without_guides_count']} of them "
                                f"without guides")
@@ -568,7 +569,7 @@ def _recover_unwired(ctx, entry: dict, left: list[tuple[str, int]], name: str) -
     ctx.metrics["antenna_recovered_nets"] = ctx.metrics.get("antenna_recovered_nets", 0) + len(names) - len(
         set(names) & {n for n, _ in still})
     if nums["drc"] > p.get("max_drc", 0):
-        raise RuntimeError(f"{nums['drc']} DRC violations after the recovery route of {len(names)} nets the "
+        raise LayoutRejected(f"{nums['drc']} DRC violations after the recovery route of {len(names)} nets the "
                            f"antenna re-route left without wires")
     return still
 
@@ -576,7 +577,7 @@ def _check_unrouted(ctx):
     unrouted = db.unrouted_net_count(ctx.session)
     ctx.metrics["unrouted_nets"] = int(unrouted)
     if int(unrouted):
-        raise RuntimeError(f"{unrouted} nets left unrouted")
+        raise LayoutRejected(f"{unrouted} nets left unrouted")
 
 def check_antennas(ctx) -> int:
     rpt = ctx.path("antenna.rpt")

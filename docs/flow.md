@@ -394,15 +394,17 @@ again for their sections.
   down to zero. A new violation or a loss over 1 ps on a failing check
   rejects the candidate. It also compares raw violation counts and worst
   margins for slew, capacitance and fanout across all pins, including
-  ports and macros. At least one violation measure must improve without
-  another getting worse. Final signoff, corner analysis and waivers still
-  apply separately.
+  ports and macros. A change of up to 1 ps of slew or 0.001 pF in a worst
+  margin that is already violated counts as no change. At least one
+  violation measure must improve without another getting worse. Final
+  signoff, corner analysis and waivers still apply separately.
 
   See `repair_guard.json` in the trial directory for the decision and
   measurements. A no-op records `unchanged`. On rejection, missing timing
-  or electrical evidence, or a repair requesting a retry, the guard uses
-  the scheduler's one fresh attempt from the original parent with
-  `rounds: 0`. The selected attempt links back with `retry_of` and
+  or electrical evidence, a repair requesting a retry, or a repaired layout
+  with DRC or antenna violations, unrouted nets or cells outside their
+  fence, the guard uses the scheduler's one fresh attempt from the original
+  parent with `rounds: 0`. The selected attempt links back with `retry_of` and
   `retry_reason`. This skips sizing and timing edits, while the normal
   routing checks, antenna loop and fillers still run. Hard tool and
   equivalence failures still fail the attempt.

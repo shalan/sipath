@@ -139,6 +139,7 @@ def patch_route(ctx, touched: set[str], sig0: dict, analog_before: str, max_patc
     digital wiring is ripped up for a full route. Fails on DRC violations,
     unrouted nets or a changed analog net. ``sig0`` is the routed geometry
     before the change (taken after ``wires.normalize``)."""
+    from .scheduler import LayoutRejected
     s, d = ctx.session, ctx.design
     out = {}
     route_ops.set_routing_layers(s, d, ctx.pdk)
@@ -157,7 +158,7 @@ def patch_route(ctx, touched: set[str], sig0: dict, analog_before: str, max_patc
         raise RuntimeError("detailed_route reported no violation count")
     ctx.metrics.update(nums)
     if nums["drc"] > max_drc:
-        raise RuntimeError(f"{nums['drc']} DRC violations after patch route{tag}")
+        raise LayoutRejected(f"{nums['drc']} DRC violations after patch route{tag}")
     frozen = list(d.analog_nets) + list(d.analog_supplies)
     if frozen and analog.signature(s, frozen) != analog_before:
         raise RuntimeError("patch route modified frozen analog nets")
@@ -174,7 +175,7 @@ def patch_route(ctx, touched: set[str], sig0: dict, analog_before: str, max_patc
     collateral = sorted(changed - touched)
     out["collateral_nets"] = collateral  # neighbours the router ripped up and re-routed
     if out["route_mode"] == "incremental" and len(collateral) > max_patch:
-        raise RuntimeError(f"incremental route re-routed {len(collateral)} nets outside the patch")
+        raise LayoutRejected(f"incremental route re-routed {len(collateral)} nets outside the patch")
     # nets without wiring, with their terminal counts: one terminal needs no wire
     unrouted = eco_ops.unwired_digital(s)
     out["unwired_single_terminal"] = [n for n, i, b in unrouted if int(i) + int(b) < 2]
@@ -186,7 +187,7 @@ def patch_route(ctx, touched: set[str], sig0: dict, analog_before: str, max_patc
             # them back; a second global route in this process fails (GRT-0229): a fresh attempt routes fully
             from .scheduler import RetryWith
             raise RetryWith({"max_patch_nets": 0}, msg)
-        raise RuntimeError(msg)
+        raise LayoutRejected(msg)
     from .minarea import repair as _min_area
     out["min_area"] = _min_area(ctx, ctx.path(f"minarea{tag}.def"))
     return out
@@ -383,6 +384,7 @@ def post_route_repair(ctx, max_iter: int = 2, max_patch: int | None = None, drv_
     sizing's gain on the old routes can be smaller than what re-routing the
     changed nets costs (aes at 3.6 ns: 3,280 cells sized, 10,669 nets
     re-routed, cell area +15%, worst slack -2.32 to -2.67 ns)."""
+    from .scheduler import LayoutRejected
     s, d, pdk = ctx.session, ctx.design, ctx.pdk
     history = []
     if max_iter < 1:
@@ -436,7 +438,7 @@ def post_route_repair(ctx, max_iter: int = 2, max_patch: int | None = None, drv_
         steps.check_placement(ctx)
         bad = steps.fence_violations(s, fences)
         if bad:
-            raise RuntimeError("fence violations after post-route repair:\n" + "\n".join(bad[:20]))
+            raise LayoutRejected("fence violations after post-route repair:\n" + "\n".join(bad[:20]))
         steps.datapath_check(ctx, "after post-route repair")
         loc1, m1 = _locations(s), _masters(s)
         changed = {n for n in m1 if m0.get(n) != m1[n]}
