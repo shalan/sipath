@@ -32,6 +32,21 @@ class OptunaTests(unittest.TestCase):
         self.assertEqual(sampler.study.trials[0].values, [-1.2])
         self.assertEqual(len(sampler.study.trials), 1)
 
+    def test_initial_trials_on_ranges_and_booleans(self):
+        space = {"place.density": {"low": 0.45, "high": 0.75, "step": 0.05}, "place.seed": {"low": 1, "high": 8},
+                 "place.pin_max_wire": {"low": 100.0, "high": 500.0}, "place.timing_driven": [True, False]}
+        points = [{"place.density": 0.6, "place.seed": 3, "place.pin_max_wire": 123.456789, "place.timing_driven": False},
+                  {"place.seed": 8, "place.density": 0.75, "place.pin_max_wire": 500, "place.timing_driven": True}]
+        spec = dict(max_trials=3, backend="optuna", space=space, objectives={"extract.wns": "max"},
+                    initial_trials=[dict(source=f"history-{i}", params=p) for i, p in enumerate(points)])
+        job = tune.Campaign(DESIGN, spec, self.wd)
+        sampler = job.sampler()
+        for i, point in enumerate(points, 1):
+            asked = sampler.ask(i)
+            tune.space.validate_point(job.space, asked)
+            self.assertEqual(asked, point)
+        self.assertEqual(sampler.ask(3).keys(), space.keys())
+
     def test_discovery_directions_and_outcomes(self):
         self.assertIn("optuna", registry.loaded()["tuners"])
         sampler = self.job.sampler()
