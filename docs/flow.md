@@ -384,6 +384,28 @@ again for their sections.
   uploaded automatically. Existing `debug_failed` remains a separate,
   best-effort database export **after** an error if OpenROAD is still alive.
 
+- To require a measured gain, try
+  `{step: route_repair, variants: [{guard_repair: true, drv_passes: 2}]}`.
+  The opt-in guard starts from the parent's extracted timing. It uses the
+  existing bounded resizing, buffering, legalization, equivalence and
+  routing checks described below. After a changed pass it extracts again
+  after antenna and minimum-area repair. It compares worst setup and
+  hold independently across the loaded views. Positive slack can be spent
+  down to zero. A new violation or a loss over 1 ps on a failing check
+  rejects the candidate. It also compares raw violation counts and worst
+  margins for slew, capacitance and fanout across all pins, including
+  ports and macros. At least one violation measure must improve without
+  another getting worse. Final signoff, corner analysis and waivers still
+  apply separately.
+
+  See `repair_guard.json` in the trial directory for the decision and
+  measurements. A no-op records `unchanged`. On rejection, missing timing
+  or electrical evidence, or a repair requesting a retry, the guard uses
+  the scheduler's one fresh attempt from the original parent with
+  `rounds: 0`. The selected attempt links back with `retry_of` and
+  `retry_reason`. This skips sizing and timing edits, while the normal
+  routing checks, antenna loop and fillers still run. Hard tool and
+  equivalence failures still fail the attempt.
 - `route_repair`: RCX; `repair_timing` (resize only, so structural equivalence
   is checked; cells with no output function, such as integrated clock gates,
   compare by their Liberty statetable and clock-gate class; hold buffers

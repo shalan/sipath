@@ -35,6 +35,36 @@ class LiveRtl(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "annealing"):
             d.resolve(f.pdk)
 
+    def test_gcd8_guarded_repair(self):
+        from sipath import designfile, steps
+        wd = _workdir("guarded_repair")
+        if not KEEP:
+            self.addCleanup(_rmtree, wd)
+        d, spec = designfile.load(os.path.join(os.path.dirname(__file__), "..", "examples", "gcd8.yaml"))
+        spec = spec[:next(i for i, item in enumerate(spec) if item["step"] == "route_repair")]
+        flow = designfile.run(d, wd, RUNNER, flow_steps=spec)
+        self.addCleanup(flow.close)
+
+        def stressed(ctx):
+            # Isolate the exercise to repair. Apply the same limit to any fresh retry.
+            ctx.session.run("set_max_transition 0.25 [current_design]")
+            steps.route_repair(ctx)
+
+        stressed.declared_as = "route_repair"
+        step = flow.step("route_repair", stressed, parent=flow.head, variants=[{"guard_repair": True}])
+        first = step.attempts[0]
+        evidence = _read_json(os.path.join(first.dir, "repair_guard.json"))
+        self.assertIn("before", evidence, evidence)
+        self.assertGreater(evidence["before"]["slew"]["count"], 0)
+        self.assertIn(evidence["decision"], ("accept", "rollback"), evidence)
+        if evidence["decision"] == "rollback":
+            self.assertEqual(step.selected.retry_of, first.id)
+            self.assertEqual(step.selected.params["rounds"], 0)
+            self.assertIs(step.selected.parent, first.parent)
+        else:
+            self.assertIn("after", evidence)
+            self.assertIs(step.selected, first)
+
     def test_gcd8_rtl_to_signoff(self):
         from sipath import designfile
         wd = _workdir("gcd8")
