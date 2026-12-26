@@ -170,6 +170,45 @@ shorter estimated wirelength in total, so keep `random` among the variants.
 [macro placement benchmark](benchmarks.md#macro-placement) compares the
 methods.
 
+### Compare two banks after detailed routing
+
+Run `python3 -m sipath run sipath/examples/sram2.yaml runs/sram2` from
+the repository root. The [8 KiB example](../sipath/examples/sram2.yaml)
+connects two ChipFoundry 1024 × 32 SRAMs to 32 shared, registered write
+data lines. Word address bit 10 selects the bank. The 25 ns clock drives
+both banks. Check `macros` for a single 32-bit bus group. The R90 and
+MXR90 orientations line up the data pins across a 65 µm channel. Each
+bank connects its met2 supply pins through met3 and met4 to the met5 grid.
+
+To check back-to-back reads across the bank boundary with Icarus Verilog,
+run `python3 -m unittest sipath.tests.test_route_search.RouteSearchRtl.test_sram2_shared_bus`.
+The testbench supplies a simple synchronous memory model for the wrapper.
+
+For a random placement with the same allowed orientations, seed, die,
+routing budget and signoff checks, run this from the same directory.
+
+```python
+from sipath import designfile
+
+variant = {"method": "random", "seed": 3, "orients": ["R90", "MXR90"]}
+flow = designfile.run("sipath/examples/sram2.yaml", "runs/sram2-random",
+                      overrides={"macros": {"variants": [variant]}})
+print(flow.verification()["verification"])
+flow.close()
+```
+
+| Method | Routed wire (µm) | Worst setup slack (ns) | Worst hold slack (ns) |
+| --- | ---: | ---: | ---: |
+| Bus | 34,501 | +16.989 | +0.157 |
+| Random | 34,054 | +16.721 | +0.145 |
+
+Both SKY130 runs passed with zero DRC and antenna violations. Wirelength
+comes from `route_digital`. Slack is the worst across the three extracted
+signoff corners. On this seed, bus placement had more timing margin and
+random used less wire. These runs use abstract SRAM views, so DRC and
+LVS check the integration around each bank. SRAM internals are outside
+the scope of these checks.
+
 ## 6. Analog nets: guard, shields, coupling limits
 
 Analog nets are routed first with a wide rule and frozen; later digital wiring

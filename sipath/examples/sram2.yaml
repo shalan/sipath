@@ -1,0 +1,88 @@
+# Two ChipFoundry SRAMs in an 8 KiB memory block.
+# Use the same published views and macro supply connections as mcu8.
+name: sram2
+top: sram2
+mode: macro
+pdk: sky130A
+rtl: [rtl/sram2.v]
+sdc: rtl/sram2.sdc
+die: [0, 0, 850, 550]
+core_margin: 20.0
+is_core: true
+macro_channel: 65.0
+pdn:
+  straps:
+  - {layer: met4, width: 1.6, pitch: 54.28, offset: 27.14}
+  - {layer: met5, width: 1.6, pitch: 54.4, offset: 27.2}
+  connects: [[met1, met4], [met4, met5]]
+macros:
+- inst: "bank[0].u_ram"
+  lef: inputs/chipfoundry/CF_SRAM_1024x32/CF_SRAM_1024x32.lef
+  lib:
+    ss: inputs/chipfoundry/CF_SRAM_1024x32/CF_SRAM_1024x32_ss_160V_100C.lib
+    tt: inputs/chipfoundry/CF_SRAM_1024x32/CF_SRAM_1024x32_tt_180V_25C.lib
+    ff: inputs/chipfoundry/CF_SRAM_1024x32/CF_SRAM_1024x32_ff_195V_n40C.lib
+  halo: 15.0
+  gds: inputs/chipfoundry/CF_SRAM_1024x32/views/CF_SRAM_1024x32.gds
+  abstract: true
+  supplies:
+    ^vpwr[amp]$: VDD
+    ^vpb$: VDD
+    ^vgnd$: VSS
+    ^vnb$: VSS
+  grid_stripes:
+  - layer: met3
+    width: 2.0
+    pitch: 30.0
+    offset: 5.0
+  - layer: met4
+    width: 2.0
+    pitch: 30.0
+    offset: 5.0
+  grid_connects:
+  - [met2, met3]
+  - [met3, met4]
+  - [met4, met5]
+- inst: "bank[1].u_ram"
+  lef: inputs/chipfoundry/CF_SRAM_1024x32/CF_SRAM_1024x32.lef
+  lib:
+    ss: inputs/chipfoundry/CF_SRAM_1024x32/CF_SRAM_1024x32_ss_160V_100C.lib
+    tt: inputs/chipfoundry/CF_SRAM_1024x32/CF_SRAM_1024x32_tt_180V_25C.lib
+    ff: inputs/chipfoundry/CF_SRAM_1024x32/CF_SRAM_1024x32_ff_195V_n40C.lib
+  halo: 15.0
+  gds: inputs/chipfoundry/CF_SRAM_1024x32/views/CF_SRAM_1024x32.gds
+  abstract: true
+  supplies:
+    ^vpwr[amp]$: VDD
+    ^vpb$: VDD
+    ^vgnd$: VSS
+    ^vnb$: VSS
+  grid_stripes:
+  - layer: met3
+    width: 2.0
+    pitch: 30.0
+    offset: 5.0
+  - layer: met4
+    width: 2.0
+    pitch: 30.0
+    offset: 5.0
+  grid_connects:
+  - [met2, met3]
+  - [met3, met4]
+  - [met4, met5]
+flow:
+- step: synth
+- step: floorplan
+- step: macros
+  variants: [{method: bus, orients: [R90, MXR90], seed: 3}]
+- step: physical
+- step: place
+- step: cts
+  variants: [{sink_clustering_size: 8, sink_clustering_levels: 2, distance_between_buffers: 20.0}]
+- step: route_analog
+- step: route_digital
+  variants: [{antenna_rounds: 8}]
+- step: route_repair
+- step: fill
+- step: extract
+- step: signoff

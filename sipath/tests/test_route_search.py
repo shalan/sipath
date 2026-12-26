@@ -33,6 +33,9 @@ class RouteSearchRtl(unittest.TestCase):
         self.simulate(["rtl/gcd8.v", "rtl/openframe_gcd8.v", "tb/openframe_gcd8_tb.v"],
                       ["OPENFRAME_IO_PADS=44", "GCD_W=4"])
 
+    def test_sram2_shared_bus(self):
+        self.simulate(["rtl/sram2.v", "tb/sram2_tb.v"])
+
     def test_uart_fifo(self):
         self.simulate(["rtl/uart_fifo.v", "tb/uart_fifo_tb.v"])
 
