@@ -8,6 +8,10 @@ its result), links to every report and output file the attempts list, and
 layout pictures found in the run (``*.png``). The scheduler rewrites it after
 every step, so a run that stops early still has its page.
 
+A report checks the run's files again, by the rules of the SiPath that writes
+it. When that gives another verdict than the run recorded in ``graph.json``,
+the page shows both and what changed.
+
     python3 -m sipath report <workdir> [--render]
 
 ``--render`` first draws the selected final checkpoint (OpenROAD
@@ -159,9 +163,22 @@ def collect(workdir: str, g: dict | None = None) -> dict:
     return {"design": g.get("design", {}), "pdk": g.get("pdk"), "provenance": g.get("provenance", {}),
             "steps": steps, "signoff": signoff, "ppa": ppa, "files": files, "pictures": pictures,
             "heatmaps": heatmaps, "stale": g.get("stale") or [], "verification": verdict.verify(g, require_digests=True),
+            "recorded": verdict.recorded(g),
             "head": chain[-1]["id"] if chain else None, "decisions": g.get("decisions") or [],
             "workdir": workdir, "chain": chain, "failed_density": failed_density,
             "convergence": convergence.analyze(g)}
+
+
+def _verdict_note(r: dict) -> str | None:
+    """What the run recorded and what its files get now, when the two differ."""
+    was, now = r.get("recorded"), r["verification"]
+    if not was or not verdict.differs(was, now):
+        return None
+    by = r["provenance"].get("sipath") or {}
+    by = by.get("commit") or by.get("version")
+    before, after = (f"{str(v['verification']).upper()} (execution {v.get('execution', 'unknown')})" for v in (was, now))
+    return (f"This run recorded {before}" + (f" with SiPath {by}" if by else "")
+            + f". Checked again for this report, it is {after}.")
 
 
 def markdown(workdir: str, r: dict) -> str:
@@ -176,6 +193,12 @@ def markdown(workdir: str, r: dict) -> str:
     v = r.get("verification")
     if v:  # first: what the run established, apart from whether its steps finished
         out += [f"## Verification: {v['verification'].upper()} (execution {v['execution']})", ""]
+        note = _verdict_note(r)
+        if note:
+            changed = verdict.changes(r["recorded"], v)
+            out += [note, ""] + (["What changed:", "", *(f"- {c}" for c in changed), ""] if changed else [])
+        elif not r.get("recorded"):
+            out += ["No verdict was recorded when this run ran. This one is from its files as they are now.", ""]
         if v["checks"]:
             out += ["| check | status | required | attempt | detail |", "|---|---|---|---|---|"]
             out += [f"| {c} | {x['status']} | {'yes' if x['required'] else 'no'} | {x['attempt']} | "
@@ -489,6 +512,9 @@ def metrics2(g: dict, verification: dict | None = None) -> dict:
     if v:  # SiPath's own: METRICS2.1 has no verdict
         out["flow__execution__status"] = v["execution"]
         out["flow__verification__status"] = v["verification"]
+        was = verdict.recorded(g)
+        if was:  # by the rules of the SiPath that ran it
+            out["flow__verification__recorded__status"] = was["verification"]
         for st in ("failed", "inconclusive", "skipped"):
             out[f"flow__verification__{st}__count"] = sum(1 for x in v["checks"].values() if x["status"] == st)
         out["flow__verification__omitted__count"] = len(v["omitted"])
@@ -526,7 +552,8 @@ def write_metrics(workdir: str, g: dict, verification: dict | None = None) -> tu
     return jp, cp
 
 
-def write(workdir: str) -> tuple[str, str]:
+def write(workdir: str, notice=None) -> tuple[str, str]:
+    """``notice`` is called with one sentence when the run recorded another verdict than the report gives."""
     with open(os.path.join(workdir, "graph.json")) as f:
         g = json.load(f)
     r = collect(workdir, g)
@@ -541,4 +568,7 @@ def write(workdir: str) -> tuple[str, str]:
     with open(hp, "w") as f:
         f.write(to_html(md, title))
     write_metrics(workdir, g, r["verification"])
+    note = _verdict_note(r) if notice else None
+    if note:
+        notice(note)
     return mp, hp

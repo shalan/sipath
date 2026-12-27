@@ -371,8 +371,8 @@ def find_openroad(config: Config | None = None):
 
     ``config.runtime`` (``SIPATH_RUNTIME``) chooses. ``auto`` (the default), in order: $SIPATH_OPENROAD
     (path), ``openroad`` on PATH, the locked image's tools unpacked by ``install-tools``
-    (``config.tools_root``, default ~/.cache/sipath/orfs-root), then the ORFS docker image
-    (``config.image``: $SIPATH_OPENROAD_IMAGE, default the locked ORFS digest (toolchain.json),
+    (``config.tools_root``, default ~/.cache/sipath/orfs-root), then the docker image
+    (``config.image``: $SIPATH_OPENROAD_IMAGE, default the locked SiPath tools image (toolchain.json),
     ``name@sha256:...`` to pin it) if docker is present and the image is already pulled. ``native``
     stops before the image; ``docker`` takes only the image. Threads and container limits come from
     ``config`` (default: ``Config.load()``).

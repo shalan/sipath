@@ -147,13 +147,18 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
-  # the tutorial as a reader runs it, on the native path (no Docker): its first part, through gcd8 to signoff and
-  # explore mode (notebooks/smoke.py runs the notebook's own cells in an IPython shell)
+  # the tutorial as a reader runs it, without Docker (Colab) and with it (Codespaces): its first part, through gcd8
+  # to signoff and explore mode (notebooks/smoke.py runs the notebook's own cells in an IPython shell). No image is
+  # pulled beforehand: getting the tools is the notebook's job.
   tutorial:
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        runtime: [native, docker]
     env:
-      SIPATH_TUTORIAL_NATIVE: "1"
+      SIPATH_TUTORIAL_NATIVE: ${{ matrix.runtime == 'native' && '1' || '' }}
       PDK_ROOT: /home/runner/pdk
     steps:
       - uses: actions/checkout@v7
@@ -173,6 +178,20 @@ jobs:
 
       - name: Tutorial, first part
         run: python notebooks/smoke.py --until 13
+
+      - name: It ran on this job's runtime
+        env:
+          RUNTIME: ${{ matrix.runtime }}
+        run: |
+          python - <<'PY'
+          import json, os
+          from sipath.config import Config
+          for run in ("gcd8", "gcd8_explore"):
+              used = json.load(open(f"runs/{run}/graph.json"))["provenance"]
+              print(run, used["kind"], used.get("image"))
+              assert used["kind"] == os.environ["RUNTIME"], used
+              assert used["kind"] == "native" or used["image"] == Config.load().image, used
+          PY
 
       - name: Every corner's annotation report (#170)
         run: |

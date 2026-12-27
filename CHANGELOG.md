@@ -9,6 +9,16 @@ development snapshots. The dates below refer to merges on `main`.
 The following changes are recorded by commit until a tagged release
 includes them.
 
+- **Verdicts of earlier runs** — `sipath report` checks a run's files again by
+  the current rules, so a run that had passed could become `inconclusive`
+  without a word. The report now shows the verdict the run recorded beside the
+  new one, with what changed. `metrics.json` has the recorded one as
+  `flow__verification__recorded__status`. See
+  [the guide](docs/troubleshooting.md#after-execution).
+- **Tutorial with Docker** — In Codespaces, or locally with Docker, the
+  notebook downloaded another image than the runs use, so its first recipe
+  found no OpenROAD. It now pulls the SiPath tools image, which also holds
+  the OpenFrame precheck.
 - **Several tuning trials at once** — `sipath tune ... --workers 4` measures up
   to four trials at once on one machine, over MCP with `workers`. They divide
   the cores and memory, and the study's result is the same as one at a time. A

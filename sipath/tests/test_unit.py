@@ -860,6 +860,68 @@ class TutorialNotebook(unittest.TestCase):
             for m in re.finditer(r'derive\("(\w+)"', src):
                 self.assertTrue(os.path.isfile(os.path.join(self.ROOT, "sipath", "examples", m.group(1) + ".yaml")), m.group(0))
 
+    def run_tools_cell(self, arch, pull=0, **environ):
+        """The notebook's tools cell on a machine of ``arch`` whose Docker holds only what the cell pulls (``pull``:
+        the exit code of docker pull). Returns the docker pull commands and what the cell printed."""
+        import contextlib
+        import io
+        import subprocess
+        from unittest import mock
+        src = next(s for k, s in self.nb.CELLS if k == "code" and s.startswith("# Tools."))
+        src = re.sub(r"^( *)!(.*)$", r'\1run(f"""\2""".split())', src, flags=re.M)  # as IPython runs a `!` line
+        pulls, held, unpacked, out = [], set(), [], io.StringIO()
+
+        def run(cmd, **kw):
+            code = 0
+            if cmd[:2] == ["docker", "pull"]:
+                pulls.append(cmd)
+                code = pull
+                held.update(cmd[-1:] if not pull else [])
+            elif cmd[:3] == ["docker", "image", "inspect"]:
+                code = int(cmd[-1] not in held)
+            elif cmd == "python3 -m sipath install-tools".split():
+                unpacked.append(True)
+            elif cmd != ["docker", "info"]:
+                self.fail(f"unexpected command {cmd}")
+            return subprocess.CompletedProcess(cmd, code, "", "")
+
+        def which(name, *a, **k):
+            tools = os.environ["PATH"].split(os.pathsep)[0]
+            return {"docker": "/bin/docker", "openroad": f"{tools}/openroad" if unpacked else None}.get(name)
+        env = {k: v for k, v in os.environ.items() if not k.startswith("SIPATH_")}
+        with tempfile.TemporaryDirectory() as td, contextlib.redirect_stdout(out), \
+                mock.patch.dict(os.environ, {**env, "SIPATH_TOOLS_ROOT": td, **environ}, clear=True), \
+                mock.patch("platform.machine", return_value=arch), mock.patch.object(subprocess, "run", run), \
+                mock.patch.object(shutil, "which", which):
+            exec(compile(src, "tools cell", "exec"), {"os": os, "shutil": shutil, "subprocess": subprocess, "run": run})
+        return pulls, out.getvalue()
+
+    def test_docker_setup_pulls_the_image_the_runs_use(self):
+        """A run takes only an image that is already there, so pulling another one leaves it without OpenROAD (#465)."""
+        from sipath import toolchain
+        qualified = toolchain.lock()["images"]["sipath"]["qualified"]
+        for arch, name in (("x86_64", "amd64"), ("aarch64", "arm64")):
+            with self.subTest(arch=arch):
+                pulls, out = self.run_tools_cell(arch)
+                self.assertEqual([c[-1] for c in pulls], [qualified[name]["image"]])
+                self.assertIn(f"linux/{name}", pulls[0])
+                self.assertIn("runtime: docker", out)
+
+    def test_setup_without_docker_unpacks_the_tools(self):
+        pulls, out = self.run_tools_cell("x86_64", SIPATH_TUTORIAL_NATIVE="1")
+        self.assertEqual(pulls, [])
+        self.assertRegex(out, "runtime: native .*/sipath-bin/openroad")
+
+    def test_setup_without_openroad_stops_at_its_own_cell(self):
+        with self.assertRaisesRegex(RuntimeError, "OpenROAD"):
+            self.run_tools_cell("x86_64", pull=1)
+
+    def test_nightly_runs_the_tutorial_on_both_runtimes(self):
+        import yaml
+        with open(os.path.join(self.ROOT, ".github", "workflows", "live.yml")) as f:
+            job = yaml.safe_load(f)["jobs"]["tutorial"]
+        self.assertCountEqual(job["strategy"]["matrix"]["runtime"], ["native", "docker"])
+
 
 class TutorialSmoke(unittest.TestCase):
     """notebooks/smoke.py: any `!` command that fails fails its cell; a retry the notebook means (a subprocess
@@ -6586,6 +6648,70 @@ class Verdict(unittest.TestCase):
                 self.assertEqual((checks["equivalence"]["status"], checks["drc"]["status"]), (expected, "passed"))
                 self.assertEqual(graph.read_bytes(), saved)
 
+    def test_report_command_shows_the_recorded_verdict_beside_another_one(self):
+        """A run from before a rule keeps the verdict it recorded, next to the one its files get now (#465)."""
+        import subprocess
+        from pathlib import Path
+        from sipath import verdict
+        with tempfile.TemporaryDirectory() as td:
+            def refresh(recorded):
+                g = self.chain(td, {"result": "equivalent for 10 cycles from reset"}, self.signoff(td, "full"))
+                g["provenance"] = {"sipath": {"version": "0.1.0", "commit": "0123456789ab"}}
+                g["attempts"][-1]["outputs"]["gds"] = os.path.join(td, "top.gds")  # no digest was recorded for it
+                g["verification"] = verdict.verify(g) if recorded == "own" else recorded
+                graph = Path(td, "graph.json")
+                _write_json(graph, g)
+                saved = graph.read_bytes()
+                p = subprocess.run([sys.executable, "-m", "sipath", "report", td], check=True, capture_output=True,
+                                   text=True)
+                self.assertEqual(graph.read_bytes(), saved)
+                self.assertEqual(p.stdout.splitlines(), [os.path.join(td, n) for n in ("report.md", "report.html")])
+                return Path(td, "report.md").read_text(), _read_json(os.path.join(td, "metrics.json")), p.stderr
+
+            md, metrics, note = refresh("own")
+            self.assertIn("## Verification: INCONCLUSIVE (execution completed)", md)
+            told = "recorded PASSED (execution completed) with SiPath 0123456789ab"
+            self.assertIn(told, md)
+            self.assertIn(told, note)
+            self.assertIn(told, Path(td, "report.html").read_text())
+            self.assertIn("- artifact integrity (signoff.0): not checked, now inconclusive (no recorded artifact "
+                          "digests)", md)
+            self.assertNotIn("- drc:", md)  # the same in both
+            self.assertEqual((metrics["flow__verification__status"], metrics["flow__verification__recorded__status"]),
+                             ("inconclusive", "passed"))
+
+            same = {"execution": "completed", "verification": "inconclusive", "checks": {}}
+            md, metrics, note = refresh(same)  # nothing to tell apart
+            self.assertNotIn("recorded INCONCLUSIVE", md)
+            self.assertEqual((metrics["flow__verification__recorded__status"], note), ("inconclusive", ""))
+
+            for missing in (None, "passed", {}):  # a run from before verdicts, or a damaged record
+                md, metrics, note = refresh(missing)
+                self.assertIn("No verdict was recorded", md)
+                self.assertNotIn("flow__verification__recorded__status", metrics)
+                self.assertEqual(note, "")
+
+    def test_what_changed_groups_checks_and_names_the_ones_that_went(self):
+        from sipath import verdict
+        def check(status, detail=""):
+            return {"status": status, "required": True, "attempt": "a.0", "detail": detail}
+        was = {"execution": "completed", "verification": "passed", "omitted": ["lvs (skipped)"],
+               "checks": {"drc": check("passed"), "setup": check("passed"), "hold": check("passed"), "old": check("passed")}}
+        now = {"execution": "failed", "verification": "failed", "omitted": ["lvs (skipped)", "drv (skipped)"],
+               "checks": {"drc": check("passed", "other words"), "setup": check("failed", "slow"),
+                          "hold": check("failed", "slow")}}
+        self.assertEqual(verdict.changes(was, now),
+                         ["execution: completed, now failed", "setup, hold: passed, now failed (slow)",
+                          "old: passed, now not checked", "not checked now: drv (skipped)"])
+        self.assertEqual(verdict.changes(was, was), [])
+        self.assertFalse(verdict.differs(was, was))
+        self.assertTrue(verdict.differs({**was, "execution": "failed"}, was))  # the same checks, but it stopped
+        many = {"checks": {f"integrity ({i})": check("inconclusive") for i in range(11)}, "execution": "completed",
+                "omitted": ["lvs (skipped)"]}
+        self.assertEqual(verdict.changes({**was, "checks": {}}, many),
+                         ["integrity (0) and 10 more: not checked, now inconclusive"])
+        self.assertEqual(verdict.changes({"verification": "passed"}, now), [])  # a record without its checks: unknown
+
     def test_graph_report_and_metrics_carry_it(self):
         from sipath import report
         with tempfile.TemporaryDirectory() as td:
@@ -6598,6 +6724,8 @@ class Verdict(unittest.TestCase):
                 self.assertIn("## Verification: COMPLETED (execution completed)", fh.read())
             m = report.metrics2(g)
             self.assertEqual((m["flow__verification__status"], m["flow__execution__status"]), ("completed", "completed"))
+            with open(os.path.join(td, "report.md")) as fh:  # a run's own report has nothing to compare
+                self.assertNotIn("recorded", fh.read())
 
 
 class Doctor(unittest.TestCase):

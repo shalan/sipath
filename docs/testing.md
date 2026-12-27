@@ -24,8 +24,8 @@ Part of the [SiPath documentation](../README.md#documentation).
   tools or verify the final layout. The MCP session of
   [recipe 13](examples.md#13-driving-a-run-from-an-agent-mcp) runs as printed
   on gcd8, through signoff and its ECO (live, `LiveDocs`); and the tutorial
-  notebook's first part runs on the native tools, without Docker, in the
-  nightly CI (`notebooks/smoke.py`, which runs the notebook's own cells).
+  notebook's first part runs with and without Docker in the nightly CI
+  (`notebooks/smoke.py`, which runs the notebook's own cells).
 - **Benchmarks** (`bench/`): against OpenROAD-flow-scripts both ways, the
   synthesis bench, amd64 against arm64, and configurations × repeats
   (`bench/repeat_compare.py`), and SiPath, ORFS and LibreLane under one
@@ -168,12 +168,14 @@ Netgen LVS, for the same source commit and child digest on each platform.
   job does not have (cdlns without PyTorch, `LiveMagic` without the Magic
   image). The OpenFrame classes need the precheck image and fail without it:
   cf-precheck's Netgen LVS is their only LVS.
-- **`tutorial`** (with `live`) runs the tutorial notebook's first part on the
-  native path, no Docker (`install-tools`, `install-pdk`, gcd8 to signoff,
-  explore mode) through `notebooks/smoke.py`: a cell fails when it raises or
-  when any of its `!` commands exits non-zero. It is the only nightly job on
-  the locked ORFS image's OpenROAD (26Q3-1867, natively), where the others use
-  the SiPath tools image's 26Q4.
+- **`tutorial`** (with `live`) runs the tutorial notebook's first part (the
+  tools, `install-pdk`, gcd8 to signoff, explore mode) through
+  `notebooks/smoke.py`: a cell fails when it raises or when any of its `!`
+  commands exits non-zero. It runs twice. **docker** starts with no image, as
+  a new Codespace does, so it fails if the notebook pulls another image than
+  the runs use. **native** uses `install-tools` as Colab does. It is the only
+  nightly job on the locked ORFS image's OpenROAD (26Q3-1867, natively), where
+  the others use the SiPath tools image's 26Q4.
 - **`nightly-alert`** (scheduled runs only) keeps one open issue, "Nightly live
   run failing": opened when a scheduled `live` or `tutorial` does not pass,
   commented on while it keeps failing, and closed by the next scheduled run

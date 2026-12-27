@@ -548,11 +548,38 @@ def verify(g: dict, *, require_digests=False) -> dict:
             "status": "inconclusive", "required": True, "attempt": a["id"], "detail": detail}
         v.setdefault("artifact_errors", {})[a["id"]] = detail
     if v.get("artifact_errors"):
-        recorded = (g.get("verification") or {}).get("verification", "unknown")
-        v["notes"].append(f"Recorded verification was {recorded}. Current files could not be verified.")
+        was = (recorded(g) or {}).get("verification", "unknown")
+        v["notes"].append(f"Recorded verification was {was}. Current files could not be verified.")
         if v["verification"] != "failed":
             v["verification"] = "inconclusive"
     return v
+
+
+def recorded(g: dict) -> dict | None:
+    """The verdict the run saved about itself, by the rules of its own SiPath. None before SiPath saved one."""
+    was = g.get("verification")
+    return was if isinstance(was, dict) and was.get("verification") else None
+
+
+def differs(was: dict, now: dict) -> bool:
+    return any(was.get(k) not in (None, now[k]) for k in ("execution", "verification"))
+
+
+def changes(was: dict, now: dict) -> list[str]:
+    """What sets the verdict ``now`` apart from the recorded ``was``: a line for each change and the checks with it."""
+    old, new, groups = was.get("checks"), now["checks"], {}
+    if not isinstance(old, dict):
+        return []
+    for name in [*new, *(n for n in old if n not in new)]:
+        before, after = ((c.get(name) or {}).get("status", "not checked") for c in (old, new))
+        if before != after:
+            detail = (new.get(name) or {}).get("detail")
+            groups.setdefault(f"{before}, now {after}" + (f" ({detail})" if detail else ""), []).append(name)
+    out = [f"execution: {was['execution']}, now {now['execution']}"] if was.get("execution") not in (
+        None, now["execution"]) else []
+    out += [f"{', '.join(names) if len(names) < 4 else f'{names[0]} and {len(names) - 1} more'}: {change}"
+            for change, names in groups.items()]
+    return out + [f"not checked now: {o}" for o in now["omitted"] if o not in (was.get("omitted") or [])]
 
 
 def _outstanding_before(head, older, scheduled):
