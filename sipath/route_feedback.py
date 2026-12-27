@@ -6,14 +6,14 @@ import math
 import os
 import re
 from collections import Counter
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 from statistics import median
 from subprocess import SubprocessError
 from types import SimpleNamespace
 
 from . import fingerprint, params as params_mod, wires
-from .report import write_snapshot
+from .report import SNAPSHOT_TEMP_PREFIX, write_snapshot
 from .scheduler import BudgetExceeded, Flow, StepCancelled, StepFailed, artifacts_changed
 from .steps.adapt import _covered, _fitting
 from .tools.openroad.ops import db, route as route_ops
@@ -404,6 +404,58 @@ def _trial(branch, chain, existing, boxes, settings, lost):
         return dict(status="failed", error=str(exc))
 
 
+@contextmanager
+def _comparison_directory(path, header, resume):
+    """Publish a locked directory and its initial report together, before starting any fork."""
+    import fcntl
+
+    root = path.parent
+    # A stop before publication leaves only this plan's staging directory. Never infer
+    # permission to start over from a missing report in an existing destination.
+    starting = not root.exists()
+    folder = root.with_name(f".sipath-start-{fingerprint.digest(header)}") if starting else root
+    if not resume:
+        if not starting:
+            raise FileExistsError(f"comparison directory already exists: {root}")
+        try:
+            folder.mkdir(parents=True)
+        except FileExistsError:
+            raise FileExistsError(f"{folder} holds an unfinished start of this comparison: "
+                                  "pass resume=True to finish it") from None
+    elif (not folder.is_dir() or folder.is_symlink() or path.is_symlink()
+          or not starting and not path.is_file()):
+        raise ValueError("resume needs the original comparison.json or matching unfinished startup")
+
+    lockfile = folder / ".comparison.lock"
+    if lockfile.is_symlink():
+        raise ValueError(f"unexpected link at {lockfile}")
+    with lockfile.open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ValueError(f"{root} already has an active comparison") from None
+        if starting:
+            # Only the initial snapshot is written here. Remove its abandoned temporary
+            # files under the lock, never anything in a published comparison.
+            initial = folder / path.name
+            files = set(folder.iterdir())
+            leftovers = files - {lockfile, initial}
+            for entry in files:
+                if (entry.is_symlink() or not entry.is_file()
+                        or entry in leftovers and not entry.name.startswith(SNAPSHOT_TEMP_PREFIX)):
+                    raise ValueError(f"unexpected file during comparison startup: {entry}")
+            if initial.exists():
+                _restore(initial, header, [])
+            else:
+                _snapshot(initial, header, [], "running")
+            for pending in leftovers:
+                pending.unlink()
+            if root.exists() or root.is_symlink():
+                raise FileExistsError(f"comparison directory already exists: {root}")
+            folder.rename(root)  # same filesystem, still holding the lock
+        yield
+
+
 def compare(flow, route, workdir, *, limit=6, density=70, max_trials=3, resume=False):
     """Compare a bounded set of placement interventions at route_digital, before signoff.
 
@@ -413,8 +465,6 @@ def compare(flow, route, workdir, *, limit=6, density=70, max_trials=3, resume=F
     Interruptions propagate after saving progress. Pass resume=True with the
     original arguments to reuse completed trials and continue an interrupted fork.
     """
-    import fcntl
-
     if type(resume) is not bool:
         raise ValueError("resume must be a boolean")
     if type(max_trials) is not int or not 1 <= max_trials <= 3:
@@ -436,15 +486,7 @@ def compare(flow, route, workdir, *, limit=6, density=70, max_trials=3, resume=F
                   limits={key: settings[key] for key in ("max_drc", "max_antenna", "iters")},
                   plan_digest=fingerprint.digest([str(source), str(root), route.artifacts, settings, existing, plan]))
     path = root / "comparison.json"
-    if not resume:
-        root.mkdir(parents=True)
-    elif not path.is_file() or path.is_symlink():
-        raise ValueError("resume needs the original comparison.json")
-    with (root / ".comparison.lock").open("a") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise ValueError(f"{root} already has an active comparison") from None
+    with _comparison_directory(path, header, resume):
         saved, finished = _restore(path, header, plan) if resume else (None, [])
         if saved and saved["status"] == "completed":
             return saved

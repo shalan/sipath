@@ -714,9 +714,17 @@ result = route_feedback.compare(baseline, route, "runs/comparison",
 print(result["winner"], result["trials"])
 ```
 
-Use a fresh directory outside the source run. Each trial repeats the
-work from placement through detailed routing in a separate fork. The
-original router iteration count, DRC and antenna limits stay in force.
+Use a new directory outside the source run. SiPath prepares the first
+report in a hidden sibling directory and publishes both the report and
+the run directory together. If startup stops before the run directory
+appears, repeat the call at the same path with `resume=True` and the
+original options. Keep the hidden `.sipath-start-*` directory until
+recovery finishes. An existing run directory with a missing report
+still requires investigation.
+
+Each trial repeats the work from placement through detailed routing in
+a separate fork. The original router iteration count, DRC and antenna
+limits stay in force.
 The default budget of three forks covers all distinct proposals. This can
 cost one more placement and routing run than the previous default. Pass
 `max_trials=2` to retain the earlier budget or `max_trials=1` to try only

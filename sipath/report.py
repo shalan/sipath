@@ -497,9 +497,12 @@ def metrics2(g: dict, verification: dict | None = None) -> dict:
     return out
 
 
+SNAPSHOT_TEMP_PREFIX = ".sipath-snapshot-"
+
+
 def write_snapshot(path: Path, report: dict):
     """Publish a complete JSON snapshot atomically, including for concurrent MCP readers."""
-    with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False) as f:
+    with tempfile.NamedTemporaryFile("w", dir=path.parent, prefix=SNAPSHOT_TEMP_PREFIX, delete=False) as f:
         try:
             json.dump(report, f, indent=2, allow_nan=False)
             f.write("\n")

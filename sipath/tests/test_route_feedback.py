@@ -557,6 +557,72 @@ END NETS"""
                     resume()
                 self.assertEqual(report.read_bytes(), snapshot)
 
+    def test_stop_before_first_comparison_report(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            flow, route, operations = self._example(root)
+            self.addCleanup(flow.close)
+            source = root / "source" / "graph.json"
+            before = source.read_bytes()
+            with operations:
+                for i, (stop, target) in enumerate(((KeyboardInterrupt, feedback), (OSError, Path))):
+                    dest = root / f"stopped-{i}"
+                    # Lose the first write, or lose publication after the write succeeded.
+                    method = "write_snapshot" if target is feedback else "rename"
+                    with patch.object(target, method, side_effect=stop("stop")), \
+                            patch.object(flow, "fork", side_effect=AssertionError("early trial")), \
+                            self.assertRaises(stop):
+                        feedback.compare(flow, route, dest)
+                    self.assertFalse(dest.exists())
+                    with self.assertRaisesRegex(FileExistsError, "resume=True"):
+                        feedback.compare(flow, route, dest)
+                    stage, = root.glob(".sipath-start-*")
+                    # A killed writer may leave an unpublished file. Refuse unrelated files.
+                    (stage / (feedback.SNAPSHOT_TEMP_PREFIX + "partial")).write_bytes(b"{")
+                    foreign = stage / "tmp-data"
+                    foreign.write_text("preserve me")
+                    with self.assertRaisesRegex(ValueError, "unexpected file"):
+                        feedback.compare(flow, route, dest, resume=True)
+                    self.assertEqual(foreign.read_text(), "preserve me")
+                    foreign.unlink()
+                    with self.assertRaisesRegex(ValueError, "comparison.json"):
+                        feedback.compare(flow, route, dest, density=60, resume=True)
+                    result = feedback.compare(flow, route, dest, resume=True)
+                    self.assertEqual(result["winner"], "gentle")
+                    self.assertEqual(result, feedback.compare(flow, route, dest, resume=True))
+                    self.assertFalse(list(root.glob(".sipath-start-*")))
+                    self.assertFalse(list(dest.glob(feedback.SNAPSHOT_TEMP_PREFIX + "*")))
+                self.assertEqual(source.read_bytes(), before)
+
+    def test_startup_lock_and_missing_report(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            flow, route, operations = self._example(root)
+            self.addCleanup(flow.close)
+            dest = root / "comparison"
+            write = feedback.write_snapshot
+
+            def concurrent(path, report):
+                # The same lock protects the staging directory and the published comparison.
+                with self.assertRaisesRegex(ValueError, "active comparison"):
+                    feedback.compare(flow, route, dest, resume=True)
+                write(path, report)
+
+            with operations:
+                with patch.object(feedback, "write_snapshot", concurrent):
+                    result = feedback.compare(flow, route, dest, max_trials=3)
+                self.assertEqual(result["winner"], "gentle")
+                (dest / "comparison.json").unlink()
+                empty = root / "unrelated"
+                empty.mkdir()
+                for folder in (dest, empty):
+                    with self.assertRaisesRegex(ValueError, "comparison.json"):
+                        feedback.compare(flow, route, folder, resume=True)
+                    with self.assertRaises(FileExistsError):
+                        feedback.compare(flow, route, folder)
+                self.assertTrue((dest / "fixed" / "graph.json").is_file())
+                self.assertFalse(list(empty.iterdir()))
+
     def test_resume_after_process_stop(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
