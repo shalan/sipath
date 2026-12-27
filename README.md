@@ -31,7 +31,8 @@ its metrics. You can trace the final layout back to the choices that produced it
 
 Try the [tutorial in Colab](https://colab.research.google.com/github/shalan/sipath/blob/main/notebooks/sipath_tutorial.ipynb)
 or [open a Codespace](https://codespaces.new/shalan/sipath?quickstart=1).
-For a local run, start with Python 3.10 or later, Git and a running Docker
+Colab uses older tools (OpenROAD 26Q3) than the Docker image (26Q4), so its
+numbers can differ from those shown here. For a local run, start with Python 3.10 or later, Git and a running Docker
 engine on macOS or Linux. The [setup guide](docs/pdks-and-runtimes.md#setup)
 also covers native Linux x86-64.
 
@@ -42,7 +43,7 @@ git clone https://github.com/shalan/sipath.git
 cd sipath
 python3 -m venv .venv
 source .venv/bin/activate
-python3 -m pip install -e . ciel
+python3 -m pip install -e . ciel==2.6.1
 python3 -m sipath install-pdk
 export SIPATH_RUNTIME=docker
 docker pull "$(python3 -c 'from sipath.config import Config; print(Config.load().image)')"
@@ -50,7 +51,18 @@ python3 -m sipath doctor
 ```
 
 The PDK installs on the host. Docker supplies the EDA tools. Check that
-`doctor` finds the locked image and the SKY130A PDK before continuing.
+`doctor` finds the locked image and the SKY130A PDK before continuing. If
+it reports a problem, see [Troubleshooting](docs/troubleshooting.md).
+
+The `export` lasts for this shell only. In a new one, SiPath would use an
+`openroad` on your `PATH` before Docker, and other tools make `--resume` run
+every step again. To set it each time you activate the environment:
+
+```bash
+echo 'export SIPATH_RUNTIME=docker' >> .venv/bin/activate
+```
+
+`sipath` and `python3 -m sipath` are the same command.
 
 ### Route an eight-bit GCD block
 
@@ -63,6 +75,13 @@ python3 -m sipath run gcd8 runs/gcd8
 python3 -m sipath report runs/gcd8 --render
 ```
 
+The recorded run took [51 seconds](bench/results/flows/gcd8/default/sipath.0/record.json)
+with 12 cores. A successful run ends with this line:
+
+```text
+execution completed; verification PASSED; 1 notes
+```
+
 <a href="docs/blog/introducing-sipath.md"><img src="docs/blog/gcd8-routed.png" width="255" align="right" alt="Routed GCD8 block on SKY130A"></a>
 
 Open **`runs/gcd8/report.html`**. Look for the verification verdict, the
@@ -72,8 +91,8 @@ explains the layout shown here.
 - `layout.png` shows the routed block.
 - `metrics.json` and `metrics.csv` expose measurements and status to scripts.
 - `graph.json` records the attempts. Follow `head` to the selected result.
-  On a fresh GCD8 run the GDS is normally `signoff/0/gcd8.gds` under the run
-  directory. After resume, use the selected signoff attempt's `outputs.gds`.
+  If the run directory was empty, the GDS is `signoff/0/gcd8.gds`. After
+  `--resume` or `--fresh`, use the selected signoff attempt's `outputs.gds`.
 
 To continue after an interruption, run `sipath run gcd8 runs/gcd8 --resume`.
 Use a new work directory for a separate experiment. Use `--fresh` only
@@ -85,7 +104,9 @@ when you intend to start over.
 
 **Execution** tells you whether the steps finished. **Verification** tells
 you what the checks established. An exit code of 0 can also accompany
-partial verification.
+partial verification. In the report, the **Verification** line is the
+verdict. The **Signoff: PASS** heading further down covers only the checks
+of the signoff step, so the two can differ.
 
 | What you see | How to interpret it |
 |---|---|
@@ -96,7 +117,8 @@ partial verification.
 | `FAILED` | A required check failed. Follow its report to the failing corner, rule or design element. |
 
 For automation, read `flow__execution__status` and `flow__verification__status`
-in `metrics.json`. For `run`, an execution failure or failed verification returns
+in `metrics.json`, where the values are in lower case (`passed`). For
+`run`, an execution failure or failed verification returns
 1. Inconclusive verification, a budget stop or cancellation returns 3.
 See [verdict details](docs/signoff.md#the-runs-verdict).
 
@@ -281,19 +303,15 @@ a separate Python environment with CPU PyTorch, set up by `sipath setup-placer`.
 Run `python3 -m sipath --help` for the full command list. Use
 `sipath run <design> --plan` to preview the steps and resource budget.
 
-| Task | Guide |
-|---|---|
-| Start a design | [Introduction](docs/blog/introducing-sipath.md), [notebook](notebooks/sipath_tutorial.ipynb), [17 example flows](docs/examples.md) |
-| Migrate a block | [Import LibreLane Classic JSON](docs/classic.md) |
-| Configure the flow | [Design files](docs/design-files.md), [PDKs and runtimes](docs/pdks-and-runtimes.md), [generated parameter reference](docs/reference.md) |
-| Understand or debug a run | [Troubleshooting](docs/troubleshooting.md), [OpenROAD workarounds](docs/workarounds.md), [flow and metrics](docs/flow.md), [signoff](docs/signoff.md), [limits](docs/limits.md) |
-| Evaluate and extend SiPath | [Benchmarks](docs/benchmarks.md), [testing and CI](docs/testing.md), [modules](docs/modules.md), [agent API](docs/agents.md) |
+The [documentation index](docs/README.md) lists every guide by task. It also
+covers [moving from ORFS or LibreLane](docs/README.md#coming-from-orfs-or-librelane)
+and [returning to an old run](docs/README.md#returning-to-an-old-run).
 
 ## Repository
 
 The [Python package](sipath/) contains the scheduler, steps and examples.
 [Plugins](plugins/), [benchmarks](bench/), [CI scripts](scripts/) and
-[Docker builds](docker/) live alongside it. See [documentation by version](docs/),
+[Docker builds](docker/) live alongside it. See the
 [project history](PLAN.md) and the [issue tracker](https://github.com/shalan/sipath/issues).
 
 ## License

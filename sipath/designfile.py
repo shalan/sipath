@@ -466,7 +466,7 @@ def prepare(path_or_design, workdir: str, runner=None, overrides: dict | None = 
     """Build and preflight the same flow as run(), before starting the scheduler.
     Callers own the live Flow and can attach cancellation before the first step."""
     from .config import Config
-    from .tools.openroad.session import find_openroad
+    from .tools.openroad.session import OpenROADNotFound, find_openroad
     if isinstance(path_or_design, Design):
         d, spec, fcfg = path_or_design, list(flow_steps or []), {}
         defaulted = not flow_steps
@@ -477,7 +477,7 @@ def prepare(path_or_design, workdir: str, runner=None, overrides: dict | None = 
     cfg = config or Config.load(**fcfg)
     runner = runner or find_openroad(cfg)
     if runner is None:
-        raise FileNotFoundError("OpenROAD not available")
+        raise OpenROADNotFound(cfg)
     flow = build(d, workdir, runner, cfg, resume, explore=explore)
     if defaulted:  # the reference flow, now that the run's PDK is known (fill and signoff need its decks)
         spec = default_flow(d, flow.pdk)
@@ -910,6 +910,11 @@ def plan(path_or_design, workdir: str | None = None, config=None, flow_steps=Non
     verify, verify_until = None, None  # and with verify_at, those after it up to verify_at once per finalist (at most)
     # what the run would refuse at its start: a parameter it does not take, an input file that is not there
     missing = [f for f in dict.fromkeys(d.input_files()) if f and not os.path.isfile(f)]
+    try:  # a harness sets layers and supplies when the run starts: only the rules that do not depend on them
+        refused = d.problems(None if d.harness else pdk)
+    except ValueError as e:
+        refused = [str(e)]
+    refused += [f"input file missing: {f}" for f in missing]
     try:
         items = resolve_steps(spec)
         check_search(items)
@@ -920,7 +925,7 @@ def plan(path_or_design, workdir: str | None = None, config=None, flow_steps=Non
         return {"design": d.name, "steps": [], "attempts": 0, "notes": notes,
                 "budget": {k: getattr(cfg, k) for k in ("threads", "parallel_cap", "budget_s", "step_budget_s",
                                                         "max_attempts", "memory_gb")},
-                "problems": [str(e)] + [f"input file missing: {f}" for f in missing]}
+                "problems": [str(e), *refused]}
     for name, ref, fn, item in items:
         variants = item.get("variants") or [{}]
         total += len(variants) * branches
@@ -972,7 +977,7 @@ def plan(path_or_design, workdir: str | None = None, config=None, flow_steps=Non
     root = d.root_capabilities()
     problems = chain_problems(root, [(n, f, i.get("variants")) for n, _, f, i in items],
                               resolve=resolve, design=d, pdk=pdk)
-    problems += [f"input file missing: {f}" for f in missing]
+    problems += refused
     budget = {k: getattr(cfg, k) for k in ("threads", "parallel_cap", "budget_s", "step_budget_s", "max_attempts",
                                            "memory_gb")}
     if cfg.max_attempts and total > cfg.max_attempts:

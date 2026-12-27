@@ -675,11 +675,8 @@ class Design:
             return []
         return sorted(c for c in used if pdk.excluded(c, self.dont_use) and c not in self.allow_excluded)
 
-    def validate(self, pdk=None, check_pdk_files: bool = True, runner_prefixes: tuple[str, ...] = ()):
-        """Check the description and that every host-side input exists.
-
-        Paths under ``runner_prefixes`` live where OpenROAD runs (e.g. inside
-        the container); they are checked by the session before any read."""
+    def problems(self, pdk=None) -> list[str]:
+        """What is wrong with the description itself, apart from missing files. A plan and a run apply the same rules."""
         problems = []
         for m in self.macros:
             m.verify_views()
@@ -719,17 +716,11 @@ class Design:
             for ly in (self.min_route_layer, self.max_route_layer, *(s.layer for s in self.pdn.straps)):
                 if ly not in pdk.layers:
                     problems.append(f"{ly} is not a routing layer of {pdk.name}")
-        def local(f):
-            return not any(str(f).startswith(p) for p in runner_prefixes)
-
         if pdk is not None and self.netlist and os.path.isfile(self.netlist):
             bad = self.excluded_in(self.netlist, pdk)
             if bad:
                 problems.append(f"netlist instantiates cells excluded by the PDK ({', '.join(pdk.exclude_sources) or 'list'}) "
                                 f"or the design: {bad}; replace them or waive with allow_excluded")
-        missing = [f for f in self.input_files() if f is None or (local(f) and not os.path.isfile(f))]
-        if pdk is not None and check_pdk_files:
-            missing += [f for f in pdk.files() if local(f) and not os.path.isfile(f)]
         bad_dt = set(self.dont_touch or {}) - {"instances", "nets_driven_by", "nets"}
         if bad_dt or not all(isinstance(v, list) and all(isinstance(x, str) and x for x in v)
                              for v in (self.dont_touch or {}).values()):
@@ -739,6 +730,20 @@ class Design:
         if not isinstance(cuts, list) or not all(isinstance(c, str) and re.fullmatch(r"[^\s/][^\s]*/[^\s/]+", c)
                                                  for c in cuts):
             problems.append(f"timing_loop_cuts takes instance pins, inst/pin (no patterns): {cuts}")
+        return problems
+
+    def validate(self, pdk=None, check_pdk_files: bool = True, runner_prefixes: tuple[str, ...] = ()):
+        """Check the description and that every host-side input exists.
+
+        Paths under ``runner_prefixes`` live where OpenROAD runs (e.g. inside
+        the container); they are checked by the session before any read."""
+        def local(f):
+            return not any(str(f).startswith(p) for p in runner_prefixes)
+
+        problems = self.problems(pdk)
+        missing = [f for f in self.input_files() if f is None or (local(f) and not os.path.isfile(f))]
+        if pdk is not None and check_pdk_files:
+            missing += [f for f in pdk.files() if local(f) and not os.path.isfile(f)]
         if missing:
             problems.append("missing input files:\n  " + "\n  ".join(str(m) for m in missing))
         if problems:

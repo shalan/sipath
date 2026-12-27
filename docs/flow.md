@@ -1,6 +1,6 @@
 # How the flow works
 
-Part of the [SiPath documentation](../README.md#documentation).
+Part of the [SiPath documentation](README.md).
 
 New to the flow? [Follow GCD8 from RTL to a routed layout](blog/introducing-sipath.md).
 If you already have a run directory, [read the selected result](#read-a-run).

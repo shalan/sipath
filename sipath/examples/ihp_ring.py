@@ -19,7 +19,7 @@ from ..design import Design, Pad
 from ..netlist import Module
 from ..pdk import Pdk, load as load_pdk
 from ..scheduler import Flow
-from ..session import OpenRoadSession, find_openroad
+from ..session import OpenROADNotFound, OpenRoadSession, find_openroad
 from .designs import INPUTS, changed_only
 
 IO = "sg13g2_"
@@ -76,7 +76,7 @@ def make_design(pdk: Pdk, out_dir=INPUTS) -> Design:
 def run(workdir: str, runner=None) -> Flow:
     runner = runner or find_openroad()
     if runner is None:
-        raise FileNotFoundError("OpenROAD not available")
+        raise OpenROADNotFound()
     pdk = ihp_pdk(runner.platform_root())
     design = make_design(pdk)
     runner.mount(workdir, *design.input_files(), *pdk.trees(), *pdk.files())

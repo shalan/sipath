@@ -1,6 +1,6 @@
 # Known limits
 
-Part of the [SiPath documentation](../README.md#documentation).
+Part of the [SiPath documentation](README.md).
 
 - RTL-to-netlist equivalence is a proof only by register correspondence:
   from reset, or by induction with the RTL's never-set registers undefined

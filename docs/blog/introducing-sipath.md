@@ -352,7 +352,7 @@ and the [parameter reference](../reference.md) cover the rest.
 
 - **Speed.** It was the slowest of the three flows on every benchmark
   workload.
-- **Scale.** Tuning trials run one after another on one machine.
+- **Scale.** Tuning runs on one machine.
 - **PDKs.** SKY130 and IHP SG13G2 only. GF180MCU is not supported.
 - **One voltage domain.** There is no 3.3 V cell region, level shifting
   or voltage-aware check.

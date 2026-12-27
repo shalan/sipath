@@ -7418,6 +7418,71 @@ class Fork(unittest.TestCase):
             self.assertIn(out["run_id"], s.runs)
 
 
+class RunThatCannotStart(unittest.TestCase):
+    """A run that cannot start says why in one line, and the plan says it before (#465)."""
+
+    def cli(self, *argv):
+        import contextlib
+        import io
+        from sipath import __main__
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            return __main__.main(list(argv)), err.getvalue()
+
+    def test_no_openroad(self):
+        with tempfile.TemporaryDirectory() as td, unittest.mock.patch.dict(
+                os.environ, {"SIPATH_RUNTIME": "native", "SIPATH_TOOLS_ROOT": td, "SIPATH_OPENROAD": ""}), \
+                unittest.mock.patch.object(shutil, "which", return_value=None):
+            odb = os.path.join(td, "a.odb")
+            open(odb, "w").close()
+            for argv in (("run", "gcd8", f"{td}/run"), ("harden", "gcd8", f"{td}/out", f"{td}/wd"), ("render", odb),
+                         ("draw", odb)):
+                with self.subTest(command=argv[0]):
+                    code, said = self.cli(*argv)
+                    self.assertEqual((code, said.count("\n")), (1, 1), said)
+                    self.assertIn("OpenROAD not available (runtime native)", said)
+                    self.assertIn("sipath doctor", said)
+
+    def test_missing_inputs_are_named_and_other_missing_files_still_raise(self):
+        from sipath.design import MissingInput
+        with tempfile.TemporaryDirectory() as td:
+            with unittest.mock.patch("sipath.designfile.run", side_effect=MissingInput("missing input files:\n  a.v")):
+                self.assertEqual(self.cli("run", "gcd8", td), (1, "sipath run: missing input files:\n  a.v\n"))
+            with unittest.mock.patch("sipath.designfile.run", side_effect=FileNotFoundError("a bug")), \
+                    self.assertRaisesRegex(FileNotFoundError, "a bug"):
+                self.cli("run", "gcd8", td)
+
+    def test_unknown_design(self):
+        for argv in (("run", "gcd9"), ("run", "gcd9", "--plan"), ("harden", "gcd9", "out")):
+            with self.subTest(argv=argv):
+                code, said = self.cli(*argv)
+                self.assertEqual(code, 2)
+                self.assertIn("no design file or example named 'gcd9'", said)
+
+    def test_the_plan_applies_the_rules_of_the_run(self):
+        import yaml
+        from sipath import designfile
+        examples = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "examples")
+        with open(os.path.join(examples, "gcd8.yaml")) as f:
+            good = yaml.safe_load(f)
+        good.update(rtl=[f"{examples}/rtl/gcd8.v"], sdc=f"{examples}/rtl/gcd8.sdc")
+        for change, words in (({}, None), ({"core_utilization": None}, "macro mode needs"),
+                              ({"core_utilization": 35}, "core_utilization must be in (0, 1)"),
+                              ({"analog_shield": ["a"]}, "analog_shield names nets"),
+                              ({"core_utilization": None, "flow": [{"step": "nosuch"}]}, "macro mode needs")):
+            with self.subTest(change=change), tempfile.TemporaryDirectory() as td:
+                path = os.path.join(td, "d.yaml")
+                with open(path, "w") as f:
+                    yaml.safe_dump({k: v for k, v in {**good, **change}.items() if v is not None}, f)
+                problems = designfile.plan(path)["problems"]
+                if words is None:
+                    self.assertEqual(problems, [])
+                    continue
+                self.assertEqual(sum(words in x for x in problems), 1, problems)
+                with self.assertRaisesRegex(FileNotFoundError, re.escape(words)):
+                    designfile.load(path)[0].validate()
+
+
 class ExecutableDocs(unittest.TestCase):
     """Check YAML, Python syntax and CLI examples. Plan shipped designs and the reader's first recipe."""
 
@@ -7504,6 +7569,22 @@ class ExecutableDocs(unittest.TestCase):
                               env=dict(os.environ, PYTHONPATH=self.ROOT), cwd=cwd,
                               capture_output=True, text=True, timeout=120)
 
+    def test_ciel_is_pinned_to_the_version_ci_uses(self):
+        import subprocess
+        if not shutil.which("git"):
+            self.skipTest("no git")
+        found = subprocess.run(["git", "-C", self.ROOT, "grep", "-lE", "pip.*install.*[^a-z]ciel", "--",
+                                ":!sipath/tests", ":!sipath/harnesses/sources"], capture_output=True, text=True)
+        if found.returncode > 1:  # 1: no match
+            self.skipTest("not a git checkout")
+        files = found.stdout.split()
+        self.assertIn(".github/workflows/live.yml", files)
+        for f in files:
+            with open(os.path.join(self.ROOT, f)) as fh:
+                for line in fh:
+                    if re.search("pip.*install.*[^a-z]ciel", line):
+                        self.assertRegex(line, r"ciel==2\.6\.1\b", f)
+
     def test_documented_plan_rejects_unknown_example_and_options(self):
         with tempfile.TemporaryDirectory() as td:
             self.assertEqual(self.run_documented_plan(["gcd8"], td).returncode, 0)
@@ -7542,6 +7623,11 @@ class ExecutableDocs(unittest.TestCase):
                 self.assertIn("plan for", r.stdout)
                 planned += 1
         self.assertGreater(planned, 3)
+        for f in ("README.md", "docs/README.md", "docs/troubleshooting.md"):  # the commands in the text
+            with open(os.path.join(self.ROOT, f)) as fh:
+                inline = re.findall(r"`(?:python3 -m )?sipath ([a-z][a-z-]*)", re.sub(r"```.*?```", "", fh.read(), flags=re.S))
+            self.assertTrue(inline, f)
+            self.assertLessEqual(set(inline), known, f)
 
 
 class BenchmarkRecords(unittest.TestCase):

@@ -1,6 +1,6 @@
 # Benchmarks
 
-Part of the [SiPath documentation](../README.md#documentation).
+Part of the [SiPath documentation](README.md).
 
 Each table says when it was measured. The ORFS comparisons (both ways), the
 aes step table and the strategy table are written from the benchmark records

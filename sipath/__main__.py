@@ -12,7 +12,7 @@
     python3 -m sipath refine <study> --accept proposal.json -o next.yaml [--max-trials N] [--note text]
     python3 -m sipath refine <study> --reject proposal.json [--note text]
                                       decide on a proposal, log the decision, write the accepted search file
-    python3 -m sipath run <design.yaml|dp8|mcu8|ihp_add8> [workdir] [--resume|--fresh] [--explore]
+    python3 -m sipath run <design.yaml|example> [workdir] [--resume|--fresh] [--explore]
                                       [--snapshots[=all]] [--plan] [--config file] [-v]
                                       real OpenROAD run -> routed DEF + SPEF; --resume continues the
                                       attempt graph in workdir (finished steps are not run again);
@@ -91,7 +91,7 @@ def install_pdk(argv) -> int:
     if not shutil.which("ciel"):
         import importlib.util
         if importlib.util.find_spec("ciel") is None:
-            print("ciel is not installed: `python3 -m pip install ciel`, then run this again", file=sys.stderr)
+            print("ciel is not installed: `python3 -m pip install ciel==2.6.1`, then run this again", file=sys.stderr)
             return 1
         cmd = [sys.executable, "-m", "ciel", *cmd[1:]]  # installed, its command not on PATH (pip --user)
     return subprocess.run(cmd).returncode
@@ -274,6 +274,22 @@ def main(argv) -> int:
     except Usage as e:
         print(f"sipath {argv[0]}: {e}\n{usage(argv[0])}", file=sys.stderr)
         return 2
+    except FileNotFoundError as e:
+        from .design import MissingInput
+        from .tools.openroad.session import OpenROADNotFound
+        if not isinstance(e, (MissingInput, OpenROADNotFound)):
+            raise
+        print(f"sipath {argv[0]}: {e}", file=sys.stderr)  # it could not start
+        return 1
+
+
+def _design_file(name: str) -> str:
+    """The design file ``name``, or the shipped example of that name."""
+    example = os.path.join(os.path.dirname(os.path.abspath(__file__)), "examples", name + ".yaml")
+    path = name if os.path.isfile(name) else example
+    if not os.path.isfile(path):
+        raise Usage(f"no design file or example named {name!r}")
+    return path
 
 
 def _fresh_or_resume(wd: str, opts: dict) -> bool:
@@ -396,9 +412,7 @@ def _main(argv) -> int:
         cfg = Config.load(cfg_file)
         logging.basicConfig(level="INFO" if verbose else cfg.log_level,
                             format="%(asctime)s %(name)s %(levelname)s %(message)s")
-        path = argv[1]
-        if not os.path.isfile(path):  # an example name
-            path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "examples", argv[1] + ".yaml")
+        path = _design_file(argv[1])
         name = os.path.splitext(os.path.basename(path))[0]
         wd = argv[2] if len(argv) > 2 else os.path.join(os.getcwd(), "runs", name)
         fcfg = designfile.file_config(path)
@@ -448,9 +462,7 @@ def _main(argv) -> int:
             raise Usage("a design file (or example name), an output directory and at most one workdir")
         logging.basicConfig(level="INFO" if verbose else "WARNING",
                             format="%(asctime)s %(name)s %(levelname)s %(message)s")
-        path = args[0]
-        if not os.path.isfile(path):
-            path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "examples", path + ".yaml")
+        path = _design_file(args[0])
         wd = args[2] if len(args) > 2 else os.path.join(os.getcwd(), "runs", designfile.load(path)[0].name + "_harden")
         resume = _fresh_or_resume(wd, opts)
         previous = _graph_version(wd) if "--fresh" in opts else None

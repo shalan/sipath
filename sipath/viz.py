@@ -182,10 +182,10 @@ def render(odb: str, out: str, runner=None, area: tuple | None = None, resolutio
     (default: about 1600 pixels across)."""
     import os
 
-    from .tools.openroad.session import find_openroad
+    from .tools.openroad.session import OpenROADNotFound, find_openroad
     runner = runner or find_openroad()
     if runner is None:
-        raise FileNotFoundError("OpenROAD not available")
+        raise OpenROADNotFound()
     odb, out = os.path.abspath(odb), os.path.abspath(out)
     work = os.path.join(os.path.dirname(out), "_render")
     os.makedirs(work, exist_ok=True)
@@ -222,10 +222,10 @@ def render(odb: str, out: str, runner=None, area: tuple | None = None, resolutio
 def draw(odb: str, out: str, runner=None, ring_only: bool = False) -> dict:
     import os
 
-    from .tools.openroad.session import OpenRoadSession, find_openroad
+    from .tools.openroad.session import OpenROADNotFound, OpenRoadSession, find_openroad
     runner = runner or find_openroad()
     if runner is None:
-        raise FileNotFoundError("OpenROAD not available")
+        raise OpenROADNotFound()
     runner.mount(os.path.dirname(os.path.abspath(odb)))
     work = os.path.join(os.path.dirname(os.path.abspath(odb)), "_draw")
     with OpenRoadSession(work, runner) as s:

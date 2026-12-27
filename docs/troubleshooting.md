@@ -14,12 +14,14 @@ python3 -m sipath run gcd8 runs/check-gcd8 --plan
 ```
 
 `doctor` identifies the runtime, tool image or executable, and PDK views.
-The plan checks the design and lists the scheduled steps without running
-implementation. A valid plan cannot establish timing or physical correctness.
+The plan checks the design file by the same rules as a run, finds missing
+input files and lists the scheduled steps without running them. For a harness
+design, or without the PDK, the rules about layers are checked only when the
+run starts. A valid plan cannot establish timing or physical correctness.
 
 | Symptom | What to check | Next step |
 |---|---|---|
-| No OpenROAD found, or the wrong binary appears | Read the runtime line in `doctor`. Automatic discovery can find a binary on `PATH` before Docker. | For the [Docker setup](pdks-and-runtimes.md#setup), start the engine, set `SIPATH_RUNTIME=docker`, pull the configured image and repeat `doctor`. |
+| `OpenROAD not available`, or the wrong binary appears | Read the runtime line in `doctor`. Automatic discovery can find a binary on `PATH` before Docker. | For the [Docker setup](pdks-and-runtimes.md#setup), start the engine, set `SIPATH_RUNTIME=docker`, pull the configured image and repeat `doctor`. |
 | Missing views or a different PDK release | Compare the design’s `pdk:` with `PDK_ROOT` (default `~/.ciel`) and the release reported by `doctor`. | Use `python3 -m sipath install-pdk` for SKY130 or add `ihp-sg13g2` for IHP. Check that the chosen variant has all required views. |
 | Missing RTL, SDC or macro files | Resolve each relative path from the directory containing the design YAML. | Fix the paths and repeat the plan. [Recipe 1](examples.md#1-rtl-to-a-signed-off-layout) shows where to save the file. |
 | A step lacks a prerequisite | Inspect the first missing input and the steps before it. A custom `flow:` replaces the default sequence. | Restore the step that produces it or supply the corresponding input. See [step prerequisites](flow.md#what-each-step-needs). |
@@ -31,8 +33,11 @@ implementation. A valid plan cannot establish timing or physical correctness.
   same design, use `python3 -m sipath run gcd8 runs/gcd8 --resume` with the
   original arguments and directory. Choose a new directory for an independent
   run. `--fresh` starts over and can overwrite previous results.
-- **A step ran again.** Read the CLI’s `ran again` reason. Check changes to
-  RTL, constraints, initialization files, tool versions and step settings.
+- **A step ran again.** Read the CLI’s `ran again` reason. If you updated
+  SiPath since, every step runs again, because results depend on its code. Use
+  the [recorded revision](README.md#returning-to-an-old-run) to continue
+  the run without that. Otherwise check changes to RTL, constraints,
+  initialization files, tool versions and step settings.
   Preserve the run graph and both input revisions if reuse looks wrong.
 - **Unknown parent or a digest mismatch.** An older continuation may be
   missing its source attempt. Start a new work directory using the original
@@ -82,8 +87,9 @@ design again in a new one.
 | Symptom | Interpretation and next step |
 |---|---|
 | Exit 0, no GDS | Look for `--explore`, a flow ending before signoff or a platform without decks. Check the selected ancestry in `graph.json` and the [PDK limits](limits.md). |
-| Exit 1 | A step or required check failed. Start with the failing attempt’s error or the exact rule, net or corner in its report. |
-| Exit 2 with usage text | Check the command’s arguments with `python3 -m sipath run --help`. A previous run in the directory can also trigger this guard. |
+| Exit 1 and one line such as `OpenROAD not available` or `missing input files` | The run did not start. Fix what the line names, then repeat `doctor` and the plan. |
+| Exit 1 after steps ran | A step or required check failed. Start with the failing attempt’s error or the exact rule, net or corner in its report. |
+| Exit 2 with usage text | Check the name of the design and the command’s arguments with `python3 -m sipath run --help`. A previous run in the directory can also trigger this guard. |
 | Exit 3 | Check execution first for cancellation or an exhausted budget. Otherwise inspect the inconclusive check, such as a timeout or unreadable signoff evidence. |
 | A GDS exists but verification is incomplete | Look for omitted or stale checks and any later design change. Rerun the required checks on the selected design before relying on the layout. |
 
