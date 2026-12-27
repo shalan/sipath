@@ -120,7 +120,7 @@ END NETS"""
             route = SimpleNamespace(id="route.0", status="failed", parent=object(), fingerprint="abc", artifacts={},
                                     outputs={"route_drc_rejection": 40})
             branch = flow.fork.return_value
-            branch.attempts = [SimpleNamespace(status="failed", outputs={"route_drc_rejection": 22})]
+            branch.attempts = [SimpleNamespace(status="failed", failure_types=(), outputs={"route_drc_rejection": 22})]
             boxes = [dict(max_density=70, box=[0, 0, 1, 1])]
             plan = ([route], [], boxes, dict(max_drc=0, max_antenna=0, iters=1))
             with patch.object(feedback, "_prepare", return_value=plan), patch.object(feedback, "_replay") as replay:
@@ -148,7 +148,7 @@ END NETS"""
             route = SimpleNamespace(id="route.0", status="failed", parent=object(), fingerprint="abc", artifacts={},
                                     outputs={"route_drc_rejection": 40})
             branch = flow.fork.return_value
-            branch.attempts = [SimpleNamespace(status="failed", outputs={"route_drc_rejection": 22})]
+            branch.attempts = [SimpleNamespace(status="failed", failure_types=(), outputs={"route_drc_rejection": 22})]
             branch.head = SimpleNamespace(operation="route_digital", status="selected",
                                           metrics=dict(drc=0, antenna_violations=0, unrouted_nets=0,
                                                        parasitics="rcx", wns=1.2, whs=.2, tns=0))
@@ -275,6 +275,83 @@ END NETS"""
                 self.assertEqual([t["status"] for t in partial["trials"]], ["completed", "failed", "budget"])
                 # With enough time the stopped trial runs again, and wins.
                 self.assertEqual(feedback.compare(flow, route, root / "comparison", resume=True)["winner"], "gentle")
+
+    def test_lost_session_is_retryable(self):
+        from sipath.tools.openroad.session import SessionDied
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            flow, route, operations = self._example(root)
+            self.addCleanup(flow.close)
+            dest = root / "comparison"
+            original = (root / "source" / "graph.json").read_bytes()
+            start = flow.session_factory
+
+            def unavailable(folder):
+                if Path(folder).parent.name == "place":
+                    raise RuntimeError("runner unavailable")
+                return start(folder)
+
+            def interrupted(folder):
+                session = start(folder)
+                if Path(folder).parent.name == "route_digital" and "gentle" in Path(folder).parts:
+                    session.run = Mock(side_effect=SessionDied("tool exited"))
+                return session
+
+            with operations:
+                with patch.object(flow, "session_factory", unavailable), \
+                        self.assertRaisesRegex(feedback.StepFailed, "runner unavailable"):
+                    feedback.compare(flow, route, dest)
+                report = dest / "comparison.json"
+                self.assertEqual([t["name"] for t in json.loads(report.read_text())["trials"]], ["fixed"])
+                with patch.object(flow, "session_factory", interrupted), \
+                        self.assertRaisesRegex(feedback.StepFailed, "tool exited"):
+                    feedback.compare(flow, route, dest, resume=True)
+                partial = json.loads(report.read_text())
+                self.assertEqual([t["status"] for t in partial["trials"]], ["completed", "failed", "interrupted"])
+                self.assertEqual((partial["status"], partial["winner"], partial["best_so_far"]),
+                                 ("interrupted", None, "fixed"))
+                self.assertIn("SessionDied", partial["trials"][-1]["message"])
+                self.assertNotIn("error", partial["trials"][-1])
+                graphs = [dest / name / "graph.json" for name in ("fixed", "focused")]
+                before = [p.read_bytes() for p in graphs]
+                result = feedback.compare(flow, route, dest, resume=True)
+                self.assertEqual(before, [p.read_bytes() for p in graphs])
+                gentle = json.loads((dest / "gentle" / "graph.json").read_text())
+                self.assertTrue(next(a for a in gentle["attempts"] if a["operation"] == "place")["resumed"])
+                control = feedback.compare(flow, route, root / "control")
+                self.assertEqual(result["winner"], "gentle")
+                self.assertEqual(result["winner"], control["winner"])
+                self.assertEqual(result, feedback.compare(flow, route, dest, resume=True))
+                self.assertEqual(original, (root / "source" / "graph.json").read_bytes())
+
+    def test_process_and_io_failures_inside_steps(self):
+        from subprocess import CalledProcessError
+        from sipath.tools.openroad.session import SessionDied
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            flow, route, operations = self._example(root)
+            self.addCleanup(flow.close)
+            start = flow.session_factory
+            dest = root / "comparison"
+            wrapped = RuntimeError("clock tree synthesis stopped")
+            wrapped.__cause__ = SessionDied("lost process")
+
+            def broken(folder):
+                session = start(folder)
+                session.run = Mock(side_effect=error)
+                return session
+
+            with operations:
+                for i, error in enumerate((wrapped, BrokenPipeError(), CalledProcessError(125, "docker"))):
+                    with self.subTest(error=error), patch.object(flow, "session_factory", broken), \
+                            self.assertRaises(feedback.StepFailed):
+                        feedback.compare(flow, route, dest, resume=bool(i))
+                    report = json.loads((dest / "comparison.json").read_text())
+                    self.assertEqual(report["status"], "interrupted")
+                    self.assertIsNone(report["winner"])
+                self.assertEqual(feedback.compare(flow, route, dest, resume=True)["winner"], "gentle")
 
     def test_inputs_edited_during_a_trial(self):
         with tempfile.TemporaryDirectory() as tmp:

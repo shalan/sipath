@@ -110,8 +110,9 @@ includes them.
   cap. Use `max_trials=2` to retain the previous limit. A passing source
   stays selected unless a retry lowers DRC without worse antenna count
   or extracted timing. Comparisons now save each trial in `comparison.json`.
-  After a budget stop or cancellation, pass `resume=True` to reuse finished
-  trials and continue from the interrupted fork's checkpoints.
+  After a budget stop, cancellation or tool outage, pass `resume=True`
+  to reuse finished trials and continue from the interrupted fork's
+  checkpoints. Losing a tool session used to exclude the trial permanently.
 - **IHP transistor-layer fill** — The Activ and GatPoly filler no longer
   always starts its raster at (0, 0). It uses KLayout's `auto_origin` where
   that fits more squares. Small dies that missed the 35% Activ minimum

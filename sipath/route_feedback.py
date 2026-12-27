@@ -9,6 +9,7 @@ from collections import Counter
 from contextlib import closing
 from pathlib import Path
 from statistics import median
+from subprocess import SubprocessError
 from types import SimpleNamespace
 
 from . import fingerprint, params as params_mod, wires
@@ -16,6 +17,7 @@ from .report import write_snapshot
 from .scheduler import BudgetExceeded, Flow, StepCancelled, StepFailed, artifacts_changed
 from .steps.adapt import _covered, _fitting
 from .tools.openroad.ops import db, route as route_ops
+from .tools.openroad.session import SessionDied
 
 
 def _vias(lines, dbu):
@@ -372,6 +374,12 @@ def _trial(branch, chain, existing, boxes, settings):
         last = branch.attempts[-1]
         if last.status == "budget":  # its step ran out of time (step_budget_s), which says nothing about the layout
             raise BudgetExceeded(str(exc)) from exc
+        # The scheduler wraps startup errors and process loss in StepFailed, just like a rejected layout.
+        # A session may also die inside a step which raises a more informative error from it.
+        if last.status == "failed" and last.failure_types and (
+                (last.process is None and last.input_digest) or
+                any(issubclass(t, (SessionDied, OSError, SubprocessError)) for t in last.failure_types)):
+            raise
         failure = dict(status="failed", error=str(exc))
         drc = last.outputs.get("route_drc_rejection")
         if drc is not None:
@@ -445,14 +453,14 @@ def compare(flow, route, workdir, *, limit=6, density=70, max_trials=3, resume=F
                         # Keep the previous snapshot until the saved fork passes validation.
                         _snapshot(path, header, finished, "running", pending)
                     outcome = _trial(branch, chain, existing, boxes, settings)
-                # Inputs edited during the trial can fail it. Stop without recording that as its result.
-                flow.verify_active_inputs(chain[-1].parent, publishing=True)
-            except (BudgetExceeded, StepCancelled, KeyboardInterrupt) as exc:
+            except (StepFailed, KeyboardInterrupt) as exc:
                 status = ("budget" if isinstance(exc, BudgetExceeded) else
                           "cancelled" if isinstance(exc, StepCancelled) else "interrupted")
                 pending.update(status=status, message=str(exc), graph_digest=fingerprint.file_hash(graph))
                 _snapshot(path, header, finished, status, pending)
                 raise
+            # Inputs edited during the trial can fail it. Stop without recording that as its result.
+            flow.verify_active_inputs(chain[-1].parent, publishing=True)
             finished.append(dict(pending, **outcome, graph_digest=fingerprint.file_hash(graph)))
             _snapshot(path, header, finished, "running")
         if finished:

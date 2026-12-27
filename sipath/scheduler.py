@@ -471,6 +471,8 @@ class Attempt:
     modifies_layout: bool | None = None  # None only for graphs without operation metadata
     retry: dict | None = field(default=None, repr=False)  # params a RetryWith asked for (not recorded)
     retry_why: str | None = field(default=None, repr=False)  # its reason, handed to the retry
+    # The caller of step() can distinguish failure causes without retaining tracebacks or parsing log text.
+    failure_types: tuple[type[BaseException], ...] = field(default=(), repr=False, compare=False)
 
     def to_json(self):
         return {
@@ -1887,6 +1889,11 @@ class Flow:
         except Exception as e:  # the attempt fails; nothing is invented
             a.status = ("budget" if a.id in self._budget_stopped else "cancelled" if self.cancelled else "failed")
             a.error = f"{type(e).__name__}: {e}"
+            cause, seen = e, set()
+            while cause is not None and id(cause) not in seen:
+                seen.add(id(cause))
+                a.failure_types += (type(cause),)
+                cause = cause.__cause__
             if a.status == "budget":
                 a.error = f"{self._budget_reason(a)}: stopped ({a.error.splitlines()[0][:200]})"
             if isinstance(e, RetryWith) and a.retry_of is None:  # one retry, never a retry of a retry

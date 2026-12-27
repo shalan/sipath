@@ -734,8 +734,14 @@ attempts), a cancellation or Ctrl-C saves the partial report and raises
 the exception that stopped it. Check `status` for
 `budget`, `cancelled` or `interrupted`. While unfinished, `winner` is
 `None` and `best_so_far` considers only the baseline and finished trials.
-An abrupt process exit, or an input file edited during a trial, leaves
-`status` at `running`. Undo the edit before resuming.
+If a tool session cannot start, OpenROAD exits unexpectedly, or an I/O
+or subprocess error stops a trial, the comparison raises `StepFailed`
+and records `interrupted` with the diagnostic in the trial's `message`.
+Restore the tool or filesystem and resume to retry that trial. A layout
+rejection still counts as a finished trial.
+
+An abrupt exit of the Python process, or an input file edited during a
+trial, leaves `status` at `running`. Undo the edit before resuming.
 
 To continue, allow enough budget for the next step and repeat the call
 with the same source route, directory and options.
