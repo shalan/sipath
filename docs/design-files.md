@@ -1,6 +1,6 @@
 # Design files and examples
 
-Part of the [SiPath documentation](../README.md#documentation).
+Part of the [SiPath documentation](README.md).
 
 ## Design files
 

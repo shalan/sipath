@@ -1,6 +1,6 @@
 # Modules
 
-Part of the [SiPath documentation](../README.md#documentation).
+Part of the [SiPath documentation](README.md).
 
 ## Layers
 

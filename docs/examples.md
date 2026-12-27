@@ -1,6 +1,6 @@
 # Example flows
 
-Part of the [SiPath documentation](../README.md#documentation).
+Part of the [SiPath documentation](README.md).
 
 Recipes, one feature each: a design-file snippet, the command, and what to look
 at afterwards. A snippet with `flow:` replaces the `flow:` of a design file (the

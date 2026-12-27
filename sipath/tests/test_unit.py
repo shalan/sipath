@@ -7469,7 +7469,7 @@ class RunThatCannotStart(unittest.TestCase):
         for change, words in (({}, None), ({"core_utilization": None}, "macro mode needs"),
                               ({"core_utilization": 35}, "core_utilization must be in (0, 1)"),
                               ({"analog_shield": ["a"]}, "analog_shield names nets"),
-                              ({"core_utilization": None, "flow": [{"step": "place"}]}, "macro mode needs")):
+                              ({"core_utilization": None, "flow": [{"step": "nosuch"}]}, "macro mode needs")):
             with self.subTest(change=change), tempfile.TemporaryDirectory() as td:
                 path = os.path.join(td, "d.yaml")
                 with open(path, "w") as f:
@@ -7569,6 +7569,22 @@ class ExecutableDocs(unittest.TestCase):
                               env=dict(os.environ, PYTHONPATH=self.ROOT), cwd=cwd,
                               capture_output=True, text=True, timeout=120)
 
+    def test_ciel_is_pinned_to_the_version_ci_uses(self):
+        import subprocess
+        if not shutil.which("git"):
+            self.skipTest("no git")
+        found = subprocess.run(["git", "-C", self.ROOT, "grep", "-lE", "pip.*install.*[^a-z]ciel", "--",
+                                ":!sipath/tests", ":!sipath/harnesses/sources"], capture_output=True, text=True)
+        if found.returncode > 1:  # 1: no match
+            self.skipTest("not a git checkout")
+        files = found.stdout.split()
+        self.assertIn(".github/workflows/live.yml", files)
+        for f in files:
+            with open(os.path.join(self.ROOT, f)) as fh:
+                for line in fh:
+                    if re.search("pip.*install.*[^a-z]ciel", line):
+                        self.assertRegex(line, r"ciel==2\.6\.1\b", f)
+
     def test_documented_plan_rejects_unknown_example_and_options(self):
         with tempfile.TemporaryDirectory() as td:
             self.assertEqual(self.run_documented_plan(["gcd8"], td).returncode, 0)
@@ -7607,6 +7623,11 @@ class ExecutableDocs(unittest.TestCase):
                 self.assertIn("plan for", r.stdout)
                 planned += 1
         self.assertGreater(planned, 3)
+        for f in ("README.md", "docs/README.md", "docs/troubleshooting.md"):  # the commands in the text
+            with open(os.path.join(self.ROOT, f)) as fh:
+                inline = re.findall(r"`(?:python3 -m )?sipath ([a-z][a-z-]*)", re.sub(r"```.*?```", "", fh.read(), flags=re.S))
+            self.assertTrue(inline, f)
+            self.assertLessEqual(set(inline), known, f)
 
 
 class BenchmarkRecords(unittest.TestCase):

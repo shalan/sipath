@@ -1,4 +1,4 @@
-"""Writes notebooks/sipath_tutorial.ipynb: every recipe of docs/examples.md, runnable.
+"""Writes notebooks/sipath_tutorial.ipynb: the recipes of docs/examples.md as notebook cells.
 
     python3 notebooks/build_tutorial.py
 
@@ -37,7 +37,7 @@ def recipe(n: int, title: str, anchor: str, text: str):
 
 # ----------------------------------------------------------------------------- intro
 md(f"""
-# SiPath tutorial: every example flow, runnable
+# SiPath tutorial: the example flows
 
 [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)]({COLAB})
 [![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)]({CODESPACES})
@@ -51,10 +51,11 @@ small designs.
 
 **Where it runs**
 - **Google Colab** (the badge above): the setup unpacks the locked ORFS
-  image's tools without Docker (`sipath install-tools`): the same OpenROAD,
-  Yosys and KLayout builds the CI uses. The free tier has 2 CPUs, so runs take
-  a few times longer than on a workstation. The OpenFrame precheck (recipe 8)
-  needs Docker and is skipped.
+  image's tools without Docker (`sipath install-tools`). Its OpenROAD (26Q3)
+  and KLayout (0.30.7) are older than those in the SiPath tools image (26Q4,
+  0.30.13), so numbers can differ from the README's and from a run with
+  Docker. The free tier has 2 CPUs, so runs take a few times longer than on a
+  workstation. The OpenFrame precheck (recipe 8) needs Docker and is skipped.
 - **GitHub Codespaces** (the second badge) or any Linux machine with Docker:
   the setup pulls the locked SiPath tools image, which holds every tool the
   recipes run, the precheck included.
@@ -64,7 +65,10 @@ recipe 1. Each run writes to `runs/<name>`; `report.html` in a run directory
 shows every step, its attempts and metrics. The runs use `--resume`, so
 running a cell again reuses what already finished.
 
-**How long** (measured in an Ubuntu 22.04 container limited to 2 CPUs, like
+SiPath's CI runs the setup and recipes 1 and 2 of this notebook every night,
+with and without Docker. It doesn't run the later cells.
+
+**How long** (measured in October 2026 in an Ubuntu 22.04 container limited to 2 CPUs, like
 free Colab, on the unpacked tools; not on Colab itself): the tools take about
 5 minutes to download and unpack, the PDK a few more; the recipes then take
 about 13 minutes together, from seconds (synthesis only) to about 3 minutes
@@ -86,8 +90,10 @@ else:  # Codespaces or a local clone: the repository root
     while not os.path.isfile("pyproject.toml") and os.getcwd() != "/":
         os.chdir("..")
 sys.path.insert(0, os.getcwd())  # import sipath from the clone in this kernel too
-subprocess.run([sys.executable, "-m", "pip", "install", "-q", "-e", ".", "ciel", "pandas"], check=True)
+subprocess.run([sys.executable, "-m", "pip", "install", "-q", "-e", ".", "ciel==2.6.1", "pandas"], check=True)
+rev = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip() or "main"
 print("SiPath in", os.getcwd())
+print(f"The guides for this revision: https://github.com/shalan/sipath/tree/{rev}/docs")
 """)
 code("""
 # Tools. With Docker: the image SiPath runs use (they never pull it themselves). Without (Colab): the locked ORFS
@@ -190,7 +196,8 @@ def show_md(path):
 recipe(1, "RTL to a signed-off layout", "1-rtl-to-a-signed-off-layout", """
 `sipath/examples/gcd8.yaml`: RTL, constraints and a utilization; the flow runs
 synthesis, floorplan, power grid, placement, CTS, routing, fill, extraction and
-signoff (KLayout DRC and LVS, antennas, density, nine-corner STA).
+signoff (KLayout DRC and LVS, antennas, density, nine-corner STA). *Execution*
+says whether the steps finished, *verification* what the checks established.
 """)
 code("""
 !python3 -m sipath run sipath/examples/gcd8.yaml runs/gcd8 --resume
@@ -200,8 +207,10 @@ code("""
 attempts("runs/gcd8", metrics=["insts", "wns", "drc", "wirelength_um"])
 """)
 code("""
+m = json.load(open("runs/gcd8/metrics.json"))
+print("execution:", m["flow__execution__status"], "| verification:", m["flow__verification__status"], "(the verdict)")
 so = json.load(open(outputs("runs/gcd8", "signoff.0")["signoff"]))
-print("signoff pass:", so["pass"], "| DRC:", so["drc"]["count"], "| LVS match:", so["lvs"]["match"])
+print("signoff checks pass:", so["pass"], "| DRC:", so["drc"]["count"], "| LVS match:", so["lvs"]["match"])
 print({c: round(v["wns"], 3) for c, v in so["timing"]["corners"].items()}, "(setup WNS per corner, ns)")
 pictures("runs/gcd8", "floorplan", "place", "cts", "route_digital")
 """)
@@ -538,6 +547,8 @@ md("""
 
 - [Design files]({docs}/design-files.md): every key, the examples.
 - [The flow]({docs}/flow.md): what each step does.
+- [Signoff]({docs}/signoff.md): what the verdict covers. [Known limits]({docs}/limits.md): what it doesn't.
+- [Troubleshooting]({docs}/troubleshooting.md): a run that fails, stops or won't start.
 - [Agents]({docs}/agents.md): the MCP tools.
 - Any run's `report.html` (in the Colab file browser, or downloaded) shows its steps, attempts and pictures.
 """.replace("{docs}", DOCS))

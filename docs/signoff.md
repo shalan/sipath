@@ -1,6 +1,6 @@
 # Signoff
 
-Part of the [SiPath documentation](../README.md#documentation).
+Part of the [SiPath documentation](README.md).
 
 The `signoff` step (`sipath/signoff.py`) checks the final database. Each
 check can also run as a step of its own. The deck names and nine timing

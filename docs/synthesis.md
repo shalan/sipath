@@ -1,6 +1,6 @@
 # Synthesis
 
-Part of the [SiPath documentation](../README.md#documentation).
+Part of the [SiPath documentation](README.md).
 
 The `synth` step turns RTL into a flat gate-level netlist with Yosys (a tool
 step: no OpenROAD process). Its defaults come from measurements, its own and

@@ -1,6 +1,6 @@
 # PDKs and runtimes
 
-Part of the [SiPath documentation](../README.md#documentation).
+Part of the [SiPath documentation](README.md).
 
 ## PDKs
 
@@ -167,12 +167,15 @@ it carries Magic, Netgen and the precheck as well, so one pull covers every
 check:
 
 ```bash
-python3 -m pip install -e . ciel
+python3 -m pip install -e . ciel==2.6.1
 python3 -m sipath install-pdk
 export SIPATH_RUNTIME=docker
 docker pull "$(python3 -c 'from sipath.config import Config; print(Config.load().image)')"
 python3 -m sipath doctor
 ```
+
+The `export` lasts for one shell. Add it to `.venv/bin/activate` or your
+shell's startup file to keep it.
 
 `image`, `magic_image` and `precheck_image` are each overridden on their own:
 setting `image` alone leaves Magic and the precheck on the SiPath tools image.
@@ -188,7 +191,7 @@ shows (`SIPATH_MAGIC_IMAGE`, `SIPATH_PRECHECK_IMAGE`).
 If you previously selected Docker, switch back to automatic discovery.
 
 ```bash
-python3 -m pip install -e . ciel
+python3 -m pip install -e . ciel==2.6.1
 python3 -m sipath install-pdk
 python3 -m sipath install-tools
 export SIPATH_RUNTIME=auto

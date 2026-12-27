@@ -1,14 +1,23 @@
 # SiPath release notes
 
 See [documentation by revision](docs/README.md) to match a saved run
-with its guides, examples and toolchain. This log starts with selected
-development snapshots. The dates below refer to merges on `main`.
+with its guides, examples and toolchain. The dates below refer to merges on
+`main`. This log starts on 18 December 2026 with commit `d6b2fce`. Earlier
+changes are not summarized here. For those, see `git log` and the
+[project history](PLAN.md).
 
 ## Unreleased
 
 The following changes are recorded by commit until a tagged release
 includes them.
 
+- **Runs that cannot start** — Without an OpenROAD, or with missing input files,
+  a command now prints one line and exits 1. It used to end in a Python
+  traceback. An unknown design name exits 2. `sipath run --plan` now applies
+  the rules for design files, so it reports a macro without
+  `core_utilization`, for example. Before, only the run did.
+- **Installing `ciel`** — The setup instructions now pin the version that CI
+  uses, `ciel==2.6.1`.
 - **Verdicts of earlier runs** — `sipath report` checks a run's files again by
   the current rules, so a run that had passed could become `inconclusive`
   without a word. The report now shows the verdict the run recorded beside the
@@ -147,9 +156,11 @@ includes them.
 
 [Compare with the previous snapshot](https://github.com/shalan/sipath/compare/d6b2fce93beb1d5ac903d8142064ada66debb683...0dc60ecb7c6a85e7bdca5987e8278870c8fca1bc)
 
-- **Resume and search.** ROM initialization data and registered step
-  bindings now affect reuse. Changes to an adaptive proposal can require
-  new rounds. Changes to a scoring policy can rescore retained measurements
+- **Resume and search.** Resume now reruns a step when its ROM initialization
+  data changed, or when a plugin or script gave the step's name to another
+  function. An [adaptive search](docs/flow.md#adaptive-rounds) starts new
+  rounds when the function that proposes the next parameters changed.
+  Changes to a scoring policy can rescore retained measurements
   and select a different branch. Keep initialization files and policy
   settings with the run. [#399](https://github.com/shalan/sipath/pull/399),
   [#401](https://github.com/shalan/sipath/pull/401),

@@ -1,6 +1,6 @@
 # Agents (MCP)
 
-Part of the [SiPath documentation](../README.md#documentation).
+Part of the [SiPath documentation](README.md).
 
 ## With Claude Code
 

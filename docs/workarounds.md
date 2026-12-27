@@ -1,6 +1,6 @@
 # Workarounds for this OpenROAD build
 
-Part of the [SiPath documentation](../README.md#documentation).
+Part of the [SiPath documentation](README.md).
 
 For setup errors, failed checks or an interrupted run, start with
 [troubleshooting](troubleshooting.md). If OpenROAD stopped during repair,
