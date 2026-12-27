@@ -328,6 +328,29 @@ class LiveTestLauncher(unittest.TestCase):
         self.assertEqual((result["rc"], result["tests"], result["skipped"]), (0, 1, 1), result["output"])
 
 
+class UnitWorkflow(unittest.TestCase):
+    def test_every_offline_test_class_runs(self):
+        """A new test file runs on GitHub only if the workflow names it, or a file it names imports its classes."""
+        import ast
+        from pathlib import Path
+        import yaml
+        here = Path(__file__).resolve()
+        steps = yaml.safe_load((here.parents[2] / ".github/workflows/unit.yml").read_text())["jobs"]["unit"]["steps"]
+        names = [w for step in steps for w in step.get("run", "").split() if w.startswith("sipath.tests.")]
+        ran, suites = set(), [unittest.defaultTestLoader.loadTestsFromNames(names)]
+        while suites:
+            test = suites.pop()
+            if isinstance(test, unittest.TestSuite):
+                suites += test
+            else:
+                ran.add((type(test).__module__, type(test).__name__))
+        left_out = [f"{path.stem}.{c.name}" for path in sorted(here.parent.glob("test_*.py")) if path.stem != "test_live"
+                    for c in ast.parse(path.read_text()).body if isinstance(c, ast.ClassDef)
+                    and any(isinstance(f, ast.FunctionDef) and f.name.startswith("test") for f in c.body)
+                    and (f"sipath.tests.{path.stem}", c.name) not in ran]
+        self.assertEqual(left_out, [])
+
+
 class Netlist(unittest.TestCase):
     def test_instance_parameters_survive_a_structural_roundtrip(self):
         from sipath.netlist import parse_verilog
