@@ -366,6 +366,12 @@ def version_line(cmd, proc) -> str:
                        f"{'without a version line' if proc.returncode == 0 else ''}: {said or 'no output at all'}")
 
 
+class OpenROADNotFound(FileNotFoundError):
+    def __init__(self, config: Config | None = None):
+        super().__init__(f"OpenROAD not available (runtime {(config or Config.load()).runtime}). "
+                         "`python3 -m sipath doctor` says what is missing and how to install it.")
+
+
 def find_openroad(config: Config | None = None):
     """Return a runner for an available OpenROAD, or None.
 
