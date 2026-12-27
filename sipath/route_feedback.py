@@ -99,7 +99,10 @@ def record(ctx, bins, violations):
     path = ctx.path("feedback.def")
     route_ops.write_def(ctx.session, path)
     with open(path) as stream, open(ctx.path("drc.rpt")) as drc:
-        cells = tiles(core, bins, _vias(stream, dbu), _markers(drc.read(), violations))
+        text = drc.read()
+        if violations and not text.strip():
+            raise OSError(f"empty DRC report {drc.name} for {violations} violations")
+        cells = tiles(core, bins, _vias(stream, dbu), _markers(text, violations))
     report = dict(attempt=ctx.attempt.id, fingerprint=ctx.attempt.fingerprint, core_um=core, bins=bins,
                   stage="initial_detailed_route", tiles=cells)
     out = ctx.path("route_feedback.json")

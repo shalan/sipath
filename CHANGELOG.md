@@ -115,7 +115,9 @@ includes them.
   or extracted timing. Comparisons now save each trial in `comparison.json`.
   After a budget stop, cancellation or tool outage, pass `resume=True`
   to reuse finished trials and continue from the interrupted fork's
-  checkpoints. Losing a tool session used to exclude the trial permanently.
+  checkpoints. A failed OpenROAD report or routing output write now
+  leaves the trial available for resume. Previously a write failure
+  could permanently exclude a candidate and change the winner.
 - **IHP transistor-layer fill** — The Activ and GatPoly filler no longer
   always starts its raster at (0, 0). It uses KLayout's `auto_origin` where
   that fits more squares. Small dies that missed the 35% Activ minimum

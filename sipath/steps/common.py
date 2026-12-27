@@ -402,7 +402,7 @@ def _global_route(ctx, script: str, report: str):
     from .. import congestion
     rpt = ctx.path(report)
     try:
-        route_ops.run_global_route(ctx.session, script)
+        route_ops.run_global_route(ctx.session, script, rpt)
     except TclError as e:
         if "GRT-0116" not in str(e):
             raise

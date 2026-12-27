@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from .. import tcl
 from ..tcl import q, qlist, tcl_words
+from . import output
 
 
 def set_routing_layers(s, design, pdk, margin: float = 0.0):
@@ -19,15 +20,16 @@ def pin_access(s):
     s.run("pin_access")
 
 
-def run_global_route(s, script: str):
+def run_global_route(s, script: str, report: str | None = None):
     """A global-route script (a Tcl error, e.g. GRT-0116 congestion, propagates)."""
-    s.run(script)
+    output.run(s, script, optional=report)
 
 
 def global_route_allow_congestion(s, report: str):
     """Global route that leaves congestion instead of failing, then clears the guides (only the placement is kept)."""
-    s.run(f"global_route -allow_congestion -congestion_iterations 30 -congestion_report_file {q(report)}\n"
-          "foreach net [[ord::get_db_block] getNets] { $net clearGuides }")  # config.command_timeout
+    script = (f"global_route -allow_congestion -congestion_iterations 30 -congestion_report_file {q(report)}\n"
+              "foreach net [[ord::get_db_block] getNets] { $net clearGuides }")
+    output.run(s, script, optional=report)
 
 
 def global_route_repair_script(pdk):
@@ -62,35 +64,42 @@ def repair_antennas(s, diode: str, iterations: int):
     return s.run(f"repair_antennas {q(diode)} -iterations {iterations}")
 
 
+def run_detailed_route(s, script, drc_report, congestion_report=None):
+    # ODB-0269: the marker writer could not open the DRC report.
+    return output.run(s, script, drc_report, optional=congestion_report, open_error="ODB-0269")
+
+
 def detailed_route(s, drc_report: str, iters: int):
-    return s.run(tcl.detailed_route_only(drc_report, iters))
+    return run_detailed_route(s, tcl.detailed_route_only(drc_report, iters), drc_report)
 
 
 def detailed_route_all_digital(s, drc_report: str, iters: int):
     """Route every digital net (a patch route may have narrowed the router's net list)."""
-    return s.run(tcl.DIGITAL_NETS + "::flow_route_nets $::flow_digital\n"
-                 + tcl.detailed_route_only(drc_report, iters))  # config.command_timeout
+    script = tcl.DIGITAL_NETS + "::flow_route_nets $::flow_digital\n" + tcl.detailed_route_only(drc_report, iters)
+    return run_detailed_route(s, script, drc_report)
 
 
 def route_nets(s, nets, drc_report: str, iters: int, congestion_report: str | None = None, *, options=None):
     if options:
         set_extension(s, options)
     flags = grt_options(options) if options else ""
-    return s.run(tcl.route_subset(nets, drc_report, iters, congestion_report, flags=flags))
+    script = tcl.route_subset(nets, drc_report, iters, congestion_report, flags=flags)
+    return run_detailed_route(s, script, drc_report, congestion_report)
 
 
 def check_antennas(s, report: str, verbose: bool = False):
     """``verbose``: every pin's ratios on every layer, not only the violations (for the worst ratio)."""
-    return s.run(f"check_antennas{' -verbose' if verbose else ''} -report_file {q(report)}")
+    return output.run(s, f"check_antennas{' -verbose' if verbose else ''} -report_file {q(report)}", report)
 
 
 def write_def(s, path: str):
-    s.run(f"write_def {q(path)}")
+    output.run(s, f"write_def {q(path)}", path, nonempty=True)
 
 
 def rcx(s, pdk, spef: str):
     """OpenRCX for every corner's rules (tcl.rcx)."""
-    s.run(tcl.rcx(pdk, spef))
+    paths = dict.fromkeys(tcl.spef_paths(pdk, spef).values())
+    output.run(s, tcl.rcx(pdk, spef), *paths, nonempty=True)
 
 
 def insert_fillers(s, pdk, fillers):
@@ -259,7 +268,7 @@ def grt_options(options):
 
 
 def write_guides(s, path):
-    s.run(f"write_guides {q(path)}")
+    output.run(s, f"write_guides {q(path)}", path, open_error="ODB-0307")
 
 
 def set_extension(s, options):

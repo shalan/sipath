@@ -46,6 +46,7 @@ class LiveRtl(unittest.TestCase):
         from dataclasses import replace
         from sipath import designfile, route_feedback
         from sipath.scheduler import BudgetExceeded, StepFailed
+        from sipath.tools.openroad.ops import route as route_ops
         wd, dst = _workdir("failed_source"), _workdir("failed_retry")
         if not KEEP:
             self.addCleanup(_rmtree, wd)
@@ -80,6 +81,18 @@ class LiveRtl(unittest.TestCase):
                 route_feedback.compare(flow, route, dest, limit=2)
         partial = _read_json(os.path.join(dest, "comparison.json"))
         self.assertEqual((partial["status"], partial["winner"]), ("budget", None))
+
+        # Have the real marker writer target a missing directory. Restore it on the next resume.
+        detailed_route = route_ops.detailed_route
+
+        def blocked(session, report, iters):
+            return detailed_route(session, os.path.join(os.path.dirname(report), "missing", "drc.rpt"), iters)
+
+        with unittest.mock.patch.object(route_ops, "detailed_route", blocked), self.assertRaisesRegex(
+                StepFailed, "OSError.*drc.rpt"):
+            route_feedback.compare(flow, route, dest, limit=2, resume=True)
+        stopped = _read_json(os.path.join(dest, "comparison.json"))
+        self.assertEqual((stopped["status"], stopped["winner"]), ("interrupted", None))
         result = route_feedback.compare(flow, route, dest, limit=2, resume=True)
         fixed = _read_json(os.path.join(dest, "fixed", "graph.json"))
         self.assertTrue(next(a for a in fixed["attempts"] if a["operation"] == "place")["resumed"])

@@ -751,6 +751,13 @@ OpenROAD dies, or reaches `command_timeout`, in the same step after
 loading its design: the layout itself may cause that. An outage that
 keeps the design from loading never counts.
 
+If OpenROAD cannot write a routing report, DEF, guide or SPEF file,
+the comparison preserves the trial for another attempt. Check the path
+in `message`, restore write access or free disk space, then resume.
+Output failures do not count toward the three lost sessions. A clean
+DRC or antenna report can be empty. A DRC report used for feedback
+must contain markers when the router reports violations.
+
 An input file edited during a trial also stops the comparison. Undo the
 edit before resuming. An abrupt exit of the Python process leaves
 `status` at `running`.
