@@ -53,11 +53,11 @@ class Result:
 class Process:
     """A started child in its own process group (and optionally a named container)."""
 
-    def __init__(self, cmd, cwd=None, env=None, container: str | None = None):
+    def __init__(self, cmd, cwd=None, env=None, container: str | None = None, keep=()):
         self.cmd, self.container = list(cmd), container
         self.t0 = time.time()
         self.p = subprocess.Popen(self.cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                  stdin=subprocess.DEVNULL, start_new_session=True)
+                                  stdin=subprocess.DEVNULL, start_new_session=True, pass_fds=keep)
         self.name = container or f"pid {self.p.pid}"
         self.killed = False
         self._chunks: list[bytes] = []
@@ -158,7 +158,11 @@ def run(cmd, log: str | None = None, *, cwd=None, env=None, timeout: float | Non
     when cancelled; a timeout returns ``timed_out`` (the caller decides what it means) after the tree died."""
     if tracker is not None and getattr(tracker, "cancelled", False):
         raise ProcessCancelled(f"{_label(label, cmd)}: cancelled before it started")
-    proc = Process(cmd, cwd=cwd, env={**os.environ, **env} if env else None, container=container)
+    # A native tool can outlive a killed run. It holds the run's folder lock too, so nobody else writes there
+    # meanwhile. (A container is not a child of this process: DockerRunner.stop_left.)
+    lock = None if container else getattr(tracker, "lock_fd", None)
+    proc = Process(cmd, cwd=cwd, env={**os.environ, **env} if env else None, container=container,
+                   keep=() if lock is None else (lock,))
     if tracker is not None:
         tracker.add(proc)
     try:

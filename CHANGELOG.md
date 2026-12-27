@@ -9,6 +9,15 @@ development snapshots. The dates below refer to merges on `main`.
 The following changes are recorded by commit until a tagged release
 includes them.
 
+- **Several tuning trials at once** — `sipath tune ... --workers 4` measures up
+  to four trials at once on one machine, over MCP with `workers`. They divide
+  the cores and memory, and the study's result is the same as one at a time. A
+  trial whose worker is killed starts again after its leftover tools are
+  stopped. `batch_size` now also works without stages. See
+  [the guide](docs/tuning.md#running-several-trials-at-once).
+- **Leftover containers** — When you reopen a run directory, SiPath stops the
+  containers that a killed process left working there. They could overwrite
+  files of the new run.
 - **Shared steps after an edit** — When you edit an input and resume a tuning
   study more than once, its new trials share steps again. The records that an
   earlier edit left in the source trial's graph no longer prevent it.

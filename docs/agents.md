@@ -140,6 +140,8 @@ as the CLI. For example, send these arguments.
 - By default the call returns a `job_id` immediately. Poll `job_status`
   or list active jobs with `list_jobs`. `background: false` waits and
   returns a compact summary and the job ID. Progress counts evaluated trials.
+- Set `workers` to measure [several trials at once](tuning.md#running-several-trials-at-once).
+  They share the server machine's cores, and the result is the same.
 - Call `tuning_results` with that `job_id` and optional `offset` and
   `limit` (default 20, maximum 100) for trial parameters, metrics, verification
   and pruning decisions. A finished campaign with no eligible result reports

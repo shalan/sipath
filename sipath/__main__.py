@@ -4,7 +4,7 @@
     python3 -m sipath gen-inputs        (re)write sipath/examples/inputs
     python3 -m sipath import librelane config.json [--analyze | --output design.yaml] [--strict]
                                       [--resolved resolved.json] [--report report.json|report.html] [--pdk name]
-    python3 -m sipath tune <design.yaml|example> <search.yaml> <workdir> [--config file] [--resume]
+    python3 -m sipath tune <design.yaml|example> <search.yaml> <workdir> [--config file] [--workers N] [--resume]
                                       optimize step parameters and write tuning.json
     python3 -m sipath tradeoffs <study> [--x metric] [--y metric] [-o out.html|out.svg]
                                       plot a tuning study's trials, constraints and best trade-offs
@@ -346,10 +346,14 @@ def _main(argv) -> int:
         return 0
     if cmd == "tune":
         from .tune import command
-        args, opts = options(argv[1:], flags=("--resume",), values=("--config",))
+        args, opts = options(argv[1:], flags=("--resume",), values=("--config", "--workers"))
         if len(args) != 3:
             raise Usage("expected a design file or example name, tuning file and workdir")
-        return command(*args, config_path=opts.get("--config"), resume="--resume" in opts)
+        try:
+            workers = int(opts.get("--workers", 1))
+        except ValueError:
+            raise Usage("--workers needs a number") from None
+        return command(*args, config_path=opts.get("--config"), resume="--resume" in opts, workers=workers)
     if cmd == "tradeoffs":
         from .tradeoffs import write
         args, opts = options(argv[1:], values=("--x", "--y", "-o"))

@@ -45,7 +45,8 @@ corner. Steps that only read the layout and do not check timing, such as
 `views` and `drc`, offer no slack.
 
 Grid search visits the Cartesian product in file order (last axis fastest)
-up to `max_trials`. Trials run sequentially. Each retains the design's normal
+up to `max_trials`. Trials run one at a time unless you ask for
+[more](#running-several-trials-at-once). Each retains the design's normal
 parallelism and per-run budgets. A tuned step needs one baseline variant
 without its own sweep or adaptation. Its other parameters survive unchanged.
 [Allowed knobs](../sipath/tune_space.py) cover synthesis, macros, placement,
@@ -88,6 +89,48 @@ completed replay atomically replaces `tuning.json`. After cancellation
 or a replay error, the published report still describes the previous
 run. Use the replay file for diagnostics and resume again to revalidate
 the trial graphs. Those graphs may already reflect work from the replay.
+
+## Running several trials at once
+
+```sh
+sipath tune gcd8 bench/tuning/gcd8.yaml runs/gcd-tune --workers 4
+```
+
+This measures up to four trials at once on this machine. The number of
+workers changes how long a study takes, not its result:
+
+- SiPath judges the trials in order, whichever finishes first. A tie or a
+  sampler's next proposal does not depend on timing.
+- A trial starts once the earlier ones have finished the steps they can
+  share, and takes those steps from the same trial as it would one at a time.
+  The gain is therefore largest when the tuned step comes early.
+- A repeated parameter set waits for its first trial and reuses the
+  measurements.
+
+The workers divide the cores in `threads` and the memory in `memory_gb`.
+With 12 cores and four workers, each trial gets 3. A large design's result can
+depend on its thread count, so a study keeps the number it started with. You
+can resume with another number of workers. If they do not fit, SiPath uses
+fewer and prints a warning. To compare two studies, give their trials the same
+number of threads. A `budget_s` or `step_budget_s` still counts seconds, and
+a trial with fewer cores gets less done in them.
+
+`grid` and `random` ignore results, so SiPath hands out all their points at
+once. A plugin sampler such as Optuna learns from each result and proposes one
+point at a time. Set `batch_size` in the tuning file to let it propose a group.
+This also works without stages. Larger groups run faster but learn less. In a
+staged study each group finishes a stage before any of its trials is promoted.
+
+If a worker is killed, for example when memory runs out, SiPath stops the
+containers it left, waits up to a minute for its other tools to end and starts
+the trial again from its last finished step. After three losses of one trial the study stops
+with an error, and `--resume` tries again. Ctrl-C or a cancelled MCP job stops
+all workers and their tools. If the study itself is killed, its workers stop
+their tools and end. Until then a new study in the same directory is refused.
+
+`resources` in `tuning.json` records the number of workers, the cores and the
+threads per trial. With several workers it also lists when each trial ran and
+which workers were lost.
 
 ## Ranges and sampling
 
@@ -376,8 +419,8 @@ with `keep: 2` and eligible densities 0.8, 0.8 and 0.7, the first 0.8 and the
 0.7 advance. The repeated 0.8 is pruned. Its stage record retains the
 measurements and `reused_from` trial ID. The same point can compete again
 in a later group. Samplers receive outcomes after each group. Use multiple
-groups for feedback-driven sampling. Without stages the sampler gets
-feedback after each trial.
+groups for feedback-driven sampling. Without stages the default group is one
+trial, so the sampler gets feedback after each.
 
 ## Exporting trusted experiments
 

@@ -153,6 +153,9 @@ TOOLS = [
                                         "batch_size": {"type": "integer", "minimum": 1},
                                         "max_trials": {"type": "integer", "minimum": 1}},
                                        ["max_trials", "space", "objectives"]),
+                          "workers": {"type": "integer", "minimum": 1,
+                                      "description": "Trials to run at once (default 1). They share the machine's "
+                                                     "cores and give the same result."},
                           "resume": {"type": "boolean"}, "background": {"type": "boolean"}},
                          ["design", "spec", "workdir"])},
     {"name": "tuning_results", "description": "Page through trial parameters, measurements and decisions for a "
@@ -502,7 +505,7 @@ class Server:
             if any(p.is_relative_to(path) or path.is_relative_to(p) for p in occupied):
                 raise ToolError(f"{path} overlaps an active campaign or open run")
 
-    def start_tuning(self, design, spec, workdir, resume=False, background=True):
+    def start_tuning(self, design, spec, workdir, resume=False, background=True, workers=1):
         from .tune import Campaign
         resume = self._bool(resume, "resume")
         if not all(isinstance(x, str) and x.strip() for x in (design, workdir)):
@@ -511,7 +514,7 @@ class Server:
         if not os.path.isfile(path) and design in EXAMPLES:
             path = Path(__file__).parent / "examples" / (design + ".yaml")
         try:
-            campaign = Campaign(path, spec, workdir)
+            campaign = Campaign(path, spec, workdir, workers=workers)
         except (OSError, TypeError, ValueError, RuntimeError) as exc:
             raise ToolError(str(exc)) from exc
         result = self._job(None, "tune", lambda: campaign.run(resume), campaign.limit, background, campaign)
