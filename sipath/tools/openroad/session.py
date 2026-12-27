@@ -104,6 +104,16 @@ class NativeRunner:
         return ()
 
 
+def _running(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:  # another user's
+        pass
+    return True
+
+
 class DockerRunner:
     """OpenROAD inside a container. Host paths are mounted at the same path,
     so file names in Tcl are identical inside and outside."""
@@ -141,6 +151,29 @@ class DockerRunner:
             out += ["--memory", str(self.memory)]
         return out
 
+    @staticmethod
+    def labels(workdir: str) -> list[str]:
+        """Where the container works and which process started it, for stop_left."""
+        return ["--label", f"sipath.pid={os.getpid()}", "--label", f"sipath.dir={os.path.abspath(workdir)}"]
+
+    @staticmethod
+    def stop_left(workdir: str):
+        """Stop the containers that a killed SiPath process left working in ``workdir``: killing the process does
+        not stop them, and they would write next to whoever uses the folder next. A container whose process is
+        still there is left alone."""
+        root = os.path.abspath(workdir)
+        try:
+            r = subprocess.run(["docker", "ps", "--filter", "label=sipath.pid", "--format",
+                                '{{.ID}} {{.Label "sipath.pid"}} {{.Label "sipath.dir"}}'], capture_output=True,
+                               text=True, timeout=60)
+            rows = [line.split(" ", 2) for line in r.stdout.splitlines()]
+            left = [cid for cid, pid, folder in rows
+                    if (folder == root or folder.startswith(root + os.sep)) and not _running(int(pid))]
+            if left:
+                subprocess.run(["docker", "kill", *left], capture_output=True, timeout=60)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+
     def image_id(self) -> dict:
         """The image's local id and repo digest (what actually runs)."""
         fmt = "{{.Id}} {{if .RepoDigests}}{{index .RepoDigests 0}}{{end}}"
@@ -158,7 +191,7 @@ class DockerRunner:
 
     def command(self, workdir: str, name: str) -> list[str]:
         cmd = ["docker", "run", "-i", "--rm", "--init", "--name", name, "--platform", self.platform, *self.limits(),
-               *self.identity()]
+               *self.identity(), *self.labels(workdir)]
         # a mount whose source was deleted (an old run dir) would make docker refuse to start
         for m in sorted({os.path.abspath(workdir), *map(os.path.abspath, self.mounts)}):
             if os.path.isdir(m):
@@ -171,7 +204,7 @@ class DockerRunner:
         """Headless GUI run of a script (for save_image), Qt offscreen in the container (``name``: the
         container's, so a kill can stop it)."""
         cmd = ["docker", "run", "--rm", *(["--name", name] if name else []), "--platform", self.platform,
-               *self.limits(), *self.identity(), "-e", "QT_QPA_PLATFORM=offscreen"]
+               *self.limits(), *self.identity(), *self.labels(workdir), "-e", "QT_QPA_PLATFORM=offscreen"]
         for m in sorted({os.path.abspath(workdir), *map(os.path.abspath, self.mounts)}):
             if os.path.isdir(m):
                 cmd += ["-v", f"{m}:{m}"]
@@ -192,7 +225,7 @@ class DockerRunner:
             return (["env", *[f"{k}={v}" for k, v in env.items()]] if env else []) + \
                 [self.native_tools[args[0]], *args[1:]]
         cmd = ["docker", "run", "--rm", *(["--name", name] if name else []), "--platform", self.platform,
-               *self.limits(), *self.identity()]
+               *self.limits(), *self.identity(), *self.labels(workdir)]
         for k, v in (env or {}).items():
             cmd += ["-e", f"{k}={v}"]
         for m in sorted({os.path.abspath(workdir), *map(os.path.abspath, self.mounts)}):

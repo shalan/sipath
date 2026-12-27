@@ -16,6 +16,8 @@ uses prior measurements to suggest discrete or continuous settings. Short
 campaigns may end during startup. Repeated points count against the trial budget. SiPath reuses successful
 measurements for identical settings at the same stage during one campaign.
 When staging, set `batch_size` below `max_trials` for feedback between batches.
+To run [several trials at once](../../docs/tuning.md#running-several-trials-at-once)
+without stages, set `batch_size` to the number of workers.
 
 Each experiment owns an in-memory study. Resume recreates it from the seed
 and replays the proposals with scheduler-validated measurements. There is

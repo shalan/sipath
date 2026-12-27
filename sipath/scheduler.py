@@ -573,6 +573,10 @@ class _Processes:
             self.flow._procs.get(self.id, set()).discard(p)
 
     @property
+    def lock_fd(self):
+        return self.flow._lock_fd
+
+    @property
     def cancelled(self) -> bool:
         """The flow was cancelled, or a budget stopped this attempt: no process of it may start or go on."""
         return self.flow.cancelled or self.id in self.flow._budget_stopped
@@ -591,6 +595,8 @@ class Flow:
         os.makedirs(self.workdir, exist_ok=True)
         self._lock_fd, self._superseded = None, False
         self._claim_workdir()
+        if hasattr(runner, "stop_left") and len(os.listdir(self.workdir)) > 1:  # used before: more than the lock
+            runner.stop_left(self.workdir)
         self.session_factory = session_factory
         self.config = config or Config()
         self.provenance = dict(provenance or {})
@@ -689,6 +695,11 @@ class Flow:
         fd, self._lock_fd = self._lock_fd, None
         if fd is not None:
             try:
+                try:
+                    import fcntl
+                    fcntl.flock(fd, fcntl.LOCK_UN)  # also when a tool process still has a copy (process.run)
+                except ImportError:
+                    pass
                 os.close(fd)
             except OSError:
                 pass
@@ -1534,10 +1545,8 @@ class Flow:
         runs always resume their own graphs.
         """
         self._check_owner()
-        if self.config.strict_reproducibility:
-            return "strict reproducibility"
-        if self.inputs.get("unverified_rtl") or self.inputs.get("unverified_sdc"):
-            return "unverified RTL or SDC dependencies"
+        if why := self.unshareable():
+            return why
         source = os.path.abspath(source)
         try:
             with open(os.path.join(source, "graph.json")) as f:
@@ -1571,6 +1580,18 @@ class Flow:
             a.forked_from = a.forked_from or f"{source}:{a.id}"  # always the run that made it
             self.steps[run.name] = run
             self.attempts.append(a)
+
+    def unshareable(self) -> str | None:
+        """Why this run can borrow no step from another, whichever that is."""
+        if self.config.strict_reproducibility:
+            return "strict reproducibility"
+        if self.inputs.get("unverified_rtl") or self.inputs.get("unverified_sdc"):
+            return "unverified RTL or SDC dependencies"
+        return None
+
+    def shareable(self, names: list[str]) -> int:
+        """How many of the leading steps ``names`` another run could borrow from this one as it is now."""
+        return len(self._recorded_prefix(self.graph(), self.workdir, names)[0])
 
     def _recorded_prefix(self, g: dict, source: str, names: list[str]):
         """The leading steps of ``names`` that graph ``g`` records with one selected attempt each, as resumed steps

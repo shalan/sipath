@@ -881,8 +881,9 @@ class PreparedInputTests(Fixture):
             a, b = self.job(search(stages=[stage])).run()["trials"]
         self.assertEqual([a["status"], b["status"]], ["failed", "failed"])
         self.assertEqual(a["stages"][0]["execution"], "budget")
-        self.assertIn("no earlier", a["sharing_skipped"])
-        self.assertTrue(b["sharing_skipped"])
+        # The first step is tuned. That holds for every trial, whichever ran first.
+        self.assertEqual([a["sharing_skipped"], b["sharing_skipped"]],
+                         ["no common steps before tuning or branching"] * 2)
 
     def test_user_paths_keep_their_identity(self):
         a, b = (self.flow(n, template="user.def") for n in ("a", "b"))

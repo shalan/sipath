@@ -54,8 +54,8 @@ class Stage:
 
 def parse(spec, steps, limit):
     stages = spec.get("stages", [])
-    if not isinstance(stages, list) or ("batch_size" in spec and not stages):
-        raise ValueError("expected a list of stages, required when using batch_size")
+    if not isinstance(stages, list):
+        raise ValueError("expected a list of stages")
     batch = spec.get("batch_size", limit if stages else 1)
     if type(batch) is not int or not 1 <= batch <= limit:
         raise ValueError("batch_size must be between 1 and max_trials")

@@ -12,7 +12,7 @@ from dataclasses import dataclass
 import os
 
 from . import designfile, report, scores, tune_stages, verdict
-from .scheduler import Flow
+from .scheduler import BudgetExceeded, Flow
 
 
 @dataclass
@@ -25,6 +25,8 @@ class Trial:
     resume: bool = False
     source: str | None = None  # the directory of a finished trial that ran the steps all trials share
     supplies: bool = False  # set by measure: later trials can take those steps from this one
+    settled: bool = False  # set by measure: supplies is final, as this trial will add no more shared steps
+    complete: bool = False  # set by measure: a later trial finds every step they share, here or where this one did
 
 
 def metrics(flow, items):
@@ -72,38 +74,72 @@ def scope(v):
                 omitted=v.get("omitted", []), notes=v.get("notes", []))
 
 
-def measure(trial: Trial, *, config=None, opened=None):
+def failed(row, exc):
+    """The row of a trial that ended with ``exc``, a StepFailed: a result, unlike any other error."""
+    budget = {"execution": "budget"} if isinstance(exc, BudgetExceeded) else {}
+    return dict(row, status="failed", **budget, reason=str(exc))
+
+
+def measure(trial: Trial, *, config=None, opened=None, settled=None):
     """Run ``trial`` and fill in its row. A failure raises StepFailed or BudgetExceeded, a cancellation StepCancelled.
 
     ``opened`` is called with the trial's flow before its first step: the caller can cancel it from then on, and
-    may raise to stop it there."""
+    may raise to stop it there. ``settled`` is called once, as soon as ``trial.supplies`` is final: a later trial
+    can then take from this one all that it ever could. A trial that fails before that never calls it."""
     row, options = trial.row, {"config": config} if config is not None else {}
     resume = trial.resume and os.path.isfile(os.path.join(trial.workdir, "graph.json"))
     flow, items, cfg = designfile.prepare(trial.design, trial.workdir, overrides=trial.overrides, resume=resume,
                                           **options)
     names = []  # the steps whose results every trial can share
+
+    def supplies():
+        """This trial made some of them itself. One that only borrowed adds nothing."""
+        borrowed = sum(1 for n in names if (r := flow.steps.get(n)) and r.selected and r.selected.forked_from)
+        return isinstance(flow, Flow) and flow.shareable(names) > borrowed
+
+    def settle(name=None):
+        # After its last shared step, or one whose result cannot be shared (it needed a second attempt).
+        if trial.settled or name is not None and name not in names:
+            return
+        i = names.index(name) + 1 if name else 0
+        if i == len(names) or name and flow.shareable(names[:i]) < i:
+            trial.settled, trial.supplies = True, supplies()
+            trial.complete = flow.shareable(names) == len(names)
+            if settled:
+                settled()
+
     try:
         if opened:
             opened(flow)
         plan = items
         if trial.through:
             items = tune_stages.prefix(items, trial.through)
-        skipped = "no earlier source trial"
+        skipped = None
         if isinstance(flow, Flow):
             for name, _, _, item in items:
-                if name in trial.overrides or item.get("keep", 1) > 1 or item.get("adapt"):
+                if (name in trial.overrides or item.get("keep", 1) > 1 or item.get("adapt")
+                        or len(item.get("variants") or []) > 1):
                     break
                 names.append(name)
-            if trial.source is not None:
+            # What holds for every trial comes first: the record is then the same whichever ran before this one.
+            skipped = flow.unshareable() or (None if names else "no common steps before tuning or branching")
+            if skipped:
+                names.clear()
+            elif trial.source is None:
+                skipped = "no earlier source trial"
+            else:
                 skipped = flow.seed_prefix(trial.source, names)
-            if any(r.selected.forked_from and r.selected.input_digest != flow.inputs["digest"]
-                   for r in flow.steps.values()):
+            settle()
+            shared = [r.selected for r in flow.steps.values() if r.selected.forked_from]
+            if any(a.input_digest != flow.inputs["digest"] for a in shared):
                 # This trial had shared steps. An edit since then makes them run again.
                 skipped = "shared steps are out of date: " + "; ".join(flow.input_changes)
+            elif shared:  # just now, or before this trial was interrupted
+                skipped = None
         # Keep the reason even when the first attempted step fails.
         if skipped and isinstance(flow, Flow):
             row.setdefault("sharing_skipped", skipped)
-        designfile.run_items(flow, items, cfg)
+        designfile.run_items(flow, items, cfg, **({"done": settle} if settled else {}))
         if isinstance(flow, Flow):
             row["shared_steps"] = [name for name, *_ in items if (a := flow.result(name)) and a.forked_from]
             if row["shared_steps"]:
@@ -122,8 +158,5 @@ def measure(trial: Trial, *, config=None, opened=None):
         flow.close()
         # A timeout or step failure leaves earlier selections intact. A trial
         # that had to rebuild the prefix can replace a damaged source, and one
-        # that ran the common steps its source stopped before has more to
-        # offer. A trial that only borrowed adds nothing.
-        trial.supplies = (isinstance(flow, Flow) and flow.head is not None
-                          and (not any(a.forked_from for a in flow.attempts)
-                               or any((a := flow.result(n)) and not a.forked_from for n in names)))
+        # that ran the common steps its source stopped before has more to offer.
+        trial.supplies = supplies()

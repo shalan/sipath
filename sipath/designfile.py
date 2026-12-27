@@ -739,11 +739,12 @@ def verify_branches(flow, tail, branches, ranked_at, score, verify_at, finalists
                                 reason=reason)
 
 
-def run_items(flow, items, cfg=None):
+def run_items(flow, items, cfg=None, done=None):
     """Run resolved flow items ([(name, ref, fn, item)]) on ``flow``, each from the previous selection; a step
     with ``keep`` carries its best attempts as branches (steps named <step>@<attempt>) to its ``decide_at``,
     where the winner continues (Flow.keep, Flow.decide), or, with ``verify_at``, where the branches are ranked
-    and verified in that order (verify_branches)."""
+    and verified in that order (verify_branches). ``done`` is called with the name of each step that ended with one
+    selection."""
     snapshots = getattr(cfg, "snapshots", "off") if cfg is not None else "off"
     check_search(items)
     names = [n for n, _, _, _ in items]
@@ -766,6 +767,8 @@ def run_items(flow, items, cfg=None):
             if snapshots != "off":
                 snapshot(flow, r, snapshots)
             parent = r.selected
+            if done:
+                done(name)
             if int(item.get("keep") or 1) > 1:  # a bounded search starts here
                 variants = item.get("variants") or [{}]
                 base = variants.index({}) if {} in variants else 0
