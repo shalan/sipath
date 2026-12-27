@@ -392,6 +392,36 @@ END NETS"""
             self.assertNotIn("lost_sessions", result["trials"][0])
             self.assertEqual(result["winner"], "gentle")
 
+    def test_checkpoint_that_cannot_be_written(self):
+        """OpenROAD reports a disk that fills up in write_db as an ordinary Tcl error."""
+        from sipath.tools.openroad.session import TclError
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            flow, route, operations = self._example(root)
+            self.addCleanup(flow.close)
+            start = flow.session_factory
+
+            def full(folder):
+                session = start(folder)
+                run = session.run
+
+                def write(script, **options):
+                    if script.startswith("write_db"):
+                        raise TclError(script, "ios_base::clear: unspecified iostream_category error", "", "")
+                    return run(script, **options)
+
+                if "gentle" in Path(folder).parts:
+                    session.run = write
+                return session
+
+            with operations:
+                with patch.object(flow, "session_factory", full), \
+                        self.assertRaisesRegex(feedback.StepFailed, "cannot write the checkpoint"):
+                    feedback.compare(flow, route, root / "comparison")
+                result = feedback.compare(flow, route, root / "comparison", resume=True)
+            self.assertEqual(result["winner"], "gentle")
+
     def test_edit_undone_during_a_trial(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
