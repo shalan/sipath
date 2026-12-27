@@ -120,7 +120,7 @@ END NETS"""
             route = SimpleNamespace(id="route.0", status="failed", parent=object(), fingerprint="abc", artifacts={},
                                     outputs={"route_drc_rejection": 40})
             branch = flow.fork.return_value
-            branch.attempts = [SimpleNamespace(outputs={"route_drc_rejection": 22})]
+            branch.attempts = [SimpleNamespace(status="failed", outputs={"route_drc_rejection": 22})]
             boxes = [dict(max_density=70, box=[0, 0, 1, 1])]
             plan = ([route], [], boxes, dict(max_drc=0, max_antenna=0, iters=1))
             with patch.object(feedback, "_prepare", return_value=plan), patch.object(feedback, "_replay") as replay:
@@ -148,7 +148,7 @@ END NETS"""
             route = SimpleNamespace(id="route.0", status="failed", parent=object(), fingerprint="abc", artifacts={},
                                     outputs={"route_drc_rejection": 40})
             branch = flow.fork.return_value
-            branch.attempts = [SimpleNamespace(outputs={"route_drc_rejection": 22})]
+            branch.attempts = [SimpleNamespace(status="failed", outputs={"route_drc_rejection": 22})]
             branch.head = SimpleNamespace(operation="route_digital", status="selected",
                                           metrics=dict(drc=0, antenna_violations=0, unrouted_nets=0,
                                                        parasitics="rcx", wns=1.2, whs=.2, tns=0))
@@ -165,6 +165,272 @@ END NETS"""
                     self.assertEqual(replay.call_count, count)
                     self.assertEqual([t["name"] for t in result["trials"]], ["fixed", "focused", "gentle"][:count])
                     self.assertEqual(result["winner"], "gentle" if count == 3 else None)
+
+    @staticmethod
+    def _example(tmp):
+        """Real scheduler, graphs, checkpoints and feedback. Only the EDA operations are stand-ins."""
+        from sipath import Design, demo, load_pdk
+
+        def place(ctx):
+            ctx.metrics.update(cell_area_um2=40, std_util=0.4, wns=1.0)
+
+        def route_digital(ctx):
+            boxes = ctx.parent.params.get("blockages") or []
+            if len(boxes) == 1:
+                raise RuntimeError("focused route failed")
+            drc = 2 if not boxes else int(boxes[0]["max_density"] == 70)
+            ctx.metrics.update(drc=drc, antenna_violations=0, unrouted_nets=0, parasitics="rcx",
+                               wns=1.0, whs=0.1, tns=0.0)
+            if not boxes:
+                path = Path(ctx.path("route_feedback.json"))
+                path.write_text(json.dumps(dict(attempt=ctx.attempt.id, fingerprint=ctx.attempt.fingerprint,
+                                                core_um=[0, 0, 10, 10], bins=2,
+                                                tiles=feedback.tiles([0, 0, 10, 10], 2, [], [(1, 1), (8, 8)]))))
+                ctx.outputs["route_feedback"] = str(path)
+
+        flow = feedback.Flow(Design("fake", "fake", "x.v", "x.sdc", "macro", floorplan_def="x.def"),
+                             load_pdk("sky130hd", platforms="/p"), str(tmp / "source"),
+                             demo.fake_factory(), validate_inputs=False)
+        parent = flow.step("prefix", demo.fake_step(delay=0)).selected
+        placed = flow.step("place", place, parent).selected
+        route = flow.step("route_digital", route_digital, placed, [dict(feedback_bins=2, max_drc=2)]).selected
+        return flow, route, patch.multiple("sipath.steps", place=place, route_digital=route_digital)
+
+    def test_resume_final_trial(self):
+        from dataclasses import replace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            flow, route, operations = self._example(root)
+            self.addCleanup(flow.close)
+            dest = root / "comparison"
+            report = dest / "comparison.json"
+            source = root / "source" / "graph.json"
+            original = source.read_bytes()
+            fork = flow.fork
+
+            def limit_last(parent, folder):
+                branch = fork(parent, folder)
+                if Path(folder).name == "gentle":
+                    branch.config = replace(branch.config, max_attempts=1)
+                return branch
+
+            with operations:
+                with patch.object(flow, "fork", side_effect=limit_last), self.assertRaises(feedback.BudgetExceeded):
+                    feedback.compare(flow, route, dest)
+                partial = json.loads(report.read_text())
+                self.assertEqual((partial["status"], partial["winner"], partial["best_so_far"]),
+                                 ("budget", None, "fixed"))
+                self.assertEqual([t["status"] for t in partial["trials"]], ["completed", "failed", "budget"])
+                self.assertNotIn("error", partial["trials"][-1])
+                self.assertNotIn("drc", partial["trials"][-1])
+                graphs = [dest / t["name"] / "graph.json" for t in partial["trials"]]
+                before = [g.read_bytes() for g in graphs[:2]]
+                with patch.object(flow, "fork", side_effect=AssertionError("unexpected new fork")):
+                    result = feedback.compare(flow, route, dest, resume=True)
+                    self.assertEqual([g.read_bytes() for g in graphs[:2]], before)
+                    gentle = json.loads(graphs[2].read_text())
+                    self.assertTrue(next(a for a in gentle["attempts"] if a["operation"] == "place")["resumed"])
+                    self.assertEqual((result["status"], result["winner"]), ("completed", "gentle"))
+                    self.assertEqual(result, json.loads(report.read_text()))
+                    self.assertEqual(feedback.compare(flow, route, dest, resume=True), result)
+                control = feedback.compare(flow, route, root / "control")
+                self.assertEqual(control["winner"], result["winner"])
+                for a, b in zip(control["trials"], result["trials"], strict=True):
+                    self.assertEqual((a["name"], a["reason"], a.get("drc")), (b["name"], b["reason"], b.get("drc")))
+                self.assertEqual(source.read_bytes(), original)
+
+    def test_step_time_budget_is_not_a_layout_failure(self):
+        import time
+        from dataclasses import replace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            flow, route, operations = self._example(root)
+            self.addCleanup(flow.close)
+            fork, slow = flow.fork, []
+
+            def limit_last(parent, folder):
+                branch = fork(parent, folder)
+                if Path(folder).name == "gentle":
+                    branch.config = replace(branch.config, step_budget_s=0.05)
+                    slow.append(branch)
+                return branch
+
+            admitted = feedback.Flow._run_attempt
+
+            def run_attempt(branch, attempt, fn, together):
+                if branch in slow:
+                    time.sleep(0.2)
+                return admitted(branch, attempt, fn, together)
+
+            with operations:
+                with patch.object(flow, "fork", side_effect=limit_last), \
+                        patch.object(feedback.Flow, "_run_attempt", run_attempt), \
+                        self.assertRaisesRegex(feedback.BudgetExceeded, "step budget"):
+                    feedback.compare(flow, route, root / "comparison")
+                partial = json.loads((root / "comparison" / "comparison.json").read_text())
+                self.assertEqual((partial["status"], partial["winner"], partial["best_so_far"]),
+                                 ("budget", None, "fixed"))
+                self.assertEqual([t["status"] for t in partial["trials"]], ["completed", "failed", "budget"])
+                # With enough time the stopped trial runs again, and wins.
+                self.assertEqual(feedback.compare(flow, route, root / "comparison", resume=True)["winner"], "gentle")
+
+    def test_inputs_edited_during_a_trial(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            flow, route, operations = self._example(root)
+            self.addCleanup(flow.close)
+            dest, current, edited = root / "comparison", feedback.Flow._current_inputs, []
+            trial = feedback._trial
+
+            def edit(branch, *args):
+                if Path(branch.workdir).name == "gentle":
+                    edited.append(True)
+                return trial(branch, *args)
+
+            def inputs(run):
+                return dict(current(run), digest="edited") if edited else current(run)
+
+            with operations, patch.object(feedback.Flow, "_current_inputs", inputs):
+                with patch.object(feedback, "_trial", edit), \
+                        self.assertRaisesRegex(feedback.StepFailed, "inputs changed"):
+                    feedback.compare(flow, route, dest)
+                partial = json.loads((dest / "comparison.json").read_text())
+                self.assertEqual([t["status"] for t in partial["trials"]], ["completed", "failed", "running"])
+                edited.clear()  # the edit is undone: the stopped trial runs again, and wins
+                self.assertEqual(feedback.compare(flow, route, dest, resume=True)["winner"], "gentle")
+
+    def test_stop_while_a_fork_is_created(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            flow, route, operations = self._example(root)
+            self.addCleanup(flow.close)
+            save = feedback.Flow.save_graph
+            for name in ("fixed", "gentle"):
+                for stop, status in ((KeyboardInterrupt, "interrupted"), (RuntimeError, "running")):
+                    dest = root / f"{name}-{status}"
+
+                    def before_graph(branch):
+                        if Path(branch.workdir).name == name:
+                            raise stop("stop")
+                        save(branch)
+
+                    with self.subTest(name=name, status=status), operations:
+                        with patch.object(feedback.Flow, "save_graph", before_graph), self.assertRaises(stop):
+                            feedback.compare(flow, route, dest)
+                        self.assertTrue((dest / name).is_dir())
+                        self.assertFalse((dest / name / "graph.json").exists())
+                        partial = json.loads((dest / "comparison.json").read_text())
+                        self.assertEqual((partial["status"], partial["trials"][-1]["status"]), (status, status))
+                        self.assertEqual(feedback.compare(flow, route, dest, resume=True)["winner"], "gentle")
+
+    def test_resume_stops_and_validation(self):
+        import fcntl
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            flow, route, operations = self._example(root)
+            self.addCleanup(flow.close)
+            dest = root / "comparison"
+            report = dest / "comparison.json"
+
+            def resume(**kw):
+                return feedback.compare(flow, route, dest, resume=True, **kw)
+
+            with operations:
+                with self.assertRaisesRegex(ValueError, "comparison.json"):
+                    resume()
+                self.assertFalse(dest.exists())
+                # Stop between writing the fork's borrowed prefix and running placement.
+                for i, (stop, status) in enumerate(((feedback.StepCancelled, "cancelled"),
+                                                    (KeyboardInterrupt, "interrupted"))):
+                    with patch.object(feedback, "_replay", side_effect=stop("stop")), self.assertRaises(stop):
+                        feedback.compare(flow, route, dest, resume=bool(i))
+                    partial = json.loads(report.read_text())
+                    self.assertEqual((partial["status"], partial["trials"][0]["status"]), (status, status))
+                    self.assertIsNone(partial["winner"])
+                snapshot = report.read_bytes()
+                with (dest / ".comparison.lock").open("a") as lock:
+                    fcntl.flock(lock, fcntl.LOCK_EX)
+                    with self.assertRaisesRegex(ValueError, "active comparison"):
+                        resume()
+                for change in ({"limit": 2}, {"density": 60}, {"max_trials": 1}):
+                    with self.assertRaisesRegex(ValueError, "comparison plan"):
+                        resume(**change)
+                with patch.dict(route.params, max_antenna=1), self.assertRaisesRegex(ValueError, "parameters"):
+                    resume()
+                self.assertEqual(report.read_bytes(), snapshot)
+                partial["trials"][0]["status"] = "completed"
+                report.write_text(json.dumps(partial))
+                with self.assertRaisesRegex(ValueError, "changed comparison.json"):
+                    resume()
+                report.write_bytes(snapshot)
+                self.assertEqual(resume()["winner"], "gentle")
+
+                # Revalidate completed work even when there are no more trials to run.
+                snapshot = report.read_bytes()
+                graph = dest / "fixed" / "graph.json"
+                original = graph.read_bytes()
+                graph.write_bytes(original + b" ")
+                with self.assertRaisesRegex(ValueError, "changed comparison graph"):
+                    resume()
+                graph.write_bytes(original)
+                Path(json.loads(original)["attempts"][-1]["checkpoint"]).write_text("corrupt")
+                with self.assertRaisesRegex(ValueError, "files differ"):
+                    resume()
+                self.assertEqual(report.read_bytes(), snapshot)
+
+    def test_resume_after_process_stop(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            flow, route, operations = self._example(root)
+            self.addCleanup(flow.close)
+            dest = root / "comparison"
+            report = dest / "comparison.json"
+            with operations:
+                # An unhandled crash before fork creation leaves the last atomic snapshot.
+                with patch.object(flow, "fork", side_effect=RuntimeError("crash")), self.assertRaises(RuntimeError):
+                    feedback.compare(flow, route, dest)
+                self.assertEqual(json.loads(report.read_text())["status"], "running")
+                # Reload the source and simulate another exit with a child graph on disk.
+                flow.close()
+                reopened = feedback.Flow(flow.design, flow.pdk, flow.workdir, flow.session_factory,
+                                         validate_inputs=False, resume=True)
+                self.addCleanup(reopened.close)
+                with patch.object(feedback, "_trial", side_effect=RuntimeError("crash")), self.assertRaises(
+                        RuntimeError):
+                    feedback.compare(reopened, reopened.head, dest, resume=True)
+                graph = dest / "fixed" / "graph.json"
+                original = graph.read_bytes()
+                snapshot = report.read_bytes()
+                for change, message in (
+                        (lambda g: g["provenance"]["forked_from"].update(attempt="another.0"), "interrupted fork"),
+                        (lambda g: g["inputs"].update(digest="other"), "interrupted fork"),
+                        (lambda g: g["attempts"][-1].update(fingerprint="other"), "invalid placement parent")):
+                    other = json.loads(original)
+                    change(other)
+                    graph.write_text(json.dumps(other))
+                    with self.assertRaisesRegex(ValueError, message):
+                        feedback.compare(reopened, reopened.head, dest, resume=True)
+                    self.assertEqual(report.read_bytes(), snapshot)
+                graph.write_bytes(original)
+                (dest / "fixed").rename(root / "elsewhere")
+                (dest / "fixed").symlink_to(root / "elsewhere")
+                with self.assertRaisesRegex(ValueError, "unexpected link"):
+                    feedback.compare(reopened, reopened.head, dest, resume=True)
+                (dest / "fixed").unlink()
+                (root / "elsewhere").rename(dest / "fixed")
+                graph.write_bytes(original)
+                # A fork that has run a step is never replaced, even without its graph.
+                (dest / "fixed" / "place").mkdir()
+                graph.unlink()
+                with self.assertRaisesRegex(ValueError, "missing interrupted"):
+                    feedback.compare(reopened, reopened.head, dest, resume=True)
+                self.assertEqual(report.read_bytes(), snapshot)
+                (dest / "fixed" / "place").rmdir()
+                graph.write_bytes(original)
+                self.assertEqual(feedback.compare(reopened, reopened.head, dest, resume=True)["winner"], "gentle")
 
     def test_caps_covered_and_stale(self):
         placement = SimpleNamespace(metrics={"cell_area_um2": 50, "std_util": 0.50}, params={})

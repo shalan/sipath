@@ -20,6 +20,8 @@ import html
 import json
 import math
 import os
+from pathlib import Path
+import tempfile
 
 from . import heatmap, convergence, verdict
 from .density import density_headroom
@@ -493,6 +495,18 @@ def metrics2(g: dict, verification: dict | None = None) -> dict:
         for aid, detail in v.get("artifact_errors", {}).items():
             out[f"flow__artifact_error__{aid}"] = detail
     return out
+
+
+def write_snapshot(path: Path, report: dict):
+    """Publish a complete JSON snapshot atomically, including for concurrent MCP readers."""
+    with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False) as f:
+        try:
+            json.dump(report, f, indent=2, allow_nan=False)
+            f.write("\n")
+            f.close()
+            os.replace(f.name, path)
+        finally:
+            Path(f.name).unlink(missing_ok=True)
 
 
 def write_metrics(workdir: str, g: dict, verification: dict | None = None) -> tuple[str, str]:

@@ -100,7 +100,9 @@ includes them.
   now tries all distinct interventions by default, including the gentle
   cap. Use `max_trials=2` to retain the previous limit. A passing source
   stays selected unless a retry lowers DRC without worse antenna count
-  or extracted timing.
+  or extracted timing. Comparisons now save each trial in `comparison.json`.
+  After a budget stop or cancellation, pass `resume=True` to reuse finished
+  trials and continue from the interrupted fork's checkpoints.
 - **IHP transistor-layer fill** — The Activ and GatPoly filler no longer
   always starts its raster at (0, 0). It uses KLayout's `auto_origin` where
   that fits more squares. Small dies that missed the 35% Activ minimum

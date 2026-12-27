@@ -728,8 +728,32 @@ in this order.
 - `gentle` keeps the full tile set and moves the cap halfway towards
   100%, rounded down.
 
-The comparison closes the forks and writes `comparison.json`. A clean
-route needs no trials. A trial must complete detailed routing with all nets
+The comparison closes the forks and updates `comparison.json` atomically
+before and after each trial. A budget stop (for the run, a step or the
+attempts), a cancellation or Ctrl-C saves the partial report and raises
+the exception that stopped it. Check `status` for
+`budget`, `cancelled` or `interrupted`. While unfinished, `winner` is
+`None` and `best_so_far` considers only the baseline and finished trials.
+An abrupt process exit, or an input file edited during a trial, leaves
+`status` at `running`. Undo the edit before resuming.
+
+To continue, allow enough budget for the next step and repeat the call
+with the same source route, directory and options.
+
+```python
+result = route_feedback.compare(baseline, route, "runs/comparison",
+                                limit=2, density=70, resume=True)
+```
+
+Resume verifies the source, trial plan, saved graphs and their files.
+It skips finished trials, including layout failures, and reuses valid
+checkpoints within the interrupted fork. Calling it again after
+`status` reaches `completed` returns the verified report without running
+tools. Use a fresh directory if you change the plan, have a report from
+before resume support, or need to restart a fork under strict
+reproducibility.
+
+A clean route needs no trials. A trial must complete detailed routing with all nets
 routed, meet the original limits, and strictly reduce the DRC count.
 Each completed route needs finite extracted worst setup and hold slack
 and setup total negative slack (`tns`, in ns). A more negative TNS means

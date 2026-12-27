@@ -6,12 +6,12 @@ import json
 import os
 from pathlib import Path
 import sys
-import tempfile
 import threading
 
 from . import designfile, fingerprint, registry, report as run_report, tune_stages, tune_trial
 from . import tune_goals as goals
 from . import tune_space as space
+from .report import write_snapshot as _write
 from .scheduler import BudgetExceeded, StepCancelled, StepFailed
 
 
@@ -30,18 +30,6 @@ def read_spec(path):
             return yaml.load(f, Loader=Loader)
         except yaml.YAMLError as exc:
             raise ValueError(str(exc)) from exc
-
-
-def _write(path, report):
-    # Readers (including MCP) always see a complete snapshot.
-    with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False) as f:
-        try:
-            json.dump(report, f, indent=2, allow_nan=False)
-            f.write("\n")
-            f.close()
-            os.replace(f.name, path)
-        finally:
-            Path(f.name).unlink(missing_ok=True)
 
 
 COMPLETION_VERSION = 1
