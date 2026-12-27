@@ -9,6 +9,7 @@ from collections import Counter
 from contextlib import closing
 from pathlib import Path
 from statistics import median
+from subprocess import SubprocessError
 from types import SimpleNamespace
 
 from . import fingerprint, params as params_mod, wires
@@ -16,6 +17,7 @@ from .report import write_snapshot
 from .scheduler import BudgetExceeded, Flow, StepCancelled, StepFailed, artifacts_changed
 from .steps.adapt import _covered, _fitting
 from .tools.openroad.ops import db, route as route_ops
+from .tools.openroad.session import SessionDied
 
 
 def _vias(lines, dbu):
@@ -201,7 +203,7 @@ def _replay(branch, chain, existing, additions, *, compare=False):
             raise StepFailed(f"no selection for {original.step}")
         parent = run.selected
         if compare and parent.params != params:
-            raise StepFailed(f"{original.step} changed the replay parameters")
+            raise ValueError(f"{original.step} changed the replay parameters")
 
 
 def retry(flow, route, workdir, *, limit=6, density=70):
@@ -361,7 +363,14 @@ def _resume_fork(flow, folder, chain, boxes):
         raise
 
 
-def _trial(branch, chain, existing, boxes, settings):
+# A session that loads its design and then dies this often in one step counts as the trial's result: the layout
+# itself may crash OpenROAD, and trying again forever would keep the comparison from ever finishing.
+LOSSES = 3
+
+
+def _trial(branch, chain, existing, boxes, settings, lost):
+    """One trial's result. Raise what says nothing about its layout, counting in ``lost`` (step: times) the sessions
+    that died after they had loaded the design."""
     try:
         _replay(branch, chain, existing, boxes, compare=True)
         branch.verify_active_inputs(branch.head, publishing=True)
@@ -372,7 +381,21 @@ def _trial(branch, chain, existing, boxes, settings):
         last = branch.attempts[-1]
         if last.status == "budget":  # its step ran out of time (step_budget_s), which says nothing about the layout
             raise BudgetExceeded(str(exc)) from exc
-        failure = dict(status="failed", error=str(exc))
+        if last.status != "failed" or not last.input_digest:  # an input changed or could not be read, even for a moment
+            raise
+        # The scheduler wraps startup errors and process loss in StepFailed, just like a rejected layout.
+        # A session may also die inside a step which raises a more informative error from it.
+        error = str(exc)
+        died = any(issubclass(t, SessionDied) for t in last.failure_types)
+        if died and "load" in last.timing["phases"]:
+            lost[last.step] = lost.get(last.step, 0) + 1
+            if lost[last.step] < LOSSES:
+                raise
+            error = f"OpenROAD was lost {lost[last.step]} times in {last.step}: {error}"
+        elif last.failure_types and (last.process is None or died or any(
+                issubclass(t, (OSError, SubprocessError)) for t in last.failure_types)):
+            raise
+        failure = dict(status="failed", error=error)
         drc = last.outputs.get("route_drc_rejection")
         if drc is not None:
             failure["drc"] = drc
@@ -430,6 +453,9 @@ def compare(flow, route, workdir, *, limit=6, density=70, max_trials=3, resume=F
             folder = root / name
             graph = str(folder / "graph.json")
             pending = dict(name=name, blockages=boxes, status="running")
+            lost = saved["trials"][i].get("lost_sessions", {}) if saved and i < len(saved["trials"]) else {}
+            if lost:
+                pending["lost_sessions"] = lost
             try:
                 if (folder.exists() or folder.is_symlink()) and (not saved or i >= len(saved["trials"])):
                     raise ValueError(f"unexpected existing comparison fork {folder}")
@@ -444,15 +470,17 @@ def compare(flow, route, workdir, *, limit=6, density=70, max_trials=3, resume=F
                     if reopen:
                         # Keep the previous snapshot until the saved fork passes validation.
                         _snapshot(path, header, finished, "running", pending)
-                    outcome = _trial(branch, chain, existing, boxes, settings)
-                # Inputs edited during the trial can fail it. Stop without recording that as its result.
-                flow.verify_active_inputs(chain[-1].parent, publishing=True)
-            except (BudgetExceeded, StepCancelled, KeyboardInterrupt) as exc:
+                    outcome = _trial(branch, chain, existing, boxes, settings, lost)
+            except (StepFailed, KeyboardInterrupt) as exc:
                 status = ("budget" if isinstance(exc, BudgetExceeded) else
                           "cancelled" if isinstance(exc, StepCancelled) else "interrupted")
-                pending.update(status=status, message=str(exc), graph_digest=fingerprint.file_hash(graph))
+                pending.update(status=status, message=str(exc), graph_digest=fingerprint.file_hash(graph),
+                               **({"lost_sessions": lost} if lost else {}))
                 _snapshot(path, header, finished, status, pending)
                 raise
+            # Inputs edited during the trial can fail it. Stop without recording that as its result.
+            flow.verify_active_inputs(chain[-1].parent, publishing=True)
+            pending.pop("lost_sessions", None)  # only an unfinished trial needs the count
             finished.append(dict(pending, **outcome, graph_digest=fingerprint.file_hash(graph)))
             _snapshot(path, header, finished, "running")
         if finished:

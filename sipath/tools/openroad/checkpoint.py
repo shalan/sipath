@@ -12,6 +12,7 @@ import os
 from contextlib import contextmanager
 
 from . import tcl
+from .session import TclError
 
 
 def parse_metrics(s: str) -> dict:
@@ -112,9 +113,12 @@ class OpenRoadCheckpoints:
         return metrics
 
     def save(self, session, path: str, timeout: float | None = None):
-        if timeout is None:
-            session.run(f"write_db {tcl.q(path)}")
-        else:
-            session.run(f"write_db {tcl.q(path)}", timeout=timeout)
+        try:
+            if timeout is None:
+                session.run(f"write_db {tcl.q(path)}")
+            else:
+                session.run(f"write_db {tcl.q(path)}", timeout=timeout)
+        except TclError as exc:  # it only writes the database: a full disk, say, never a fault of the layout
+            raise OSError(f"cannot write the checkpoint {path}: {exc}") from exc
         if not os.path.isfile(path) or os.path.getsize(path) == 0:
-            raise RuntimeError(f"write_db produced no checkpoint at {path}")
+            raise OSError(f"write_db produced no checkpoint at {path}")
