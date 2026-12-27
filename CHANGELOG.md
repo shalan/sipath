@@ -118,6 +118,9 @@ includes them.
   checkpoints. A failed OpenROAD report or routing output write now
   leaves the trial available for resume. Previously a write failure
   could permanently exclude a candidate and change the winner.
+- **Full disk** — If the disk fills while OpenROAD is printing, the step
+  now fails at its next write. It used to hang until `command_timeout`,
+  an hour by default.
 - **IHP transistor-layer fill** — The Activ and GatPoly filler no longer
   always starts its raster at (0, 0). It uses KLayout's `auto_origin` where
   that fits more squares. Small dies that missed the 35% Activ minimum

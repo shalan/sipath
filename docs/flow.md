@@ -756,7 +756,8 @@ the comparison preserves the trial for another attempt. Check the path
 in `message`, restore write access or free disk space, then resume.
 Output failures do not count toward the three lost sessions. A clean
 DRC or antenna report can be empty. A DRC report used for feedback
-must contain markers when the router reports violations.
+must contain markers when the router reports violations. A SPEF file or
+a feedback report that a full disk cut short counts as a failed write.
 
 An input file edited during a trial also stops the comparison. Undo the
 edit before resuming. An abrupt exit of the Python process leaves

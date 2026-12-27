@@ -10,7 +10,7 @@ unchanged.
 """
 from __future__ import annotations
 
-from .tools.openroad.tcl import q
+from .tools.openroad.ops import route as route_ops
 
 
 def parse_def_paths(def_text: str) -> dict[str, dict]:
@@ -97,7 +97,7 @@ from .tools.openroad.ops.wires import encoder_tcl  # noqa: E402,F401  (the encod
 def normalize(session, def_path: str) -> int:
     """Re-encode every routed net whose paths continue after a via."""
     from .analog import query_via_layers_tcl
-    session.run(f"write_def {q(def_path)}")
+    route_ops.write_def(session, def_path)
     with open(def_path) as f:
         nets = parse_def_paths(f.read())
     todo = {n: i for n, i in nets.items() if needs_split(i["paths"])}
@@ -159,7 +159,7 @@ def restore(session, before_def: str, check_def: str) -> int:
     from .analog import query_via_layers_tcl
     with open(before_def) as f:
         saved = parse_def_paths(f.read())
-    session.run(f"write_def {q(check_def)}")
+    route_ops.write_def(session, check_def)
     with open(check_def) as f:
         now = parse_def_paths(f.read())
     names = sorted({it[1] for i in saved.values() for p in i["paths"] for it in p["items"] if it[0] == "via"})
@@ -169,7 +169,7 @@ def restore(session, before_def: str, check_def: str) -> int:
     if not todo:
         return 0
     session.run("\n".join(encoder_tcl(n, saved[n], vias) for n in todo))
-    session.run(f"write_def {q(check_def)}")
+    route_ops.write_def(session, check_def)
     with open(check_def) as f:
         again = parse_def_paths(f.read())
     bad = [n for n in todo if n not in again or geometry(again[n], vias) != geometry(saved[n], vias)]

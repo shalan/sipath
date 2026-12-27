@@ -40,8 +40,17 @@ def _write_error(value, transcript, paths):
     return None
 
 
-def run(s, script, *required, optional=None, open_error=None, nonempty=False, check=True):
-    """Raise OSError on a failed output. A router error alone is not evidence of a failed write."""
+def _cut_short(path, ending):
+    """A full disk leaves only the start of a file. The writer may not notice, and a later read of it fails instead."""
+    with open(path, "rb") as f:
+        f.seek(-min(os.path.getsize(path), 64), os.SEEK_END)
+        return not f.read().rstrip().endswith(ending)
+
+
+def run(s, script, *required, optional=None, open_error=None, nonempty=False, ending=b"", check=True):
+    """Raise OSError on a failed output. A router error alone is not evidence of a failed write.
+
+    ``ending``: how each complete required file ends."""
     paths = tuple(map(os.fspath, required))
     outputs = paths + ((os.fspath(optional),) if optional else ())
     before = {p: _identity(p) for p in paths}
@@ -51,7 +60,8 @@ def run(s, script, *required, optional=None, open_error=None, nonempty=False, ch
         if open_error and exc.result == open_error:
             failed = paths[0]
         else:
-            failed = _write_error(exc.result, exc.transcript, outputs)
+            failed = _write_error(exc.result, exc.transcript, outputs) or next(
+                (p for p in paths if ending and _identity(p) not in (None, before[p]) and _cut_short(p, ending)), None)
         if failed:
             raise OSError(f"cannot write output {failed}: {exc}") from exc
         raise
@@ -67,4 +77,6 @@ def run(s, script, *required, optional=None, open_error=None, nonempty=False, ch
             raise OSError(f"OpenROAD did not write output {path}")
         if nonempty and current[-1] == 0:
             raise OSError(f"OpenROAD wrote an empty output {path}")
+        if ending and _cut_short(path, ending):
+            raise OSError(f"OpenROAD wrote an incomplete output {path}")
     return result

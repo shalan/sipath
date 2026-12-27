@@ -99,7 +99,7 @@ def write_def(s, path: str):
 def rcx(s, pdk, spef: str):
     """OpenRCX for every corner's rules (tcl.rcx)."""
     paths = dict.fromkeys(tcl.spef_paths(pdk, spef).values())
-    output.run(s, tcl.rcx(pdk, spef), *paths, nonempty=True)
+    output.run(s, tcl.rcx(pdk, spef), *paths, nonempty=True, ending=b"*END")
 
 
 def insert_fillers(s, pdk, fillers):
