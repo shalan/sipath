@@ -120,7 +120,8 @@ END NETS"""
             route = SimpleNamespace(id="route.0", status="failed", parent=object(), fingerprint="abc", artifacts={},
                                     outputs={"route_drc_rejection": 40})
             branch = flow.fork.return_value
-            branch.attempts = [SimpleNamespace(status="failed", failure_types=(), outputs={"route_drc_rejection": 22})]
+            branch.attempts = [SimpleNamespace(status="failed", input_digest="in", failure_types=(),
+                                               outputs={"route_drc_rejection": 22})]
             boxes = [dict(max_density=70, box=[0, 0, 1, 1])]
             plan = ([route], [], boxes, dict(max_drc=0, max_antenna=0, iters=1))
             with patch.object(feedback, "_prepare", return_value=plan), patch.object(feedback, "_replay") as replay:
@@ -148,7 +149,8 @@ END NETS"""
             route = SimpleNamespace(id="route.0", status="failed", parent=object(), fingerprint="abc", artifacts={},
                                     outputs={"route_drc_rejection": 40})
             branch = flow.fork.return_value
-            branch.attempts = [SimpleNamespace(status="failed", failure_types=(), outputs={"route_drc_rejection": 22})]
+            branch.attempts = [SimpleNamespace(status="failed", input_digest="in", failure_types=(),
+                                               outputs={"route_drc_rejection": 22})]
             branch.head = SimpleNamespace(operation="route_digital", status="selected",
                                           metrics=dict(drc=0, antenna_violations=0, unrouted_nets=0,
                                                        parasitics="rcx", wns=1.2, whs=.2, tns=0))
@@ -353,6 +355,72 @@ END NETS"""
                     self.assertIsNone(report["winner"])
                 self.assertEqual(feedback.compare(flow, route, dest, resume=True)["winner"], "gentle")
 
+    def test_crash_on_every_resume(self):
+        """A layout that crashes OpenROAD each time must not keep the other trials from running."""
+        from sipath.tools.openroad.session import SessionDied
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            flow, route, operations = self._example(root)
+            self.addCleanup(flow.close)
+            start, dest, down = flow.session_factory, root / "comparison", []
+
+            def crash(folder):
+                session = start(folder)
+                if Path(folder).parent.name == "route_digital" and "fixed" in Path(folder).parts:
+                    # Without its tool the session dies loading the design. This layout kills it after that.
+                    setattr(session, "run" if down else "value", Mock(side_effect=SessionDied("signal 11")))
+                return session
+
+            def stopped(lost, **options):
+                with self.assertRaisesRegex(feedback.StepFailed, "signal 11"):
+                    feedback.compare(flow, route, dest, **options)
+                report = json.loads((dest / "comparison.json").read_text())
+                self.assertEqual((report["status"], report["winner"]), ("interrupted", None))
+                self.assertEqual(report["trials"][-1].get("lost_sessions"), lost)
+
+            with operations, patch.object(flow, "session_factory", crash):
+                stopped({"route_digital": 1})
+                down.append(True)
+                for _ in range(feedback.LOSSES + 1):  # an outage never counts, however long it lasts
+                    stopped({"route_digital": 1}, resume=True)
+                down.clear()
+                stopped({"route_digital": 2}, resume=True)
+                result = feedback.compare(flow, route, dest, resume=True)
+            self.assertEqual([t["status"] for t in result["trials"]], ["failed", "failed", "completed"])
+            self.assertIn("OpenROAD was lost 3 times in route_digital", result["trials"][0]["error"])
+            self.assertNotIn("lost_sessions", result["trials"][0])
+            self.assertEqual(result["winner"], "gentle")
+
+    def test_edit_undone_during_a_trial(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            flow, route, operations = self._example(root)
+            self.addCleanup(flow.close)
+            start, trial, current = flow.session_factory, feedback._trial, feedback.Flow._current_inputs
+            dest, edited, edits = root / "comparison", [], []
+
+            def edit(folder):  # after the attempt has read its inputs
+                if Path(folder).parent.name == "route_digital" and "gentle" in Path(folder).parts and not edits:
+                    edited.append(True)
+                    edits.append(True)
+                return start(folder)
+
+            def undo(*args):
+                try:
+                    return trial(*args)
+                finally:
+                    edited.clear()
+
+            def inputs(run):
+                return dict(current(run), digest="edited") if edited else current(run)
+
+            with operations, patch.object(feedback.Flow, "_current_inputs", inputs), \
+                    patch.object(flow, "session_factory", edit), patch.object(feedback, "_trial", undo):
+                with self.assertRaisesRegex(feedback.StepFailed, "inputs changed"):
+                    feedback.compare(flow, route, dest)
+                self.assertEqual(feedback.compare(flow, route, dest, resume=True)["winner"], "gentle")
+
     def test_inputs_edited_during_a_trial(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -374,7 +442,8 @@ END NETS"""
                         self.assertRaisesRegex(feedback.StepFailed, "inputs changed"):
                     feedback.compare(flow, route, dest)
                 partial = json.loads((dest / "comparison.json").read_text())
-                self.assertEqual([t["status"] for t in partial["trials"]], ["completed", "failed", "running"])
+                self.assertEqual([t["status"] for t in partial["trials"]], ["completed", "failed", "interrupted"])
+                self.assertIn("inputs changed", partial["trials"][-1]["message"])
                 edited.clear()  # the edit is undone: the stopped trial runs again, and wins
                 self.assertEqual(feedback.compare(flow, route, dest, resume=True)["winner"], "gentle")
 

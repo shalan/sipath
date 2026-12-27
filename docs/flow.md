@@ -738,10 +738,14 @@ If a tool session cannot start, OpenROAD exits unexpectedly, or an I/O
 or subprocess error stops a trial, the comparison raises `StepFailed`
 and records `interrupted` with the diagnostic in the trial's `message`.
 Restore the tool or filesystem and resume to retry that trial. A layout
-rejection still counts as a finished trial.
+rejection still counts as a finished trial. So does the third time
+OpenROAD dies, or reaches `command_timeout`, in the same step after
+loading its design: the layout itself may cause that. An outage that
+keeps the design from loading never counts.
 
-An abrupt exit of the Python process, or an input file edited during a
-trial, leaves `status` at `running`. Undo the edit before resuming.
+An input file edited during a trial also stops the comparison. Undo the
+edit before resuming. An abrupt exit of the Python process leaves
+`status` at `running`.
 
 To continue, allow enough budget for the next step and repeat the call
 with the same source route, directory and options.
