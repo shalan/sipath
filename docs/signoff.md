@@ -203,6 +203,8 @@ fn: timing}`) is not taken for a step that changed the layout. It writes the res
 `graph.json` (`verification`), at the top of the run report, into
 `metrics.json` (`flow__verification__status`, `flow__execution__status` and
 counts), into MCP's `run_step` result, and as the CLI's last line.
+`sipath report` judges the files again and
+[shows both verdicts](troubleshooting.md#after-execution) when they differ.
 
 - **Execution:** `completed`, `failed` (the latest step's attempts failed or
   were interrupted), `cancelled`, `budget` (a run budget stopped it; `--resume`

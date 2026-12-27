@@ -331,7 +331,7 @@ def _main(argv) -> int:
                 odbs = []
             if odbs:
                 print(render(odbs[-1][1], os.path.join(wd, "layout.png")))
-        print("\n".join(report.write(wd)))
+        print("\n".join(report.write(wd, lambda note: print(f"note: {note} See report.md.", file=sys.stderr))))
         return 0
     if cmd == "mcp":
         from .mcp_server import serve

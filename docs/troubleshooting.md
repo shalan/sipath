@@ -69,6 +69,16 @@ Refresh a report from its recorded evidence using
 `python3 -m sipath report runs/gcd8` with the actual run directory.
 Read both statuses at the top and the detail for every required check.
 
+The report checks the run's files again, by the rules of the SiPath you
+have installed, and replaces the earlier `report.html` and `metrics.json`.
+An old run can therefore get another verdict than it had. It becomes
+`inconclusive` if it recorded no file digests, or if its directory has moved
+since. The command then prints a note. The report shows both verdicts and
+what changed, and `metrics.json` keeps the recorded one as
+`flow__verification__recorded__status`. `graph.json` isn't changed. To get
+a full verdict by the current rules, move the directory back, or run the
+design again in a new one.
+
 | Symptom | Interpretation and next step |
 |---|---|
 | Exit 0, no GDS | Look for `--explore`, a flow ending before signoff or a platform without decks. Check the selected ancestry in `graph.json` and the [PDK limits](limits.md). |

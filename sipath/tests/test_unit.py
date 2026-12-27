@@ -6648,6 +6648,70 @@ class Verdict(unittest.TestCase):
                 self.assertEqual((checks["equivalence"]["status"], checks["drc"]["status"]), (expected, "passed"))
                 self.assertEqual(graph.read_bytes(), saved)
 
+    def test_report_command_shows_the_recorded_verdict_beside_another_one(self):
+        """A run from before a rule keeps the verdict it recorded, next to the one its files get now (#465)."""
+        import subprocess
+        from pathlib import Path
+        from sipath import verdict
+        with tempfile.TemporaryDirectory() as td:
+            def refresh(recorded):
+                g = self.chain(td, {"result": "equivalent for 10 cycles from reset"}, self.signoff(td, "full"))
+                g["provenance"] = {"sipath": {"version": "0.1.0", "commit": "0123456789ab"}}
+                g["attempts"][-1]["outputs"]["gds"] = os.path.join(td, "top.gds")  # no digest was recorded for it
+                g["verification"] = verdict.verify(g) if recorded == "own" else recorded
+                graph = Path(td, "graph.json")
+                _write_json(graph, g)
+                saved = graph.read_bytes()
+                p = subprocess.run([sys.executable, "-m", "sipath", "report", td], check=True, capture_output=True,
+                                   text=True)
+                self.assertEqual(graph.read_bytes(), saved)
+                self.assertEqual(p.stdout.splitlines(), [os.path.join(td, n) for n in ("report.md", "report.html")])
+                return Path(td, "report.md").read_text(), _read_json(os.path.join(td, "metrics.json")), p.stderr
+
+            md, metrics, note = refresh("own")
+            self.assertIn("## Verification: INCONCLUSIVE (execution completed)", md)
+            told = "recorded PASSED (execution completed) with SiPath 0123456789ab"
+            self.assertIn(told, md)
+            self.assertIn(told, note)
+            self.assertIn(told, Path(td, "report.html").read_text())
+            self.assertIn("- artifact integrity (signoff.0): not checked, now inconclusive (no recorded artifact "
+                          "digests)", md)
+            self.assertNotIn("- drc:", md)  # the same in both
+            self.assertEqual((metrics["flow__verification__status"], metrics["flow__verification__recorded__status"]),
+                             ("inconclusive", "passed"))
+
+            same = {"execution": "completed", "verification": "inconclusive", "checks": {}}
+            md, metrics, note = refresh(same)  # nothing to tell apart
+            self.assertNotIn("recorded INCONCLUSIVE", md)
+            self.assertEqual((metrics["flow__verification__recorded__status"], note), ("inconclusive", ""))
+
+            for missing in (None, "passed", {}):  # a run from before verdicts, or a damaged record
+                md, metrics, note = refresh(missing)
+                self.assertIn("No verdict was recorded", md)
+                self.assertNotIn("flow__verification__recorded__status", metrics)
+                self.assertEqual(note, "")
+
+    def test_what_changed_groups_checks_and_names_the_ones_that_went(self):
+        from sipath import verdict
+        def check(status, detail=""):
+            return {"status": status, "required": True, "attempt": "a.0", "detail": detail}
+        was = {"execution": "completed", "verification": "passed", "omitted": ["lvs (skipped)"],
+               "checks": {"drc": check("passed"), "setup": check("passed"), "hold": check("passed"), "old": check("passed")}}
+        now = {"execution": "failed", "verification": "failed", "omitted": ["lvs (skipped)", "drv (skipped)"],
+               "checks": {"drc": check("passed", "other words"), "setup": check("failed", "slow"),
+                          "hold": check("failed", "slow")}}
+        self.assertEqual(verdict.changes(was, now),
+                         ["execution: completed, now failed", "setup, hold: passed, now failed (slow)",
+                          "old: passed, now not checked", "not checked now: drv (skipped)"])
+        self.assertEqual(verdict.changes(was, was), [])
+        self.assertFalse(verdict.differs(was, was))
+        self.assertTrue(verdict.differs({**was, "execution": "failed"}, was))  # the same checks, but it stopped
+        many = {"checks": {f"integrity ({i})": check("inconclusive") for i in range(11)}, "execution": "completed",
+                "omitted": ["lvs (skipped)"]}
+        self.assertEqual(verdict.changes({**was, "checks": {}}, many),
+                         ["integrity (0) and 10 more: not checked, now inconclusive"])
+        self.assertEqual(verdict.changes({"verification": "passed"}, now), [])  # a record without its checks: unknown
+
     def test_graph_report_and_metrics_carry_it(self):
         from sipath import report
         with tempfile.TemporaryDirectory() as td:
@@ -6660,6 +6724,8 @@ class Verdict(unittest.TestCase):
                 self.assertIn("## Verification: COMPLETED (execution completed)", fh.read())
             m = report.metrics2(g)
             self.assertEqual((m["flow__verification__status"], m["flow__execution__status"]), ("completed", "completed"))
+            with open(os.path.join(td, "report.md")) as fh:  # a run's own report has nothing to compare
+                self.assertNotIn("recorded", fh.read())
 
 
 class Doctor(unittest.TestCase):
