@@ -4,8 +4,9 @@
 
 The notebook runs in Google Colab (the locked ORFS image's tools unpacked by
 ``sipath install-tools``, no Docker) and in GitHub Codespaces or any Linux
-machine with Docker (the locked images, as the CI runs them). Edit the cells
-here, not in the notebook; a unit test checks that the two agree.
+machine with Docker (the locked SiPath tools image). The nightly CI runs its
+first part both ways. Edit the cells here, not in the notebook; a unit test
+checks that the two agree.
 """
 from __future__ import annotations
 
@@ -55,8 +56,8 @@ small designs.
   a few times longer than on a workstation. The OpenFrame precheck (recipe 8)
   needs Docker and is skipped.
 - **GitHub Codespaces** (the second badge) or any Linux machine with Docker:
-  the setup pulls the locked images; everything runs, the precheck included
-  once its image is built.
+  the setup pulls the locked SiPath tools image, which holds every tool the
+  recipes run, the precheck included.
 
 Run the setup cells first, then any recipe; recipes 9 to 14 reuse the run of
 recipe 1. Each run writes to `runs/<name>`; `report.html` in a run directory
@@ -89,20 +90,24 @@ subprocess.run([sys.executable, "-m", "pip", "install", "-q", "-e", ".", "ciel",
 print("SiPath in", os.getcwd())
 """)
 code("""
-# Tools. With Docker: the locked images (as the CI). Without (Colab): the locked ORFS image's
-# OpenROAD, Yosys and KLayout, downloaded and unpacked by `sipath install-tools` (1.6 GB download, 4 GB on disk).
-import json
+# Tools. With Docker: the image SiPath runs use (they never pull it themselves). Without (Colab): the locked ORFS
+# image's OpenROAD, Yosys and KLayout, downloaded and unpacked by `sipath install-tools` (1.6 GB download, 4 GB on disk).
+from sipath.config import Config
+from sipath.tools.openroad.session import find_openroad
 DOCKER = (shutil.which("docker") is not None and not os.environ.get("SIPATH_TUTORIAL_NATIVE")  # CI: the native path
           and subprocess.run(["docker", "info"], capture_output=True).returncode == 0)
 if DOCKER:
-    ref = json.load(open("sipath/toolchain.json"))["images"]["orfs"]["ref"]
-    !docker pull -q --platform linux/amd64 {ref}
+    cfg = Config.load()
+    !docker pull -q --platform {cfg.platform} {cfg.image}
 else:
     !python3 -m sipath install-tools
     root = os.path.expanduser("~/.cache/sipath/orfs-root")
     os.environ["PATH"] = f"{root}/sipath-bin:" + os.environ["PATH"]
     os.environ["SIPATH_PLATFORMS"] = f"{root}/OpenROAD-flow-scripts/flow/platforms"
-print("runtime:", "docker" if DOCKER else "native (unpacked image)")
+runner = find_openroad()  # the one every run below finds
+if runner is None:
+    raise RuntimeError("SiPath finds no OpenROAD: did the download above fail?")
+print("runtime:", runner.kind, runner.image if runner.kind == "docker" else runner.binary)
 """)
 code("""
 # The Sky130 PDK through ciel (about 1 GB); retried, since a large download can time out
@@ -292,20 +297,12 @@ code("""
 
 recipe(8, "An OpenFrame chip, prechecked, with its seal ring", "8-an-openframe-chip-prechecked-with-its-seal-ring", """
 A template writes a project for ChipFoundry's OpenFrame; the harness makes the
-design the frame's wrapper. ChipFoundry's precheck runs in its own image, so it
-needs Docker (Codespaces): build the image once (several minutes), then run.
+design the frame's wrapper. ChipFoundry's precheck runs in the SiPath tools
+image, so it needs Docker (Codespaces); without it the flow leaves it out.
 """)
 code("""
 !python3 -m sipath new runs/myproj --template openframe --set inputs=8 --set outputs=6 --force
 !ls runs/myproj
-""")
-code("""
-# Docker only (Codespaces): the Magic image, then the precheck image on it
-if DOCKER:
-    !docker build -q --platform linux/amd64 -t sipath/orfs-magic:8.3.685 docker/magic
-    !docker build -q --platform linux/amd64 -t sipath/precheck:1.3.7 docker/precheck
-else:
-    print("no Docker here: the precheck is skipped")
 """)
 code("""
 # optional, long: openframe_gcd8 to signoff, the precheck (with Docker) and the frame with its seal ring
@@ -514,9 +511,8 @@ recipe(17, "Route-aware search: an OpenFrame wrapper and a reusable macro",
 Two complete examples keep the best two placements plus the baseline through
 routing and extraction, choose by extracted setup slack, then sign off the
 winner. The GCD8 example exports reusable macro views; the OpenFrame example
-requires cf-precheck and integrates the wrapper with a seal ring. These are
-optional, longer runs with no measured PPA claims yet. Configure the Magic
-and precheck images as in recipe 8 before running OpenFrame.
+requires cf-precheck, so Docker (recipe 8), and integrates the wrapper with a
+seal ring. These are optional, longer runs with no measured PPA claims yet.
 """)
 code("""
 # optional: an 8-bit GCD macro, routed branches, signoff and reusable views

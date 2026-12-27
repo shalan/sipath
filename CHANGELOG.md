@@ -9,6 +9,10 @@ development snapshots. The dates below refer to merges on `main`.
 The following changes are recorded by commit until a tagged release
 includes them.
 
+- **Tutorial with Docker** — In Codespaces, or locally with Docker, the
+  notebook downloaded another image than the runs use, so its first recipe
+  found no OpenROAD. It now pulls the SiPath tools image, which also holds
+  the OpenFrame precheck.
 - **Several tuning trials at once** — `sipath tune ... --workers 4` measures up
   to four trials at once on one machine, over MCP with `workers`. They divide
   the cores and memory, and the study's result is the same as one at a time. A

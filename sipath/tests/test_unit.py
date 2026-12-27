@@ -860,6 +860,68 @@ class TutorialNotebook(unittest.TestCase):
             for m in re.finditer(r'derive\("(\w+)"', src):
                 self.assertTrue(os.path.isfile(os.path.join(self.ROOT, "sipath", "examples", m.group(1) + ".yaml")), m.group(0))
 
+    def run_tools_cell(self, arch, pull=0, **environ):
+        """The notebook's tools cell on a machine of ``arch`` whose Docker holds only what the cell pulls (``pull``:
+        the exit code of docker pull). Returns the docker pull commands and what the cell printed."""
+        import contextlib
+        import io
+        import subprocess
+        from unittest import mock
+        src = next(s for k, s in self.nb.CELLS if k == "code" and s.startswith("# Tools."))
+        src = re.sub(r"^( *)!(.*)$", r'\1run(f"""\2""".split())', src, flags=re.M)  # as IPython runs a `!` line
+        pulls, held, unpacked, out = [], set(), [], io.StringIO()
+
+        def run(cmd, **kw):
+            code = 0
+            if cmd[:2] == ["docker", "pull"]:
+                pulls.append(cmd)
+                code = pull
+                held.update(cmd[-1:] if not pull else [])
+            elif cmd[:3] == ["docker", "image", "inspect"]:
+                code = int(cmd[-1] not in held)
+            elif cmd == "python3 -m sipath install-tools".split():
+                unpacked.append(True)
+            elif cmd != ["docker", "info"]:
+                self.fail(f"unexpected command {cmd}")
+            return subprocess.CompletedProcess(cmd, code, "", "")
+
+        def which(name, *a, **k):
+            tools = os.environ["PATH"].split(os.pathsep)[0]
+            return {"docker": "/bin/docker", "openroad": f"{tools}/openroad" if unpacked else None}.get(name)
+        env = {k: v for k, v in os.environ.items() if not k.startswith("SIPATH_")}
+        with tempfile.TemporaryDirectory() as td, contextlib.redirect_stdout(out), \
+                mock.patch.dict(os.environ, {**env, "SIPATH_TOOLS_ROOT": td, **environ}, clear=True), \
+                mock.patch("platform.machine", return_value=arch), mock.patch.object(subprocess, "run", run), \
+                mock.patch.object(shutil, "which", which):
+            exec(compile(src, "tools cell", "exec"), {"os": os, "shutil": shutil, "subprocess": subprocess, "run": run})
+        return pulls, out.getvalue()
+
+    def test_docker_setup_pulls_the_image_the_runs_use(self):
+        """A run takes only an image that is already there, so pulling another one leaves it without OpenROAD (#465)."""
+        from sipath import toolchain
+        qualified = toolchain.lock()["images"]["sipath"]["qualified"]
+        for arch, name in (("x86_64", "amd64"), ("aarch64", "arm64")):
+            with self.subTest(arch=arch):
+                pulls, out = self.run_tools_cell(arch)
+                self.assertEqual([c[-1] for c in pulls], [qualified[name]["image"]])
+                self.assertIn(f"linux/{name}", pulls[0])
+                self.assertIn("runtime: docker", out)
+
+    def test_setup_without_docker_unpacks_the_tools(self):
+        pulls, out = self.run_tools_cell("x86_64", SIPATH_TUTORIAL_NATIVE="1")
+        self.assertEqual(pulls, [])
+        self.assertRegex(out, "runtime: native .*/sipath-bin/openroad")
+
+    def test_setup_without_openroad_stops_at_its_own_cell(self):
+        with self.assertRaisesRegex(RuntimeError, "OpenROAD"):
+            self.run_tools_cell("x86_64", pull=1)
+
+    def test_nightly_runs_the_tutorial_on_both_runtimes(self):
+        import yaml
+        with open(os.path.join(self.ROOT, ".github", "workflows", "live.yml")) as f:
+            job = yaml.safe_load(f)["jobs"]["tutorial"]
+        self.assertCountEqual(job["strategy"]["matrix"]["runtime"], ["native", "docker"])
+
 
 class TutorialSmoke(unittest.TestCase):
     """notebooks/smoke.py: any `!` command that fails fails its cell; a retry the notebook means (a subprocess
