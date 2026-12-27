@@ -394,7 +394,11 @@ def _comparison_directory(path, header, resume):
     if not resume:
         if not starting:
             raise FileExistsError(f"comparison directory already exists: {root}")
-        folder.mkdir(parents=True)
+        try:
+            folder.mkdir(parents=True)
+        except FileExistsError:
+            raise FileExistsError(f"{folder} holds an unfinished start of this comparison: "
+                                  "pass resume=True to finish it") from None
     elif (not folder.is_dir() or folder.is_symlink() or path.is_symlink()
           or not starting and not path.is_file()):
         raise ValueError("resume needs the original comparison.json or matching unfinished startup")

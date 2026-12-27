@@ -398,6 +398,8 @@ END NETS"""
                             self.assertRaises(stop):
                         feedback.compare(flow, route, dest)
                     self.assertFalse(dest.exists())
+                    with self.assertRaisesRegex(FileExistsError, "resume=True"):
+                        feedback.compare(flow, route, dest)
                     stage, = root.glob(".sipath-start-*")
                     # A killed writer may leave an unpublished file. Refuse unrelated files.
                     (stage / (feedback.SNAPSHOT_TEMP_PREFIX + "partial")).write_bytes(b"{")
