@@ -11,7 +11,7 @@ from .report import section
 METRICS = ("power_activity_total_w", "power_activity_internal_w", "power_activity_switching_w",
            "power_activity_leakage_w", "power_activity_annotated_pins", "power_peak_w",
            "power_peak_cycle", "power_peak_time_ns", "power_profile_cycles", "power_base_w",
-           "power_glitch_w", "power_glitch_ratio")
+           "power_glitch_w", "power_glitch_ratio", "power_activity_coverage")
 
 
 def power_analysis_done(metrics):

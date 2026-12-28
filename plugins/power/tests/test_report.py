@@ -24,7 +24,7 @@ class ReportTest(unittest.TestCase):
                           "vcd_scope": "tb.dut", "period_ns": 10, "corner": "tt", "warnings": [],
                           "average": p, "peak": {}, "cycles": [], "glitch": {}, "scopes": [],
                           "coverage": {"annotated_pins": 5, "fraction": 1, "unannotated_pins": 0},
-                          "peak_budget_w": None, "tool_versions": {}}
+                          "peak_budget_w": None, "min_coverage": 1.0, "tool_versions": {}}
                 if peak:
                     summarize(result, p, p, [p], [p])
                 check(result)

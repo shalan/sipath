@@ -38,11 +38,18 @@ def summarize(result, base, repeat, totals, glitches):
 
 def check(result):
     warnings = result["warnings"]
-    if not result["coverage"]["annotated_pins"]:
+    coverage = result["coverage"]
+    minimum = result["min_coverage"]
+    if not coverage["annotated_pins"]:
         warnings.append("No pins annotated. Check the VCD scope and netlist mapping.")
+    elif coverage["fraction"] < minimum:
+        warnings.append(f"Pin coverage {coverage['fraction']:.3%} is below the minimum of {minimum:.3%}.")
     status = "inconclusive" if warnings else "passed"
     budget = result["peak_budget_w"]
-    if budget is not None and result["peak"]["total_w"] > budget:
+    if budget is not None and not result["peak"]:
+        warnings.append("Peak budget was not evaluated because the sweep was skipped.")
+        status = "inconclusive"
+    elif budget is not None and coverage["fraction"] >= minimum and result["peak"]["total_w"] > budget:
         warnings.append(f"Peak exceeds the configured budget of {budget:g} W.")
         status = "failed"
     result["status"] = status
@@ -52,6 +59,7 @@ def check(result):
 def metrics(result):
     out = {"power_activity_" + k: v for k, v in result["average"].items()}
     out["power_activity_annotated_pins"] = result["coverage"]["annotated_pins"]
+    out["power_activity_coverage"] = result["coverage"]["fraction"]
     if peak := result["peak"]:
         out.update(power_peak_w=peak["total_w"], power_peak_cycle=peak["cycle"],
                    power_peak_time_ns=peak["time_ns"], power_profile_cycles=len(result["cycles"]),

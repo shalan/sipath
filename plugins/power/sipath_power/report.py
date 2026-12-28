@@ -51,8 +51,9 @@ def markdown(r, files, root):
              f"Simulation {r['sim_top']}, DUT {r['vcd_scope']}. Check **{r['status']}**."),
              ("These estimates describe the supplied stimulus on the extracted layout. "
              "Unannotated pins can use propagated or default activity."),
-             (f"SAIF covers {cov['annotated_pins']} pins ({cov['fraction']:.1%}). "
-             f"{cov['unannotated_pins']} pins are unannotated."),
+             (f"Driver-mapped SAIF covers {cov['annotated_pins']} pins ({cov['fraction']:.2%}). "
+              f"{cov['unannotated_pins']} pins are unannotated. "
+              f"Minimum required coverage is {r.get('min_coverage', 0):.2%}."),
              "", "| Average (µW) | Internal | Switching | Leakage | Total |", "|---|---|---|---|---|"]
     for name, power in [("DUT", r["average"]), *((s["name"], s["average"]) for s in r["scopes"])]:
         lines.append("| " + name + " | " + " | ".join(f"{power[k]*1e6:.5g}"
@@ -75,13 +76,13 @@ def markdown(r, files, root):
 
 def publish(directory, result, stimulus):
     files = {"JSON": "power_result.json", "Average CSV": "power_average.csv", "OpenSTA": "power_raw.rpt",
-             "Annotation": "power_annotation.rpt"}
+             "Annotation": "power_annotation.rpt", "Layout SAIF": "power_layout.saif"}
     if result["cycles"]:
         files.update({"Cycles CSV": "power_cycles.csv", "Plot": "power_cycles.svg"})
         (directory / files["Plot"]).write_text(plot(result["cycles"]))
     files = {name: str(directory / path) for name, path in files.items()}
     files.update({"Activity": stimulus["power_activity"], "VCD": stimulus["power_vcd"],
-                  "SAIF": stimulus["power_saif"]})
+                  "Simulation SAIF": stimulus["power_saif"]})
     path = directory / "power_report.md"
     path.write_text("# Simulation-based power\n\n" + markdown(result, files, directory) + "\n")
     return {**files, "Markdown": str(path)}

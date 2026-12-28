@@ -31,6 +31,15 @@ class ConfigTest(unittest.TestCase):
     def cfg(self):
         return resolve(self.design, self.pdk)
 
+    def test_minimum_coverage(self):
+        self.assertEqual(self.cfg().min_coverage, 1.0)
+        self.options["min_coverage"] = 0.98
+        self.assertEqual(self.cfg().min_coverage, 0.98)
+        for value in [0, -1, 1.01, float("nan"), float("inf"), False]:
+            self.options["min_coverage"] = value
+            with self.assertRaisesRegex(ValueError, "min_coverage"):
+                self.cfg()
+
     def test_entry_points_without_explicit_import(self):
         data = json.loads(subprocess.check_output([sys.executable, "-m", "sipath", "plugins"], text=True))
         self.assertTrue({"power_profile", "power_activity"} <= set(data["steps"]))

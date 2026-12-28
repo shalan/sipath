@@ -7,6 +7,7 @@ from pathlib import Path
 from sipath.fingerprint import file_hash
 
 from .activity import convert
+from .annotation import project, projection
 from .config import enabled_modes, resolve
 from .openroad import annotations, load_extraction, measure
 from .report import publish
@@ -59,22 +60,26 @@ def power_profile(ctx):
         raise ValueError("cannot evaluate peak_budget_w with an average-only profile")
     extraction = load_extraction(ctx, cfg)
     directory = Path(ctx.dir)
+    saif = directory / "power_layout.saif"
+    mapping = projection(ctx, files["power_saif"])
+    project(files["power_saif"], saif, mapping)
     info = manifest["window"]
     warnings = list(info["warnings"])
     versions = dict(manifest["tool_versions"])
     versions["openroad"] = ctx.session.value("ord::openroad_version", timeout=cfg.timeout_s).strip()
     result = {"schema_version": 1, "design": cfg.top, "corner": cfg.corner, "clock": cfg.clock,
-              "pdk": ctx.pdk.name, "modes": list(modes),
+              "pdk": ctx.pdk.name, "modes": list(modes), "min_coverage": cfg.min_coverage,
               "sim_top": cfg.sim_top, "vcd_scope": cfg.vcd_scope, "period_ns": cfg.period_ns,
               "tool_versions": versions, "image_digest": cfg.image,
               "extraction": extraction, "window": info, "peak_budget_w": cfg.peak_budget_w,
               "peak": {}, "cycles": [], "glitch": {}, "warnings": warnings}
     with (directory / "power_raw.rpt").open("w") as raw:
-        average, count = measure(ctx, cfg, Path(files["power_saif"]), "average", info["end_ticks"], raw)
+        average, count = measure(ctx, cfg, saif, "average", info["end_ticks"], raw)
         coverage, scopes = annotations(ctx, cfg, average, raw)
         result.update(average=average, coverage=coverage, scopes=scopes)
-        if coverage["annotated_pins"] != count:
-            warnings.append("SAIF input and OpenSTA annotated pin counts differ.")
+        coverage["mapped_pins"] = len(mapping)
+        if coverage["annotated_pins"] != count or count != len(mapping):
+            warnings.append("Mapped and OpenSTA annotated pin counts differ.")
 
         def sample(path, tag, duration):
             watts, n = measure(ctx, cfg, path, tag, duration, raw)
@@ -82,16 +87,19 @@ def power_profile(ctx):
                 raise ValueError(f"{tag} annotates {n} pins, expected {count}. Check the SAIF mapping.")
             return watts
 
-        if "peak" in modes:
+        if "peak" in modes and coverage["fraction"] >= cfg.min_coverage and mapping:
             empty = directory / "base.saif"
-            zero_activity(Path(files["power_saif"]), empty)
+            zero_activity(saif, empty)
             ctx.outputs["power_base_saif"] = str(empty)
             base = sample(empty, "base", info["end_ticks"])
 
             def sweep(mode):
                 paths = convert(ctx, cfg, files["power_window"], mode, info["cycles"])
-                return [sample(path, f"{mode} cycle {i}", info["ticks_per_cycle"])
-                        for i, path in enumerate(paths)]
+                readings = []
+                for i, path in enumerate(paths):
+                    project(path, path, mapping)
+                    readings.append(sample(path, f"{mode} cycle {i}", info["ticks_per_cycle"]))
+                return readings
 
             totals = sweep("peak")
             glitches = sweep("glitch") if "glitch" in modes else []

@@ -12,7 +12,19 @@ def power(value):
 class ResultsTest(unittest.TestCase):
     def setUp(self):
         self.r = {"warnings": [], "average": power(7), "period_ns": 10,
-                  "coverage": {"annotated_pins": 10}, "peak_budget_w": None}
+                  "coverage": {"annotated_pins": 10, "fraction": 1.0}, "min_coverage": 1,
+                  "peak_budget_w": None}
+
+    def test_minimum_coverage_and_budget(self):
+        self.r.update(peak_budget_w=480e-6, peak={"total_w": 470.40e-6})
+        self.r["coverage"].update(annotated_pins=1, fraction=1/721)
+        self.assertEqual(check(self.r), "inconclusive")
+        self.assertIn("below", self.r["warnings"][-1])
+        self.r.update(min_coverage=0.95, warnings=[])
+        self.r["coverage"].update(annotated_pins=95, fraction=0.95)
+        self.assertEqual(check(self.r), "passed")
+        self.r["peak"]["total_w"] = 503.44e-6
+        self.assertEqual(check(self.r), "failed")
 
     def test_real_format_and_invalid_reports(self):
         text = "Sequential 1 2 3 6\nTotal 2.0e-4 1.0e-4 4.0e-9 3.00004e-4 100.0%\n"

@@ -30,6 +30,7 @@ FIELDS = {
     "corner": F("str", "Active SiPath timing corner, default typical"),
     "allow_partial": F("bool", "Allow a trailing incomplete cycle to be discarded"),
     "peak_budget_w": F("number", "Optional upper bound on cycle power in watts"),
+    "min_coverage": F("number", "Minimum fraction of annotated layout pins, default 1.0"),
     "scopes": F("list[object]", "Named average-power scopes", fields={
         "name": F("str", "Report name", required=True),
         "vcd_scope": F("str", "Exact VCD scope", required=True),
@@ -88,6 +89,7 @@ class Config:
     liberty: str
     allow_partial: bool
     peak_budget_w: float | None
+    min_coverage: float
     scopes: tuple[dict, ...]
 
 
@@ -132,6 +134,9 @@ def resolve(design, pdk):
     if corner not in corners:
         raise ValueError(f"select an active power corner from {list(corners)}")
     modes = enabled_modes(o.get("modes", ["average"]))
+    minimum = _positive(o.get("min_coverage", 1.0), "min_coverage")
+    if minimum > 1:
+        raise ValueError("extensions.power.min_coverage must be a fraction in (0, 1]")
     budget = o.get("peak_budget_w")
     if budget is not None:
         _positive(budget, "peak_budget_w")
@@ -152,4 +157,4 @@ def resolve(design, pdk):
     return Config(design.top, o["sim_top"], scope, testbench, sources, image_file, image, clock, period,
                   modes, _positive(o.get("max_cycles", 1000), "max_cycles"),
                   _positive(o.get("timeout_s", 300), "timeout_s"), corner, corners[corner],
-                  o.get("allow_partial", False), budget, tuple(scopes))
+                  o.get("allow_partial", False), budget, minimum, tuple(scopes))

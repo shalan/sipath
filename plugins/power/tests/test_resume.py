@@ -19,6 +19,10 @@ from sipath.tools.openroad.session import FakeSession, Result
 
 class Session(FakeSession):
     def run(self, script, check=True, timeout=None):
+        if script.startswith("write_verilog "):
+            Path(script.split(" ", 1)[1].strip("{}")).write_text(
+                "module dut (a, b, c, d); input a; output b, c, d; "
+                "assign b = a; assign c = a; assign d = a; endmodule\n")
         if "read_saif " in script:
             return Result(0, "", "Annotated 4 pin activities.\nTotal 0.1 0.2 0.3 0.6\n")
         if script.startswith("report_activity_annotation"):
@@ -74,7 +78,8 @@ class ResumeTest(unittest.TestCase):
         path = Path(argv[argv.index("--output") + 1])
 
         def emit(file, ticks):
-            file.write_text(f"(DURATION {ticks})\n(INSTANCE dut\n(a (T0 1) (T1 1) (TC 1)))\n")
+            file.write_text(f"(SAIFILE\n(DURATION {ticks})\n(INSTANCE dut\n(NET\n"
+                            "(a (T0 1) (T1 1) (TX 0) (TZ 0) (TC 1) (IG 0))\n)\n)\n)\n")
         if "--per-clock-cycle" in argv:
             for i in range(4):
                 emit(path / f"{i}.saif", 10000)
