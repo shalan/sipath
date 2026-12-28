@@ -467,6 +467,7 @@ and Bambu CRC8, or [try one of 17 recipes](docs/examples.md).
 | Plugin | What it adds |
 |---|---|
 | [SiFT](https://github.com/shalan/sift-dft) | Scan, ATPG, routed pattern replay and the `openframe_sift` starter |
+| [SASIC](https://github.com/shalan/SASIC) | Structured-ASIC fabrics on SKY130: a design placed, clocked, repaired and routed on cells that are already there |
 | [Bambu](plugins/bambu/README.md) | C-to-RTL synthesis with a CRC-8 example |
 | [FABulous](plugins/fabulous/README.md) | Hardened eFPGA tiles, fabric assembly and grid checks |
 | [Optuna](plugins/optuna/README.md) | Seeded parameter tuning with feedback from measured trials |

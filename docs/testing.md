@@ -132,6 +132,9 @@ Netgen LVS, for the same source commit and child digest on each platform.
   three in-tree plugins. SiFT,
   the design-for-test plugin, is tested in its own repository
   ([shalan/sift-dft](https://github.com/shalan/sift-dft)), against sipath's main.
+  So is SASIC, the structured-ASIC plugin
+  ([shalan/SASIC](https://github.com/shalan/SASIC)), on its pull requests and
+  every night.
 - **`plugin-live`** runs nightly and on manual dispatch. Separate jobs install
   Bambu and FABulous from distributions and run their physical suites outside
   the checkout with SKY130A and the locked AMD64 image. Skipped or empty suites
