@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import re
 
+from .tools.openroad.ops import route as route_ops
 from .tools.openroad.tcl import q, qlist
 
 
@@ -188,7 +189,7 @@ def freeze_nets(session, nets: list[str], def_path: str) -> dict[str, int]:
     for n in nets:
         if session.value(f"expr {{[[::flow_net {q(n)}] getWire] ne \"NULL\"}}") != "1":
             raise RuntimeError(f"analog net {n} was not routed")
-    session.run(f"write_def {q(def_path)}")
+    route_ops.write_def(session, def_path)
     with open(def_path) as f:
         text = f.read()
     counts = {}
@@ -230,7 +231,7 @@ def thaw_nets(session, nets: list[str], def_path: str, check_def: str) -> dict[s
                     "$net clearSpecial")
         session.run(wires.encoder_tcl(n, saved[n], vias))
         session.run(f"set_dont_touch [get_nets {q(n)}]")
-    session.run(f"write_def {q(check_def)}")
+    route_ops.write_def(session, check_def)
     with open(check_def) as f:
         now = wires.parse_def_paths(f.read())
     out = {}

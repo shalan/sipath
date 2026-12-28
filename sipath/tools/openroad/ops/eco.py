@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from .. import tcl
 from ..tcl import q, qlist, tcl_parse, tcl_words
-from .route import grt_options
+from .route import grt_options, run_detailed_route
 
 LOCATIONS_TCL = """
 set out {}
@@ -111,13 +111,13 @@ def remove_fillers(s):
 
 def route_all_digital(s, drc: str, iters: int, options=None):
     """Global and detailed route of every digital net (tcl.route_digital); the result carries the transcript."""
-    return s.run(tcl.route_digital(drc, iters, flags=grt_options(options or {})))
+    return run_detailed_route(s, tcl.route_digital(drc, iters, flags=grt_options(options or {})), drc)
 
 
 def route_nets(s, nets, drc: str, iters: int, options=None):
     """Route only ``nets`` (tcl.route_subset); the result carries the transcript."""
     flags = grt_options(options) if options else ""
-    return s.run(tcl.route_subset(sorted(nets), drc, iters, flags=flags))
+    return run_detailed_route(s, tcl.route_subset(sorted(nets), drc, iters, flags=flags), drc)
 
 
 def unwired_digital(s) -> list:

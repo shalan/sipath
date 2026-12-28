@@ -12,6 +12,7 @@ scheduler graph without a binary; it never produces a design.
 from __future__ import annotations
 
 import base64
+import contextlib
 import os
 import queue
 import re
@@ -42,6 +43,10 @@ class TclError(RuntimeError):
 
 class SessionDied(RuntimeError):
     pass
+
+
+class ResultsNotWritten(SessionDied):
+    """The process still ran, but could not write a command's result files: the disk's fault, never the layout's."""
 
 
 @dataclass
@@ -468,7 +473,9 @@ class OpenRoadSession(Session):
 
     def _read(self):
         for line in self.proc.stdout:
-            self.log.write(line)
+            # A full disk loses log lines. Ending this thread would leave run() waiting until its timeout.
+            with contextlib.suppress(OSError):
+                self.log.write(line)
             self.lines.put(line)
         self.lines.put(None)
 
@@ -523,7 +530,7 @@ class OpenRoadSession(Session):
                 rc = int(parts[2])
                 if rc == 9:  # the process could not write its result files
                     why = next((ln[len(_WERR):].strip() for ln in reversed(out) if ln.startswith(_WERR)), "")
-                    raise SessionDied(f"openroad cannot write result files in {self.workdir}: {why}")
+                    raise ResultsNotWritten(f"openroad cannot write result files in {self.workdir}: {why}")
                 if int(parts[3]) != len(script):
                     raise SessionDied(f"script corrupted in transit ({parts[3]} != {len(script)} chars)")
                 with open(res_path, encoding="utf-8", errors="replace") as f:

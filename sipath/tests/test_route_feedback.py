@@ -392,6 +392,45 @@ END NETS"""
             self.assertNotIn("lost_sessions", result["trials"][0])
             self.assertEqual(result["winner"], "gentle")
 
+    def test_result_files_that_cannot_be_written(self):
+        """The process still ran: a full disk is never held against the layout, however long it lasts."""
+        from sipath.tools.openroad.session import ResultsNotWritten
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            flow, route, operations = self._example(root)
+            self.addCleanup(flow.close)
+            start, dest = flow.session_factory, root / "comparison"
+
+            def full(folder):
+                session = start(folder)
+                if "gentle" in Path(folder).parts and Path(folder).parent.name == "route_digital":
+                    session.value = Mock(side_effect=ResultsNotWritten("cannot write result files: no space left"))
+                return session
+
+            with operations:
+                for i in range(feedback.LOSSES + 1):
+                    with patch.object(flow, "session_factory", full), \
+                            self.assertRaisesRegex(feedback.StepFailed, "no space left"):
+                        feedback.compare(flow, route, dest, resume=bool(i))
+                    report = json.loads((dest / "comparison.json").read_text())
+                    self.assertEqual(report["status"], "interrupted")
+                    self.assertNotIn("lost_sessions", report["trials"][-1])
+                self.assertEqual(feedback.compare(flow, route, dest, resume=True)["winner"], "gentle")
+
+    def test_log_that_cannot_be_written(self):
+        """run() waits for the reader. If a full disk ended it, a run would stop only at command_timeout."""
+        import errno
+        import queue
+        from sipath.tools.openroad.session import OpenRoadSession
+
+        session = OpenRoadSession.__new__(OpenRoadSession)
+        session.lines, session.log, session.proc = queue.Queue(), Mock(), Mock(stdout=["a\n", "b\n"])
+        session.log.write.side_effect = [OSError(errno.ENOSPC, "No space left on device"), None]
+        session._read()
+        self.assertEqual([session.lines.get_nowait() for _ in range(3)], ["a\n", "b\n", None])
+        self.assertEqual(session.log.write.call_count, 2)  # it goes on once there is room
+
     def test_checkpoint_that_cannot_be_written(self):
         """OpenROAD reports a disk that fills up in write_db as an ordinary Tcl error."""
         from sipath.tools.openroad.session import TclError
@@ -421,6 +460,205 @@ END NETS"""
                     feedback.compare(flow, route, root / "comparison")
                 result = feedback.compare(flow, route, root / "comparison", resume=True)
             self.assertEqual(result["winner"], "gentle")
+
+    def test_drc_report_failure_is_not_a_router_crash_or_rejection(self):
+        from sipath.tools.openroad.session import TclError
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            flow, route, operations = self._example(root)
+            self.addCleanup(flow.close)
+            start = flow.session_factory
+            dest = root / "comparison"
+            original = (root / "source" / "graph.json").read_bytes()
+
+            def blocked(folder):
+                session = start(folder)
+                if "gentle" in Path(folder).parts and Path(folder).parent.name == "route_digital":
+                    path = str(Path(folder) / "drc.rpt")
+                    error = TclError("detailed_route -output_drc " + path, "ODB-0269", "",
+                                     f"[ERROR ODB-0269] Unable to open {path} to write markers")
+                    # Exercise the real operation and scheduler in the last trial.
+                    session.value = lambda *args: feedback.route_ops.detailed_route(
+                        Mock(run=Mock(side_effect=error)), path, 1)
+                return session
+
+            with operations:
+                for i in range(feedback.LOSSES + 1):
+                    with patch.object(flow, "session_factory", blocked), \
+                            self.assertRaisesRegex(feedback.StepFailed, "OSError.*drc.rpt"):
+                        feedback.compare(flow, route, dest, resume=bool(i))
+                    report = json.loads((dest / "comparison.json").read_text())
+                    self.assertEqual(report["status"], "interrupted")
+                    self.assertEqual((report["winner"], report["best_so_far"]), (None, "fixed"))
+                    self.assertEqual([t["status"] for t in report["trials"]], ["completed", "failed", "interrupted"])
+                    self.assertNotIn("lost_sessions", report["trials"][-1])
+                    self.assertIn("ODB-0269", report["trials"][-1]["message"])
+                with patch.object(flow, "fork", side_effect=AssertionError("unexpected new fork")):
+                    result = feedback.compare(flow, route, dest, resume=True)
+                self.assertEqual(result["winner"], "gentle")
+                self.assertEqual(result["winner"], feedback.compare(flow, route, root / "control")["winner"])
+                self.assertEqual(original, (root / "source" / "graph.json").read_bytes())
+
+    def test_distinguish_report_writes_from_design_errors(self):
+        from sipath.tools.openroad.ops import report, route
+        from sipath.tools.openroad.session import Result, TclError
+
+        with tempfile.TemporaryDirectory() as tmp:
+            session = Mock()
+            path = str(Path(tmp) / "out [0].rpt")
+            script = route.global_route_digital(path)
+            for code, call in (("GRT-0116", lambda: route.run_global_route(session, script, path)),
+                               ("DRT-0073", lambda: route.detailed_route(session, path, 2))):
+                # The target in the script, or an unrelated warning, must not turn congestion into I/O.
+                failure = TclError(script, code, "", f"[WARNING] Could not open {path}")
+                session.run.side_effect = failure
+                with self.assertRaises(TclError) as raised:
+                    call()
+                self.assertIs(raised.exception, failure)
+
+            stream_error = "ios_base::clear: unspecified iostream_category error"
+            for message, call in (("ODB-0307", lambda: route.write_guides(session, path)),
+                                  (stream_error, lambda: route.write_def(session, path)),
+                                  ("No space left on device", lambda: route.detailed_route(session, path, 1)),
+                                  (f"Failed to open '{path}.1' for writing", lambda: route.write_def(session, path)),
+                                  (f"cannot write {path}", lambda: route.check_antennas(session, path)),
+                                  (f"couldn't open \"{path}\"", lambda: route.run_global_route(session, script, path))):
+                error = TclError(script, message, "", "")
+                session.run.side_effect = error
+                with self.assertRaises(OSError) as raised:
+                    call()
+                self.assertIn(path, str(raised.exception))
+                self.assertIs(raised.exception.__cause__, error)
+
+            session.run.side_effect = None
+            session.run.return_value = Result(1, "no clock defined", "")
+            self.assertEqual(report.to_file(session, path, "report_clock_skew").rc, 1)
+            session.run.return_value = Result(1, f"cannot open {path} for writing", "")
+            with self.assertRaises(OSError):
+                report.to_file(session, path, "report_clock_skew")
+
+    def test_required_outputs_and_empty_reports(self):
+        from sipath.tools.openroad.ops import report, route
+        from sipath.tools.openroad.session import Result, TclError
+
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "test.rpt"
+            path = str(target)
+            session = Mock()
+            ok = Result(0, "", "")
+            session.run.return_value = ok
+            # No congestion report is required after a successful global route.
+            route.run_global_route(session, "global_route", path)
+            with self.assertRaisesRegex(OSError, "test.rpt"):
+                report.to_file(session, path, "report_checks")
+            with self.assertRaises(OSError):
+                route.check_antennas(session, path)
+            target.write_text("stale")
+            with self.assertRaises(OSError):
+                route.detailed_route(session, path, 1)
+
+            def empty(script):
+                target.write_text("")
+                return ok
+
+            session.run.side_effect = empty
+            self.assertIs(route.detailed_route(session, path, 1), ok)
+            with self.assertRaises(OSError):
+                route.write_def(session, path)
+            with patch.object(route.tcl, "spef_paths", return_value={"tt": path}), \
+                    patch.object(route.tcl, "rcx", return_value="extract; write_spef; read_spef"):
+                session.run.side_effect = TclError("extract", "RCX-0123", "", "")
+                with self.assertRaises(TclError):
+                    route.rcx(session, None, path)
+                read_error = f"cannot read file {path}."
+                session.run.side_effect = TclError("read_spef", read_error, "", "")
+                with self.assertRaises(TclError):
+                    route.rcx(session, None, path)
+                for name in (path, "{" + path + "}"):
+                    log = f'[INFO RCX-0137] Can\'t open file "{name}" to write spef.'
+                    session.run.side_effect = TclError("read_spef", read_error, "", log)
+                    with self.assertRaises(OSError):
+                        route.rcx(session, None, path)
+
+    def test_spef_cut_short_by_a_full_disk(self):
+        """write_spef does not notice. Reading the file back fails, or loads only some of the nets."""
+        from sipath.tools.openroad.ops import route
+        from sipath.tools.openroad.session import Result, TclError
+
+        with tempfile.TemporaryDirectory() as tmp:
+            target, session = Path(tmp) / "r.spef", Mock()
+            whole = '*SPEF "ieee 1481-1999"\n*D_NET *1 0.1\n*CONN\n*END\n'
+            syntax = TclError("read_spef", "STA-1670", "", "")
+
+            def write(text, error=None):
+                def run(script):
+                    target.write_text(text)
+                    if error:
+                        raise error
+                    return Result(0, "", "")
+                session.run.side_effect = run
+
+            with patch.object(route.tcl, "spef_paths", return_value={"tt": str(target)}), \
+                    patch.object(route.tcl, "rcx", return_value="extract; write_spef; read_spef"):
+                for left in ("", whole[:30], whole[:-3], whole[:-5]):
+                    for error in (syntax, None):
+                        write(left, error)
+                        with self.assertRaisesRegex(OSError, "r.spef"):
+                            route.rcx(session, None, str(target))
+                write(whole)
+                route.rcx(session, None, str(target))
+                # A complete file, or an older one that this extraction never reached, is not the disk's fault.
+                write(whole, syntax)
+                with self.assertRaises(TclError):
+                    route.rcx(session, None, str(target))
+                target.write_text(whole[:30])
+                session.run.side_effect = TclError("extract", "RCX-0123", "", "")
+                with self.assertRaises(TclError):
+                    route.rcx(session, None, str(target))
+
+    def test_every_def_of_a_routing_step_reports_a_failed_write(self):
+        """Restoring the wires after extraction, normalizing them and freezing analog nets write a DEF too."""
+        from sipath import analog, wires
+        from sipath.tools.openroad.session import TclError
+
+        with tempfile.TemporaryDirectory() as tmp:
+            before, path = Path(tmp) / "before.def", str(Path(tmp) / "missing" / "check.def")
+            before.write_text(self.DEF)
+
+            def run(script, **options):
+                raise TclError(script, f"Failed to open '{path}.1' for writing", "", "")
+
+            session = Mock(run=run, value=Mock(return_value="1"))
+            for call in (lambda: wires.restore(session, str(before), path), lambda: wires.normalize(session, path),
+                         lambda: analog.freeze_nets(session, ["x"], path)):
+                with self.assertRaisesRegex(OSError, "cannot write output .*check.def"):
+                    call()
+
+    def test_empty_feedback_report_requires_zero_violations(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ctx = Mock(path=lambda name: str(Path(tmp) / name), outputs={})
+            ctx.attempt.id, ctx.attempt.fingerprint = "route.0", "abc"
+            Path(ctx.path("drc.rpt")).touch()
+            Path(ctx.path("feedback.def")).write_text(self.DEF)
+            with patch.object(feedback.db, "dbu", return_value=100), \
+                    patch("sipath.chip._core", return_value=[0, 0, 1000, 1000]), \
+                    patch.object(feedback.route_ops, "write_def"):
+                with self.assertRaisesRegex(OSError, "drc.rpt"):
+                    feedback.record(ctx, 2, 1)
+                marker = "violation type: Short\n\tsrcs: net:a net:b\n\tbbox = (1.00, 1.00) - (2.00, 2.00) on Layer met1\n"
+                for left in (marker[:20], marker + marker[:50], marker + marker[:-1]):  # a full disk cuts it anywhere
+                    Path(ctx.path("drc.rpt")).write_text(left)
+                    with self.assertRaisesRegex(OSError, "incomplete DRC report"):
+                        feedback.record(ctx, 2, 3)
+                Path(ctx.path("drc.rpt")).write_text(marker)
+                with self.assertRaisesRegex(ValueError, "1 boxes for 2 violations"):
+                    feedback.record(ctx, 2, 2)
+                self.assertNotIn("route_feedback", ctx.outputs)
+                feedback.record(ctx, 2, 1)
+                Path(ctx.path("drc.rpt")).write_text("")
+                feedback.record(ctx, 2, 0)
+                self.assertTrue(Path(ctx.outputs["route_feedback"]).is_file())
 
     def test_edit_undone_during_a_trial(self):
         with tempfile.TemporaryDirectory() as tmp:

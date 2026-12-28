@@ -117,15 +117,30 @@ class DigitalRules(unittest.TestCase):
             route_repair(ctx)
         ctx.session.run.assert_not_called()
 
+    def _clean_route(self, ctx):
+        import tempfile
+        from pathlib import Path
+        from sipath.tools.openroad.session import Result
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        ctx.path.side_effect = lambda name: str(Path(work.name) / name)
+
+        def run(script):
+            if "-output_drc " in script:
+                report, = tcl.tcl_words(script.split("-output_drc ", 1)[1])
+                Path(report).touch()
+            return Result(0, "", "Number of violations = 0")
+
+        ctx.session.run.side_effect = run
+
     def test_patch_options_for_subset_and_full_route(self):
         from unittest.mock import patch
         from sipath import eco
         self.d.global_routing = dict(macro_extension=2, congestion_iterations=63, allow_congestion=True)
         for limit, mode in ((4, "incremental"), (0, "full")):
             s = Mock()
-            s.run.return_value.output = "Number of violations = 0"
             ctx = Mock(session=s, design=self.d, pdk=self.pdk, metrics={})
-            ctx.path.side_effect = str
+            self._clean_route(ctx)
             with (patch.object(eco, "_destroy_wires", return_value=1),
                   patch.object(eco, "_wire_signature", return_value={}),
                   patch.object(eco.eco_ops, "unwired_digital", return_value=[]),
@@ -231,8 +246,7 @@ class DigitalRules(unittest.TestCase):
             route.rule_targets(s, d)
         d.global_routing = dict(macro_extension=1, congestion_iterations=37, allow_congestion=True)
         ctx = Mock(session=s, design=d, params={}, metrics={})
-        ctx.path.side_effect = str
-        s.run.return_value.output = "Number of violations = 0"
+        self._clean_route(ctx)
         with patch.object(common.db, "unwired_nets", return_value=[]):
             self.assertEqual(common._recover_unwired(ctx, {}, [("count", 0)], "test"), [])
         self.assertEqual(s.run.call_args_list[-2].args[0], "set_macro_extension 1")

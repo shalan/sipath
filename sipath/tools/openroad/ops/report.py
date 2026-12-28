@@ -4,6 +4,7 @@ from __future__ import annotations
 import contextlib
 
 from ..tcl import q, tcl_parse
+from . import output
 
 # on the corner in __corner; with several corners, also each one's slacks
 PPA_TCL = r"""
@@ -53,10 +54,11 @@ def loop_cuts(s, design):
 
 def to_file(s, path: str, cmd: str):
     """Run an STA report command with its output redirected to ``path``; the result (rc) says if it failed."""
-    return s.run(f"sta::redirect_file_begin {q(path)}\n"
-                 f"set ::__rc [catch {{{cmd}}} ::__msg]\n"
-                 "sta::redirect_file_end\n"
-                 "if {$::__rc} { error $::__msg }", check=False)
+    script = (f"sta::redirect_file_begin {q(path)}\n"
+              f"set ::__rc [catch {{{cmd}}} ::__msg]\n"
+              "sta::redirect_file_end\n"
+              "if {$::__rc} { error $::__msg }")
+    return output.run(s, script, path, check=False)
 
 
 def power(s, corner: str | None = None) -> str:

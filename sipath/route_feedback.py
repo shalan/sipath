@@ -17,7 +17,7 @@ from .report import SNAPSHOT_TEMP_PREFIX, write_snapshot
 from .scheduler import BudgetExceeded, Flow, StepCancelled, StepFailed, artifacts_changed
 from .steps.adapt import _covered, _fitting
 from .tools.openroad.ops import db, route as route_ops
-from .tools.openroad.session import SessionDied
+from .tools.openroad.session import ResultsNotWritten, SessionDied
 
 
 def _vias(lines, dbu):
@@ -99,7 +99,11 @@ def record(ctx, bins, violations):
     path = ctx.path("feedback.def")
     route_ops.write_def(ctx.session, path)
     with open(path) as stream, open(ctx.path("drc.rpt")) as drc:
-        cells = tiles(core, bins, _vias(stream, dbu), _markers(drc.read(), violations))
+        text = drc.read()
+        # The router reports success even if a full disk cut its report short. Each marker ends with its box.
+        if violations and not re.search(r"bbox = .*\n\Z", text):
+            raise OSError(f"empty or incomplete DRC report {drc.name} for {violations} violations")
+        cells = tiles(core, bins, _vias(stream, dbu), _markers(text, violations))
     report = dict(attempt=ctx.attempt.id, fingerprint=ctx.attempt.fingerprint, core_um=core, bins=bins,
                   stage="initial_detailed_route", tiles=cells)
     out = ctx.path("route_feedback.json")
@@ -386,14 +390,14 @@ def _trial(branch, chain, existing, boxes, settings, lost):
         # The scheduler wraps startup errors and process loss in StepFailed, just like a rejected layout.
         # A session may also die inside a step which raises a more informative error from it.
         error = str(exc)
-        died = any(issubclass(t, SessionDied) for t in last.failure_types)
+        died = any(issubclass(t, SessionDied) and not issubclass(t, ResultsNotWritten) for t in last.failure_types)
         if died and "load" in last.timing["phases"]:
             lost[last.step] = lost.get(last.step, 0) + 1
             if lost[last.step] < LOSSES:
                 raise
             error = f"OpenROAD was lost {lost[last.step]} times in {last.step}: {error}"
-        elif last.failure_types and (last.process is None or died or any(
-                issubclass(t, (OSError, SubprocessError)) for t in last.failure_types)):
+        elif last.failure_types and (last.process is None or any(
+                issubclass(t, (OSError, SubprocessError, SessionDied)) for t in last.failure_types)):
             raise
         failure = dict(status="failed", error=error)
         drc = last.outputs.get("route_drc_rejection")
