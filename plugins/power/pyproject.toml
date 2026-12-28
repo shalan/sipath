@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sipath-power"
+version = "0.1.0"
+description = "Stimulus-based post-extraction power analysis for SiPath"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.10"
+dependencies = ["sipath"]
+
+[project.entry-points."sipath.plugins"]
+power = "sipath_power:register"
+
+[tool.setuptools]
+packages = ["sipath_power"]
