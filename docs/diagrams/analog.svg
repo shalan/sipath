@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="902" viewBox="0 0 760 902" role="img" aria-labelledby="title desc" font-family="Arial, Helvetica, sans-serif">
+<title id="title">Protect a sensitive net</title><desc id="desc">Conceptual cross section. Guard space and tied shield wires protect an analog trace. Digital routing must preserve its geometry. Extract coupling and check limits.</desc>
+<rect x="1" y="1" width="758" height="900" rx="24" fill="#ffffff" stroke="#d6d9e9" stroke-width="1.5"/>
+<rect x="38" y="38" width="12" height="12" rx="1" fill="#ff781e" stroke="#ff781e" stroke-width="1.5"/>
+<text x="64" y="50" text-anchor="start" font-size="16" font-weight="700" fill="#242172" font-family="ui-monospace, Menlo, Consolas, monospace">MIXED-SIGNAL ROUTING</text>
+<text x="721" y="50" text-anchor="end" font-size="16" font-weight="500" fill="#505773" font-family="ui-monospace, Menlo, Consolas, monospace">SiPath  /  09</text>
+<text x="38" y="101" text-anchor="start" font-size="34" font-weight="700" fill="#171736">Protect a sensitive net</text>
+<path d="M38 128H722" fill="none" stroke="#d6d9e9" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="72" y="150" width="616" height="86" rx="13" fill="#f0efff" stroke="#d6d9e9" stroke-width="1.5"/>
+<text x="380.0" y="184" text-anchor="middle" font-size="22" font-weight="700" fill="#242172">Route analog nets first</text>
+<text x="380.0" y="213" text-anchor="middle" font-size="17" font-weight="400" fill="#242172">Use dedicated width and spacing rules, then freeze the wires.</text>
+<path d="M380 236V270" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M374 264l6 7 6 -7" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="38" y="272" width="684" height="245" rx="13" fill="#f6f7fb" stroke="#d6d9e9" stroke-width="1.5"/>
+<text x="380" y="310" text-anchor="middle" font-size="21" font-weight="700" fill="#242172">Same-layer guard and grounded shields</text>
+<rect x="214" y="336" width="332" height="118" rx="9" fill="#e8e7ff" stroke="#5646c6" stroke-width="1.5" stroke-dasharray="6 5"/>
+<rect x="66" y="363" width="118" height="64" rx="4" fill="#505773" stroke="#505773" stroke-width="1.5"/>
+<text x="125.0" y="402" text-anchor="middle" font-size="18" font-weight="700" fill="#ffffff">Digital</text>
+<rect x="236" y="363" width="65" height="64" rx="4" fill="#00695e" stroke="#00695e" stroke-width="1.5"/>
+<text x="268.5" y="402" text-anchor="middle" font-size="18" font-weight="700" fill="#ffffff">GND</text>
+<rect x="323" y="363" width="114" height="64" rx="4" fill="#9e400a" stroke="#9e400a" stroke-width="1.5"/>
+<text x="380.0" y="402" text-anchor="middle" font-size="18" font-weight="700" fill="#ffffff">Analog</text>
+<rect x="459" y="363" width="65" height="64" rx="4" fill="#00695e" stroke="#00695e" stroke-width="1.5"/>
+<text x="491.5" y="402" text-anchor="middle" font-size="18" font-weight="700" fill="#ffffff">GND</text>
+<rect x="576" y="363" width="118" height="64" rx="4" fill="#505773" stroke="#505773" stroke-width="1.5"/>
+<text x="635.0" y="402" text-anchor="middle" font-size="18" font-weight="700" fill="#ffffff">Digital</text>
+<text x="380" y="490" text-anchor="middle" font-size="17" font-weight="400" fill="#505773">Conceptual cross section   /   dashed boundary = keep-out</text>
+<path d="M380 517V548" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M374 542l6 7 6 -7" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="72" y="550" width="616" height="86" rx="13" fill="#f0efff" stroke="#d6d9e9" stroke-width="1.5"/>
+<text x="380.0" y="584" text-anchor="middle" font-size="22" font-weight="700" fill="#242172">Route digital signals</text>
+<text x="380.0" y="613" text-anchor="middle" font-size="17" font-weight="400" fill="#242172">Check that the analog wire shapes are unchanged.</text>
+<path d="M380 636V668" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M374 662l6 7 6 -7" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="72" y="670" width="616" height="86" rx="13" fill="#e2f7ef" stroke="#d6d9e9" stroke-width="1.5"/>
+<text x="380.0" y="704" text-anchor="middle" font-size="22" font-weight="700" fill="#00695e">Extract and check coupling</text>
+<text x="380.0" y="733" text-anchor="middle" font-size="17" font-weight="400" fill="#00695e">Identify the largest aggressors across extracted corners.</text>
+<rect x="38" y="780" width="684" height="88" rx="13" fill="#242172" stroke="#242172" stroke-width="1.5"/>
+<text x="62" y="816" text-anchor="start" font-size="22" font-weight="700" fill="#ffffff">Look at total capacitance too</text>
+<text x="62" y="846" text-anchor="start" font-size="18" font-weight="400" fill="#e0e1ff">Grounded shields can reduce coupling while increasing the load.</text>
+</svg>

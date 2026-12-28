@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="865" viewBox="0 0 760 865" role="img" aria-labelledby="title desc" font-family="Arial, Helvetica, sans-serif">
+<title id="title">One design, three ways to run it</title><desc id="desc">The CLI, Python and agents over MCP use one attempt graph. SiPath measures designs. SiPath Lab can suggest settings for a new run.</desc>
+<rect x="1" y="1" width="758" height="863" rx="24" fill="#ffffff" stroke="#d6d9e9" stroke-width="1.5"/>
+<rect x="38" y="38" width="12" height="12" rx="1" fill="#ff781e" stroke="#ff781e" stroke-width="1.5"/>
+<text x="64" y="50" text-anchor="start" font-size="16" font-weight="700" fill="#242172" font-family="ui-monospace, Menlo, Consolas, monospace">ARCHITECTURE</text>
+<text x="721" y="50" text-anchor="end" font-size="16" font-weight="500" fill="#505773" font-family="ui-monospace, Menlo, Consolas, monospace">SiPath  /  01</text>
+<text x="38" y="101" text-anchor="start" font-size="34" font-weight="700" fill="#171736">One design, three ways to run it</text>
+<path d="M38 128H722" fill="none" stroke="#d6d9e9" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="38" y="155" width="216" height="86" rx="13" fill="#f0efff" stroke="#d6d9e9" stroke-width="1.5"/>
+<text x="146.0" y="189" text-anchor="middle" font-size="22" font-weight="700" fill="#242172">Engineer</text>
+<text x="146.0" y="218" text-anchor="middle" font-size="17" font-weight="400" fill="#242172">YAML + CLI</text>
+<rect x="272" y="155" width="216" height="86" rx="13" fill="#f0efff" stroke="#d6d9e9" stroke-width="1.5"/>
+<text x="380.0" y="189" text-anchor="middle" font-size="22" font-weight="700" fill="#242172">Application</text>
+<text x="380.0" y="218" text-anchor="middle" font-size="17" font-weight="400" fill="#242172">Python API</text>
+<rect x="506" y="155" width="216" height="86" rx="13" fill="#f0efff" stroke="#d6d9e9" stroke-width="1.5"/>
+<text x="614.0" y="189" text-anchor="middle" font-size="22" font-weight="700" fill="#242172">AI agent</text>
+<text x="614.0" y="218" text-anchor="middle" font-size="17" font-weight="400" fill="#242172">MCP tools</text>
+<path d="M146 264.5H614" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M146 241V264.5" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M380 241V264.5" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M614 241V264.5" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M380 264.5V286" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M374 280l6 7 6 -7" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="60" y="288" width="640" height="200" rx="16" fill="#242172" stroke="#242172" stroke-width="1.5"/>
+<text x="380" y="331" text-anchor="middle" font-size="27" font-weight="700" fill="#ffffff">SiPath implementation</text>
+<text x="380" y="365" text-anchor="middle" font-size="19" font-weight="400" fill="#dedcff">Attempts, budgets, checkpoints and selection</text>
+<rect x="84" y="393" width="188" height="65" rx="9" fill="#ffffff" stroke="#ffffff" stroke-width="1.5"/>
+<text x="178" y="433" text-anchor="middle" font-size="21" font-weight="700" fill="#242172">Yosys</text>
+<rect x="286" y="393" width="188" height="65" rx="9" fill="#ffffff" stroke="#ffffff" stroke-width="1.5"/>
+<text x="380" y="433" text-anchor="middle" font-size="21" font-weight="700" fill="#242172">OpenROAD</text>
+<rect x="488" y="393" width="188" height="65" rx="9" fill="#ffffff" stroke="#ffffff" stroke-width="1.5"/>
+<text x="582" y="433" text-anchor="middle" font-size="21" font-weight="700" fill="#242172">KLayout</text>
+<path d="M380 488V520" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M374 514l6 7 6 -7" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="141" y="522" width="478" height="86" rx="13" fill="#e2f7ef" stroke="#d6d9e9" stroke-width="1.5"/>
+<text x="380.0" y="556" text-anchor="middle" font-size="22" font-weight="700" fill="#00695e">Measured result</text>
+<text x="380.0" y="585" text-anchor="middle" font-size="17" font-weight="400" fill="#00695e">Layout, metrics and verification scope</text>
+<path d="M203 629.0H557" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M380 608V629.0" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M203 629.0V648" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M197 642l6 7 6 -7" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M557 629.0V648" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M551 642l6 7 6 -7" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="38" y="650" width="330" height="86" rx="13" fill="#f0efff" stroke="#d6d9e9" stroke-width="1.5"/>
+<text x="203.0" y="684" text-anchor="middle" font-size="22" font-weight="700" fill="#242172">Engineer review</text>
+<text x="203.0" y="713" text-anchor="middle" font-size="17" font-weight="400" fill="#242172">Trace the selected layout</text>
+<rect x="392" y="650" width="330" height="86" rx="13" fill="#fff0e3" stroke="#d6d9e9" stroke-width="1.5"/>
+<text x="557.0" y="684" text-anchor="middle" font-size="22" font-weight="700" fill="#9e400a">SiPath Lab</text>
+<text x="557.0" y="713" text-anchor="middle" font-size="17" font-weight="400" fill="#9e400a">Index trusted experiments</text>
+<text x="380" y="790" text-anchor="middle" font-size="21" font-weight="700" fill="#171736">Reuse a suggestion in a new run</text>
+<text x="380" y="821" text-anchor="middle" font-size="18" font-weight="400" fill="#505773">The target design supplies the constraints and the measurements.</text>
+</svg>

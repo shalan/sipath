@@ -57,6 +57,7 @@ jobs:
         run: |
           python -m sipath docs
           git diff --exit-code docs/reference.md
+          python docs/diagrams/flow_diagram.py --check
       - name: Wheel carries the package data
         run: |
           python -m pip wheel --no-deps -w dist .

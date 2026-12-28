@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="852" viewBox="0 0 760 852" role="img" aria-labelledby="title desc" font-family="Arial, Helvetica, sans-serif">
+<title id="title">Investigate a routing concern</title><desc id="desc">An agent compares two measured UART FIFO maps. Placement density peaks at 97 percent. Routing peaks at 60 percent. A person reviews proposed search changes.</desc>
+<rect x="1" y="1" width="758" height="850" rx="24" fill="#ffffff" stroke="#d6d9e9" stroke-width="1.5"/>
+<rect x="38" y="38" width="12" height="12" rx="1" fill="#ff781e" stroke="#ff781e" stroke-width="1.5"/>
+<text x="64" y="50" text-anchor="start" font-size="16" font-weight="700" fill="#242172" font-family="ui-monospace, Menlo, Consolas, monospace">MCP</text>
+<text x="721" y="50" text-anchor="end" font-size="16" font-weight="500" fill="#505773" font-family="ui-monospace, Menlo, Consolas, monospace">SiPath  /  03</text>
+<text x="38" y="101" text-anchor="start" font-size="34" font-weight="700" fill="#171736">Investigate a routing concern</text>
+<path d="M38 128H722" fill="none" stroke="#d6d9e9" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="63" y="153" width="634" height="86" rx="13" fill="#242172" stroke="#d6d9e9" stroke-width="1.5"/>
+<text x="380.0" y="187" text-anchor="middle" font-size="22" font-weight="700" fill="#ffffff">Engineer</text>
+<text x="380.0" y="216" text-anchor="middle" font-size="17" font-weight="400" fill="#ffffff">Does the densest region need a routing change?</text>
+<path d="M380 239V273" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M374 267l6 7 6 -7" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="129" y="275" width="502" height="86" rx="13" fill="#f0efff" stroke="#d6d9e9" stroke-width="1.5"/>
+<text x="380.0" y="309" text-anchor="middle" font-size="22" font-weight="700" fill="#242172">Agent inspects the run</text>
+<text x="380.0" y="338" text-anchor="middle" font-size="17" font-weight="400" fill="#242172">open_run   /   list_attempts   /   query_heatmap</text>
+<path d="M203 381.5H557" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M380 361V381.5" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M203 381.5V400" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M197 394l6 7 6 -7" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M557 381.5V400" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M551 394l6 7 6 -7" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="38" y="402" width="330" height="165" rx="13" fill="#fff0e3" stroke="#d6d9e9" stroke-width="1.5"/>
+<text x="203" y="438" text-anchor="middle" font-size="21" font-weight="700" fill="#9e400a">Placement density</text>
+<text x="203" y="478" text-anchor="middle" font-size="28" font-weight="700" fill="#9e400a">97% peak</text>
+<rect x="68" y="496" width="270" height="10" rx="4" fill="#ffffff" stroke="#d6d9e9" stroke-width="1.5"/>
+<rect x="68" y="496" width="261.90000000000003" height="10" rx="4" fill="#9e400a" stroke="#9e400a" stroke-width="1.5"/>
+<path d="M311.0 490v22" fill="none" stroke="#171736" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="203" y="543" text-anchor="middle" font-size="17" font-weight="400" fill="#505773">Hotspot threshold 90%</text>
+<rect x="392" y="402" width="330" height="165" rx="13" fill="#e2f7ef" stroke="#d6d9e9" stroke-width="1.5"/>
+<text x="557" y="438" text-anchor="middle" font-size="21" font-weight="700" fill="#00695e">Routing demand</text>
+<text x="557" y="478" text-anchor="middle" font-size="28" font-weight="700" fill="#00695e">60% peak</text>
+<rect x="422" y="496" width="270" height="10" rx="4" fill="#ffffff" stroke="#d6d9e9" stroke-width="1.5"/>
+<rect x="422" y="496" width="162.0" height="10" rx="4" fill="#00695e" stroke="#00695e" stroke-width="1.5"/>
+<path d="M692.0 490v22" fill="none" stroke="#171736" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="557" y="543" text-anchor="middle" font-size="17" font-weight="400" fill="#505773">Hotspot threshold 100%</text>
+<path d="M203 589.0H557" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M203 567V589.0" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M557 567V589.0" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M380 589.0V609" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M374 603l6 7 6 -7" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="63" y="611" width="634" height="86" rx="13" fill="#e2f7ef" stroke="#d6d9e9" stroke-width="1.5"/>
+<text x="380.0" y="645" text-anchor="middle" font-size="22" font-weight="700" fill="#00695e">No routing bins reached capacity</text>
+<text x="380.0" y="674" text-anchor="middle" font-size="17" font-weight="400" fill="#00695e">Check the maps before changing the layout.</text>
+<rect x="38" y="730" width="684" height="88" rx="13" fill="#242172" stroke="#242172" stroke-width="1.5"/>
+<text x="62" y="766" text-anchor="start" font-size="22" font-weight="700" fill="#ffffff">Who decides?</text>
+<text x="62" y="796" text-anchor="start" font-size="18" font-weight="400" fill="#e0e1ff">The agent can propose a revised search. A person accepts or rejects it.</text>
+</svg>

@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="937" viewBox="0 0 760 937" role="img" aria-labelledby="title desc" font-family="Arial, Helvetica, sans-serif">
+<title id="title">Which placement should we keep?</title><desc id="desc">GCD8. Retain the top two and the default. Density 70 percent has the largest extracted setup slack. Only its branch continues to signoff.</desc>
+<rect x="1" y="1" width="758" height="935" rx="24" fill="#ffffff" stroke="#d6d9e9" stroke-width="1.5"/>
+<rect x="38" y="38" width="12" height="12" rx="1" fill="#ff781e" stroke="#ff781e" stroke-width="1.5"/>
+<text x="64" y="50" text-anchor="start" font-size="16" font-weight="700" fill="#242172" font-family="ui-monospace, Menlo, Consolas, monospace">PLACEMENT SEARCH</text>
+<text x="721" y="50" text-anchor="end" font-size="16" font-weight="500" fill="#505773" font-family="ui-monospace, Menlo, Consolas, monospace">SiPath  /  02</text>
+<text x="38" y="101" text-anchor="start" font-size="34" font-weight="700" fill="#171736">Which placement should we keep?</text>
+<path d="M38 128H722" fill="none" stroke="#d6d9e9" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="96" y="151" width="568" height="86" rx="13" fill="#f0efff" stroke="#d6d9e9" stroke-width="1.5"/>
+<text x="380.0" y="185" text-anchor="middle" font-size="22" font-weight="700" fill="#242172">Shared implementation</text>
+<text x="380.0" y="214" text-anchor="middle" font-size="17" font-weight="400" fill="#242172">Synthesis, floorplan and physical preparation</text>
+<path d="M146 261.0H614" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M380 237V261.0" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M146 261.0V283" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M140 277l6 7 6 -7" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M380 261.0V283" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M374 277l6 7 6 -7" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M614 261.0V283" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M608 277l6 7 6 -7" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="38" y="285" width="216" height="86" rx="13" fill="#f6f7fb" stroke="#d6d9e9" stroke-width="1.5"/>
+<text x="146.0" y="319" text-anchor="middle" font-size="22" font-weight="700" fill="#242172">55%  ·  default</text>
+<text x="146.0" y="348" text-anchor="middle" font-size="17" font-weight="400" fill="#242172">+4.155 ns setup</text>
+<path d="M146 371V406" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M140 400l6 7 6 -7" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="38" y="408" width="216" height="174" rx="13" fill="#f6f7fb" stroke="#d6d9e9" stroke-width="1.5"/>
+<text x="146" y="441" text-anchor="middle" font-size="19" font-weight="700" fill="#242172">CTS + routing</text>
+<text x="146" y="467" text-anchor="middle" font-size="18" font-weight="400" fill="#242172">and extraction</text>
+<path d="M56 484h180" fill="none" stroke="#d6d9e9" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="146" y="518" text-anchor="middle" font-size="20" font-weight="700" fill="#242172">+3.854 ns setup</text>
+<text x="146" y="552" text-anchor="middle" font-size="18" font-weight="400" fill="#242172">+0.175 ns hold</text>
+<rect x="272" y="285" width="216" height="86" rx="13" fill="#f6f7fb" stroke="#d6d9e9" stroke-width="1.5"/>
+<text x="380.0" y="319" text-anchor="middle" font-size="22" font-weight="700" fill="#242172">50%</text>
+<text x="380.0" y="348" text-anchor="middle" font-size="17" font-weight="400" fill="#242172">+4.338 ns setup</text>
+<path d="M380 371V406" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M374 400l6 7 6 -7" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="272" y="408" width="216" height="174" rx="13" fill="#f6f7fb" stroke="#d6d9e9" stroke-width="1.5"/>
+<text x="380" y="441" text-anchor="middle" font-size="19" font-weight="700" fill="#242172">CTS + routing</text>
+<text x="380" y="467" text-anchor="middle" font-size="18" font-weight="400" fill="#242172">and extraction</text>
+<path d="M290 484h180" fill="none" stroke="#d6d9e9" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="380" y="518" text-anchor="middle" font-size="20" font-weight="700" fill="#242172">+4.069 ns setup</text>
+<text x="380" y="552" text-anchor="middle" font-size="18" font-weight="400" fill="#242172">+0.122 ns hold</text>
+<rect x="506" y="285" width="216" height="86" rx="13" fill="#e2f7ef" stroke="#d6d9e9" stroke-width="1.5"/>
+<text x="614.0" y="319" text-anchor="middle" font-size="22" font-weight="700" fill="#00695e">70%</text>
+<text x="614.0" y="348" text-anchor="middle" font-size="17" font-weight="400" fill="#00695e">+4.581 ns setup</text>
+<path d="M614 371V406" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M608 400l6 7 6 -7" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="506" y="408" width="216" height="174" rx="13" fill="#e2f7ef" stroke="#00695e" stroke-width="1.5"/>
+<text x="614" y="441" text-anchor="middle" font-size="19" font-weight="700" fill="#00695e">CTS + routing</text>
+<text x="614" y="467" text-anchor="middle" font-size="18" font-weight="400" fill="#00695e">and extraction</text>
+<path d="M524 484h180" fill="none" stroke="#d6d9e9" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="614" y="518" text-anchor="middle" font-size="20" font-weight="700" fill="#00695e">+4.337 ns setup</text>
+<text x="614" y="552" text-anchor="middle" font-size="18" font-weight="400" fill="#00695e">+0.177 ns hold</text>
+<path d="M146 606.0H614" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M146 582V606.0" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M380 582V606.0" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M614 582V606.0" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M380 606.0V628" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M374 622l6 7 6 -7" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="112" y="630" width="536" height="86" rx="13" fill="#e2f7ef" stroke="#d6d9e9" stroke-width="1.5"/>
+<text x="380.0" y="664" text-anchor="middle" font-size="22" font-weight="700" fill="#00695e">70% wins on extracted setup slack</text>
+<text x="380.0" y="693" text-anchor="middle" font-size="17" font-weight="400" fill="#00695e">Signoff follows selection</text>
+<path d="M380 716V758" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M374 752l6 7 6 -7" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="112" y="760" width="536" height="86" rx="13" fill="#242172" stroke="#d6d9e9" stroke-width="1.5"/>
+<text x="380.0" y="794" text-anchor="middle" font-size="22" font-weight="700" fill="#ffffff">Verify the selected branch</text>
+<text x="380.0" y="823" text-anchor="middle" font-size="17" font-weight="400" fill="#ffffff">Export macro views after the checks pass</text>
+<text x="380" y="894" text-anchor="middle" font-size="17" font-weight="400" fill="#505773" font-family="ui-monospace, Menlo, Consolas, monospace">GCD8  /  SKY130A  /  10 ns clock  /  placement density</text>
+</svg>

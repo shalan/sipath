@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="914" viewBox="0 0 760 914" role="img" aria-labelledby="title desc" font-family="Arial, Helvetica, sans-serif">
+<title id="title">Will a setting transfer?</title><desc id="desc">A density selected on GCD8 is tested on a held-out UART FIFO. Both trials passed. The 55% baseline won on setup slack and area. Recording the result prevents a repeated transfer.</desc>
+<rect x="1" y="1" width="758" height="912" rx="24" fill="#ffffff" stroke="#d6d9e9" stroke-width="1.5"/>
+<rect x="38" y="38" width="12" height="12" rx="1" fill="#ff781e" stroke="#ff781e" stroke-width="1.5"/>
+<text x="64" y="50" text-anchor="start" font-size="16" font-weight="700" fill="#242172" font-family="ui-monospace, Menlo, Consolas, monospace">SIPATH LAB</text>
+<text x="721" y="50" text-anchor="end" font-size="16" font-weight="500" fill="#505773" font-family="ui-monospace, Menlo, Consolas, monospace">SiPath  /  05</text>
+<text x="38" y="101" text-anchor="start" font-size="34" font-weight="700" fill="#171736">Will a setting transfer?</text>
+<path d="M38 128H722" fill="none" stroke="#d6d9e9" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="70" y="154" width="620" height="86" rx="13" fill="#f0efff" stroke="#d6d9e9" stroke-width="1.5"/>
+<text x="380.0" y="188" text-anchor="middle" font-size="22" font-weight="700" fill="#242172">GCD8 study on SKY130A</text>
+<text x="380.0" y="217" text-anchor="middle" font-size="17" font-weight="400" fill="#242172">Of the three densities tested, 65% had the most setup slack.</text>
+<path d="M380 240V277" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M374 271l6 7 6 -7" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="70" y="279" width="620" height="86" rx="13" fill="#fff0e3" stroke="#d6d9e9" stroke-width="1.5"/>
+<text x="380.0" y="313" text-anchor="middle" font-size="22" font-weight="700" fill="#9e400a">Lab suggests a starting point</text>
+<text x="380.0" y="342" text-anchor="middle" font-size="17" font-weight="400" fill="#9e400a">Opt in to reuse the setting and measure it again.</text>
+<path d="M380 365V405" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M374 399l6 7 6 -7" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="380" y="440" text-anchor="middle" font-size="24" font-weight="700" fill="#242172">Run both settings on UART FIFO</text>
+<text x="380" y="469" text-anchor="middle" font-size="18" font-weight="400" fill="#505773">One full trial per arm, under the same target constraints</text>
+<rect x="38" y="502" width="330" height="146" rx="13" fill="#e2f7ef" stroke="#d6d9e9" stroke-width="1.5"/>
+<text x="203" y="543" text-anchor="middle" font-size="21" font-weight="700" fill="#00695e">Baseline  /  55%</text>
+<text x="203" y="582" text-anchor="middle" font-size="21" font-weight="400" fill="#171736">+13.062 ns setup</text>
+<text x="203" y="619" text-anchor="middle" font-size="18" font-weight="400" fill="#505773">6,497.48 µm² cell area</text>
+<rect x="392" y="502" width="330" height="146" rx="13" fill="#f6f7fb" stroke="#d6d9e9" stroke-width="1.5"/>
+<text x="557" y="543" text-anchor="middle" font-size="21" font-weight="700" fill="#242172">From Lab  /  65%</text>
+<text x="557" y="582" text-anchor="middle" font-size="21" font-weight="400" fill="#171736">+12.741 ns setup</text>
+<text x="557" y="619" text-anchor="middle" font-size="18" font-weight="400" fill="#505773">6,577.56 µm² cell area</text>
+<path d="M203 669.0H557" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M203 648V669.0" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M557 648V669.0" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M380 669.0V688" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M374 682l6 7 6 -7" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="380" y="722" text-anchor="middle" font-size="24" font-weight="700" fill="#00695e">Keep the baseline</text>
+<text x="380" y="754" text-anchor="middle" font-size="18" font-weight="400" fill="#505773">Both passed. The baseline had more setup slack and less area.</text>
+<rect x="38" y="792" width="684" height="88" rx="13" fill="#242172" stroke="#242172" stroke-width="1.5"/>
+<text x="62" y="828" text-anchor="start" font-size="22" font-weight="700" fill="#ffffff">Record the regression in Lab</text>
+<text x="62" y="858" text-anchor="start" font-size="18" font-weight="400" fill="#e0e1ff">Exclude this transfer for the same target and goals next time.</text>
+</svg>

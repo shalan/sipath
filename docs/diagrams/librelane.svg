@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="899" viewBox="0 0 760 899" role="img" aria-labelledby="title desc" font-family="Arial, Helvetica, sans-serif">
+<title id="title">Bring a LibreLane Classic block</title><desc id="desc">Analyze config.json. Review differences and resolve unsupported inputs before export. Preview the design plan, implement the block and compare under the same policy.</desc>
+<rect x="1" y="1" width="758" height="897" rx="24" fill="#ffffff" stroke="#d6d9e9" stroke-width="1.5"/>
+<rect x="38" y="38" width="12" height="12" rx="1" fill="#ff781e" stroke="#ff781e" stroke-width="1.5"/>
+<text x="64" y="50" text-anchor="start" font-size="16" font-weight="700" fill="#242172" font-family="ui-monospace, Menlo, Consolas, monospace">MIGRATION</text>
+<text x="721" y="50" text-anchor="end" font-size="16" font-weight="500" fill="#505773" font-family="ui-monospace, Menlo, Consolas, monospace">SiPath  /  07</text>
+<text x="38" y="101" text-anchor="start" font-size="34" font-weight="700" fill="#171736">Bring a LibreLane Classic block</text>
+<path d="M38 128H722" fill="none" stroke="#d6d9e9" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="92" y="150" width="576" height="86" rx="13" fill="#242172" stroke="#d6d9e9" stroke-width="1.5"/>
+<text x="380.0" y="184" text-anchor="middle" font-size="22" font-weight="700" fill="#ffffff">Classic config.json and SDC</text>
+<text x="380.0" y="213" text-anchor="middle" font-size="17" font-weight="400" fill="#ffffff">SKY130A HD embedded block</text>
+<path d="M380 236V268" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M374 262l6 7 6 -7" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="92" y="270" width="576" height="86" rx="13" fill="#f0efff" stroke="#d6d9e9" stroke-width="1.5"/>
+<text x="380.0" y="304" text-anchor="middle" font-size="22" font-weight="700" fill="#242172">Analyze the original configuration</text>
+<text x="380.0" y="333" text-anchor="middle" font-size="17" font-weight="400" fill="#242172">Optional context from resolved.json</text>
+<path d="M203 378.0H557" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M380 356V378.0" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M203 378.0V398" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M197 392l6 7 6 -7" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M557 378.0V398" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M551 392l6 7 6 -7" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="38" y="400" width="330" height="86" rx="13" fill="#e2f7ef" stroke="#d6d9e9" stroke-width="1.5"/>
+<text x="203.0" y="434" text-anchor="middle" font-size="22" font-weight="700" fill="#00695e">Supported inputs</text>
+<text x="203.0" y="463" text-anchor="middle" font-size="17" font-weight="400" fill="#00695e">RTL, floorplan and constraints</text>
+<rect x="392" y="400" width="330" height="86" rx="13" fill="#fff0e3" stroke="#d6d9e9" stroke-width="1.5"/>
+<text x="557.0" y="434" text-anchor="middle" font-size="22" font-weight="700" fill="#9e400a">Review differences</text>
+<text x="557.0" y="463" text-anchor="middle" font-size="17" font-weight="400" fill="#9e400a">Defaults and partial mappings</text>
+<path d="M203 507.0H557" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M203 486V507.0" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M557 486V507.0" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M380 507.0V526" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M374 520l6 7 6 -7" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="92" y="528" width="576" height="86" rx="13" fill="#f0efff" stroke="#d6d9e9" stroke-width="1.5"/>
+<text x="380.0" y="562" text-anchor="middle" font-size="22" font-weight="700" fill="#242172">Resolve blockers and export</text>
+<text x="380.0" y="591" text-anchor="middle" font-size="17" font-weight="400" fill="#242172">Write a new design.yaml with strict checking</text>
+<path d="M380 614V648" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M374 642l6 7 6 -7" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="92" y="650" width="576" height="86" rx="13" fill="#f0efff" stroke="#d6d9e9" stroke-width="1.5"/>
+<text x="380.0" y="684" text-anchor="middle" font-size="22" font-weight="700" fill="#242172">Plan and run in SiPath</text>
+<text x="380.0" y="713" text-anchor="middle" font-size="17" font-weight="400" fill="#242172">Inspect the new layout and verification report</text>
+<rect x="38" y="777" width="684" height="88" rx="13" fill="#242172" stroke="#242172" stroke-width="1.5"/>
+<text x="62" y="813" text-anchor="start" font-size="22" font-weight="700" fill="#ffffff">Compare the physical results</text>
+<text x="62" y="843" text-anchor="start" font-size="18" font-weight="400" fill="#e0e1ff">Check pin geometry, power connectivity and timing at matched corners.</text>
+</svg>
