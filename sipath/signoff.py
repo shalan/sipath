@@ -1061,9 +1061,9 @@ def timing(ctx, verilog: str, spef_corners: dict | None) -> dict:
         res["timing_loops"] = check_setup_loops(checks)
         res["timing_loops_policy"] = getattr(d, "timing_loops", "fail")
         analog_ports = _analog_ports(s, d)
-        s.run(NET_KIND)
-        io_ports = {e for e in uncon if "/" not in e and e not in analog_ports
-                    and tcl_words(s.value(f"::flow_pin_net_kind {q(e)}"))[1] == "1"}
+        kinds: dict[str, tuple[int, bool]] = {}
+        ports = [e for e in uncon if "/" not in e and e not in analog_ports]
+        io_ports = {e for e, (_, io_only) in _net_kinds(s, ports, kinds).items() if io_only}
         res["unconstrained"] = [e for e in uncon if e.split("/")[0] not in analog_ports and e not in io_ports]
         res["unconstrained_analog"] = [e for e in uncon if e.split("/")[0] in analog_ports]
         res["unconstrained_pad_ports"] = sorted(io_ports)
@@ -1078,13 +1078,13 @@ def timing(ctx, verilog: str, spef_corners: dict | None) -> dict:
                     with open(path) as fh:
                         text = fh.read()
                     combined.write(f"Corner {c}\n{text}\n")
-                    per_corner[c] = {**_annotation(s, text), "report": path}
+                    per_corner[c] = {**_annotation(s, text, kinds), "report": path}
             res["annotation_by_corner"] = per_corner
             for key in ("unannotated_loaded", "unannotated_dangling", "unannotated_io_ring", "partially_annotated"):
                 res[key] = sorted({pin for result in per_corner.values() for pin in result[key]})
         else:
             with open(files["annotation"]) as fh:
-                res.update(_annotation(s, fh.read()))
+                res.update(_annotation(s, fh.read(), kinds))
     return res
 
 
@@ -1216,14 +1216,37 @@ proc ::flow_pin_net_kind {pin} {
   }
   list [expr {[llength [$net getITerms]] + [llength [$net getBTerms]] - 1}] $io
 }
+proc ::flow_pin_net_kinds {pins} {
+  # the same for each of a list of pins, in its order: "<loads> <io_only> <loads> <io_only> ..."
+  set out {}
+  foreach pin $pins { lappend out {*}[::flow_pin_net_kind $pin] }
+  return $out
+}
 """
+NET_KIND_PINS = 1000  # pins asked about in one call: one line of Tcl holds them all
 
 
-def _annotation(session, text: str) -> dict:
+def _net_kinds(session, pins, known: dict) -> dict[str, tuple[int, bool]]:
+    """{pin: (loads on its net, whether the net only touches IO-ring cells)}. The answer is the database's and
+    the same in every corner, so ``known`` keeps it: a pin is asked about once, many pins in one call. Each call
+    is a round trip to OpenROAD, and a structured-ASIC fabric has ten thousand such pins (#662)."""
+    new = [p for p in dict.fromkeys(pins) if p not in known]
+    if new:
+        session.run(NET_KIND)
+    for i in range(0, len(new), NET_KIND_PINS):
+        part = new[i:i + NET_KIND_PINS]
+        words = tcl_words(session.value(f"::flow_pin_net_kinds {qlist(part)}"))
+        if len(words) != 2 * len(part):
+            raise ValueError(f"net kinds: {len(words)} values for {len(part)} pins")
+        known.update((p, (int(n), io == "1")) for p, n, io in zip(part, words[::2], words[1::2]))
+    return {p: known[p] for p in pins}
+
+
+def _annotation(session, text: str, known: dict | None = None) -> dict:
     """Unannotated drivers whose net has loads among standard cells or macros
     fail. Listed apart: drivers of dangling nets (an unused tie output), nets
     that only touch IO-ring cells and ports (connected by abutment or inside
-    the pads, no routed wire to extract), and partially annotated pins."""
+    the pads, no routed wire to extract), and partially annotated pins. ``known``: _net_kinds' answers so far."""
     unann, partial, sect = [], [], None
     for line in text.splitlines():
         if line.startswith("Found") and "partially" in line:
@@ -1232,10 +1255,10 @@ def _annotation(session, text: str) -> dict:
             sect = "unann"
         elif line.startswith(" ") and sect:
             (unann if sect == "unann" else partial).append(line.strip())
-    session.run(NET_KIND)
     loaded, dangling, io = [], [], []
+    kinds = _net_kinds(session, unann, {} if known is None else known)
     for pin in unann:
-        n, io_only = map(int, tcl_words(session.value(f"::flow_pin_net_kind {q(pin)}")))
+        n, io_only = kinds[pin]
         if io_only and n != 0:
             io.append(pin)
         elif n != 0:

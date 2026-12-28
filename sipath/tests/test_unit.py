@@ -1684,6 +1684,55 @@ set ::flow_corners {tt}
             "scene ss", "report -report_unannotated > bad.rpt", "restore SCENE_tt",
             "report -report_unannotated > only.rpt", "restore SCENE_tt"])
 
+    def test_annotation_asks_about_each_pin_once_and_many_in_one_call(self):
+        """#662: a structured-ASIC fabric has ten thousand unannotated drivers, the same in every corner. One call
+        to OpenROAD per pin and corner took 52 minutes; a pin's answer does not depend on the corner."""
+        from sipath import signoff
+        from sipath.tools.openroad.tcl import tcl_words
+        kinds = {"u1/Y": "0 0", "u2/Y": "3 0", "pad/PAD": "1 1", "bus\\[0\\]_reg/Q": "0 0", "late/Y": "2 0"}
+        kinds.update({f"spare{i}/Y": "0 0" for i in range(2 * signoff.NET_KIND_PINS)})
+        asked = []
+
+        class Session:
+            def run(self, script):
+                pass
+
+            def value(self, script):
+                command, pins = tcl_words(script)
+                assert command == "::flow_pin_net_kinds", command
+                asked.append(tcl_words(pins))
+                return " ".join(kinds[p] for p in asked[-1])
+
+        def report(pins):
+            return "Found 9 unannotated drivers.\n" + "".join(f" {p}\n" for p in pins) \
+                + "Found 1 partially unannotated drivers.\n half/Y\n"
+        first = [p for p in kinds if p != "late/Y"]
+        known = {}
+        got = signoff._annotation(Session(), report(first), known)
+        self.assertEqual(got["unannotated_loaded"], ["u2/Y"])
+        self.assertEqual(got["unannotated_io_ring"], ["pad/PAD"])
+        self.assertEqual(got["unannotated_dangling"], [p for p in first if p not in ("u2/Y", "pad/PAD")])
+        self.assertEqual(got["partially_annotated"], ["half/Y"])
+        self.assertEqual([len(a) for a in asked], [signoff.NET_KIND_PINS, signoff.NET_KIND_PINS, 4])
+        self.assertEqual(sum(asked, []), first)
+        # the next corner lists the same pins and one more: only that one is asked about
+        again = signoff._annotation(Session(), report(first + ["late/Y"]), known)
+        self.assertEqual(asked[3:], [["late/Y"]])
+        self.assertEqual(again["unannotated_loaded"], ["u2/Y", "late/Y"])
+        self.assertEqual(again["unannotated_dangling"], got["unannotated_dangling"])
+
+    def test_an_answer_of_the_wrong_length_is_an_error(self):
+        from sipath import signoff
+
+        class Session:
+            def run(self, script):
+                pass
+
+            def value(self, script):
+                return "0 0 1"
+        with self.assertRaisesRegex(ValueError, "3 values for 2 pins"):
+            signoff._net_kinds(Session(), ["a/Y", "b/Y"], {})
+
 
 class Layers(unittest.TestCase):
     """The layers (docs/modules.md): core knows no tool, tools know no step, nothing below flows imports a
