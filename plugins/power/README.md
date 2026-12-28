@@ -145,7 +145,10 @@ The plugin traces each layout pin back to the simulated driver using the
 extracted netlist. This follows swapped inputs and buffers inserted during
 layout. A traversed inverter exchanges time high and time low while preserving
 the transition count. The same mapping applies to the average and both cycle
-sweeps. Pins without an unambiguous measured driver stay unannotated.
+sweeps. Antenna diodes take the activity of their net, tie cells are constant,
+and an output without a net keeps its own simulated activity. Bus bits follow the
+declared range, so `[0:7]` and `[15:8]` ports map to the right pins. Other pins
+without an unambiguous measured driver stay unannotated.
 
 | File in the selected profile attempt | Contents |
 |---|---|

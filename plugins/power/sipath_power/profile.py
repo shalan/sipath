@@ -7,7 +7,7 @@ from pathlib import Path
 from sipath.fingerprint import file_hash
 
 from .activity import convert
-from .annotation import project, projection
+from .annotation import bus_ranges, project, projection
 from .config import enabled_modes, resolve
 from .openroad import annotations, load_extraction, measure
 from .report import publish
@@ -51,14 +51,14 @@ def zero_activity(source, dest):
         raise ValueError("cannot derive zero activity from an empty SAIF")
 
 
-def sweep(ctx, cfg, mode, vcd, info, mapping, sample):
+def sweep(ctx, cfg, mode, vcd, info, mapping, sample, ranges=None):
     """Only keep one series of scratch SAIFs at a time. Also clean failed sweeps."""
     directory = Path(ctx.dir)
     readings = []
     try:
         paths = convert(ctx, cfg, vcd, mode, info["cycles"])
         for i, path in enumerate(paths):
-            project(path, path, mapping)
+            project(path, path, mapping, ranges)
             readings.append(sample(path, f"{mode} cycle {i}", info["ticks_per_cycle"]))
             if not cfg.keep_cycle_saif:
                 path.unlink()
@@ -83,8 +83,9 @@ def power_profile(ctx):
     extraction = load_extraction(ctx, cfg)
     directory = Path(ctx.dir)
     saif = directory / "power_layout.saif"
-    mapping = projection(ctx, files["power_saif"])
-    project(files["power_saif"], saif, mapping)
+    ranges = bus_ranges(files["power_window"], cfg.vcd_scope)
+    mapping = projection(ctx, files["power_saif"], ranges)
+    project(files["power_saif"], saif, mapping, ranges)
     info = manifest["window"]
     warnings = list(info["warnings"])
     versions = dict(manifest["tool_versions"])
@@ -115,8 +116,8 @@ def power_profile(ctx):
             ctx.outputs["power_base_saif"] = str(empty)
             base = sample(empty, "base", info["duration_ticks"])
 
-            totals = sweep(ctx, cfg, "peak", files["power_window"], info, mapping, sample)
-            glitches = (sweep(ctx, cfg, "glitch", files["power_window"], info, mapping, sample)
+            totals = sweep(ctx, cfg, "peak", files["power_window"], info, mapping, sample, ranges)
+            glitches = (sweep(ctx, cfg, "glitch", files["power_window"], info, mapping, sample, ranges)
                         if "glitch" in modes else [])
             repeat = sample(empty, "base after sweep", info["duration_ticks"])
             summarize(result, base, repeat, totals, glitches)

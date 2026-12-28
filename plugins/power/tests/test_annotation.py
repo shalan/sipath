@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from sipath_power.annotation import project, read_activity, routes
+from sipath_power.annotation import bus_ranges, project, read_activity, routes
 
 from sipath.liberty import CellLibrary
 from sipath.netlist import Module
@@ -15,7 +15,18 @@ def gate(function):
     return {"pins": pins}
 
 
-LIB = CellLibrary.from_dict({"repeat": gate("A"), "flip": gate("!A"), "and": gate("A*B")})
+LIB = CellLibrary.from_dict({
+    "repeat": gate("A"), "flip": gate("!A"), "and": gate("A*B"),
+    "diode": {"pins": {"D": {"direction": "input"}}},
+    "tie": {"pins": {"HI": {"direction": "output", "function": "1"}, "LO": {"direction": "output", "function": "0"}}},
+    "flop": {"pins": {"D": {"direction": "input"}, "Q": {"direction": "output", "function": "IQ"},
+                      "QN": {"direction": "output", "function": "IQN"}}}})
+
+
+def saif(path, rows):
+    path.write_text("(SAIFILE\n(INSTANCE dut\n(NET\n" + "".join(
+        f"({pin} (T0 {10 - high}) (T1 {high}) (TX 0) (TZ 0) (TC {count}) (IG 0))\n" for pin, high, count in rows)
+        + ")\n)\n)\n")
 
 
 class AnnotationTest(unittest.TestCase):
@@ -74,3 +85,47 @@ class AnnotationTest(unittest.TestCase):
                            "(b (T0 0) (T1 0) (TX 0) (TZ 0) (TC 0) (IG 0))\n)\n)\n)\n")
             with self.assertRaisesRegex(ValueError, "missing driver"):
                 project(src, src, {("buf", "A"): (("", "d"), True)})
+
+    def test_bus_bits_keep_their_declared_numbers(self):
+        """The converter numbers every bus from its rightmost bit, 0 up, except a one-bit bus."""
+        with tempfile.TemporaryDirectory() as tmp:
+            vcd, src = Path(tmp)/"v", Path(tmp)/"s"
+            vcd.write_text("$scope module tb $end\n $var wire 3 % up [7:9] $end\n $scope module dut $end\n"
+                           "  $var wire 3 % up [0:2] $end\n  $var wire 2 & off [9:8] $end\n"
+                           "  $var wire 1 ' one [5:5] $end\n  $var wire 1 # clk $end\n"
+                           "  $scope module u $end\n   $var wire 2 ( off [0:1] $end\n  $upscope $end\n"
+                           " $upscope $end\n$upscope $end\n$enddefinitions $end\n")
+            ranges = bus_ranges(vcd, "tb.dut")
+            self.assertEqual(ranges, {"up": (0, 2), "off": (9, 8), "one": (5, 5)})
+            saif(src, [("up[0]", 1, 1), ("up[1]", 2, 2), ("up[2]", 3, 3), ("off[0]", 4, 4), ("off[1]", 5, 5),
+                       ("one[5]", 6, 6), ("clk", 7, 7)])
+            _, _, data = read_activity(src, ranges)
+            self.assertEqual({pin: int(v[4]) for (_, pin), v in data.items()},
+                             {"up[2]": 1, "up[1]": 2, "up[0]": 3, "off[8]": 4, "off[9]": 5, "one[5]": 6, "clk": 7})
+
+    def test_cells_the_simulation_does_not_hold(self):
+        """A diode takes its net's activity, a tie cell a constant, an output without a net its own."""
+        m = Module("dut")
+        m.port("d", "input")
+        m.port("a", "inout")
+        m.port("b", "inout")
+        m.assigns.append(("b", "a"))
+        m.inst("ANTENNA_1", "diode", D="d")
+        m.inst("t", "tie", LO="low")
+        m.inst("n", "flip", A="low", Y="high")
+        m.inst("f", "flop", D="high", Q="q")
+        with tempfile.TemporaryDirectory() as tmp:
+            src, dst = Path(tmp)/"s", Path(tmp)/"d"
+            src.write_text("(SAIFILE\n(INSTANCE dut\n(NET\n(d (T0 4) (T1 6) (TX 0) (TZ 0) (TC 3) (IG 0))\n"
+                           "(a (T0 10) (T1 0) (TX 0) (TZ 0) (TC 0) (IG 0))\n(b (T0 9) (T1 1) (TX 0) (TZ 0) (TC 1) "
+                           "(IG 0))\n)\n(INSTANCE f\n(NET\n(Q (T0 1) (T1 9) (TX 0) (TZ 0) (TC 1) (IG 0))\n"
+                           "(QN (T0 9) (T1 1) (TX 0) (TZ 0) (TC 1) (IG 0))\n)\n)\n)\n)\n")
+            data = read_activity(src)[2]
+            project(src, dst, routes(m, LIB, data))
+            got = {k: tuple(map(int, v[:2])) + (int(v[4]),) for k, v in read_activity(dst)[2].items()}
+        low, high = (10, 0, 0), (0, 10, 0)
+        self.assertEqual(got, {("", "d"): (4, 6, 3), ("", "a"): low, ("", "b"): (9, 1, 1),
+                               ("ANTENNA_1", "D"): (4, 6, 3), ("t", "LO"): low, ("t", "HI"): high,
+                               ("n", "A"): low, ("n", "Y"): high, ("f", "D"): high,
+                               ("f", "Q"): (1, 9, 1), ("f", "QN"): (9, 1, 1)})
+
