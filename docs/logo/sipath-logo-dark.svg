@@ -1,30 +1,18 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 140" width="520" height="140" role="img" aria-labelledby="t">
-  <title id="t">SiPath</title>
-  <!-- for dark backgrounds: the die gets a light rim, the wordmark turns light -->
-  <g transform="translate(6 6)">
-    <rect x="6" y="6" width="116" height="116" rx="20" fill="#0E2A47" stroke="#3B6EA5" stroke-width="2"/>
-    <g stroke="#1B4470" stroke-width="2">
-      <line x1="22" y1="30" x2="106" y2="30"/>
-      <line x1="22" y1="46" x2="106" y2="46"/>
-      <line x1="22" y1="58" x2="106" y2="58"/>
-      <line x1="22" y1="70" x2="106" y2="70"/>
-      <line x1="22" y1="82" x2="106" y2="82"/>
-      <line x1="22" y1="98" x2="106" y2="98"/>
-    </g>
-    <rect x="112" y="32" width="14" height="12" rx="2" fill="#F5A04A"/>
-    <rect x="2" y="84" width="14" height="12" rx="2" fill="#F5A04A"/>
-    <path d="M 118 38 H 34 V 64 H 94 V 90 H 10" fill="none" stroke="#F28C38" stroke-width="10"
-          stroke-linecap="round" stroke-linejoin="round"/>
-    <g fill="#FFE2BF" stroke="#0E2A47" stroke-width="1.5">
-      <rect x="29" y="33" width="10" height="10" rx="2"/>
-      <rect x="29" y="59" width="10" height="10" rx="2"/>
-      <rect x="89" y="59" width="10" height="10" rx="2"/>
-      <rect x="89" y="85" width="10" height="10" rx="2"/>
-    </g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 464 128" width="464" height="128" role="img" aria-labelledby="title">
+  <title id="title">SiPath</title>
+  <g fill="#F0EFFF">
+    <path d="M35 0h8v14h-8zM60 0h8v14h-8zM85 0h8v14h-8zM35 114h8v14h-8zM60 114h8v14h-8zM85 114h8v14h-8zM0 35h14v8H0zM0 60h14v8H0zM0 85h14v8H0zM114 35h14v8h-14zM114 60h14v8h-14zM114 85h14v8h-14z"/>
+    <path d="M26 12H102L116 26V102L102 116H26L12 102V26Z"/>
   </g>
-  <text x="158" y="86" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="64"
-        letter-spacing="-1"><tspan font-weight="800" fill="#F7A65A">Si</tspan><tspan font-weight="700"
-        fill="#EAF1F8">Path</tspan></text>
-  <text x="160" y="116" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="17"
-        fill="#9DB4CC" letter-spacing="0.5">The path to silicon, steered by AI.</text>
+  <path fill="#161340" fill-rule="evenodd" d="M35 30H83L71 42H40L36 46V55H55L64 64V77L53 88H24L36 76H48L52 72V67H33L24 58V41ZM80 46H95L106 57V76L95 87H81V93L69 105V57ZM81 58V75H90L94 71V62L90 58Z"/>
+  <path fill="#FF731D" d="M91 22h13v13H91z"/>
+  <g fill="#F3F2FF" fill-rule="evenodd" transform="translate(148 30)">
+    <path d="M15 0H59V15H20L16 19V26H45L59 40V54L45 68H0V53H39L43 49V41H14L0 27V15Z"/>
+    <path fill="#FF731D" d="M68 0H84V15H68Z"/>
+    <path d="M68 22H84V68H68Z"/>
+    <path d="M95 0H142L155 13V37L142 50H111V68H95ZM111 15V35H135L139 31V19L135 15Z"/>
+    <path d="M166 18H199L211 30V68H172L161 57V48L172 37H196V34L192 30H166ZM179 49L176 52V54L179 57H196V49Z"/>
+    <path d="M222 3H237V18H255V31H237V50L242 55H255V68H234L222 56Z"/>
+    <path d="M264 0H279V18H302L315 31V68H300V36L295 31H279V68H264Z"/>
+  </g>
 </svg>

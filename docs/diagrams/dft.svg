@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="932" viewBox="0 0 760 932" role="img" aria-labelledby="title desc" font-family="Arial, Helvetica, sans-serif">
+<title id="title">Design for test in the flow</title><desc id="desc">SiFT inserts scan logic, stitches chains after placement, checks functional equivalence and test timing, and replays patterns on the routed netlist.</desc>
+<rect x="1" y="1" width="758" height="930" rx="24" fill="#ffffff" stroke="#d6d9e9" stroke-width="1.5"/>
+<rect x="38" y="38" width="12" height="12" rx="1" fill="#ff781e" stroke="#ff781e" stroke-width="1.5"/>
+<text x="64" y="50" text-anchor="start" font-size="16" font-weight="700" fill="#242172" font-family="ui-monospace, Menlo, Consolas, monospace">SIFT PLUG-IN</text>
+<text x="721" y="50" text-anchor="end" font-size="16" font-weight="500" fill="#505773" font-family="ui-monospace, Menlo, Consolas, monospace">SiPath  /  08</text>
+<text x="38" y="101" text-anchor="start" font-size="34" font-weight="700" fill="#171736">Design for test in the flow</text>
+<path d="M38 128H722" fill="none" stroke="#d6d9e9" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="75" y="153" width="610" height="86" rx="13" fill="#f0efff" stroke="#d6d9e9" stroke-width="1.5"/>
+<text x="380.0" y="187" text-anchor="middle" font-size="22" font-weight="700" fill="#242172">Design rules and scan insertion</text>
+<text x="380.0" y="216" text-anchor="middle" font-size="17" font-weight="400" fill="#242172">Use the synthesized netlist to identify test-mode issues.</text>
+<path d="M380 239V271" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M374 265l6 7 6 -7" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="75" y="273" width="610" height="86" rx="13" fill="#f0efff" stroke="#d6d9e9" stroke-width="1.5"/>
+<text x="380.0" y="307" text-anchor="middle" font-size="22" font-weight="700" fill="#242172">Place the cells, then stitch the chains</text>
+<text x="380.0" y="336" text-anchor="middle" font-size="17" font-weight="400" fill="#242172">Chain order follows placement. Use pins or the JTAG TAP.</text>
+<path d="M380 359V391" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M374 385l6 7 6 -7" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="75" y="393" width="610" height="86" rx="13" fill="#242172" stroke="#d6d9e9" stroke-width="1.5"/>
+<text x="380.0" y="427" text-anchor="middle" font-size="22" font-weight="700" fill="#ffffff">Clock tree, routing and signoff</text>
+<text x="380.0" y="456" text-anchor="middle" font-size="17" font-weight="400" fill="#ffffff">Check chain continuity, functional equivalence and test timing.</text>
+<path d="M203 501.5H557" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M380 479V501.5" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M203 501.5V522" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M197 516l6 7 6 -7" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M557 501.5V522" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M551 516l6 7 6 -7" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="38" y="524" width="330" height="86" rx="13" fill="#f0efff" stroke="#d6d9e9" stroke-width="1.5"/>
+<text x="203.0" y="558" text-anchor="middle" font-size="22" font-weight="700" fill="#242172">ATPG and grading</text>
+<text x="203.0" y="587" text-anchor="middle" font-size="17" font-weight="400" fill="#242172">Generate patterns and grade faults</text>
+<rect x="392" y="524" width="330" height="86" rx="13" fill="#f0efff" stroke="#d6d9e9" stroke-width="1.5"/>
+<text x="557.0" y="558" text-anchor="middle" font-size="22" font-weight="700" fill="#242172">Optional TAP test</text>
+<text x="557.0" y="587" text-anchor="middle" font-size="17" font-weight="400" fill="#242172">Test JTAG and boundary cells</text>
+<path d="M203 635.0H557" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M203 610V635.0" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M557 610V635.0" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M380 635.0V658" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M374 652l6 7 6 -7" fill="none" stroke="#5646c6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="75" y="660" width="610" height="86" rx="13" fill="#e2f7ef" stroke="#d6d9e9" stroke-width="1.5"/>
+<text x="380.0" y="694" text-anchor="middle" font-size="22" font-weight="700" fill="#00695e">Replay on the routed netlist</text>
+<text x="380.0" y="723" text-anchor="middle" font-size="17" font-weight="400" fill="#00695e">Exercise the configured scan paths and compare responses.</text>
+<rect x="38" y="810" width="684" height="88" rx="13" fill="#242172" stroke="#242172" stroke-width="1.5"/>
+<text x="62" y="846" text-anchor="start" font-size="22" font-weight="700" fill="#ffffff">Test evidence in the SiPath report</text>
+<text x="62" y="876" text-anchor="start" font-size="18" font-weight="400" fill="#e0e1ff">Required replays and coverage limits contribute to the run verdict.</text>
+</svg>

@@ -1,17 +1,63 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 440" width="760" height="440" font-family="system-ui, sans-serif" role="group" aria-label="signoff.wns against extract.cell_area_um2"><rect class="surface" width="760" height="440" fill="#ffffff"/><path class="grid" d="M183.3 44V382" stroke="#e4e4e4" fill="none"/><text class="muted" x="183.3" y="400.0" fill="#5f5f5f" font-size="12" text-anchor="middle">1,700</text><path class="grid" d="M316.7 44V382" stroke="#e4e4e4" fill="none"/><text class="muted" x="316.7" y="400.0" fill="#5f5f5f" font-size="12" text-anchor="middle">1,800</text><path class="grid" d="M450.1 44V382" stroke="#e4e4e4" fill="none"/><text class="muted" x="450.1" y="400.0" fill="#5f5f5f" font-size="12" text-anchor="middle">1,900</text><path class="grid" d="M583.6 44V382" stroke="#e4e4e4" fill="none"/><text class="muted" x="583.6" y="400.0" fill="#5f5f5f" font-size="12" text-anchor="middle">2,000</text><path class="grid" d="M717.0 44V382" stroke="#e4e4e4" fill="none"/><text class="muted" x="717.0" y="400.0" fill="#5f5f5f" font-size="12" text-anchor="middle">2,100</text><path class="grid" d="M84 326.2H736" stroke="#e4e4e4" fill="none"/><text class="muted" x="76.0" y="330.2" fill="#5f5f5f" font-size="12" text-anchor="end">4.0</text><path class="grid" d="M84 223.6H736" stroke="#e4e4e4" fill="none"/><text class="muted" x="76.0" y="227.6" fill="#5f5f5f" font-size="12" text-anchor="end">4.5</text><path class="grid" d="M84 120.9H736" stroke="#e4e4e4" fill="none"/><text class="muted" x="76.0" y="124.9" fill="#5f5f5f" font-size="12" text-anchor="end">5.0</text><text class="ink" x="410.0" y="426.0" fill="#191919" font-size="13" text-anchor="middle">extract.cell_area_um2 (µm²), lower is better</text><text class="ink" x="18.0" y="213.0" fill="#191919" font-size="13" text-anchor="middle" transform="rotate(-90 18 213.0)">signoff.wns (ns), higher is better</text><path class="bound" d="M84 326.2H736" stroke="#5f5f5f" stroke-width="1.5" stroke-dasharray="6 4" fill="none"/><text class="muted" x="679.2" y="320.2" fill="#5f5f5f" font-size="12" text-anchor="start">min 4 ns</text><path class="front" d="M133.7 259.8H627.8V167.9H637.9V98.5H686.3V69.8" fill="none" stroke="#257de0" stroke-width="2" stroke-opacity="0.45" stroke-linejoin="round"/><g class="point" tabindex="0"><path class="rejected" d="M166.5 352.2l8 8m0 -8l-8 8" fill="none" stroke="#767676" stroke-width="2" stroke-linecap="round"/><circle class="hit" cx="170.5" cy="356.2" r="13" fill="#000" fill-opacity="0"/><title>signoff.wns: 3.8536 ns
-extract.cell_area_um2: 1,690.37 µm²
-trial 4, rejected: place.density 0.55, synth.abc area
-  signoff.wns=3.853616201884737 violates min 4.0
-trial 8, rejected: place.density 0.55, synth.abc area
-  signoff.wns=3.853616201884737 violates min 4.0</title></g><g class="point" tabindex="0"><circle class="feasible" cx="140.4" cy="267.1" r="4.5" fill="#ffffff" stroke="#257de0" stroke-width="2"/><circle class="hit" cx="140.4" cy="267.1" r="13" fill="#000" fill-opacity="0"/><title>signoff.wns: 4.2876 ns
-extract.cell_area_um2: 1,667.85 µm²
-trial 5, feasible: place.density 0.75, synth.abc area</title></g><g class="point" tabindex="0"><circle class="pareto" cx="627.8" cy="167.9" r="6" fill="#257de0" stroke="#ffffff" stroke-width="2"/><circle class="hit" cx="627.8" cy="167.9" r="13" fill="#000" fill-opacity="0"/><title>signoff.wns: 4.7713 ns
-extract.cell_area_um2: 2,033.2 µm²
-trial 1, Pareto-optimal: place.density 0.75, synth.abc speed</title></g><g class="point" tabindex="0"><circle class="pareto" cx="133.7" cy="259.8" r="6" fill="#257de0" stroke="#ffffff" stroke-width="2"/><circle class="hit" cx="133.7" cy="259.8" r="13" fill="#000" fill-opacity="0"/><title>signoff.wns: 4.3233 ns
-extract.cell_area_um2: 1,662.84 µm²
-trial 2, Pareto-optimal: place.density 0.65, synth.abc area
-trial 7, Pareto-optimal: place.density 0.65, synth.abc area</title></g><g class="point" tabindex="0"><circle class="pareto" cx="637.9" cy="98.5" r="6" fill="#257de0" stroke="#ffffff" stroke-width="2"/><circle class="hit" cx="637.9" cy="98.5" r="13" fill="#000" fill-opacity="0"/><title>signoff.wns: 5.1092 ns
-extract.cell_area_um2: 2,040.71 µm²
-trial 6, Pareto-optimal: place.density 0.65, synth.abc speed</title></g><g class="point" tabindex="0"><path class="chosen" d="M686.3 60.8L695.3 69.8L686.3 78.8L677.3 69.8Z" fill="#f47230" stroke="#ffffff" stroke-width="2"/><circle class="hit" cx="686.3" cy="69.8" r="13" fill="#000" fill-opacity="0"/><title>signoff.wns: 5.2492 ns
-extract.cell_area_um2: 2,076.99 µm²
-trial 3, chosen: place.density 0.55, synth.abc speed</title></g><text class="ink" x="571.3" y="73.8" fill="#191919" font-size="12" text-anchor="start">chosen: trial 3</text><text class="muted" x="577.3" y="102.5" fill="#5f5f5f" font-size="12" text-anchor="start">trial 6</text><text class="muted" x="96.3" y="245.8" fill="#5f5f5f" font-size="12" text-anchor="start">trials 2, 7</text><text class="muted" x="640.8" y="171.9" fill="#5f5f5f" font-size="12" text-anchor="start">trial 1</text><text class="muted" x="183.5" y="360.2" fill="#5f5f5f" font-size="12" text-anchor="start">trials 4, 8</text><path class="chosen" d="M90.0 11.0L99.0 20.0L90.0 29.0L81.0 20.0Z" fill="#f47230" stroke="#ffffff" stroke-width="2"/><text class="muted" x="103.0" y="24.0" fill="#5f5f5f" font-size="12" text-anchor="start">chosen</text><circle class="pareto" cx="164.8" cy="20.0" r="6" fill="#257de0" stroke="#ffffff" stroke-width="2"/><text class="muted" x="177.8" y="24.0" fill="#5f5f5f" font-size="12" text-anchor="start">Pareto-optimal</text><circle class="feasible" cx="294.0" cy="20.0" r="4.5" fill="#ffffff" stroke="#257de0" stroke-width="2"/><text class="muted" x="307.0" y="24.0" fill="#5f5f5f" font-size="12" text-anchor="start">feasible</text><path class="rejected" d="M378.4 16.0l8 8m0 -8l-8 8" fill="none" stroke="#767676" stroke-width="2" stroke-linecap="round"/><text class="muted" x="395.4" y="24.0" fill="#5f5f5f" font-size="12" text-anchor="start">rejected</text><path class="front" d="M464.8 20h22" stroke="#257de0" stroke-width="2" stroke-opacity="0.45" fill="none"/><text class="muted" x="492.8" y="24.0" fill="#5f5f5f" font-size="12" text-anchor="start">best trade-offs of these two</text></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="821" viewBox="0 0 760 821" role="img" aria-labelledby="title desc" font-family="Arial, Helvetica, sans-serif">
+<title id="title">More slack can cost area</title><desc id="desc">Eight GCD8 trials, six distinct points. Trial 3 maximizes setup slack. Cell area increases to the right. Slack increases upward.</desc>
+<rect x="1" y="1" width="758" height="819" rx="24" fill="#ffffff" stroke="#d6d9e9" stroke-width="1.5"/>
+<rect x="38" y="38" width="12" height="12" rx="1" fill="#ff781e" stroke="#ff781e" stroke-width="1.5"/>
+<text x="64" y="50" text-anchor="start" font-size="16" font-weight="700" fill="#242172" font-family="ui-monospace, Menlo, Consolas, monospace">TUNING</text>
+<text x="721" y="50" text-anchor="end" font-size="16" font-weight="500" fill="#505773" font-family="ui-monospace, Menlo, Consolas, monospace">SiPath  /  06</text>
+<text x="38" y="101" text-anchor="start" font-size="34" font-weight="700" fill="#171736">More slack can cost area</text>
+<path d="M38 128H722" fill="none" stroke="#d6d9e9" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="52" y="172" text-anchor="start" font-size="19" font-weight="700" fill="#171736">Worst setup slack at signoff (ns)</text>
+<path d="M95.0 207V585" fill="none" stroke="#d6d9e9" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="95.0" y="613" text-anchor="middle" font-size="16" font-weight="400" fill="#505773">1,600</text>
+<path d="M212.0 207V585" fill="none" stroke="#d6d9e9" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="212.0" y="613" text-anchor="middle" font-size="16" font-weight="400" fill="#505773">1,700</text>
+<path d="M329.0 207V585" fill="none" stroke="#d6d9e9" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="329.0" y="613" text-anchor="middle" font-size="16" font-weight="400" fill="#505773">1,800</text>
+<path d="M446.0 207V585" fill="none" stroke="#d6d9e9" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="446.0" y="613" text-anchor="middle" font-size="16" font-weight="400" fill="#505773">1,900</text>
+<path d="M563.0 207V585" fill="none" stroke="#d6d9e9" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="563.0" y="613" text-anchor="middle" font-size="16" font-weight="400" fill="#505773">2,000</text>
+<path d="M680.0 207V585" fill="none" stroke="#d6d9e9" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="680.0" y="613" text-anchor="middle" font-size="16" font-weight="400" fill="#505773">2,100</text>
+<text x="78" y="590.0" text-anchor="end" font-size="16" font-weight="400" fill="#505773">3.6</text>
+<path d="M95 585.0H680" fill="none" stroke="#d6d9e9" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="78" y="506.0" text-anchor="end" font-size="16" font-weight="400" fill="#505773">4.0</text>
+<path d="M95 501.0H680" fill="none" stroke="#9e400a" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="7 6"/>
+<text x="78" y="422.0" text-anchor="end" font-size="16" font-weight="400" fill="#505773">4.4</text>
+<path d="M95 417.0H680" fill="none" stroke="#d6d9e9" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="78" y="338.0" text-anchor="end" font-size="16" font-weight="400" fill="#505773">4.8</text>
+<path d="M95 333.0H680" fill="none" stroke="#d6d9e9" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="78" y="254.0" text-anchor="end" font-size="16" font-weight="400" fill="#505773">5.2</text>
+<path d="M95 249.0H680" fill="none" stroke="#d6d9e9" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="673" y="492" text-anchor="end" font-size="16" font-weight="500" fill="#9e400a">4 ns minimum</text>
+<text x="380" y="652" text-anchor="middle" font-size="19" font-weight="700" fill="#171736">Extracted cell area (µm²)</text>
+<path d="M168.52 433.11H601.84V339.03H610.63V268.07H653.08V238.67" fill="none" stroke="#8c84df" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<g><title>Trials 4, 8 · 55% area · rejected · 1690.37 µm² · 3.8536 ns</title>
+<path d="M193.73 524.74l14 14m-14 0l14-14" fill="none" stroke="#9e400a" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="231.73" y="550.74" text-anchor="start" font-size="17" font-weight="600" fill="#171736">#4, 8 · 55% area</text>
+</g>
+<g><title>Trials 5 · 75% area · feasible · 1667.85 µm² · 4.2876 ns</title>
+<rect x="168.88" y="435.1" width="11" height="11" rx="6" fill="#ffffff" stroke="#242172" stroke-width="1.5"/>
+<text x="200.38" y="466.6" text-anchor="start" font-size="17" font-weight="600" fill="#171736">#5 · 75% area</text>
+</g>
+<g><title>Trials 1 · 75% speed · Pareto · 2033.2 µm² · 4.7713 ns</title>
+<rect x="596.34" y="333.53" width="11" height="11" rx="6" fill="#5646c6" stroke="#242172" stroke-width="1.5"/>
+<text x="574.84" y="365.03" text-anchor="end" font-size="17" font-weight="600" fill="#171736">#1 · 75% speed</text>
+</g>
+<g><title>Trials 2, 7 · 65% area · Pareto · 1662.84 µm² · 4.3233 ns</title>
+<rect x="163.02" y="427.61" width="11" height="11" rx="6" fill="#5646c6" stroke="#242172" stroke-width="1.5"/>
+<text x="194.52" y="418.11" text-anchor="start" font-size="17" font-weight="600" fill="#171736">#2, 7 · 65% area</text>
+</g>
+<g><title>Trials 6 · 65% speed · Pareto · 2040.71 µm² · 5.1092 ns</title>
+<rect x="605.13" y="262.57" width="11" height="11" rx="6" fill="#5646c6" stroke="#242172" stroke-width="1.5"/>
+<text x="582.63" y="261.07" text-anchor="end" font-size="17" font-weight="600" fill="#171736">#6 · 65% speed</text>
+</g>
+<g><title>Trials 3 · 55% speed · chosen · 2076.99 µm² · 5.2492 ns</title>
+<path d="M653.08 226.67l12 12-12 12-12-12Z" fill="#ff781e" stroke="#9e400a" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="625.08" y="229.67" text-anchor="end" font-size="17" font-weight="600" fill="#171736">#3 · 55% speed</text>
+</g>
+<text x="380" y="683" text-anchor="middle" font-size="17" font-weight="400" fill="#505773">Filled dots are Pareto optimal including power. The line uses two axes.</text>
+<rect x="38" y="699" width="684" height="88" rx="13" fill="#242172" stroke="#242172" stroke-width="1.5"/>
+<text x="62" y="735" text-anchor="start" font-size="22" font-weight="700" fill="#ffffff">Trial 3 wins  /  5.249 ns at 2,077 µm²</text>
+<text x="62" y="765" text-anchor="start" font-size="18" font-weight="400" fill="#e0e1ff">Diamond = selected. Open circle = feasible. Cross = rejected.</text>
+</svg>
