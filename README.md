@@ -217,6 +217,12 @@ python3 -m sipath run gcd8 runs/gcd8
 python3 -m sipath report runs/gcd8 --render
 ```
 
+In a successful GCD8 run, the second command ends with a summary like this.
+
+```text
+execution completed; verification PASSED; 1 notes
+```
+
 Open [the walkthrough](docs/blog/introducing-sipath.md) alongside
 **`runs/gcd8/report.html`**. Compare the setup and hold margins, check
 the equivalence method and open `layout.png`. After an interruption,
