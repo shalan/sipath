@@ -6,7 +6,7 @@ or the [illustrated introduction](blog/introducing-sipath.md).
 | Task | Guide |
 |---|---|
 | **Start** | |
-| Learn from small runs | [Tutorial notebook](../notebooks/sipath_tutorial.ipynb) · [17 example flows](examples.md) · [UART with FIFOs](uart-fifo.md) |
+| Learn from small runs | [Tutorial notebook](../notebooks/sipath_tutorial.ipynb) · [17 example flows](examples.md) · [Layout gallery](gallery.md) · [UART with FIFOs](uart-fifo.md) |
 | Set up a toolchain and PDK | [PDKs and runtimes](pdks-and-runtimes.md#setup) · [Toolchain lock](../sipath/toolchain.json) |
 | Move a block from another flow | [Coming from ORFS or LibreLane](#coming-from-orfs-or-librelane) · [Import LibreLane Classic JSON](classic.md) |
 | Fix a run that fails or won't start | [Troubleshooting](troubleshooting.md) · [OpenROAD workarounds](workarounds.md) |

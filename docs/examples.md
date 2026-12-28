@@ -688,10 +688,12 @@ cancellation or budget exhaustion stops the whole run for resume.
 
 **Example 1: OpenFrame.**
 [`openframe_gcd8_route_search.yaml`](../sipath/examples/openframe_gcd8_route_search.yaml)
-reuses the existing 4-bit GCD wrapper RTL, 20 ns SDC, 917-pin template,
-east-edge placement strip, reset pin channel and power grid. It preserves
-`port_buffers: false`, reset-aware equivalence and `timing_driven: false`;
-its baseline density is 0.40. The search changes only placement density.
+reuses the existing 4-bit GCD wrapper RTL, 20 ns SDC, east-edge placement
+strip, reset pin channel and power grid. The [template DEF](../sipath/harnesses/sources/openframe/openframe_project_wrapper.def)
+lists 917 pin entries for 887 distinct terminals. Four shapes repeat.
+The harness check compares the 913 unique shapes with the [routed wrapper](gallery.md#openframe).
+The design keeps `port_buffers: false`, reset-aware equivalence and
+`timing_driven: false`. Its baseline density is 0.40. The search changes only placement density.
 As in the original wrapper example, metal fill is omitted; density remains
 a required check. A layout needing fill must add it before extraction and
 be revalidated.
