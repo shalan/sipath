@@ -1,42 +1,193 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/logo/sipath-logo-dark.svg">
-    <img src="docs/logo/sipath-logo.svg" alt="SiPath" width="420">
+    <img src="docs/logo/sipath-logo.svg" alt="SiPath" width="340">
   </picture>
 </p>
 
-# SiPath — an open-source RTL-to-GDS flow
+<h1 align="center">Physical design for engineers and AI agents.</h1>
+
+**SiPath is an open-source RTL-to-GDS flow for exploring, implementing and
+verifying chip designs.** Try several placements from one floorplan and
+choose between them using extracted timing. Run the same experiment
+from YAML, from Python or with an AI agent over MCP. [SiPath Lab](#sipath-lab) can suggest where
+to start the next experiment.
+
+**[Quick start](#quick-start)** · [AI agents](#physical-design-with-ai-agents) · [Migrate from LibreLane](#coming-from-librelane) · [Flow](#the-reference-flow) · [Features](#features) · [Layouts](docs/gallery.md) · [Results](#results) · [Docs](docs/README.md)
 
 [![unit](https://github.com/shalan/sipath/actions/workflows/unit.yml/badge.svg)](https://github.com/shalan/sipath/actions/workflows/unit.yml)
 [![live](https://github.com/shalan/sipath/actions/workflows/live.yml/badge.svg)](https://github.com/shalan/sipath/actions/workflows/live.yml)
 [![Open the tutorial in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/shalan/sipath/blob/main/notebooks/sipath_tutorial.ipynb)
 [![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/shalan/sipath?quickstart=1)
+[![License](https://img.shields.io/badge/license-Apache%202.0-25216F)](LICENSE)
+[![Python](https://img.shields.io/badge/python-3.10%2B-25216F)](pyproject.toml)
 
-SiPath takes Verilog, SystemVerilog or a netlist through physical design
-with Yosys, OpenROAD and KLayout. Describe your design in YAML and run it
-from the command line, Python or an [AI agent over MCP](docs/agents.md).
-The reference flow streams GDS during signoff on a supported PDK.
-Exploration stops at global routing. Custom flows choose their own checks.
+<table>
+  <tr>
+    <td rowspan="2" align="center">
+      <a href="docs/gallery.md#mcu8"><img width="456" src="docs/images/layouts/previews/mcu8.png" alt="Routed MCU8 die with 39 pads, SRAM, ADC and DAC"></a><br>
+      <strong>MCU8</strong> · Mixed-signal die
+    </td>
+    <td align="center">
+      <a href="docs/gallery.md#sram2"><img width="245" src="docs/images/layouts/previews/sram2.png" alt="Two SRAM banks facing a shared bus"></a><br>
+      <strong>SRAM2</strong> · 8 KiB memory
+    </td>
+  </tr>
+  <tr>
+    <td align="center">
+      <a href="docs/gallery.md#fabulous"><img width="245" src="docs/images/layouts/previews/fabric.png" alt="Four hardened tiles routed as a FABulous fabric"></a><br>
+      <strong>FABulous</strong> · eFPGA fabric
+    </td>
+  </tr>
+</table>
 
-**Which placement should you keep?** SiPath can carry several candidates
-through routing and extraction, compare their timing, then sign off the
-winner. The run records each attempt, its input fingerprints, its parent and
-its metrics. You can trace the final layout back to the choices that produced it.
+*SKY130A layouts rendered from GDS. Select a layout to inspect the run and its verification scope.*
 
-[Quick start](#quick-start) · [Reference flow](#the-reference-flow) ·
-[Results](#results) · [Examples](docs/examples.md) ·
-[Documentation](#documentation) · [Known limits](docs/limits.md)
+## Why SiPath
+
+Would you keep a placement that gains 215 ps of setup slack but loses
+52 ps of hold margin? On a small GCD block, a third placement improved both.
+SiPath keeps the alternatives together so you can make that decision after
+routing, inspect the measurements and return to a different branch.
+
+### SiPath in action
+
+The [GCD8 experiment](sipath/examples/gcd8_macro_route_search.yaml) shares
+synthesis and the floorplan. This one step tries three densities and
+keeps the best two plus the default if it would otherwise drop out.
+
+```yaml
+- step: place
+  variants: [{}, {density: 0.50}, {density: 0.70}]
+  parallel: 3
+  score: routability_then_wns
+  keep: 2
+  decide_at: extract
+  decide_score: setup_wns
+```
+
+Each surviving branch gets its own clock tree, routing and parasitic
+extraction. Here is what [this run](docs/gallery.md#gcd8) measured at extraction.
+
+| Placement density | Setup slack | Hold slack |
+|---|---:|---:|
+| 55% (default) | +3.854 ns | +0.175 ns |
+| 50% | +4.069 ns | +0.122 ns |
+| **70%** | **+4.337 ns** | **+0.177 ns** |
+
+The highest setup slack won. Only that branch continued to signoff and
+exported macro views. On a [more crowded block](docs/benchmarks.md#strategies-judged-by-the-final-result)
+the default won, at the cost of routing extra candidates. Try the
+[recipe](docs/examples.md#17-route-aware-search-an-openframe-wrapper-and-a-reusable-macro)
+with `sipath run gcd8_macro_route_search runs/gcd8-search`.
+
+<details>
+<summary>Follow all three branches from placement to signoff</summary>
+
+![Three placement variants compared on extracted setup slack](docs/diagrams/route-aware-search.svg)
+
+</details>
+
+## Physical design with AI agents
+
+Through the [Model Context Protocol (MCP)](docs/agents.md), an agent can
+run steps, fork checkpoints, compare heatmaps, make ECOs and monitor
+tuning jobs. Ask it a question you can check against the run.
+
+> On the routed UART FIFO, compare placement density with routing demand.
+> Do any routing bins reach capacity? Show the evidence before changing placement.
+
+In the [UART run](docs/gallery.md#uart-fifo), `query_heatmap` returned
+a peak density of 97%. Routing demand peaked at 60% across 361 bins.
+No routing bin reached the 100% threshold. These maps alone give no
+reason to move the cells.
+
+| Placement density | Routing demand |
+|---|---|
+| ![UART placement density map, peak 97 percent](docs/images/layouts/placement.svg) | ![UART routing map, peak 60 percent](docs/images/layouts/routing.svg) |
+
+<details>
+<summary>Inspect the agent workflow and try another question</summary>
+
+![MCP calls and the evidence behind the UART decision](docs/diagrams/ai-workflow.svg)
+
+> Run a six-trial search on GCD8. Maximize setup slack with nonnegative
+> hold slack. Explain any rejected trials and propose a follow-up search.
+
+Use `start_tuning` and `tuning_results` for measurements, then
+`diagnose_tuning` and `propose_refinement` for changes tied to recorded
+attempts. [Review a proposed search](docs/agents.md#suggesting-the-next-search)
+before accepting it. A refinement cannot change the objectives, constraints
+or budget.
+
+</details>
+
+## Architecture
+
+One run is a graph of attempts. Each records its parent, input fingerprints,
+metrics and artifacts. Follow `head` in `graph.json` to the chosen result
+and `decisions` to the alternatives. A changed constraint, tool or PDK can
+invalidate a checkpoint. [Inspect or resume a run](docs/flow.md#read-a-run).
+
+<img src="docs/diagrams/ecosystem.svg" width="610" alt="YAML and CLI, Python and agents over MCP share the SiPath implementation engine and its evidence. SiPath Lab indexes trusted exports.">
+
+### Exploration and optimization
+
+- **Estimate power, performance and area** with `sipath run gcd8 runs/estimate --explore`. This
+  [fast path](docs/flow.md#exploration-mode) stops at global routing with
+  typical-corner estimates and skips equivalence and signoff.
+- **Improve a layout** with [adaptive placement](docs/flow.md#adaptive-rounds),
+  [routing feedback](docs/flow.md#retrying-placement-with-detailed-route-feedback)
+  or an [ECO](docs/flow.md#sweeps-and-ecos).
+- **Tune a design** with bounded [campaigns](docs/tuning.md), staged
+  evaluation, parallel workers and optional [Optuna](plugins/optuna/README.md).
+  Inspect the verification scope of the winning trial. A partial flow can win.
+
+<details>
+<summary>Compare area and slack across eight GCD8 trials</summary>
+
+![The fastest GCD8 trial also uses the most cell area](docs/diagrams/tuning-tradeoffs.svg)
+
+[Reproduce a trade-off plot](docs/tuning.md#plotting-trade-offs) or
+[check a result independently](docs/evaluation.md).
+
+</details>
+
+## SiPath Lab
+
+[SiPath Lab](https://github.com/shalan/sipath-lab) is a separate,
+offline companion. Index trusted [experiment exports](docs/tuning.md#exporting-trusted-experiments)
+locally, inspect why an earlier setting might apply and seed a new
+campaign. SiPath [measures the suggestion again](docs/proposals.md)
+against the target design's baseline and policy.
+
+In a [held-out test](https://github.com/shalan/sipath-lab/blob/main/docs/transfer.md),
+65% density won a three-point GCD8 study. On UART FIFO it lost 0.321 ns
+of setup slack and added 80.08 µm² of cell area against the 55% baseline.
+Recording that result lets Lab avoid the same transfer for those goals.
+
+<details>
+<summary>See how Lab evaluates a transfer</summary>
+
+![Test one recommendation against the cold UART baseline and record the regression](docs/diagrams/lab-transfer.svg)
+
+</details>
+
+The reference flow, tuning and Lab's local recommendations all work
+without an LLM. Agents can already operate SiPath. Lab's own
+[agent and algorithm experiments](https://github.com/shalan/sipath-lab/issues/2)
+are planned separately.
 
 ## Quick start
 
-Try the [tutorial in Colab](https://colab.research.google.com/github/shalan/sipath/blob/main/notebooks/sipath_tutorial.ipynb)
+Try the [Colab tutorial](https://colab.research.google.com/github/shalan/sipath/blob/main/notebooks/sipath_tutorial.ipynb)
 or [open a Codespace](https://codespaces.new/shalan/sipath?quickstart=1).
-Colab uses older tools (OpenROAD 26Q3) than the Docker image (26Q4), so its
-numbers can differ from those shown here. For a local run, start with Python 3.10 or later, Git and a running Docker
-engine on macOS or Linux. The [setup guide](docs/pdks-and-runtimes.md#setup)
-also covers native Linux x86-64.
+Colab uses OpenROAD 26Q3. The Docker image uses 26Q4, so results can differ.
 
 ### Set up a local checkout
+
+Start with Git, Python 3.10 or later and Docker running on Linux or macOS.
+The [setup guide](docs/pdks-and-runtimes.md#setup) also covers native Linux x86-64.
 
 ```bash
 git clone https://github.com/shalan/sipath.git
@@ -50,24 +201,15 @@ docker pull "$(python3 -c 'from sipath.config import Config; print(Config.load()
 python3 -m sipath doctor
 ```
 
-The PDK installs on the host. Docker supplies the EDA tools. Check that
-`doctor` finds the locked image and the SKY130A PDK before continuing. If
-it reports a problem, see [Troubleshooting](docs/troubleshooting.md).
-
-The `export` lasts for this shell only. In a new one, SiPath would use an
-`openroad` on your `PATH` before Docker, and other tools make `--resume` run
-every step again. To set it each time you activate the environment:
-
-```bash
-echo 'export SIPATH_RUNTIME=docker' >> .venv/bin/activate
-```
-
-`sipath` and `python3 -m sipath` are the same command.
+`doctor` should find the locked tool image and a SKY130A PDK on the host.
+See [troubleshooting](docs/troubleshooting.md) if either is missing.
+Repeat the `export` in new shells. A different runtime can invalidate
+previous checkpoints. `sipath` and `python3 -m sipath` are equivalent.
 
 ### Route an eight-bit GCD block
 
-[The design](sipath/examples/gcd8.yaml) uses a 10 ns clock. Preview the
-plan, run it, then render the result.
+Preview the plan for [GCD8](sipath/examples/gcd8.yaml) at 10 ns, then run it
+and render its layout.
 
 ```bash
 python3 -m sipath run gcd8 runs/gcd8 --plan
@@ -75,43 +217,27 @@ python3 -m sipath run gcd8 runs/gcd8
 python3 -m sipath report runs/gcd8 --render
 ```
 
-The recorded run took [51 seconds](bench/results/flows/gcd8/default/sipath.0/record.json)
-with 12 cores. A successful run ends with this line:
-
-```text
-execution completed; verification PASSED; 1 notes
-```
-
-<a href="docs/blog/introducing-sipath.md"><img src="docs/blog/gcd8-routed.png" width="255" align="right" alt="Routed GCD8 block on SKY130A"></a>
-
-Open **`runs/gcd8/report.html`**. Look for the verification verdict, the
-equivalence method and the setup and hold slacks. The [illustrated walkthrough](docs/blog/introducing-sipath.md)
-explains the layout shown here.
-
-- `layout.png` shows the routed block.
-- `metrics.json` and `metrics.csv` expose measurements and status to scripts.
-- `graph.json` records the attempts. Follow `head` to the selected result.
-  If the run directory was empty, the GDS is `signoff/0/gcd8.gds`. After
-  `--resume` or `--fresh`, use the selected signoff attempt's `outputs.gds`.
-
-To continue after an interruption, run `sipath run gcd8 runs/gcd8 --resume`.
-Use a new work directory for a separate experiment. Use `--fresh` only
-when you intend to start over.
-
-<br clear="right">
+Open [the walkthrough](docs/blog/introducing-sipath.md) alongside
+**`runs/gcd8/report.html`**. Compare the setup and hold margins, check
+the equivalence method and open `layout.png`. After an interruption,
+use `sipath run gcd8 runs/gcd8 --resume`. Use a separate directory
+for a new experiment.
 
 ### Read the verdict
 
-**Execution** tells you whether the steps finished. **Verification** tells
-you what the checks established. An exit code of 0 can also accompany
-partial verification. In the report, the **Verification** line is the
-verdict. The **Signoff: PASS** heading further down covers only the checks
-of the signoff step, so the two can differ.
+**Execution** tells you whether the steps finished. **Verification**
+tells you what the checks established. An exit code of 0 can accompany
+partial verification. Read the report's overall **Verification** line
+even when the signoff step passed. GCD8 passed with ten cycles of
+bounded RTL equivalence. Behavior beyond that bound remains unproved.
+
+<details>
+<summary>Interpret the verdict and find the selected GDS</summary>
 
 | What you see | How to interpret it |
 |---|---|
 | `PASSED` | The configured verification passed. Read the notes for its scope. GCD8 can pass with ten cycles of bounded equivalence. |
-| `COMPLETED` | No verification check ran. This is expected for the exploration example below. |
+| `COMPLETED` | No verification check ran. Expect this for a run that skips verification. |
 | `OMITTED` | Some checks ran, but standard checks are missing or stale. |
 | `INCONCLUSIVE` | Evidence is missing or a check could not decide. Inspect the named check before relying on the result. |
 | `FAILED` | A required check failed. Follow its report to the failing corner, rule or design element. |
@@ -120,74 +246,155 @@ For automation, read `flow__execution__status` and `flow__verification__status`
 in `metrics.json`, where the values are in lower case (`passed`). For
 `run`, an execution failure or failed verification returns
 1. Inconclusive verification, a budget stop or cancellation returns 3.
-See [verdict details](docs/signoff.md#the-runs-verdict).
 
-Check the equivalence detail in the report. A bounded pass covers only
-the stated cycles or samples from reset. Induction can prove equivalence
-under the [stated assumptions](docs/synthesis.md). A timeout without a
-decisive result is inconclusive by default.
+For a fresh GCD8 run, look in `signoff/0/gcd8.gds`. After a restart,
+follow `head` in `graph.json` to the selected signoff attempt and its
+`outputs.gds`. [Read the verification policy](docs/signoff.md#the-runs-verdict).
 
-## Why SiPath
+</details>
 
-**Try a second placement without losing the first.** The
-[route-aware GCD8 example](sipath/examples/gcd8_macro_route_search.yaml)
-compares the default placement with densities 0.50 and 0.70. It keeps the
-best two placements plus the baseline if needed, routes the retained
-branches, and selects by extracted setup slack. Only the winner continues
-to signoff and reusable macro views.
+**Connect an agent** with the included [Claude Code configuration](.mcp.json)
+or register `python3 -m sipath mcp` as a stdio server in your client.
+Review [tool permissions](docs/agents.md#with-claude-code) first.
+Keep `query_checkpoint` on per-call approval because it executes Tcl.
 
-```bash
-python3 -m sipath run gcd8_macro_route_search runs/gcd8-search --plan
-python3 -m sipath run gcd8_macro_route_search runs/gcd8-search
+## Coming from LibreLane
+
+SiPath can read **LibreLane Classic JSON** and generate a YAML design.
+Start with a SKY130A HD embedded block and your implementation SDC.
+Analyze the original file before exporting.
+
+```sh
+sipath import librelane config.json --analyze --report migration.html
+sipath import librelane config.json --strict --output design.yaml
 ```
 
-Open `runs/gcd8-search/graph.json` and compare the scores in `decisions`.
-Follow each candidate's `parent` links back to placement. The baseline can win.
-[Recipe 17](docs/examples.md#17-route-aware-search-an-openframe-wrapper-and-a-reusable-macro)
-shows how to interpret the experiment and repeat it on OpenFrame.
+Review the defaults, warnings and paths in the report. Add
+`--resolved runs/bench/resolved.json` if you have a Classic snapshot.
+Strict export stops on unresolved settings. Check the exported plan
+with `sipath run design.yaml --plan` before implementing the block.
 
-**Need an early estimate?** Run `sipath run gcd8 runs/estimate --explore`.
-It estimates power, performance and area at the typical corner using global
-routing. It skips equivalence, detailed routing, extraction and signoff.
-[Explore mode](docs/flow.md#exploration-mode) explains the suggested clock.
+In the [GCD8 migration](docs/gallery.md#librelane-import), all 16 explicit
+settings mapped. The report still flagged a 45% estimated Classic density
+versus SiPath's 55% default. Under the same layout checks, the Classic run
+had 33 slew violations and the imported run had zero. This comparison
+covers one block. Recheck timing and physical rules on yours.
+
+<details>
+<summary>See the migration steps and the actual comparison report</summary>
+
+![Analyze the Classic JSON, review differences, export YAML and verify](docs/diagrams/librelane.svg)
+
+![GCD8 Classic snapshot and proposed SiPath settings](docs/images/classic-report.png)
+
+[Supported settings and limitations](docs/classic.md) ·
+[Start from an ORFS or LibreLane netlist](docs/README.md#coming-from-orfs-or-librelane)
+
+</details>
 
 ## The reference flow
 
-A design with no `flow:` uses the default chain. RTL starts at synthesis,
-a netlist starts at floorplanning, and an existing routed database starts
-at extraction. A custom flow replaces the chain and must satisfy each
-step's [prerequisites](docs/flow.md#what-each-step-needs).
+With no `flow:` override, RTL starts at synthesis, a netlist at floorplanning
+and a routed database at extraction. SiPath adds macro placement when
+macros are present, fill when the PDK provides rules and signoff when it
+provides a signoff configuration.
 
-<img src="docs/diagrams/flow.svg" width="100%" alt="SiPath's flow: a design file, the Python API or an AI agent over MCP drives an attempt graph. The reference chain runs synth, floorplan, macros, physical, place, cts, then route_analog, route_digital, route_repair, fill, extract and signoff. Inside every step, variants run as attempts in parallel, a score selects one and the next step continues from it; others are kept as branches or rejected. Placement can run adaptive rounds, a failed repair patch is retried with a full re-route, and ECOs patch the signed-off result. A run gives its verdict, the layout and reports, hardened views and, for harness designs, precheck and chip integration.">
+<img src="docs/diagrams/flow.svg" width="590" alt="RTL through synthesis, floorplan, macro placement, power, placement, CTS, analog and digital routing, repair, fill, extraction and signoff. Alternative entries start from a netlist or a routed database.">
 
-SiPath adds macro placement when the design contains macros, fill when
-the PDK supplies fill rules, and signoff when the PDK supplies a signoff
-configuration. Each OpenROAD attempt has its own process. Tool steps such
-as synthesis and chip assembly invoke their own tools.
+Each OpenROAD attempt runs in its own process. A custom `flow:` replaces
+the default chain. Check the [step prerequisites](docs/flow.md#what-each-step-needs)
+and preview your design with `sipath run design.yaml --plan`.
 
-| Target | Implementation and verification scope |
+## Features
+
+| Design task | What you can control |
 |---|---|
-| SKY130A with the locked PDK | Optimize at `tt_nom`, `ss_max` and `ff_min`. Check setup and hold at nine process and interconnect combinations during signoff. |
-| IHP SG13G2 | Check three timing corners with nominal interconnect. Use the IHP decks for DRC, density and full-device LVS. Install with `sipath install-pdk ihp-sg13g2`. |
-| Embedded macros | Report density for the parent design to judge. SKY130 uses standard-cell LVS by default. Electrical checks default to standard-cell pins. |
+| [Synthesis and equivalence](docs/synthesis.md) | Compare ABC recipes and inspect induction, bounded checks and timeouts. |
+| [Constraints and timing](docs/signoff.md) | Separate implementation and signoff SDCs. Inspect applied constraints and extracted setup and hold by corner. |
+| [Macro placement](docs/examples.md#5-hard-macros-comparing-placers) | Fix locations, group banks by shared bus bits or compare seeded search, OpenROAD MPL and CD-LNS. |
+| [Pins](docs/pin-placement.md) and [power](docs/pdn-geometry.md) | Place pins, check templates and configure rails, rings and stripes. |
+| [Placement and CTS](docs/flow.md#placement-and-cts) | Try densities and inspect timing and congestion before routing. |
+| [Routing and repair](docs/digital-routing.md) | Set layer ranges, blockages and net rules. [Retry placement](docs/flow.md#retrying-placement-with-detailed-route-feedback) using detailed routing feedback. |
+| [Hierarchy](docs/flow.md#frames-and-hardened-macros) | Harden a block and reuse its views in a [parent design](docs/uart-fifo.md). |
+| [Verification](docs/signoff.md) | Inspect DRC, density, LVS, antenna, electrical and timing checks and their scope. |
+| [Automation](docs/examples.md#12-an-eco-from-python) | Script ECOs in Python or [drive a search over MCP](docs/agents.md#running-a-tuning-campaign). |
 
-The [signoff guide](docs/signoff.md) covers the required checks and
-optional decks. Review the [known limits](docs/limits.md) before using a
-result for tapeout.
+### Design for test with SiFT
+
+The optional [SiFT plugin](https://github.com/shalan/sift-dft) inserts scan,
+stitches chains after placement, generates and grades patterns and
+replays them on the routed design. Inspect chain integrity, functional
+equivalence and test timing alongside the physical results.
+
+In [SiFT's PicoRV32 compression experiment](https://github.com/shalan/sift-dft/blob/95e75530c4b1284fabc3a3cef114ce323b21614c/docs/sift.md#scan-compression),
+40 internal chains on two pins preserved **99.98% test coverage**
+while reducing test data by a factor of 11.3 and test time by a factor
+of 31 relative to two uncompressed chains.
+
+<details>
+<summary>Follow scan insertion through routed replay</summary>
+
+![SiFT hooks and checks at successive implementation stages](docs/diagrams/dft.svg)
+
+See [the OpenFrame starter](https://github.com/shalan/sift-dft/blob/main/docs/sift.md#an-openframe-chip)
+and the plugin's guidance on JTAG, BSDL and at-speed tests.
+
+</details>
+
+### Analog and mixed-signal integration
+
+[MCU8](docs/gallery.md#mcu8) integrates SRAM, an ADC and a DAC. SiPath
+reserves space around analog macros, routes sensitive nets ahead of
+digital signals and measures coupling after extraction.
+
+| Low reference without protection | With guard spacing and grounded shields |
+|---|---|
+| ![One teal reference trace](docs/images/layouts/unguarded-reference.png) | ![Ground shields run alongside the reference](docs/images/layouts/mcu8-reference.png) |
+
+The pictures show the same segment. Across the **whole net**, worst
+digital coupling fell from **31.07 to 0.09 fF** while total capacitance
+rose from **131.19 to 202.61 fF**. The high reference still saw 11.23 fF
+of digital coupling. Check the load and isolation on each net.
+
+<details>
+<summary>See the routing rules and verification boundary</summary>
+
+![Analog guards, shield wires and extracted coupling checks](docs/diagrams/analog.svg)
+
+Some [physical checks](docs/limits.md) use macro abstracts and LVS checks
+their interfaces. Verify analog internals separately. See the
+[guard, shield and coupling settings](docs/examples.md#6-analog-nets-guard-shields-coupling-limits).
+
+</details>
 
 ## Results
 
+### Choosing between SiPath, ORFS and LibreLane
+
+| Workflow | Configuration and exploration |
+|---|---|
+| [ORFS](https://github.com/The-OpenROAD-Project/OpenROAD-flow-scripts/blob/20253ba8421cf2d9e57001da128d8b7e37b40468/docs/user/FlowVariables.md) | Set Make variables for the reference flow. [AutoTuner](https://github.com/The-OpenROAD-Project/OpenROAD-flow-scripts/blob/20253ba8421cf2d9e57001da128d8b7e37b40468/docs/user/InstructionsForAutoTuner.md) searches a JSON space with Ray. [Claude Code](https://github.com/The-OpenROAD-Project/OpenROAD-flow-scripts/blob/20253ba8421cf2d9e57001da128d8b7e37b40468/docs/user/ClaudeCode.md) can work inside the container. |
+| [LibreLane Classic](https://github.com/librelane/librelane/blob/cacba4a2c0b0c5a4319753752f88ea6276c0a79f/librelane/flows/classic.py) | Run a configured sequence of steps. Use [synthesis exploration](https://github.com/librelane/librelane/blob/cacba4a2c0b0c5a4319753752f88ea6276c0a79f/librelane/flows/synth_explore.py) or write a [custom Python flow](https://github.com/librelane/librelane/blob/cacba4a2c0b0c5a4319753752f88ea6276c0a79f/docs/source/usage/writing_custom_flows.md). |
+| [SiPath](docs/flow.md) | Branch inside one run from YAML, Python or MCP. Share early steps, choose between placements after extraction and inspect every retained attempt. |
+
+Choose SiPath when you want to postpone a decision until routed evidence
+is available. Budget for the extra routing work and checkpoint storage.
+If you already have a layout, [evaluate it independently](docs/evaluation.md)
+before moving the whole design.
+
 ### SiPath, ORFS and LibreLane under one judge
 
-On the recorded SKY130 workloads, only SiPath passed the common layout
-checks on GCD8 at 10 ns and AES at 8 ns. At 3.6 ns, all three AES layouts
-missed setup. SiPath took longer than both other flows on all three workloads.
+In the recorded SKY130 comparison, only SiPath passed the common layout
+checks on GCD8 at 10 ns and AES at 8 ns. At 3.6 ns, **all three AES layouts
+missed setup**. SiPath took longer on every workload. On GCD8 it took
+51 seconds against 24 for ORFS and 48 for LibreLane.
 
 The judge re-extracts each routed database and streams a fresh GDS.
-**The 8 ns AES layout passed, while SiPath exited 3** because RTL
+**The 8 ns SiPath AES layout passed, but the flow exited 3** because RTL
 equivalence timed out. The [benchmark report](docs/benchmarks.md#three-flows-one-judge)
-separates the delivered GDS, reconstructed layout, and producer verdict.
-It also records tool versions, machine load and reruns.
+separates reconstructed layout checks, delivered GDS and producer verdicts.
+These are individual workloads and settings. The GCD8 configuration here
+differs from the [Classic import experiment](docs/gallery.md#librelane-import).
 
 <details>
 <summary>Compare all nine runs, including timing, area, power, violations and wall time</summary>
@@ -222,34 +429,32 @@ the [synthesis sweep on `synth_flow` designs](docs/benchmarks.md#synthesis-bench
 [OpenFrame precheck results](docs/signoff.md#tapeout-precheck) and
 [GCD8 exploration time](docs/benchmarks.md#exploration-mode).
 
-## Features
-
-| Goal | Where to start |
-|---|---|
-| Tune implementation parameters | [Campaigns, objectives and resume](docs/tuning.md) |
-| Choose a synthesis strategy and interpret equivalence | [Synthesis and proof methods](docs/synthesis.md) |
-| Compare placements, inspect congestion or make an ECO | [Heatmaps](docs/flow.md#heatmaps), [adaptive rounds](docs/flow.md#adaptive-rounds), [sweeps and ECOs](docs/flow.md#sweeps-and-ecos) |
-| Place hard macros and route sensitive analog nets | [Macro placement](docs/examples.md#5-hard-macros-comparing-placers), [analog routing and shields](docs/examples.md#6-analog-nets-guard-shields-coupling-limits) |
-| Build a chip with a custom pad ring | [MCU8 full-die example](docs/examples.md#7-a-full-die-with-a-pad-ring) |
-| Harden a block for a parent design | [GCD8 pair](docs/examples.md#9-hardened-macros-in-a-parent-design), [UART with FIFOs](docs/uart-fifo.md) |
-| Automate a placement experiment | [MCP walkthrough](docs/agents.md), [Python example](docs/examples.md#12-an-eco-from-python) |
-
 ## Chip targets and templates
 
-`sipath templates` lists the installed starters. Use `sipath new myproj --template openframe`
-to generate a project.
+Use `sipath templates` to list starters or `sipath new myproj --template openframe`
+to create a SKY130A project.
 
 | Target | Scope |
 |---|---|
-| [ChipFoundry OpenFrame](docs/examples.md#8-an-openframe-chip-prechecked-with-its-seal-ring) | SKY130A and SKY130B wrapper checks, optional ChipFoundry precheck, chip assembly and optional seal ring. The built-in template targets SKY130A. |
+| SKY130A | Optimize at `tt_nom`, `ss_max` and `ff_min`. Check setup and hold across nine process and interconnect combinations at signoff. |
+| IHP SG13G2 | Three timing corners with nominal interconnect, IHP DRC, density and full-device LVS. Use `sipath install-pdk ihp-sg13g2`. |
+| Embedded macros | Export parent views with `sipath harden`. The parent judges density. SKY130 defaults to standard-cell LVS and electrical checks at standard-cell pins. |
+| [Full die](docs/examples.md#7-a-full-die-with-a-pad-ring) | Custom pad ring on SKY130. The IHP example demonstrates ring generation and closure. |
+| [ChipFoundry OpenFrame](docs/examples.md#8-an-openframe-chip-prechecked-with-its-seal-ring) | SKY130A and SKY130B wrapper checks, optional precheck, assembly and optional seal ring. [Pinned sources](sipath/harnesses/sources/SOURCES.txt). |
 | Caravel | Experimental wrapper checks only. Power stripes and chip assembly are outside this support. |
-| Full die | SKY130 includes a signed-off pad-ring example. The IHP example demonstrates ring generation and closure. |
-| Macro | SKY130 and IHP blocks. `sipath harden` exports views for a parent design. |
 
-The [OpenFrame source inventory](sipath/harnesses/sources/SOURCES.txt)
-lists the pinned files. The default [precheck](docs/signoff.md#tapeout-precheck)
-covers 12 checks, with Magic DRC optional. See each design's `flow:` for
-the checks it actually runs.
+Review each design's `flow:` and the [known limits](docs/limits.md)
+before using a result for tapeout.
+
+### Example gallery
+
+| [GCD8 macro](docs/gallery.md#gcd8) | [OpenFrame chip](docs/gallery.md#openframe) | [IHP ADD8](docs/gallery.md#ihp) |
+|---|---|---|
+| [![Routed winning GCD8 layout](docs/images/layouts/previews/gcd8.png)](docs/images/layouts/gcd8.png) | [![Assembled OpenFrame chip](docs/images/layouts/previews/openframe.png)](docs/images/layouts/openframe.png) | [![SG13G2 adder routing](docs/images/layouts/previews/ihp.png)](docs/images/layouts/ihp.png) |
+| Selected at extraction | Precheck passed, overall verification omitted | Embedded macro checks passed |
+
+[Browse ten designs](docs/gallery.md) including SRAM8, AES, UART FIFO
+and Bambu CRC8, or [try one of 17 recipes](docs/examples.md).
 
 ## Plugins
 
@@ -261,65 +466,54 @@ the checks it actually runs.
 | [Optuna](plugins/optuna/README.md) | Seeded parameter tuning with feedback from measured trials |
 | [DFFRAM](plugins/dffram/README.md) | Build or import 1RW and 1RW1R RAMs for SKY130 HD and IHP SG13G2 |
 
-Install a plugin into the same Python environment as SiPath, for example
-`python3 -m pip install -e plugins/bambu`. Installed plugins load automatically.
-Use `sipath plugins` to inspect registrations. When switching revisions,
-check for older installed plugins that may still contribute signoff checks.
-
-[SiPath CI](docs/testing.md#ci-github-actions) runs unit tests for Bambu,
-FABulous and DFFRAM on every PR and physical design tests for Bambu and
-FABulous nightly. [SiFT’s own CI](https://github.com/shalan/sift-dft/blob/main/.github/workflows/unit.yml)
-tests against SiPath’s `main` branch.
+Install a plugin in SiPath's Python environment, for example with
+`python3 -m pip install -e plugins/bambu`. Plugins load automatically.
+Use `sipath plugins` to see which ones can contribute checks.
 
 ## EDA tools
 
-The qualified [SiPath Docker image](docs/pdks-and-runtimes.md#the-sipath-tools-image)
-ships the EDA binaries for Linux AMD64 and ARM64. SiPath pins the image
-by digest and the PDK release by commit in [the toolchain lock](sipath/toolchain.json).
-Use `sipath doctor` to see the selected runtime and `sipath toolchain --check`
-to compare installed versions.
+The [Docker image](docs/pdks-and-runtimes.md#the-sipath-tools-image)
+supports Linux AMD64 and ARM64. The [toolchain lock](sipath/toolchain.json)
+pins the image digest and PDK revision. Use `sipath doctor` to inspect
+the runtime and `sipath toolchain --check` to compare versions.
 
-The native Linux installer uses the separate locked ORFS toolset. Magic,
-Netgen and precheck still require Docker. The optional CD-LNS placer uses
-a separate Python environment with CPU PyTorch, set up by `sipath setup-placer`.
+Native Linux uses a separate locked ORFS toolset. Magic, Netgen and
+precheck still require Docker. Use `sipath setup-placer` for the optional
+CD-LNS placer and its CPU PyTorch environment.
 
 <details>
 <summary>Tool versions in the qualified SiPath image</summary>
 
 | tool | version | what SiPath uses it for |
 |---|---|---|
-| [OpenROAD](https://github.com/The-OpenROAD-Project/OpenROAD) (OpenSTA, OpenRCX, PDNSim, RePlAce, TritonCTS, FastRoute, TritonRoute, Resizer, ICeWall) | 26Q4-2853-g93e80ffb10 | floorplan to extraction in live sessions; timing at synthesis and nine-corner signoff STA; antenna checks; heatmaps; layout pictures |
+| [OpenROAD](https://github.com/The-OpenROAD-Project/OpenROAD) (OpenSTA, OpenRCX, PDNSim, RePlAce, TritonCTS, FastRoute, TritonRoute, Resizer, ICeWall) | 26Q4-2853-g93e80ffb10 | floorplan to extraction in live sessions, timing at synthesis and nine-corner signoff STA, antenna checks, heatmaps, layout pictures |
 | [Yosys](https://github.com/YosysHQ/yosys) with ABC and slang | 0.68+ | synthesis and the ABC recipe sweep, SystemVerilog through slang, lint, equivalence (induction, bounded) |
-| [Verilator](https://github.com/verilator/verilator), [Icarus Verilog](https://github.com/steveicarus/iverilog) | 5.032, 12.0 | RTL lint (`--lint-only -Wall`); simulation in tests |
+| [Verilator](https://github.com/verilator/verilator), [Icarus Verilog](https://github.com/steveicarus/iverilog) | 5.032, 12.0 | RTL lint (`--lint-only -Wall`), simulation in tests |
 | [KLayout](https://github.com/KLayout/klayout) | 0.30.13 | GDS stream-out, DRC, density, standard-cell and full-device LVS, XOR, seal ring, chip check |
-| [Magic](https://github.com/RTimothyEdwards/magic) | 8.3.685 | chip assembly into a frame (`integrate`); optional Magic DRC and XOR |
-| [cf-precheck](https://pypi.org/project/cf-precheck/), with [Netgen](https://github.com/RTimothyEdwards/netgen) and [CVC](https://github.com/d-m-bailey/cvc) | 1.3.7 (Netgen 1.5.325, CVC 1.1.7) | ChipFoundry's tapeout precheck on harness designs: LVS (Netgen), OEB and ERC (CVC), XOR, DRC |
+| [Magic](https://github.com/RTimothyEdwards/magic) | 8.3.685 | chip assembly into a frame (`integrate`), optional Magic DRC and XOR |
+| [cf-precheck](https://pypi.org/project/cf-precheck/), with [Netgen](https://github.com/RTimothyEdwards/netgen) and [CVC](https://github.com/d-m-bailey/cvc) | 1.3.7 (Netgen 1.5.325, CVC 1.1.7) | ChipFoundry's tapeout checks on harness designs including LVS (Netgen), OEB and ERC (CVC), XOR, DRC |
 | [Quaigh](https://github.com/Coloquinte/quaigh) | 0.0.6 | ATPG and fault simulation for the [SiFT](https://github.com/shalan/sift-dft) DFT plugin |
 
 </details>
 
 ## Documentation
 
-Run `python3 -m sipath --help` for the full command list. Use
-`sipath run <design> --plan` to preview the steps and resource budget.
-
-The [documentation index](docs/README.md) lists every guide by task. It also
-covers [moving from ORFS or LibreLane](docs/README.md#coming-from-orfs-or-librelane)
-and [returning to an old run](docs/README.md#returning-to-an-old-run).
+[Documentation by task](docs/README.md) · [Parameter reference](docs/reference.md) ·
+[Return to an old run](docs/README.md#returning-to-an-old-run) ·
+[Known limits](docs/limits.md) · [Testing and CI](docs/testing.md)
 
 ## Repository
 
-The [Python package](sipath/) contains the scheduler, steps and examples.
-[Plugins](plugins/), [benchmarks](bench/), [CI scripts](scripts/) and
-[Docker builds](docker/) live alongside it. See the
-[project history](PLAN.md) and the [issue tracker](https://github.com/shalan/sipath/issues).
+Find the [Python package](sipath/), [plugins](plugins/), [benchmarks](bench/),
+[CI scripts](scripts/) and [Docker builds](docker/). See the [project history](PLAN.md),
+[release notes](CHANGELOG.md) and [open issues](https://github.com/shalan/sipath/issues)
+for current development. Include the toolchain and run verdict when reporting a problem.
 
 ## License
 
-SiPath is licensed under the [Apache License 2.0](LICENSE). Third-party files keep their own terms:
-- `sipath/pdks/sky130/sky130_stdcell.lvs` derives from OpenROAD-flow-scripts (BSD 3-Clause);
-- `sipath/klayout/stream.py` follows ORFS `def2stream.py` (BSD 3-Clause);
-- the ChipFoundry IP views under `sipath/examples/inputs/chipfoundry/` keep their vendors'
-  licenses, as listed in `SOURCES.txt`;
-- the CD-LNS macro placer and the challenge's `Benchmark` under `sipath/third_party/`
-  (Apache-2.0, unchanged; provenance in its `README.md`).
+SiPath uses the [Apache License 2.0](LICENSE). Third-party files retain their own terms.
+
+- `sipath/pdks/sky130/sky130_stdcell.lvs` derives from OpenROAD-flow-scripts (BSD 3-Clause).
+- `sipath/klayout/stream.py` follows ORFS `def2stream.py` (BSD 3-Clause).
+- [ChipFoundry IP views](sipath/examples/inputs/chipfoundry/SOURCES.txt) retain the vendors' licenses.
+- The CD-LNS macro placer and the challenge's `Benchmark` under [third_party](sipath/third_party/) are unchanged and licensed under Apache-2.0. See the [provenance](sipath/third_party/README.md).
