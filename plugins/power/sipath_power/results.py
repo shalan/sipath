@@ -10,13 +10,14 @@ from .openroad import KEYS
 def summarize(result, base, repeat, totals, glitches):
     warnings = result["warnings"]
     period = result["period_ns"]
+    start = result["window"]["start_ns"]
     if not totals or (glitches and len(glitches) != len(totals)):
         raise ValueError("incomplete per-cycle power reports")
     if not math.isclose(base["total_w"], repeat["total_w"], rel_tol=1e-6, abs_tol=1e-16):
         warnings.append("Zero-activity base power changed during the sweep.")
     cycles = []
     for i, power in enumerate(totals):
-        row = {"cycle": i, "time_ns": i * period, **power}
+        row = {"cycle": i, "time_ns": start + i * period, **power}
         if glitches:
             # Antmicro verilog-power-analysis-workflows, peak_power_example:
             # subtract power at empty activity from the glitch-only result.

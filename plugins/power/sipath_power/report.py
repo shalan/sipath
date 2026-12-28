@@ -47,13 +47,15 @@ def markdown(r, files, root):
     def link(key):
         return quote(os.path.relpath(files[key], root), safe="/._-")
     cov = r["coverage"]
+    coverage = (f"SAIF covers {cov['annotated_pins']} pins ({cov['fraction']:.2%}). "
+                f"{cov['unannotated_pins']} pins are unannotated.")
+    if "min_coverage" in r:
+        coverage += f" Minimum required coverage is {r['min_coverage']:.2%}."
     lines = [(f"**{r['design']}** at {r['corner']} with clock {r['clock']} ({r['period_ns']:g} ns). "
              f"Simulation {r['sim_top']}, DUT {r['vcd_scope']}. Check **{r['status']}**."),
              ("These estimates describe the supplied stimulus on the extracted layout. "
              "Unannotated pins can use propagated or default activity."),
-             (f"Driver-mapped SAIF covers {cov['annotated_pins']} pins ({cov['fraction']:.2%}). "
-              f"{cov['unannotated_pins']} pins are unannotated. "
-              f"Minimum required coverage is {r.get('min_coverage', 0):.2%}."),
+             coverage,
              "", "| Average (µW) | Internal | Switching | Leakage | Total |", "|---|---|---|---|---|"]
     for name, power in [("DUT", r["average"]), *((s["name"], s["average"]) for s in r["scopes"])]:
         lines.append("| " + name + " | " + " | ".join(f"{power[k]*1e6:.5g}"
@@ -61,7 +63,8 @@ def markdown(r, files, root):
     if peak := r["peak"]:
         lines += ["", (f"**Peak {peak['total_w']*1e6:.5g} µW** in cycle {peak['cycle']} "
                   f"starting at {peak['time_ns']:g} ns. Base {r['base']['total_w']*1e6:.5g} µW. "
-                  f"Analyzed {len(r['cycles'])} complete cycles."),
+                  f"Analyzed {len(r['cycles'])} complete cycles from "
+                  f"{r['window'].get('start_ns', 0):g} ns ({r['window'].get('origin', 'time_zero')})."),
                   f"![Power per cycle]({link('Plot')})"]
         if r["peak_budget_w"] is not None:
             lines.append(f"Peak budget {r['peak_budget_w']*1e6:.5g} µW.")

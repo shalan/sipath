@@ -18,6 +18,8 @@ from sipath.tools.openroad.session import FakeSession, Result
 
 
 class Session(FakeSession):
+    annotation = "saif 4\nunannotated 0\n"
+
     def run(self, script, check=True, timeout=None):
         if script.startswith("write_verilog "):
             Path(script.split(" ", 1)[1].strip("{}")).write_text(
@@ -26,7 +28,7 @@ class Session(FakeSession):
         if "read_saif " in script:
             return Result(0, "", "Annotated 4 pin activities.\nTotal 0.1 0.2 0.3 0.6\n")
         if script.startswith("report_activity_annotation"):
-            return Result(0, "", "saif 4\nunannotated 0\n")
+            return Result(0, "", self.annotation)
         return super().run(script, check, timeout)
 
 
@@ -62,7 +64,7 @@ class ResumeTest(unittest.TestCase):
         gate = self.root / "dut.v"
         gate.write_text("module dut; endmodule")
         self.options = {"testbench": "tb.sv", "sources": ["helper.sv"], "sim_top": "tb",
-                        "vcd_scope": "tb.dut", "clock": "clk"}
+                        "vcd_scope": "tb.dut", "clock": "clk", "cycle_origin": "time_zero"}
         self.d = Design("dut", "dut", str(gate), str(sdc), "macro", die=(0, 0, 76, 76),
                         extensions={"power": self.options}, clock_ports=["clk", "slow"])
         self.builds = 0
@@ -112,6 +114,32 @@ class ResumeTest(unittest.TestCase):
         self.assertNotEqual(z, c)
         self.assertEqual(self.last[-1].metrics["power_profile_cycles"], 4)
         self.assertEqual(self.builds, 1)
+        self.assertEqual(list((Path(self.last[-1].dir) / "peak").glob("*.saif")), [])
+
+    def test_insufficient_coverage_skips_sweep_and_budget(self):
+        self.options.update(modes=["glitch"], peak_budget_w=0.7)
+        with (patch.object(Session, "annotation", "saif 4\nunannotated 1\nUnannotated pins:\n u/A\n"),
+              patch("sipath_power.profile.sweep") as sweep):
+            self.execute()
+        sweep.assert_not_called()
+        profile = self.last[-1]
+        self.assertEqual(profile.metrics["power_activity_coverage"], 0.8)
+        self.assertNotIn("power_peak_w", profile.metrics)
+        verdict = profile.outputs["checks"]["power_profile"]
+        self.assertEqual(verdict["status"], "inconclusive")
+        self.assertIn("budget was not evaluated", verdict["detail"])
+        self.assertTrue(Path(profile.outputs["power_result"]).is_file())
+
+    def test_debug_retention_and_digests(self):
+        self.options["keep_cycle_saif"] = True
+        self.execute("glitch")
+        profile = self.last[-1]
+        for kind in ("peak", "glitch"):
+            paths = profile.outputs["power_cycle_saif"][kind]
+            self.assertEqual(len(paths), 4)
+            for path in paths:
+                self.assertTrue(Path(path).is_file())
+                self.assertIn(path, profile.artifacts)
 
     def test_testbench_auxiliary_and_image_change(self):
         old = self.execute()

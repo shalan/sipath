@@ -31,6 +31,13 @@ class ConfigTest(unittest.TestCase):
     def cfg(self):
         return resolve(self.design, self.pdk)
 
+    def test_docker_parent_matches_the_qualified_multiarch_image(self):
+        plugin = Path(__file__).resolve().parents[1]
+        lock = json.loads((plugin.parents[1] / "sipath/toolchain.json").read_text())
+        recipe = (plugin / "docker/Dockerfile").read_text()
+        stages = [line.split()[1] for line in recipe.splitlines() if line.startswith("FROM ")]
+        self.assertEqual(stages[-1], lock["images"]["sipath"]["ref"])
+
     def test_minimum_coverage(self):
         self.assertEqual(self.cfg().min_coverage, 1.0)
         self.options["min_coverage"] = 0.98
@@ -61,6 +68,8 @@ class ConfigTest(unittest.TestCase):
         cfg = self.cfg()
         self.assertEqual((cfg.top, cfg.period_ns, cfg.corner, cfg.modes), ("chip", 10, "tt", ("average",)))
         self.assertEqual(cfg.testbench, str(self.root / "tb.sv"))
+        self.assertEqual(cfg.cycle_origin, "rising_edge")
+        self.assertFalse(cfg.keep_cycle_saif)
         self.design.clock_ports.append("slow")
         with self.sdc.open("a") as f:
             f.write("create_clock -period 31.25 [get_ports slow]\n")
@@ -92,7 +101,8 @@ class ConfigTest(unittest.TestCase):
         for key, value in [("testbench", "unknown"), ("sources", ["missing.sv"]), ("sim_top", "--bad"),
                            ("vcd_scope", ""), ("clock", "bad"), ("corner", "ss"), ("peak_budget_w", 1),
                            ("modes", ["fast"]), ("max_cycles", 0), ("timeout_s", False),
-                           ("bad_flag", True), ("allow_partial", 1), ("sources", None)]:
+                           ("bad_flag", True), ("allow_partial", 1), ("sources", None),
+                           ("cycle_origin", "guess"), ("keep_cycle_saif", 1)]:
             with self.subTest(key=key), self.assertRaises(ValueError):
                 resolve(SimpleNamespace(**{**vars(self.design),
                         "extensions": {"power": {**self.options, key: value}}}), self.pdk)

@@ -11,7 +11,7 @@ module gcd8_power_tb;
     $dumpfile("activity.vcd");
     $dumpvars(0, gcd8_power_tb);
     #11 rst_n = 1;
-    // Idle on either side of a burst of alternating operands in cycles 4..10.
+    // The first rising edge is at 5 ns. Drive a burst during cycles 3..9.
     #30 start = 1;
     repeat (7) begin
       a = ~a;
@@ -19,6 +19,6 @@ module gcd8_power_tb;
       #10;
     end
     start = 0;
-    #49 $finish;
+    #54 $finish;  // finish on the rising edge at 165 ns
   end
 endmodule

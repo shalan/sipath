@@ -8,10 +8,10 @@ module pair_tb;
   initial begin
     $dumpfile("activity.vcd");
     $dumpvars(0, pair_tb);
-    #12 a = 1;     // single transition in cycle 1
+    #17 a = 1;     // single transition in cycle 1, counting from the 5 ns edge
     #10 a = 0;
     #1 a = 1;
     #1 a = 0;      // repeated transitions in cycle 2
-    #26 $finish;
+    #26 $finish;   // finish on the rising edge at 55 ns
   end
 endmodule

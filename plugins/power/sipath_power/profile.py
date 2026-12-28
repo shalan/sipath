@@ -51,6 +51,28 @@ def zero_activity(source, dest):
         raise ValueError("cannot derive zero activity from an empty SAIF")
 
 
+def sweep(ctx, cfg, mode, vcd, info, mapping, sample):
+    """Only keep one series of scratch SAIFs at a time. Also clean failed sweeps."""
+    directory = Path(ctx.dir)
+    readings = []
+    try:
+        paths = convert(ctx, cfg, vcd, mode, info["cycles"])
+        for i, path in enumerate(paths):
+            project(path, path, mapping)
+            readings.append(sample(path, f"{mode} cycle {i}", info["ticks_per_cycle"]))
+            if not cfg.keep_cycle_saif:
+                path.unlink()
+        if cfg.keep_cycle_saif:
+            ctx.outputs.setdefault("power_cycle_saif", {})[mode] = [str(p) for p in paths]
+        return readings
+    finally:
+        if not cfg.keep_cycle_saif:
+            # trace2power emits a single file for a one-period trace.
+            (directory / f"{mode}.saif").unlink(missing_ok=True)
+            for path in (directory / mode).glob("*.saif"):
+                path.unlink()
+
+
 def power_profile(ctx):
     cfg = resolve(ctx.design, ctx.pdk)
     files, manifest = stimulus(ctx.parent, cfg)
@@ -74,7 +96,7 @@ def power_profile(ctx):
               "extraction": extraction, "window": info, "peak_budget_w": cfg.peak_budget_w,
               "peak": {}, "cycles": [], "glitch": {}, "warnings": warnings}
     with (directory / "power_raw.rpt").open("w") as raw:
-        average, count = measure(ctx, cfg, saif, "average", info["end_ticks"], raw)
+        average, count = measure(ctx, cfg, saif, "average", info["duration_ticks"], raw)
         coverage, scopes = annotations(ctx, cfg, average, raw)
         result.update(average=average, coverage=coverage, scopes=scopes)
         coverage["mapped_pins"] = len(mapping)
@@ -91,19 +113,12 @@ def power_profile(ctx):
             empty = directory / "base.saif"
             zero_activity(saif, empty)
             ctx.outputs["power_base_saif"] = str(empty)
-            base = sample(empty, "base", info["end_ticks"])
+            base = sample(empty, "base", info["duration_ticks"])
 
-            def sweep(mode):
-                paths = convert(ctx, cfg, files["power_window"], mode, info["cycles"])
-                readings = []
-                for i, path in enumerate(paths):
-                    project(path, path, mapping)
-                    readings.append(sample(path, f"{mode} cycle {i}", info["ticks_per_cycle"]))
-                return readings
-
-            totals = sweep("peak")
-            glitches = sweep("glitch") if "glitch" in modes else []
-            repeat = sample(empty, "base after sweep", info["end_ticks"])
+            totals = sweep(ctx, cfg, "peak", files["power_window"], info, mapping, sample)
+            glitches = (sweep(ctx, cfg, "glitch", files["power_window"], info, mapping, sample)
+                        if "glitch" in modes else [])
+            repeat = sample(empty, "base after sweep", info["duration_ticks"])
             summarize(result, base, repeat, totals, glitches)
 
     status = check(result)

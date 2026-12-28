@@ -13,7 +13,7 @@ class ResultsTest(unittest.TestCase):
     def setUp(self):
         self.r = {"warnings": [], "average": power(7), "period_ns": 10,
                   "coverage": {"annotated_pins": 10, "fraction": 1.0}, "min_coverage": 1,
-                  "peak_budget_w": None}
+                  "peak_budget_w": None, "window": {"start_ns": 5.0}}
 
     def test_minimum_coverage_and_budget(self):
         self.r.update(peak_budget_w=480e-6, peak={"total_w": 470.40e-6})
@@ -56,7 +56,7 @@ class ResultsTest(unittest.TestCase):
         m = metrics(self.r)
         self.assertNotIn("power_total_w", m)
         self.assertEqual((m["power_peak_cycle"], m["power_peak_time_ns"], m["power_profile_cycles"]),
-                         (1, 10, 3))
+                         (1, 15, 3))
         self.assertEqual(self.r["cycles"][1]["glitch_raw"]["total_w"], 5)
         self.assertEqual((m["power_glitch_w"], m["power_glitch_ratio"]), (1, 1/7))
         self.r["peak_budget_w"] = 8

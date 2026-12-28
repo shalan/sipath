@@ -3,9 +3,10 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from sipath_power.activity import cycle_files, trace_command, verilator, window
-from sipath_power.profile import zero_activity
+from sipath_power.profile import sweep, zero_activity
 
 VCD = r"""$timescale 1ps $end
 $scope module tb $end
@@ -61,7 +62,7 @@ class TraceTest(unittest.TestCase):
         self.vcd = self.root / "activity.vcd"
         self.vcd.write_text(VCD)
         self.cfg = SimpleNamespace(top="dut", sim_top="tb", period_ns=10, testbench="a b.sv",
-                                   sources=["pkg.sv"], clock="clk", vcd_scope="tb.dut",
+                                   sources=["pkg.sv"], clock="clk", vcd_scope="tb.dut", cycle_origin="time_zero",
                                    scopes=[{"vcd_scope": r"tb.dut.\u[1]"}], allow_partial=False, max_cycles=4)
 
     def test_argv(self):
@@ -83,6 +84,32 @@ class TraceTest(unittest.TestCase):
         self.cfg.vcd_scope = "tb.no_dut"
         with self.assertRaisesRegex(ValueError, "preserved hierarchical"):
             window(self.vcd, self.cfg)
+
+    def test_clock_phase_rebases_identical_stimulus_including_vector_state(self):
+        self.cfg.cycle_origin = "rising_edge"
+        self.cfg.max_cycles = 2
+        self.cfg.scopes = []
+        traces = []
+        for offset in (0, 2000, 5000):
+            header = VCD.split("#0")[0].replace("$var wire 1 ? slow", "$var wire 2 & bus $end\n$var wire 1 ? slow")
+            prefix = "#0\n0!\n0?\n0%\nb00 &\n" if offset else ""
+            body = f"#{offset}\n1!\n0?\n0%\nb10 &\n"
+            body += f"#{offset+5000}\n0!\n#{offset+7000}\n1%\n#{offset+10000}\n1!\n"
+            body += f"#{offset+15000}\n0!\n#{offset+20000}\n1!\n"
+            self.vcd.write_text(header + prefix + body)
+            info = window(self.vcd, self.cfg)
+            self.assertEqual(info["start_ns"], offset/1000)
+            self.assertEqual(info["duration_ticks"], 20000)
+            traces.append((self.root / info["file"]).read_text())
+        self.assertEqual(traces, [traces[0]] * 3)
+
+    def test_falling_edge_skips_initial_high_phase(self):
+        self.cfg.cycle_origin = "falling_edge"
+        self.cfg.max_cycles = 3
+        self.vcd.write_text(VCD.replace("0!", "tmp!").replace("1!", "0!").replace("tmp!", "1!"))
+        info = window(self.vcd, self.cfg)
+        self.assertEqual((info["start_ns"], info["end_ticks"]), (5, 35000))
+        self.assertIn("#0\n0!\n", (self.root / info["file"]).read_text())
 
     def test_limit_and_partial(self):
         self.cfg.max_cycles = 2
@@ -132,3 +159,18 @@ class TraceTest(unittest.TestCase):
         src.write_text("")
         with self.assertRaisesRegex(ValueError, "empty SAIF"):
             zero_activity(src, dest)
+
+    def test_failed_sweep_cleans_single_and_multi_cycle_output(self):
+        self.cfg.keep_cycle_saif = False
+        ctx = SimpleNamespace(dir=self.root)
+        for n in [1, 3]:
+            directory = self.root / "peak"
+            directory.mkdir(exist_ok=True)
+            paths = [self.root / "peak.saif"] if n == 1 else [directory / f"{i}.saif" for i in range(n)]
+            for path in paths:
+                path.write_text("missing activity")
+            with (patch("sipath_power.profile.convert", return_value=paths),
+                  self.assertRaisesRegex(ValueError, "incomplete")):
+                sweep(ctx, self.cfg, "peak", self.vcd, {"cycles": n}, {}, None)
+            self.assertFalse(any(p.exists() for p in paths))
+            self.assertEqual(self.vcd.read_text(), VCD)

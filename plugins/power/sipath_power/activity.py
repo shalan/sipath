@@ -41,9 +41,30 @@ def netlist(ctx):
     raise ValueError("power_activity needs the synth output or a supplied gate netlist")
 
 
+def write_clock_gates(directory):
+    """Functional models for SKY130 HD statetable cells omitted by read_liberty.
+
+    The enable latch is transparent while CLK is low. Scan enable is
+    combined with GATE before the latch (latch_posedge_precontrol).
+    Use a Verilator library directory so explicit models take precedence.
+    """
+    directory.mkdir(exist_ok=True)
+    for scan in (False, True):
+        for strength in (1, 2, 4):
+            cell = f"sky130_fd_sc_hd__{'s' if scan else ''}dlclkp_{strength}"
+            inputs = "SCE, GATE, CLK" if scan else "GATE, CLK"
+            enable = "GATE | SCE" if scan else "GATE"
+            (directory / f"{cell}.v").write_text(
+                f"module {cell}(output GCLK, input {inputs});\n"
+                "  reg held;\n"
+                f"  always @* if (!CLK) held = {enable};\n"
+                "  assign GCLK = CLK & held;\n"
+                "endmodule\n")
+
+
 def verilator(cfg, gate, jobs):
     return ["verilator", "--binary", "--timing", "--trace", "--trace-underscore",
-            "--top-module", cfg.sim_top, "-Wno-fatal", "-j", str(jobs),
+            "--top-module", cfg.sim_top, "-Wno-fatal", "-j", str(jobs), "-y", "clock_gates",
             "--Mdir", "/tmp/obj", "-o", "/tmp/sim", *cfg.sources, cfg.testbench, gate, "/tmp/cells.v"]
 
 
@@ -85,6 +106,45 @@ def cycle_files(directory, count):
     return paths
 
 
+def _rebase(vcd, target, start, end):
+    """Snapshot the Verilator signal state at the first edge, then shift timestamps.
+
+    trace2power uses the value at the start of a window as the initial
+    state and counts transitions up to and including the ending edge.
+    """
+    initial = {}
+    with vcd.open() as src, target.open("w") as dst:
+        for line in src:
+            dst.write(line)
+            if line.lstrip().startswith("$enddefinitions"):
+                break
+        emitted = False
+        last = start
+        for line in src:
+            if line.startswith("#"):
+                stamp = int(line[1:])
+                if stamp <= start:
+                    continue
+                if not emitted:
+                    dst.write("#0\n")
+                    dst.writelines(initial.values())
+                    initial.clear()
+                    emitted = True
+                if stamp > end:
+                    break
+                dst.write(f"#{stamp - start}\n")
+                last = stamp
+            elif emitted:
+                dst.write(line)
+            elif line.strip() and not line.startswith("$"):
+                # A scalar has no space before its identifier. Vectors and
+                # real-valued changes have the identifier in the second field.
+                key = line[1:].strip() if line[0] in "01xXzZ" else line.split()[-1]
+                initial[key] = line
+        if last < end:
+            dst.write(f"#{end - start}\n")
+
+
 def window(vcd, cfg):
     """Scan a Verilator VCD. Only trim the copy passed to trace2power."""
     if not vcd.is_file() or not vcd.stat().st_size:
@@ -94,6 +154,8 @@ def window(vcd, cfg):
     scale, clock_id, last, first = None, None, None, None
     first_edge = last_edge = spacing = None
     previous = None
+    active = "0" if cfg.cycle_origin == "falling_edge" else "1"
+    toggled = False
     header = True
     with vcd.open() as f:
         for line in f:
@@ -132,7 +194,8 @@ def window(vcd, cfg):
                     first = stamp
                 last = stamp
             elif line[:1] in ("0", "1") and line[1:].strip() == clock_id:
-                if previous == "0" and line[0] == "1":
+                toggled |= previous is not None and previous != line[0]
+                if line[0] == active and previous != active:
                     if first_edge is None:
                         first_edge = last
                     elif last_edge is not None:
@@ -145,7 +208,7 @@ def window(vcd, cfg):
     if wanted - found:
         raise ValueError(f"missing VCD scope {sorted(wanted - found)}. Found {examples}. "
                          "Internal scopes require a preserved hierarchical netlist.")
-    if not clock_id or first_edge is None:
+    if not clock_id or first_edge is None or not toggled:
         raise ValueError(f"missing or inactive clock {cfg.clock!r} in {cfg.vcd_scope}")
     ticks = Decimal(str(cfg.period_ns)) / scale
     if ticks != int(ticks):
@@ -153,31 +216,27 @@ def window(vcd, cfg):
     if spacing is not None and spacing != ticks:
         raise ValueError(f"VCD clock {cfg.clock} has minimum spacing {spacing * scale} ns, "
                          f"expected {cfg.period_ns} ns. Check the testbench and SDC.")
-    complete, tail = divmod(last, int(ticks))
+    start = 0 if cfg.cycle_origin == "time_zero" else first_edge
+    complete, tail = divmod(last - start, int(ticks))
     if not complete:
         raise ValueError("VCD contains no complete clock period")
     warnings = []
     if tail and complete < cfg.max_cycles:
         if not cfg.allow_partial:
-            raise ValueError("incomplete last clock period, finish on a cycle boundary or set allow_partial")
+            raise ValueError(f"incomplete last clock period from {cfg.cycle_origin}, finish on a matching "
+                             "edge, limit max_cycles or set allow_partial")
         warnings.append(f"Discarded {tail} ticks of a partial cycle.")
     count = min(complete, cfg.max_cycles)
-    end = count * int(ticks)
+    end = start + count * int(ticks)
     if first_edge > end:
-        raise ValueError(f"no rising {cfg.clock} edge within the selected window")
+        raise ValueError(f"no active {cfg.clock} edge within the selected window")
     target = vcd
-    if last > end:
+    if start or last > end:
         target = vcd.with_name("window.vcd")
-        with vcd.open() as src, target.open("w") as dst:
-            for line in src:
-                if line.startswith("#") and int(line[1:]) > end:
-                    break
-                dst.write(line)
-                if line.startswith("#"):
-                    stamp = int(line[1:])
-            if stamp < end:
-                dst.write(f"#{end}\n")
+        _rebase(vcd, target, start, end)
     return {"file": target.name, "cycles": count, "ticks_per_cycle": int(ticks),
+            "origin": cfg.cycle_origin, "start_ticks": start, "start_ns": float(start * scale),
+            "duration_ticks": end - start,
             "end_ticks": end, "trace_ticks": last, "warnings": warnings}
 
 
@@ -215,6 +274,7 @@ yosys -V > yosys.version
 cat /usr/local/share/trace2power.version > trace2power.version
 """
     if not reuse:
+        write_clock_gates(Path(ctx.dir) / "clock_gates")
         script += """cp "$1" /tmp/cells.lib
 yosys -Q -p 'read_liberty -ignore_miss_func -ignore_miss_dir /tmp/cells.lib; write_verilog -noattr /tmp/cells.v'
 """

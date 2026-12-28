@@ -23,6 +23,8 @@ FIELDS = {
     "vcd_scope": F("str", "Exact dot-separated DUT scope in the VCD", required=True),
     "image_file": F("path", "Docker image ID file relative to the SDC, default power-image.id"),
     "clock": F("str", "Clock port used for cycle windows"),
+    "cycle_origin": F("str", "Start of cycle zero, default rising_edge",
+                      choices=("rising_edge", "falling_edge", "time_zero")),
     "period_ns": F("number", "Clock period if the SDC cannot be resolved statically"),
     "modes": F("list[str]", "average, peak, glitch (each includes the preceding modes)"),
     "max_cycles": F("int", "Maximum number of complete cycles to analyze"),
@@ -31,6 +33,7 @@ FIELDS = {
     "allow_partial": F("bool", "Allow a trailing incomplete cycle to be discarded"),
     "peak_budget_w": F("number", "Optional upper bound on cycle power in watts"),
     "min_coverage": F("number", "Minimum fraction of annotated layout pins, default 1.0"),
+    "keep_cycle_saif": F("bool", "Retain per-cycle layout SAIF files for debugging, default false"),
     "scopes": F("list[object]", "Named average-power scopes", fields={
         "name": F("str", "Report name", required=True),
         "vcd_scope": F("str", "Exact VCD scope", required=True),
@@ -82,6 +85,7 @@ class Config:
     image: str
     clock: str
     period_ns: float
+    cycle_origin: str
     modes: tuple[str, ...]
     max_cycles: int
     timeout_s: int
@@ -90,6 +94,7 @@ class Config:
     allow_partial: bool
     peak_budget_w: float | None
     min_coverage: float
+    keep_cycle_saif: bool
     scopes: tuple[dict, ...]
 
 
@@ -155,6 +160,6 @@ def resolve(design, pdk):
         if item["vcd_scope"] != expected:
             raise ValueError(f"{name} scope must match the DUT and instance path {expected!r}")
     return Config(design.top, o["sim_top"], scope, testbench, sources, image_file, image, clock, period,
-                  modes, _positive(o.get("max_cycles", 1000), "max_cycles"),
+                  o.get("cycle_origin", "rising_edge"), modes, _positive(o.get("max_cycles", 1000), "max_cycles"),
                   _positive(o.get("timeout_s", 300), "timeout_s"), corner, corners[corner],
-                  o.get("allow_partial", False), budget, minimum, tuple(scopes))
+                  o.get("allow_partial", False), budget, minimum, o.get("keep_cycle_saif", False), tuple(scopes))
