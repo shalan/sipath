@@ -35,6 +35,11 @@ it is correct on every build). The `views` step
   upstream by The-OpenROAD-Project/OpenROAD#12867 (24 December 2026), which
   the locked 26Q4-2853 predates. A `dont_touch` cell needs the lift with or
   without the crash: 26Q4-2853 refuses a clock net that drives one (CTS-0137).
+  The lift stays on by default after the move to a fixed OpenROAD. On a trial
+  build with the fix, clkmix with its ring mux not `dont_touch` passed signoff
+  without the lift. With it, the clock tree was better balanced (0.01 ns
+  against 0.34 ns between launch and capture on the worst setup path) and
+  power was lower (0.267 against 0.300 mW) (#45).
 - CTS also runs without dummy loads when a pin is lifted, or when a clock is
   defined on a pin inside a timing loop (`cts_dummy_loads_off`). This is a
   precaution with no known crash behind it. It was added in December 2026 for
