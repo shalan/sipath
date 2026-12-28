@@ -250,7 +250,8 @@ def loop_clock_gates(ctx, nets, gates=None) -> list[tuple[str, str, str, str]]:
     loop (a ring oscillator's mux). With one of these on a clock net, this
     OpenROAD's clock tree synthesis dies balancing latency (#38, clkmix: the
     ring mux's A1 on clk; an AND clock gate on clk alone builds fine; the same
-    in 26Q4-2853; upstream The-OpenROAD-Project/OpenROAD#12631)."""
+    in 26Q4-2853; The-OpenROAD-Project/OpenROAD#12631, fixed upstream by
+    The-OpenROAD-Project/OpenROAD#12867)."""
     gates = combinational_clock_sinks(ctx, nets) if gates is None else gates
     if not gates:
         return []
@@ -260,10 +261,9 @@ def loop_clock_gates(ctx, nets, gates=None) -> list[tuple[str, str, str, str]]:
 
 def loop_clock_sources(ctx) -> list[str]:
     """The clocks defined on an instance pin in a combinational timing loop (a
-    ring oscillator's clock on its mux output). With one of these, this
-    OpenROAD's latency balancing dies when CTS inserts a dummy load, even with
-    the loop's clock-net pin lifted (#45, upstream
-    The-OpenROAD-Project/OpenROAD#12631; 26Q4-2853)."""
+    ring oscillator's clock on its mux output). CTS runs without dummy loads
+    then, as a precaution: the crash this was added for (#45) was a test
+    mistake, and none is known once the loop's clock-net pin is lifted."""
     internal = [(c, p) for c, p in db.clock_source_pins(ctx.session) if "/" in p]  # not a port
     if not internal:
         return []
@@ -296,7 +296,7 @@ def cts(ctx):
         log.warning("cts: %d combinational clock-net pin(s)%s kept out of the tree and joined to its root: %s",
                     len(lifted), " in a timing loop" if mode == "loops" else "", ctx.outputs["cts_lifted_pins"])
         place_ops.lift_pins(s, [(i, q) for _, i, q, _ in lifted])
-    # a dummy load with a timing loop in the clock's reach kills latency balancing (#45): none then
+    # no dummy loads with a timing loop in the clock's reach: a precaution, no crash is known (docs/workarounds.md)
     no_dummy = ([f"clock-net pins lifted out of a timing loop ({len(lifted)})"] if lifted else []) + \
         [f"clock {c} in a timing loop" for c in loop_clock_sources(ctx)]
     if no_dummy:

@@ -30,11 +30,17 @@ it is correct on every build). The `views` step
 - TritonCTS segfaults in latency balancing when a clock net drives a
   combinational cell that sits in a timing loop (clkmix: the ring mux's A1);
   an AND clock gate alone does not. Such pins are kept out of the tree and
-  reconnected after it (`lift_clock_gates`). A clock defined on a pin inside
-  the loop (clkmix's `ring`, on the mux output) still crashes it, with the
-  pin lifted, when CTS inserts a dummy load: CTS then runs without dummy
-  loads. 26Q3-1867 and 26Q4-2853 crash the same way; reported as
-  The-OpenROAD-Project/OpenROAD#12631.
+  reconnected after it (`lift_clock_gates`). 26Q3-1867 and 26Q4-2853 crash
+  the same way. Reported as The-OpenROAD-Project/OpenROAD#12631 and fixed
+  upstream by The-OpenROAD-Project/OpenROAD#12867 (24 December 2026), which
+  the locked 26Q4-2853 predates. A `dont_touch` cell needs the lift with or
+  without the crash: 26Q4-2853 refuses a clock net that drives one (CTS-0137).
+- CTS also runs without dummy loads when a pin is lifted, or when a clock is
+  defined on a pin inside a timing loop (`cts_dummy_loads_off`). This is a
+  precaution with no known crash behind it. It was added in December 2026 for
+  a second crash, which was a test mistake: the loop pin had stayed on the
+  clock net. With the pin really off, clkmix completes with a dummy load on
+  26Q3-1867 and 26Q4-2853.
 - `configure_cts_characterization` takes SI units (s, F) and ignores
   `-max_slew` or `-max_cap` given alone: both come from the Liberty unless
   both are set (`max_slew` and `max_cap` go as a pair).
