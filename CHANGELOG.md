@@ -11,6 +11,11 @@ changes are not summarized here. For those, see `git log` and the
 The following changes are recorded by commit until a tagged release
 includes them.
 
+- **Timing with many unconnected pins** — The `timing` step checks that every
+  connected net has parasitics. It asked OpenROAD about each unconnected pin
+  separately, again for every corner. It now asks once per pin, in groups. On
+  a structured-ASIC example with 10,414 such pins, the step took 13 s instead
+  of 225 s, with the same results.
 - **Runs that cannot start** — Without an OpenROAD, or with missing input files,
   a command now prints one line and exits 1. It used to end in a Python
   traceback. An unknown design name exits 2. `sipath run --plan` now applies
