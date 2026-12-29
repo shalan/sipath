@@ -28,6 +28,8 @@ def substitute(text, symbols, budget):
 def interpolate(value, symbols, budget):
     # Keys are literal. The macro placement pass interprets array names separately.
     if isinstance(value, str) and ("{" in value or "}" in value):
+        if value.startswith("dir::") and "{DESIGN_DIR}" in value:
+            raise ValueError("dir:: already uses the design directory")
         value = substitute(value, symbols, budget)
         if "{" in value or "}" in value:
             # Classic 3.1.0 loads its first result again: {{NAME}} becomes the value of NAME, {{other}} an error
@@ -62,8 +64,12 @@ def placements(instances, budget):
             raise ValueError(f"{name}: require positive integer dimensions and at most 65536 entries")
         x0, y0 = map(lambda n: Decimal(str(n)), pair("offset"))
         dx, dy = map(lambda n: Decimal(str(n)), pair("step"))
-        if (cols > 1 and dx <= 0) or (rows > 1 and dy <= 0):
-            raise ValueError(f"{name}: repeated axes need positive steps")
+        for origin, step, count in ((x0, dx, cols), (y0, dy, rows)):
+            if count > 1 and step == 0:
+                raise ValueError(f"{name}: repeated axes need nonzero steps")
+            # A signed progression has its extrema at the first and last cells.
+            if min(origin, origin + step * (count - 1)) < 0:
+                raise ValueError(f"{name}: array extends to negative coordinates")
         for y in range(rows):
             for x in range(cols):
                 fields = dict(X=x, Y=y, ROW=y, COL=x, SEQ=y * cols + x)
