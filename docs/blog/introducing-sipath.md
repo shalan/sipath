@@ -386,8 +386,11 @@ can generate without a PDK. Review it before exporting.
 ```sh
 sipath import librelane config.json --analyze --report migration.html
 sipath import librelane config.json --strict --output design.yaml
-sipath run design.yaml --plan
 ```
+
+If strict export stops, resolve the settings flagged in `migration.html`
+and retry. Once the importer writes `design.yaml`, run
+`sipath run design.yaml --plan` in its directory to check prerequisites.
 
 All 16 explicit inputs in [our GCD8 example](../gallery.md#librelane-import)
 mapped, yet the estimated placement density changed from 45% to a 55%
