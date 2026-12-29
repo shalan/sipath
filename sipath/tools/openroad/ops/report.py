@@ -31,40 +31,95 @@ if {[llength $__ca]} {
   }
 }
 lappend __o corners $__cs
-# Same-clock edge-triggered setup paths only. find_clk_min_period
-# has no scene selector. Do not change the session's active scene.
+# STA exposes the evaluated multicycle exception in its JSON path report.
+# Only retain the clock edges and multiplier, never return the full paths
+# over the session wire. Keep full precision for the slack itself.
+proc ::flow_ppa_cycles {end clk} {
+  set src [get_property $end startpoint_clock]
+  set dst [get_property $end endpoint_clock]
+  set period [$clk period]
+  foreach c [list $src $dst] {
+    if {$period <= 0 || [$c period] != $period ||
+        ($c ne $clk && ![$c is_virtual]) || [llength [$c waveform]] != 2} {return unknown}
+  }
+  sta::redirect_string_begin
+  set failed [catch {sta::report_path_ends [list $end]}]
+  set report [sta::redirect_string_end]
+  if {$failed || ![regexp {"source_clock_edge"\s*:\s*"(rise|fall)"} $report -> launch] ||
+                 ![regexp {"target_clock_edge"\s*:\s*"(rise|fall)"} $report -> capture]} {return unknown}
+  set n 1
+  if {[string first {"multi_cycle_path"} $report] >= 0 &&
+      ![regexp {"multi_cycle_path"\s*:\s*([0-9]+)\s*,} $report -> n]} {return unknown}
+  # First strictly later capture edge, then n-1 additional periods.
+  set fraction [expr {([$dst time $capture] - [$src time $launch]) / $period}]
+  return [expr {$n + $fraction - ceil($fraction)}]
+}
+
+proc ::flow_ppa_samples {clk single args} {
+  set captures [all_registers -clock $clk -edge_triggered -data_pins]
+  set sources {}
+  set queries {}
+  # Separate launch polarities so a tighter full-cycle slack cannot hide a
+  # half-cycle path to the same D pin. Also query by clock for shared pins
+  # behind a mux, where a cross-clock path may otherwise win every group.
+  if {[llength $captures]} {
+    foreach edge {rise fall} {
+      set launches [all_registers -${edge}_clock $clk -edge_triggered -output_pins]
+      if {![llength $launches]} continue
+      foreach pin $launches {dict set sources $pin 1}
+      lappend queries [list reg [list -from $launches -to $captures]]
+      if {!$single} {lappend queries [list reg [list -${edge}_from $clk -to $captures]]}
+    }
+  }
+  if {$single} {
+    if {[llength [all_inputs]]} {lappend queries [list io [list -from [all_inputs]]]}
+    if {[llength [all_outputs]]} {lappend queries [list io [list -to [all_outputs]]]}
+  }
+  set worst {}
+  # One worst path per endpoint per query, never enumerate combinational paths.
+  set limit [expr {[llength [all_registers -data_pins]] + [llength [all_registers -async_pins]] +
+                   [llength [all_outputs]] + 1}]
+  foreach query $queries {
+    lassign $query kind selector
+    set ends [find_timing_paths -path_delay max {*}$selector -group_path_count $limit {*}$args]
+    foreach end $ends {
+      if {$kind eq "reg" && (![dict exists $sources [get_property $end startpoint]] ||
+          [get_property $end startpoint_clock] ne $clk || [get_property $end endpoint_clock] ne $clk)} continue
+      set cycles unknown
+      if {([$end is_check] && [$end check_role] in {setup recovery} && ![$end is_latch_check]) ||
+          [$end is_output_delay]} {
+        if {[catch {::flow_ppa_cycles $end $clk} cycles]} {set cycles unknown}
+      }
+      set slack [expr {[$end slack] * 1e9}]
+      set key [list $kind $cycles]
+      if {![dict exists $worst $key] || $slack < [dict get $worst $key]} {dict set worst $key $slack}
+    }
+  }
+  return $worst
+}
+
 set __views [list $__corner]
 if {[llength $__cs]} { set __views $::flow_corners }
 set __cl {}
 set __setup {}
-foreach __clk [all_clocks] {
-  set __index [llength $__cl]
-  lappend __cl [list [get_name $__clk] [expr {[$__clk period] * 1e9}] [$__clk is_generated] \
-                  [$__clk is_virtual]]
-  if {[$__clk is_virtual]} continue
-  set __launch [all_registers -clock $__clk -edge_triggered -output_pins]
-  set __capture [all_registers -clock $__clk -edge_triggered -data_pins]
-  if {![llength $__launch] || ![llength $__capture]} continue
-  foreach __view $__views {
-    set __args {}
-    if {[llength $__cs]} { set __args [::flow_check_type_args $__view] }
-    set __worst {}
-    # Registers behind a clock mux are on several clocks, and each group's worst
-    # path can then be one between clocks. Ask again from the clock itself.
-    foreach __from [list $__launch $__clk] {
-      foreach __end [find_timing_paths -path_delay max -from $__from -to $__capture \
-                     -group_path_count 1 -sort_by_slack {*}$__args] {
-        if {![$__end is_check] || [$__end check_role] ne "setup"} continue
-        if {[get_property $__end startpoint_clock] ne $__clk ||
-            [get_property $__end endpoint_clock] ne $__clk} continue
-        if {$__from eq $__clk && [get_property $__end startpoint] ni $__launch} continue
-        set __slack [expr {[$__end slack] * 1e9}]
-        if {$__worst eq "" || $__slack < $__worst} { set __worst $__slack }
+set __real 0
+foreach __clk [all_clocks] {if {![$__clk is_virtual]} {incr __real}}
+try {
+  sta::set_report_path_format json
+  foreach __clk [all_clocks] {
+    set __index [llength $__cl]
+    lappend __cl [list [get_name $__clk] [expr {[$__clk period] * 1e9}] [$__clk is_generated] [$__clk is_virtual]]
+    if {[$__clk is_virtual]} continue
+    foreach __view $__views {
+      set __args {}
+      if {[llength $__cs]} { set __args [::flow_check_type_args $__view] }
+      dict for {__key __slack} [::flow_ppa_samples $__clk [expr {$__real == 1}] {*}$__args] {
+        lappend __setup [list $__index $__view $__slack {*}$__key]
       }
-      if {$__worst ne ""} break
     }
-    if {$__worst ne ""} { lappend __setup [list $__index $__view $__worst] }
   }
+} finally {
+  sta::set_report_path_format full
 }
 lappend __o clocks $__cl clock_setup $__setup
 set __o

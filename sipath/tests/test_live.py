@@ -900,6 +900,45 @@ class OpenRoad(unittest.TestCase):
         self.assertEqual(found["aes"]["effective"], {"name": "clk", "period_ns": 8.0})
         self.assertEqual(found["aes"]["others"], [{"name": "vclk_clk", "period_ns": 8.0, "sources": []}])
 
+    def test_ppa_opposite_edge_and_multicycle(self):
+        from sipath.steps.common import clock_estimates
+        from sipath.tools.openroad.ops.report import ppa_values
+        wd = _workdir("clock_windows")
+        if not KEEP:
+            self.addCleanup(_rmtree, wd)
+        pdk = load_pdk("sky130A") if SKY130A else sky130hd(RUNNER.platform_root())
+        netlist = os.path.join(wd, "windows.v")
+        with open(netlist, "w") as fh:
+            fh.write("""module windows(input a, b, d, rst, output x, y);
+  wire m, n;
+  sky130_fd_sc_hd__dfxtp_1 r1 (.CLK(a), .D(d), .Q(m));
+  sky130_fd_sc_hd__dfrtn_1 r2 (.CLK_N(a), .D(m), .RESET_B(rst), .Q(x));
+  sky130_fd_sc_hd__dfxtp_1 r3 (.CLK(b), .D(d), .Q(n));
+  sky130_fd_sc_hd__dfxtp_1 r4 (.CLK(b), .D(n), .Q(y));
+endmodule
+""")
+        design = Design("windows", "windows", netlist, None, "macro")
+        RUNNER.mount(wd, *pdk.files())
+        with OpenRoadSession(wd, RUNNER, timeout=120) as s:
+            s.run("\n".join([tcl.HELPERS, f"read_lef {tcl.q(pdk.tech_lef)}",
+                             *[f"read_lef {tcl.q(f)}" for f in pdk.cell_lefs], *tcl._read_libs(pdk, design),
+                             f"read_verilog {tcl.q(netlist)}", "link_design windows",
+                             "create_clock -name a -period 10 [get_ports a]",
+                             "create_clock -name b -period 10 [get_ports b]",
+                             "set_multicycle_path 2 -setup -from [get_cells r3] -to [get_cells r4]",
+                             "set_clock_uncertainty -setup 0.12 [all_clocks]"]))
+            typ, views = pdk.typical().name, [c.name for c in pdk.analysis_corners()]
+            values = ppa_values(s, typ)
+        clocks = clock_estimates(dict(zip(values[::2], values[1::2])), typ, views, 0)
+        for c in clocks:
+            factor = {"a": 0.5, "b": 2.0}[c["clock"]]
+            for sample in c["by_corner"].values():
+                self.assertEqual(sample["limiting_cycles"], factor)
+                self.assertAlmostEqual(sample["achievable_period_ns"], 10 - sample["setup_slack_ns"] / factor,
+                                       places=4)
+            self.assertIsNotNone(c["suggested_period_ns"])
+        self.assertEqual(len(clocks), 2)
+
     def test_clocks_that_share_registers_keep_their_own_estimate(self):
         """Two registers behind a clock mux are on both clocks, and the worst path into each clock's group is one
         between the clocks. Each clock's own path is still found, at every corner."""

@@ -437,31 +437,44 @@ def routability_check(ctx, margin: float = 0.0) -> dict:
     return c
 
 def clock_estimates(kv, typical, views, margin):
-    """Estimate one-cycle periods independently. A missing view cannot support a recommendation.
+    """Normalize each path's setup slack by its launch-to-capture window.
 
-    With one real clock (virtual I/O clocks aside) every constrained path is that clock's, so its estimate uses the
-    design's setup slack, I/O paths included. With several, a clock's estimate covers its own register paths only."""
+    Raw WNS is still reported. With a single physical clock the sampled
+    paths must also explain design WNS, including virtual-clock I/O.
+    """
     import math
-    finite = lambda x: float(x) if x is not None and abs(float(x)) < 1e29 else None  # noqa: E731
+
+    def finite(x):
+        if x is None or x == "unknown":
+            return None
+        value = float(x)
+        return value if abs(value) < 1e29 else None
+
     design = {typical: finite(kv.get("wns")), **{c: finite(w) for c, w, _ in kv.get("corners") or []}}
     real = [i for i, c in enumerate(kv.get("clocks") or []) if str(c[3]) in ("0", "false")]
     samples = {}
-    for index, view, slack in kv.get("clock_setup") or []:
-        value = float(slack)
-        if abs(value) < 1e29:
-            samples[int(index), view] = value
+    for index, view, slack, kind, cycles in kv.get("clock_setup") or []:
+        samples.setdefault((int(index), view), []).append((finite(slack), kind, finite(cycles)))
     clocks = []
     for index, (name, period, generated, _) in enumerate(kv.get("clocks") or []):
         period = round(float(period), 6)
         matrix = {}
         for view in views:
-            registers = samples.get((index, view))
+            paths = samples.get((index, view), [])
+            registers = min((s for s, k, _ in paths if k == "reg" and s is not None), default=None)
             slack = design.get(view) if real == [index] else registers
-            achievable = round(period - slack, 6) if slack is not None else None
-            if achievable is not None and achievable <= 0:
-                achievable = None
+            achievable = cycles = limiting_slack = None
+            if (paths and slack is not None and period > 0
+                    and all(s is not None and n is not None and n > 0 for s, _, n in paths)
+                    and math.isclose(min(s for s, _, _ in paths), slack, abs_tol=1e-5, rel_tol=1e-5)):
+                correction, cycles, limiting_slack = min((s / n, n, s) for s, _, n in paths)
+                achievable = round(period - correction, 6)
+                if achievable <= 0:
+                    achievable = cycles = limiting_slack = None
             matrix[view] = dict(setup_slack_ns=round(slack, 6) if slack is not None else None,
                                 register_slack_ns=round(registers, 6) if registers is not None else None,
+                                limiting_slack_ns=round(limiting_slack, 6) if limiting_slack is not None else None,
+                                limiting_cycles=round(cycles, 6) if cycles is not None else None,
                                 achievable_period_ns=achievable,
                                 fmax_mhz=round(1000 / achievable, 1) if achievable else None)
         complete = bool(matrix) and all(row["achievable_period_ns"] for row in matrix.values())
@@ -521,10 +534,13 @@ def ppa_summary(ctx, parasitics: str) -> dict:
              f"- timing: WNS {wns} ns, TNS {tns} ns, WHS {whs} ns"]
     lines += [f"- corner {c}: WNS {v['wns_ns']} ns, WHS {v['whs_ns']} ns" for c, v in corners.items()]
     if clocks:
-        lines.extend(["", "Setup estimates per clock, assuming single-cycle paths. The setup slack of the only real "
-                      "clock includes I/O paths; with several clocks it is that of each one's own registers.", "",
-                      "| Clock | Corner | Setup slack (ns) | Register paths (ns) | Estimated period (ns) | Fmax (MHz) |",
-                      "|---|---|---:|---:|---:|---:|"])
+        lines.extend(["", "Estimates assume the clock waveform scales with period. For each reported endpoint, "
+                      "subtract slack divided by the launch-to-capture window in cycles from the clock period. "
+                      "The longest result sets the estimate. A single clock includes I/O. Multiple clocks cover "
+                      "their own registers only. Recheck paths with different exceptions to the same endpoint.", "",
+                      "| Clock | Corner | Setup slack (ns) | Register paths (ns) | Limiting slack (ns) | "
+                      "Limiting cycles | Estimated period (ns) | Fmax (MHz) |",
+                      "|---|---|---:|---:|---:|---:|---:|---:|"])
     for c in clocks:
         for view, sample in c["by_corner"].items():
             cells = [c["clock"], view, *sample.values()]
