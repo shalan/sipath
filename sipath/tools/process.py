@@ -2,7 +2,7 @@
 
 ``start(cmd, ...)`` runs ``cmd`` in its own process group (``start_new_session``), so killing the group takes
 the whole tree (Yosys and its ABC children, a shell and what it started); a command that runs a container
-names it (``container``), and a kill also stops the container with ``docker kill`` (killing the ``docker``
+names it (``container``), and a kill also stops the container (``stop_container``: killing the ``docker``
 client alone leaves the container running). ``run(...)`` starts, waits, writes the log and returns the
 result; a process registers with its attempt's ``tracker`` (``Ctx.processes``), so ``Flow.cancel`` and
 MCP's ``cancel_job`` reach it, and it is killed if the attempt is already cancelled.
@@ -18,6 +18,7 @@ The peak memory is the process tree's largest resident set (``wait4``); for a co
 """
 from __future__ import annotations
 
+import logging
 import os
 import signal
 import subprocess
@@ -26,6 +27,8 @@ import threading
 import time
 import uuid
 from dataclasses import dataclass
+
+log = logging.getLogger("sipath")
 
 
 class ProcessCancelled(RuntimeError):
@@ -38,6 +41,34 @@ class ProcessTimeout(RuntimeError):
 
 def container_name(prefix: str = "sipath-tool") -> str:
     return f"{prefix}-{uuid.uuid4().hex[:12]}"
+
+
+def stop_container(name: str, timeout: float = 60.0) -> bool:
+    """Kill the container and return once Docker no longer lists it as running. ``docker kill`` may fail, or
+    return a moment before that: the kill is sent again while the container is listed. After ``timeout``
+    seconds: False, and a warning with Docker's own error."""
+    end, pause, why = time.monotonic() + timeout, 0.05, ""
+
+    def docker(*args):
+        return subprocess.run(["docker", *args], capture_output=True, text=True,
+                              timeout=max(1.0, end - time.monotonic()))
+    while True:
+        try:
+            killed = docker("kill", name)  # an error here is normal for a container that has just ended
+            listed = docker("ps", "-q", "--filter", f"name=^{name}$")
+        except FileNotFoundError:  # no docker client: it started no container
+            return True
+        except (OSError, subprocess.TimeoutExpired) as e:
+            why = str(e)
+        else:
+            if listed.returncode == 0 and not listed.stdout.strip():
+                return True
+            why = (listed.stderr if listed.returncode else killed.stderr).strip() or "docker still lists it"
+        if time.monotonic() + pause >= end:
+            log.warning("container %s may still be running after %g s: %s", name, timeout, why)
+            return False
+        time.sleep(pause)
+        pause = min(1.0, 2 * pause)
 
 
 @dataclass
@@ -92,15 +123,16 @@ class Process:
         return True
 
     def kill(self, grace: float = 3.0, cancel: bool = True):
-        """Stop the whole tree: its container (docker kill), then SIGTERM to the group, SIGKILL after ``grace``.
+        """Stop the whole tree: its container, then SIGTERM to the group, SIGKILL after ``grace``.
         ``cancel`` False: clearing what a finished tool left behind, not a cancel of the tool."""
         if cancel:
             self.killed = True
-        if self.container:
-            try:
-                subprocess.run(["docker", "kill", self.container], capture_output=True, timeout=60)
-            except (OSError, subprocess.TimeoutExpired):
-                pass
+        stopped = self.container and stop_container(self.container)
+        self._end_group(grace)
+        if stopped:  # the client may have started it between that look and its own end
+            stop_container(self.container)
+
+    def _end_group(self, grace: float):
         for sig, wait in ((signal.SIGTERM, grace), (signal.SIGKILL, 2.0)):
             try:
                 os.killpg(self.p.pid, sig)  # the whole group, also when its leader has already exited

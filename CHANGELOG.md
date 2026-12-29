@@ -17,6 +17,10 @@ includes them.
   added during layout and reports the busiest cycle. By default, a peak budget
   requires full pin coverage. The default flow and vectorless estimates are
   unchanged.
+- **Cancelling in Docker** — A cancel, timeout or budget stop now waits up to
+  60 s for Docker to report the container as stopped, sending the kill again
+  if needed, and warns with Docker's error if it does not stop. A tool
+  cancelled just as its container started could be left running.
 - **Timing with many unconnected pins** — The `timing` step checks that every
   connected net has parasitics. It asked OpenROAD about each unconnected pin
   separately, again for every corner. It now asks once per pin, in groups. On

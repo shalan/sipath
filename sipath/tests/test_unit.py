@@ -7007,22 +7007,68 @@ class Processes(unittest.TestCase):
     def test_a_container_is_stopped_by_name(self):
         from unittest import mock
         from sipath.tools import process
-        killed = []
-        real = process.subprocess.run
+        calls = []
 
-        def spy(cmd, *a, **k):
-            if cmd[:2] == ["docker", "kill"]:
-                killed.append(cmd[2])
-                return process.subprocess.CompletedProcess(cmd, 0)
-            return real(cmd, *a, **k)
-        with mock.patch.object(process.subprocess, "run", spy):
+        def docker(cmd, **options):
+            calls.append(cmd)
+            return process.subprocess.CompletedProcess(cmd, 0, "", "")
+        with mock.patch.object(process.subprocess, "run", docker):
             r = process.run(["sleep", "30"], None, timeout=0.5, container="sipath-tool-abc")
         self.assertTrue(r.timed_out)
-        self.assertEqual(killed, ["sipath-tool-abc"])
+        look = [["docker", "kill", "sipath-tool-abc"], ["docker", "ps", "-q", "--filter", "name=^sipath-tool-abc$"]]
+        self.assertEqual(calls, look * 2)  # again once the client is gone: it may have started it in between
         self.assertIsNone(r.peak_mb)  # a container's memory is not the docker client's
         from sipath.session import DockerRunner
         cmd = DockerRunner("img@sha256:" + "0" * 64).tool_command("/tmp", ["klayout", "-v"], name="sipath-tool-x")
         self.assertEqual(cmd[cmd.index("--name") + 1], "sipath-tool-x")
+
+    def test_a_stop_returns_when_docker_no_longer_lists_the_container(self):
+        """#672: a cancel returned while Docker still listed the container, and Docker's answer was dropped."""
+        from unittest import mock
+        from sipath.session import DockerRunner
+        from sipath.tools import process
+        done = process.subprocess.CompletedProcess
+
+        def docker(kills, lists):
+            """A docker whose ``kill`` and ``ps`` give these answers in turn (the last one again and again)."""
+            calls = []
+
+            def run(cmd, **options):
+                self.assertGreater(options["timeout"], 0)  # a daemon that hangs cannot hold a cancel for ever
+                answers = kills if cmd[1] == "kill" else lists
+                answer = answers[min(sum(c[1] == cmd[1] for c in calls), len(answers) - 1)]
+                calls.append(cmd)
+                if isinstance(answer, Exception):
+                    raise answer
+                return answer
+            return calls, mock.patch.object(process.subprocess, "run", run)
+        killed, refused = done([], 0, "c\n", ""), done([], 1, "", "Error: tried to kill container: no answer\n")
+        ended = done([], 1, "", "Error: No such container: c\n")
+        gone, listed, down = done([], 0, "", ""), done([], 0, "0123abcd\n", ""), done([], 1, "", "daemon is down\n")
+        hangs = process.subprocess.TimeoutExpired("docker", 1)
+        for kills, lists, sent in (([killed], [gone], 1), ([ended], [gone], 1), ([killed], [listed, listed, gone], 3),
+                                   ([refused, killed], [listed, gone], 2), ([killed], [down, gone], 2),
+                                   ([hangs, killed], [gone], 2)):
+            with self.subTest(kills=kills, lists=lists):
+                calls, patched = docker(kills, lists)
+                with patched, self.assertNoLogs("sipath", "WARNING"):
+                    self.assertTrue(process.stop_container("c"))
+                self.assertEqual(sum(c[1] == "kill" for c in calls), sent)
+        for kills, lists, why in (([refused], [listed], "tried to kill container: no answer"),
+                                  ([killed], [listed], "docker still lists it"), ([killed], [down], "daemon is down"),
+                                  ([hangs], [gone], "timed out")):
+            with self.subTest(why=why):
+                _, patched = docker(kills, lists)
+                with patched, self.assertLogs("sipath", "WARNING") as logs:
+                    self.assertFalse(process.stop_container("c", timeout=0.2))
+                self.assertIn(why, logs.output[0])
+        calls, patched = docker([FileNotFoundError("docker")], [gone])
+        with patched, self.assertNoLogs("sipath", "WARNING"):
+            self.assertTrue(process.stop_container("c"))  # no client here: nothing it could have started
+        calls, patched = docker([killed], [listed, gone])
+        with patched:
+            DockerRunner("img@sha256:" + "0" * 64).kill("sipath-1")  # OpenROAD's session stops the same way
+        self.assertEqual([c[1] for c in calls], ["kill", "ps", "kill", "ps"])
 
 
 class Budgets(unittest.TestCase):
