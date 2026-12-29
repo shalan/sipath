@@ -259,7 +259,8 @@ def markdown(workdir: str, r: dict) -> str:
         for c in tm.get("clocks", []):
             if "by_corner" in c:
                 for view, point in c["by_corner"].items():
-                    out.append(f"| {c['clock']} at {view} | same-clock setup {_fmt(point['setup_slack_ns'])} ns, "
+                    out.append(f"| {c['clock']} at {view} | setup {_fmt(point['setup_slack_ns'])} ns "
+                               f"({'I/O and register' if c['scope'] == 'design' else 'register'} paths), "
                                f"estimated fmax {_fmt(point['fmax_mhz'])} MHz |")
                 if c.get("suggested_corner"):
                     out.append(f"| {c['clock']} | suggested period {c['suggested_period_ns']} ns "

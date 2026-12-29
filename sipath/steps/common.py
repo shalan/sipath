@@ -437,23 +437,31 @@ def routability_check(ctx, margin: float = 0.0) -> dict:
     return c
 
 def clock_estimates(kv, typical, views, margin):
-    """Estimate one-cycle periods independently. A missing view cannot support a recommendation."""
+    """Estimate one-cycle periods independently. A missing view cannot support a recommendation.
+
+    With one real clock (virtual I/O clocks aside) every constrained path is that clock's, so its estimate uses the
+    design's setup slack, I/O paths included. With several, a clock's estimate covers its own register paths only."""
     import math
+    finite = lambda x: float(x) if x is not None and abs(float(x)) < 1e29 else None  # noqa: E731
+    design = {typical: finite(kv.get("wns")), **{c: finite(w) for c, w, _ in kv.get("corners") or []}}
+    real = [i for i, c in enumerate(kv.get("clocks") or []) if str(c[3]) in ("0", "false")]
     samples = {}
     for index, view, slack in kv.get("clock_setup") or []:
         value = float(slack)
         if abs(value) < 1e29:
             samples[int(index), view] = value
     clocks = []
-    for index, (name, period, generated) in enumerate(kv.get("clocks") or []):
+    for index, (name, period, generated, _) in enumerate(kv.get("clocks") or []):
         period = round(float(period), 6)
         matrix = {}
         for view in views:
-            slack = samples.get((index, view))
+            registers = samples.get((index, view))
+            slack = design.get(view) if real == [index] else registers
             achievable = round(period - slack, 6) if slack is not None else None
             if achievable is not None and achievable <= 0:
                 achievable = None
             matrix[view] = dict(setup_slack_ns=round(slack, 6) if slack is not None else None,
+                                register_slack_ns=round(registers, 6) if registers is not None else None,
                                 achievable_period_ns=achievable,
                                 fmax_mhz=round(1000 / achievable, 1) if achievable else None)
         complete = bool(matrix) and all(row["achievable_period_ns"] for row in matrix.values())
@@ -463,7 +471,8 @@ def clock_estimates(kv, typical, views, margin):
             required = matrix[limiting]["achievable_period_ns"] * (1 + margin)
             suggested = math.ceil(round(required * 100, 8)) / 100
         typ = matrix[typical]
-        clocks.append(dict(clock=name, period_ns=period, by_corner=matrix,
+        clocks.append(dict(clock=name, period_ns=period, scope="design" if real == [index] else "registers",
+                           by_corner=matrix,
                            achievable_period_ns=typ["achievable_period_ns"], fmax_mhz=typ["fmax_mhz"],
                            limiting_corner=limiting, worst_fmax_mhz=matrix[limiting]["fmax_mhz"] if limiting else None,
                            suggested_period_ns=suggested, suggested_corner=limiting if suggested else None,
@@ -474,7 +483,7 @@ def clock_estimates(kv, typical, views, margin):
 def ppa_summary(ctx, parasitics: str) -> dict:
     """A first estimate of area, power and timing with the session's parasitics.
 
-    Period estimates use same-clock register paths in each analysis view.
+    Period estimates are per clock and analysis view (``clock_estimates``).
     Design-wide slacks and power remain separate typical-corner measurements.
     """
     s, p = ctx.session, ctx.params
@@ -512,16 +521,18 @@ def ppa_summary(ctx, parasitics: str) -> dict:
              f"- timing: WNS {wns} ns, TNS {tns} ns, WHS {whs} ns"]
     lines += [f"- corner {c}: WNS {v['wns_ns']} ns, WHS {v['whs_ns']} ns" for c, v in corners.items()]
     if clocks:
-        lines.extend(["", "Same-clock register setup estimates, assuming single-cycle paths", "",
-                      "| Clock | Corner | Setup slack (ns) | Estimated period (ns) | Fmax (MHz) |",
-                      "|---|---|---:|---:|---:|"])
+        lines.extend(["", "Setup estimates per clock, assuming single-cycle paths. The setup slack of the only real "
+                      "clock includes I/O paths; with several clocks it is that of each one's own registers.", "",
+                      "| Clock | Corner | Setup slack (ns) | Register paths (ns) | Estimated period (ns) | Fmax (MHz) |",
+                      "|---|---|---:|---:|---:|---:|"])
     for c in clocks:
         for view, sample in c["by_corner"].items():
             cells = [c["clock"], view, *sample.values()]
             lines.append("| " + " | ".join(str(v) if v is not None else "n/a" for v in cells) + " |")
     lines.append("")
     for c in clocks:
-        note = (f"suggested `{c['sdc']}` for corner {c['suggested_corner']}" if c["sdc"] else
+        note = (f"suggested `{c['sdc']}` for corner {c['suggested_corner']}"
+                + (" (register paths only, check I/O)" if c["scope"] == "registers" else "") if c["sdc"] else
                 "no independent period suggestion")
         lines.append(f"- clock {c['clock']}: period {c['period_ns']} ns, {note}")
     if power:
@@ -535,7 +546,7 @@ def ppa_summary(ctx, parasitics: str) -> dict:
     ctx.outputs.setdefault("reports", {})["ppa"] = ctx.path("ppa.md")
     ctx.metrics.update(ppa_std_area_um2=res["area"]["std_cell_um2"], ppa_utilization=res["area"]["utilization"],
                        ppa_power_w=power.get("total_w"),
-                       ppa_fmax_mhz=clocks[0]["fmax_mhz"] if len(clocks) == 1 else None)
+                       ppa_fmax_mhz=next((c["fmax_mhz"] for c in clocks if c["scope"] == "design"), None))
     return res
 
 def antenna_loop(ctx, max_rounds: int = 3, tag: str = "antenna") -> int:

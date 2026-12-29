@@ -39,7 +39,8 @@ set __cl {}
 set __setup {}
 foreach __clk [all_clocks] {
   set __index [llength $__cl]
-  lappend __cl [list [get_name $__clk] [expr {[$__clk period] * 1e9}] [$__clk is_generated]]
+  lappend __cl [list [get_name $__clk] [expr {[$__clk period] * 1e9}] [$__clk is_generated] \
+                  [$__clk is_virtual]]
   if {[$__clk is_virtual]} continue
   set __launch [all_registers -clock $__clk -edge_triggered -output_pins]
   set __capture [all_registers -clock $__clk -edge_triggered -data_pins]
@@ -48,13 +49,19 @@ foreach __clk [all_clocks] {
     set __args {}
     if {[llength $__cs]} { set __args [::flow_check_type_args $__view] }
     set __worst {}
-    foreach __end [find_timing_paths -path_delay max -from $__launch -to $__capture \
-                   -group_path_count 1 -sort_by_slack {*}$__args] {
-      if {![$__end is_check] || [$__end check_role] ne "setup"} continue
-      if {[get_property $__end startpoint_clock] ne $__clk ||
-          [get_property $__end endpoint_clock] ne $__clk} continue
-      set __slack [expr {[$__end slack] * 1e9}]
-      if {$__worst eq "" || $__slack < $__worst} { set __worst $__slack }
+    # Registers behind a clock mux are on several clocks, and each group's worst
+    # path can then be one between clocks. Ask again from the clock itself.
+    foreach __from [list $__launch $__clk] {
+      foreach __end [find_timing_paths -path_delay max -from $__from -to $__capture \
+                     -group_path_count 1 -sort_by_slack {*}$__args] {
+        if {![$__end is_check] || [$__end check_role] ne "setup"} continue
+        if {[get_property $__end startpoint_clock] ne $__clk ||
+            [get_property $__end endpoint_clock] ne $__clk} continue
+        if {$__from eq $__clk && [get_property $__end startpoint] ni $__launch} continue
+        set __slack [expr {[$__end slack] * 1e9}]
+        if {$__worst eq "" || $__slack < $__worst} { set __worst $__slack }
+      }
+      if {$__worst ne ""} break
     }
     if {$__worst ne ""} { lappend __setup [list $__index $__view $__worst] }
   }

@@ -900,6 +900,42 @@ class OpenRoad(unittest.TestCase):
         self.assertEqual(found["aes"]["effective"], {"name": "clk", "period_ns": 8.0})
         self.assertEqual(found["aes"]["others"], [{"name": "vclk_clk", "period_ns": 8.0, "sources": []}])
 
+    def test_clocks_that_share_registers_keep_their_own_estimate(self):
+        """Two registers behind a clock mux are on both clocks, and the worst path into each clock's group is one
+        between the clocks. Each clock's own path is still found, at every corner."""
+        from sipath.steps.common import clock_estimates
+        from sipath.tools.openroad.ops.report import ppa_values
+        wd = _workdir("shared_registers")
+        if not KEEP:
+            self.addCleanup(_rmtree, wd)
+        os.makedirs(wd, exist_ok=True)
+        pdk = load_pdk("sky130A") if SKY130A else sky130hd(RUNNER.platform_root())
+        netlist, sdc = os.path.join(wd, "top.v"), os.path.join(wd, "top.sdc")
+        with open(netlist, "w") as fh:
+            fh.write("module top(input a, b, sel, d, output q); wire c, m, n; "
+                     "sky130_fd_sc_hd__mux2_1 mux (.A0(a), .A1(b), .S(sel), .X(c)); "
+                     "sky130_fd_sc_hd__dfxtp_1 r1 (.CLK(c), .D(d), .Q(m)); "
+                     "sky130_fd_sc_hd__buf_1 g (.A(m), .X(n)); "
+                     "sky130_fd_sc_hd__dfxtp_1 r2 (.CLK(c), .D(n), .Q(q)); endmodule\n")
+        with open(sdc, "w") as fh:  # edges 0.3 ns apart: far tighter than either clock's own period
+            fh.write("create_clock -name a -period 2 [get_ports a]\ncreate_clock -name b -period 3.3 [get_ports b]\n")
+        design = Design("top", "top", netlist, sdc, "macro")
+        RUNNER.mount(wd, *pdk.files())
+        with OpenRoadSession(wd, RUNNER, timeout=120) as s:
+            s.run("\n".join([tcl.HELPERS, f"read_lef {tcl.q(pdk.tech_lef)}",
+                             *[f"read_lef {tcl.q(f)}" for f in pdk.cell_lefs], *tcl._read_libs(pdk, design),
+                             f"read_verilog {tcl.q(netlist)}", "link_design top", f"read_sdc {tcl.q(sdc)}"]))
+            typ, views = pdk.typical().name, [c.name for c in pdk.analysis_corners()]
+            v = ppa_values(s, typ)
+        values = dict(zip(v[::2], v[1::2]))
+        a, b = clock_estimates(values, typ, views, 0.05)
+        for view in views:  # one path, so one period, whichever clock is asked
+            self.assertGreater(a["by_corner"][view]["setup_slack_ns"], float(values["wns"]) + 0.5, view)
+            self.assertAlmostEqual(a["by_corner"][view]["achievable_period_ns"],
+                                   b["by_corner"][view]["achievable_period_ns"], places=4)
+        self.assertEqual(a["suggested_period_ns"], b["suggested_period_ns"])
+        self.assertIsNotNone(a["suggested_period_ns"])
+
     def test_drv_reporting_preserves_evaluated_sdc_limits(self):
         from sipath.eco import drv_margins
         from sipath.tools.openroad.ops import eco as ops
