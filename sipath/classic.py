@@ -319,7 +319,7 @@ class Importer:
                     raise ValueError(f"{master}: invalid or duplicate instance {inst}")
                 seen.add(inst)
                 entry = dict(views, inst=inst)
-                direction = pos.get("orientation") or "N"
+                direction = "N" if pos.get("orientation") is None else pos["orientation"]
                 if direction not in orient:
                     raise ValueError(f"{inst}: unsupported orientation")
                 entry["orient"] = orient[direction]
@@ -659,6 +659,14 @@ class Importer:
                 self.errors.append("absolute sizing requires DIE_AREA")
         else:
             d.setdefault("core_utilization", 0.5)
+        if "die" in d:
+            x0, y0, x1, y1 = d["die"]
+            for macro in d.get("macros", []):
+                if "location" in macro:
+                    x, y = macro["location"]
+                    if not (x0 <= x < x1 and y0 <= y < y1):
+                        self.errors.append(f"{macro['inst']}: macro location is outside the explicit die")
+                        break
         self.apply_defaults()
         margins = d.get("core_margins")
         if margins and len(margins) == 4 and len(set(margins.values())) == 1:
@@ -753,14 +761,21 @@ class Importer:
     def run(self):
         # Normalize first so aliases, pairs and dependent defaults see the same
         # typed values regardless of source order. Reports keep the raw input.
-        symbols = {}
+        # Version 3 seeds these fields before reading the project's first
+        # setting. Never substitute a conflicting override or host variable.
+        symbols = {"DESIGN_DIR": str(self.base)}
+        selected = self.data["pdk"]
+        if (selected == PROFILE["pdk"] and self.raw.get("PDK", selected) == selected
+                and self.resolved.get("PDK", selected) == selected):
+            symbols["PDK"] = selected
         for name, row in self.rows.items():
             try:
                 key = row["canonical"]
                 value = row["value"]
                 if self.v3 and key != "meta":
                     value = classic_v3.interpolate(value, symbols, self.expansion_budget)
-                    symbols[name] = self.exact[name] if type(value) is float else value
+                    if name not in ("DESIGN_DIR", "PDK"):
+                        symbols[name] = self.exact[name] if type(value) is float else value
                 comment = key.startswith(("//", "#"))
                 reject_expressions(value, comment=comment)
                 if comment:

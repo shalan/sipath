@@ -454,9 +454,61 @@ class ClassicVersionThree(unittest.TestCase):
         self.assertEqual((rows[5]["inst"], rows[5]["location"], rows[5]["orient"]),
                          ("u_1_2_5_2_1", [1.2, 6], "MY"))
         for bad in [{"x": instances[name]}, {name: dict(instances[name], location=[0, 0])},
+                    {name: dict(instances[name], orientation=False)},
                     {**instances, "u_1_2_5_2_1": {}}, {"u_{BAD}": instances[name]},
                     *({name: dict(array=dict(grid, dimensions=d))} for d in ([0, 2], [2, 0.5], [1, 65537]))]:
             self.assertTrue(t.inspect(MACROS={"ram": dict(macro, instances=bad)})["errors"])
+
+    def test_project_symbols_and_descending_grid(self):
+        import yaml
+        t = self.t
+        (t.src/"sky130A").mkdir()
+        (t.src/"sky130A/d.lef").touch()
+        (t.src/"d.gds").touch()
+        grid = dict(offset=[0.2, 4], step=[-0.1, -4], dimensions=[2, 3])
+        instances = {"u_{ROW}_{COL}_{SEQ}": dict(array=grid, orientation="FS")}
+        macro = dict(instances=instances, lef=["dir::{PDK}/d.lef"], gds=["{DESIGN_DIR}/d.gds"])
+        cfg = dict(t.cfg, VERILOG_FILES=["{DESIGN_DIR}/{DESIGN_NAME}.v"],
+                   PNR_SDC_FILE="{DESIGN_DIR}/d.sdc", VERILOG_DEFINES=["TECH={PDK}"], MACROS={"ram": macro})
+        for filename, write in (("config.json", json.dumps), ("config.yaml", lambda d: yaml.safe_dump(d, sort_keys=False))):
+            t.path = t.src/filename
+            t.path.write_text(write(cfg))
+            with patch.dict("os.environ", PDK="other", DESIGN_DIR="wrong"):
+                result = Importer(t.path, t.out).run()
+            self.assertEqual(result["errors"], [])
+            d = result["design"]
+            self.assertEqual((d["rtl"], d["sdc"], d["rtl_defines"]), (["input/d.v"], "input/d.sdc", {"TECH": "sky130A"}))
+            rows = d["macros"]
+            self.assertEqual([r["location"] for r in rows], [[x, y] for y in (4, 0) for x in (0.2, 0.1, 0)])
+            self.assertEqual(rows[-1], dict(inst="u_1_2_5", location=[0, 0], orient="MX",
+                                            lef="input/sky130A/d.lef", gds="input/d.gds"))
+            self.assertEqual(t.cli("--strict", "--output", t.out), 0)
+            t.out.unlink()
+
+    def test_project_context_and_grid_guards(self):
+        t = self.t
+        (t.src/"d.lef").touch()
+        for extra in (dict(PDK="other"), dict(DESIGN_DIR="shadow"), dict(VERILOG_FILES="dir::{DESIGN_DIR}/d.v"),
+                      dict(VERILOG_DEFINES=["DIR={PDK_ROOT}"])):
+            self.assertTrue(t.inspect(**extra)["errors"])
+        t.inspect(VERILOG_DEFINES=["TECH={PDK}"], PDK="sky130A")
+        self.assertEqual(Importer(t.path, t.out).run()["errors"], [])
+        self.assertTrue(Importer(t.path, t.out, pdk="wrong").run()["errors"])
+        snap = t.root/"resolved.json"
+        snap.write_text('{"PDK":"other"}')
+        self.assertTrue(Importer(t.path, t.out, resolved=snap).run()["errors"])
+
+        def grid(step, **kw):
+            array = dict(offset=[2, 4], step=step, dimensions=[2, 3])
+            macro = dict(lef=["dir::d.lef"], instances={"m_{SEQ}": dict(array=array)})
+            return t.inspect(MACROS={"ram": macro}, **kw)
+
+        for step in ([-2, 1], [1, -5], [0, -2], [-1, 0], [1e308, 1]):
+            self.assertTrue(grid(step)["errors"], step)
+        self.assertEqual(grid([-1, 2])["errors"], [])
+        self.assertEqual(grid([1, -2])["errors"], [])
+        errors = grid([-1, -1], FP_SIZING="absolute", DIE_AREA=[1, 0, 20, 20])["errors"]
+        self.assertIn("outside the explicit die", str(errors))
 
     def test_numbers_keep_their_source_text(self):
         # the text Classic 3.1.0 substitutes for each number; 1.1 for 1.10 would name another file or directory

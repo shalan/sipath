@@ -157,6 +157,12 @@ anchors, aliases, tags and merge keys first. Use JSON for older schemas.
 Both formats reject duplicate keys and excessive nesting.
 
 Version 3 strings can reference earlier scalar values by simple name.
+`{PDK}` comes from the matching process profile. `{DESIGN_DIR}` is the
+directory containing the source configuration. For example,
+`VERILOG_FILES: ["{DESIGN_DIR}/rtl/{PDK}/top.v"]` names a source file
+that the importer rebases relative to the exported design. Use either
+`dir::` or `{DESIGN_DIR}` for the project root. Host environment variables
+are never used as substitutes.
 Numbers keep their source text, so `1.10` stays `1.10`. Classic 3.1.0 expands
 each string twice, which turns `{{NAME}}` into the value of `NAME`. Strings that
 keep a literal brace therefore require review. The report preserves source values.
@@ -168,7 +174,11 @@ Under a macro's `instances`, a key such as `bank_{X}_{Y}` can have
 `array: {offset: [10, 10], step: [60, 80], dimensions: [2, 3]}` and
 `orientation: N`. This places two rows and three columns of existing
 instances in microns. X/COL varies fastest, Y/ROW selects the row and
-SEQ starts at zero. An explicit location or repeated name stops export.
+SEQ starts at zero. Negative steps preserve that order. With offset
+`[130, 90]` and step `[-60, -80]`, the last instance is at `[10, 10]`.
+A repeated axis needs a nonzero step. A negative coordinate, a location
+outside an explicit die, an array with a separate location or a repeated
+name stops export. Check physical extents and halos after import.
 
 `OPENROAD_THREADS` sets each built-in OpenROAD step's attempt budget.
 Check the effect on parallel branches and signoff check sharing. The older
