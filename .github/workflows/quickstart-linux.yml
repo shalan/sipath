@@ -1,0 +1,62 @@
+name: Linux wheel quickstart
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/quickstart-linux.yml
+      - scripts/check_quickstart.py
+      - pyproject.toml
+      - sipath/quickstart.py
+      - sipath/cli.py
+      - sipath/toolchain.*
+      - sipath/pdk.py
+      - sipath/pdks/sky130A.yaml
+      - sipath/examples/gcd8.yaml
+      - sipath/examples/rtl/gcd8.*
+
+permissions:
+  contents: read
+
+jobs:
+  quickstart:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            machine: x86_64
+          - runner: ubuntu-24.04-arm
+            machine: aarch64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Build and install the published package layout
+        run: |
+          python -m pip wheel --no-deps -w "$RUNNER_TEMP/dist" .
+          wheel=("$RUNNER_TEMP"/dist/sipath-*.whl)
+          python -m pip install "${wheel[0]}[quickstart]"
+      - name: Place GCD8 using the installed CLI and locked HD library
+        working-directory: ${{ runner.temp }}
+        shell: bash
+        run: |
+          export PDK_ROOT="$RUNNER_TEMP/pdk"
+          python -m pip freeze > versions.txt
+          rev=$(python -I -c 'from sipath.toolchain import lock; print(lock()["pdks"]["sky130"]["version"])')
+          python -I -m ciel enable --pdk-root "$PDK_ROOT" --pdk-family sky130 -l sky130_fd_sc_hd "$rev"
+          sipath quickstart smoke
+          python -I "$GITHUB_WORKSPACE/scripts/check_quickstart.py" smoke "${{ matrix.machine }}" | tee evidence.txt
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: quickstart-${{ matrix.machine }}
+          path: |
+            ${{ runner.temp }}/versions.txt
+            ${{ runner.temp }}/evidence.txt
+            ${{ runner.temp }}/smoke/summary.json
+            ${{ runner.temp }}/smoke/*.log
+          retention-days: 14
