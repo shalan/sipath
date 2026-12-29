@@ -1,0 +1,32 @@
+# Place GCD8 with Python wheels
+
+Use a new Python 3.12 environment on a system with matching Pyosys and
+OpenROAD wheels. The tested host is Apple silicon with macOS 26.
+Wheel availability varies by platform. If pip cannot resolve the pinned
+versions, use the [standard setup](pdks-and-runtimes.md#setup).
+
+```bash
+python3.12 -m venv .venv
+. .venv/bin/activate
+python -m pip install '.[quickstart]'
+sipath quickstart runs/first --install-pdk
+```
+
+The optional flag lets Ciel download the locked SKY130 release if SKY130A
+is absent. Set `PDK_ROOT` to choose a different installation directory.
+An existing, mismatched PDK stops the exercise. To work offline, install
+the wheels and PDK first and omit the flag.
+
+The exercise runs the packaged GCD8 RTL and 10 ns SDC through Pyosys 0.72
+and the OpenROAD 26.4.post5 wheel. It places the pins and cells, checks
+placement legality and estimates wire delays from placement at the typical
+corner. Inspect `gcd8.mapped.v`, `gcd8.placed.def`, `place.log` and
+`summary.json`. Exit zero means the exercise produced a placement and
+finite setup and hold estimates. Check the signs of both slacks.
+
+There is no CTS, routing, extraction, equivalence, DRC, LVS or signoff.
+The standard runtime, lock and run graph are independent. To try again
+choose a fresh directory. A failed step keeps its script and log.
+
+Maintainers can run the live regression from a checkout with
+`SIPATH_QUICKSTART_LIVE=1 python -m unittest sipath.tests.test_quickstart`.

@@ -184,6 +184,19 @@ Try the [Colab tutorial](https://colab.research.google.com/github/shalan/sipath/
 or [open a Codespace](https://codespaces.new/shalan/sipath?quickstart=1).
 Colab uses OpenROAD 26Q3. The Docker image uses 26Q4, so results can differ.
 
+### Place GCD8 without Docker
+
+From a checkout in a fresh Python 3.12 virtual environment, try the optional
+[wheel-based exercise](docs/quickstart.md). It installs the pinned SKY130
+PDK if missing and writes the mapped netlist, placed DEF and timing estimates.
+
+```bash
+python -m pip install '.[quickstart]'
+sipath quickstart runs/first --install-pdk
+```
+
+This exercise ends after placement. Use the following setup for routing and signoff.
+
 ### Set up a local checkout
 
 Start with Git, Python 3.10 or later and Docker running on Linux or macOS.

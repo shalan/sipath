@@ -41,6 +41,7 @@
                                       takes a checkpoint: <checkpoint.odb> [out]
     python3 -m sipath report <workdir> [--render]   run report (report.md, report.html; --render: layout.png)
     python3 -m sipath mcp               MCP server on stdio (tools: open_run, run_step, run_eco, ...)
+    python3 -m sipath quickstart [directory] [--install-pdk]  place GCD8 with the quickstart extra
     python3 -m sipath doctor [--deep]   is this machine ready, and what would a run use (runtime, images,
                                       native tools, PDK release and views, optional tools); exit 1 when
                                       not (--deep: also each locked image's tool versions)
@@ -520,6 +521,9 @@ def _main(argv) -> int:
     if cmd == "limits":
         from .limits import main as lm
         return lm(argv[1:])
+    if cmd == "quickstart":
+        from .quickstart import main as quickstart
+        return quickstart(argv[1:])
     if cmd == "doctor":
         from .tools.doctor import main as doctor
         return doctor(argv[1:])
