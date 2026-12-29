@@ -18,6 +18,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: quickstart-linux-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   quickstart:
     strategy:
