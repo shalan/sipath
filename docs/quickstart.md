@@ -30,3 +30,14 @@ choose a fresh directory. A failed step keeps its script and log.
 
 Maintainers can run the live regression from a checkout with
 `SIPATH_QUICKSTART_LIVE=1 python -m unittest sipath.tests.test_quickstart`.
+
+### Native Linux checks
+
+The [Linux wheel workflow](../.github/workflows/quickstart-linux.yml)
+builds a wheel on Ubuntu 24.04 for x86-64 and Arm64 with Python 3.12.
+Each job installs the quickstart extra and enables the HD library from
+the locked SKY130 release. It runs the installed CLI outside the checkout.
+The check compares mapped and placed cell counts by master, enforces the
+PDK exclusions and requires finite timing. A successful run qualifies the
+placement exercise on that runner. Download the per-architecture artifacts
+for package versions, logs and the placement summary.
