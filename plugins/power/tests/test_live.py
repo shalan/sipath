@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 
 from sipath_power.activity import cycle_files, digest, trace_command, write_clock_gates
+from sipath_power.annotation import read_activity
 from sipath_power.config import resolve
 from test_commands import VCD
 
@@ -111,6 +112,17 @@ class LivePower(unittest.TestCase):
         self.assertGreater(r["cycles"][2]["glitch_w"], 0)
         self.assertAlmostEqual(r["cycles"][1]["glitch_w"], 0, delta=1e-12)
         self.assertEqual(r["peak"]["cycle"], 2)
+
+    def test_spare_tie_does_not_block_peak_analysis(self):
+        netlist = self.examples / "tb/pair.v"
+        body, end = netlist.read_text().rsplit("endmodule", 1)
+        netlist.write_text(body + "  sky130_fd_sc_hd__conb_1 spare (.HI(), .LO());\nendmodule" + end)
+        _, result = self.execute(self.examples / "hierarchical_power.yaml")
+        self.assertTrue(result["peak"])
+        _, _, pins = read_activity(self.work / "power_profile/0/power_layout.saif")
+        duration = str(result["window"]["duration_ticks"])
+        self.assertEqual(pins["spare", "HI"], ("0", duration, "0", "0", "0", "0"))
+        self.assertEqual(pins["spare", "LO"], (duration, "0", "0", "0", "0", "0"))
 
     def test_clock_gate_models(self):
         write_clock_gates(self.root / "clock_gates")

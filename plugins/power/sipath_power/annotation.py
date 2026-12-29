@@ -109,11 +109,10 @@ def routes(module, library, measured):
         drivers[lhs].append(None)
         through[lhs] = (rhs, False)
     for inst in module.instances:
-        if not inst.conns:
-            continue
         cell = library[inst.cell]
         if not cell.liberty:
             continue
+        # OpenSTA counts output pins even when write_verilog emits spare ().
         for pin in cell.outputs:
             key = (inst.name, pin)
             if (value := _constant(cell, pin)) is not None:
@@ -123,6 +122,8 @@ def routes(module, library, measured):
                     mapped[key] = (constant[key], False)
                 elif key in measured:
                     mapped[key] = (key, False)
+        if not inst.conns:
+            continue
         for pin, wire in inst.conns.items():
             key = (inst.name, pin)
             pins[key] = wire
@@ -156,7 +157,7 @@ def projection(ctx, average, ranges):
     layout = Path(ctx.path("power_layout.v"))
     write_verilog(ctx.session, str(layout))
     module = netlist.read_verilog(layout, ctx.design.top)
-    library = liberty.query(ctx.session, {i.cell for i in module.instances if i.conns})
+    library = liberty.query(ctx.session, {i.cell for i in module.instances})
     _, _, data = read_activity(average, ranges)
     return routes(module, library, data)
 
