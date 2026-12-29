@@ -42,11 +42,13 @@ class Quickstart(unittest.TestCase):
 
     def test_tool_failure_preserves_log(self):
         with patch.object(qs, "tools", return_value="openroad"), patch.object(qs, "technology") as tech, \
-                patch.object(subprocess, "run", side_effect=subprocess.CalledProcessError(1, "yosys")):
+                patch.object(subprocess, "run", side_effect=subprocess.CalledProcessError(1, "yosys")) as run:
             pdk = tech.return_value[0]
             pdk.typical.return_value.liberty = qs.EXAMPLE/"gcd8.v"
+            pdk.dont_use, pdk.exclude = ["lp_*"], ["bad_1"]
             tech.return_value = pdk, "fixture"
             self.assertEqual(qs.main([str(self.out)]), 1)
+            self.assertEqual(run.call_args.kwargs["env"]["QS_DONT_USE"], "-dont_use lp_* -dont_use bad_1")
             self.assertTrue((self.out/"synth.log").exists())
             self.assertFalse((self.out/"summary.json").exists())
 
@@ -57,3 +59,4 @@ class Quickstart(unittest.TestCase):
         self.assertGreater(result["cells"], 0)
         self.assertFalse(result["signoff"])
         self.assertIn("DESIGN gcd8", (self.out/"gcd8.placed.def").read_text())
+        self.assertNotIn("lpflow", (self.out/"gcd8.mapped.v").read_text())  # the PDK's dont_use cells

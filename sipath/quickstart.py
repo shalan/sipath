@@ -17,11 +17,13 @@ from .toolchain import install_command, lock, pdk_status
 VERSIONS = {"pyosys": "0.72", "lln-openroad": "26.4.post5"}
 EXAMPLE = Path(__file__).parent / "examples" / "rtl"
 SYNTH = """
+import os
 from pyosys import libyosys as ys
+skip = os.environ["QS_DONT_USE"]
 design = ys.Design()
 for command in (
     "read_liberty -lib cells.lib", "read_verilog gcd8.v", "synth -top gcd8 -flatten -noabc",
-    "dfflibmap -liberty cells.lib", "abc -liberty cells.lib",
+    "dfflibmap -liberty cells.lib " + skip, "abc -liberty cells.lib " + skip,
     "clean", "check -assert", "stat -liberty cells.lib",
     "write_verilog -noattr -noexpr gcd8.mapped.v",
 ):
@@ -87,7 +89,8 @@ def exercise(out, exe, pdk, release):
     (out/"synth.py").write_text(SYNTH)
     (out/"place.tcl").write_text(PLACE)
     env = dict(os.environ, QS_TECH=pdk.tech_lef, QS_CELLS=pdk.cell_lef[0], QS_SITE=pdk.site,
-               QS_HORIZONTAL=pdk.pin_layers[0], QS_VERTICAL=pdk.pin_layers[1])
+               QS_HORIZONTAL=pdk.pin_layers[0], QS_VERTICAL=pdk.pin_layers[1],
+               QS_DONT_USE=" ".join(f"-dont_use {c}" for c in [*pdk.dont_use, *sorted(pdk.exclude)]))
     for name, command in [("synth", [sys.executable, "-I", "synth.py"]),
                           ("place", [str(exe), "-no_init", "-no_splash", "-threads", "2", "-exit", "place.tcl"])]:
         with (out/f"{name}.log").open("w") as log:
