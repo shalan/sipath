@@ -608,3 +608,10 @@ and the open_pdks release was `8afc8346a57fe1ab7934ba5a6056ea8b43078e71`.
 Other physical validation ran on the host concurrently. The elapsed times are
 observations, not a controlled scaling comparison. Matching artifacts on one
 small design do not establish general thread invariance or determinism.
+
+### Synthesis comparison with 3.1 mapping defaults
+
+See the [four-design synthesis experiment](../bench/synth/README.md#compare-synthesis-recipes-with-a-common-timing-check)
+for GCD8, AES, the ZX16 CPU and a pipelined multiplier. These pre-layout
+measurements use one timing engine and slow library. The earlier full-flow
+tables above retain their original tool versions and signoff scope.
