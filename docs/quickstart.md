@@ -14,8 +14,20 @@ sipath quickstart runs/first --install-pdk
 
 The optional flag lets Ciel download the locked SKY130 release if SKY130A
 is absent. Set `PDK_ROOT` to choose a different installation directory.
-An existing, mismatched PDK stops the exercise. To work offline, install
-the wheels and PDK first and omit the flag.
+Use an empty root for the first download. Ciel enables both family variants.
+The exercise leaves existing links in place and refuses a conflicting
+release. It requires the exact locked revision and nonempty technology LEF,
+cell LEF and timing library before starting synthesis. A second run reuses
+the enabled release, even with the flag. Omit the flag for offline use.
+
+To test installation from a checkout, run the following in the environment
+above. This opt-in test downloads several GB into a temporary directory,
+checks the placed result and verifies reuse with the installer disabled.
+The temporary tree is removed at the end of the test.
+
+```bash
+SIPATH_QUICKSTART_INSTALL_LIVE=1 python -m unittest sipath.tests.test_quickstart.Quickstart.test_fresh_install_and_reuse
+```
 
 The exercise runs the packaged GCD8 RTL and 10 ns SDC through Pyosys 0.72
 and the OpenROAD 26.4.post5 wheel. It places the pins and cells, checks

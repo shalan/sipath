@@ -1,0 +1,30 @@
+name: Quickstart PDK installation
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/quickstart-pdk.yml
+      - sipath/quickstart.py
+      - sipath/tests/test_quickstart.py
+      - sipath/toolchain.py
+      - sipath/toolchain.json
+      - sipath/pdks/sky130A.yaml
+
+permissions:
+  contents: read
+
+jobs:
+  fresh-pdk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: python -m pip install '.[quickstart]'
+      - name: Download into an empty temporary root, place GCD8 and verify reuse
+        env:
+          SIPATH_QUICKSTART_INSTALL_LIVE: "1"
+        run: python -m unittest -v sipath.tests.test_quickstart.Quickstart.test_fresh_install_and_reuse
