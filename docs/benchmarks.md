@@ -2,13 +2,34 @@
 
 Part of the [SiPath documentation](README.md).
 
-Each table says when it was measured. The ORFS comparisons (both ways), the
-aes step table and the strategy table are written from the benchmark records
-in `bench/results/` (`python3 bench/tables.py`), as is the synthesis fallback
-table in [synthesis](synthesis.md); the three-flow table is transcribed
-from its records in `bench/results/flows/` (except its DRC column, below), and the synthesis bench, macro
-placement, analog coupling, arm64 and exploration tables are still
-transcribed from their runs.
+Choose the measurement that answers your question.
+
+- **Did my installation work?** Compare the [GCD8 quick start](#quick-start-on-linux-and-macos) at the typical corner.
+- **Which netlist should I place?** Follow [four designs from mapping through repair](#synthesis-comparison-with-31-mapping-defaults) at the slow corner.
+- **Which routed layout passes?** See [three flows under one judge](#three-flows-one-judge), including the checks each producer ran.
+
+`python3 bench/tables.py --check` checks the generated ORFS, AES step,
+strategy, README and [synthesis fallback](synthesis.md) tables against
+[the records](../bench/results/). The other tables summarize the runs
+described in their sections.
+
+## Quick start on Linux and macOS
+
+The [Python wheel exercise](quickstart.md) places GCD8 at 10 ns with
+Pyosys 0.72, OpenROAD 26.4.post5 and the locked SKY130A HD library. On
+[Ubuntu 24.04 x86-64 and Arm64](https://github.com/shalan/sipath/actions/runs/52555259120)
+and macOS 26 on Apple silicon, Python 3.12 produced the same results to
+the precision shown.
+
+| Cells | Worst setup | Worst hold | Corner | Last check |
+|---:|---:|---:|---|---|
+| 153 | +6.344 ns | +0.322 ns | Typical (`tt_nom`) | Placement legality |
+
+Compare `runs/first/summary.json` after the [quick start](../README.md#place-gcd8-without-docker).
+The [PDK installation test](https://github.com/shalan/sipath/actions/runs/52556397325)
+also exercises a fresh download and reuse. The slacks use placement-based
+wire delays. This small exercise has its own synthesis script and stops
+before clock tree synthesis (CTS), routing and signoff.
 
 ## Against ORFS
 
@@ -326,6 +347,101 @@ ihp_add8). mcu8 and ihp_ring (pad
 rings, hard macros, analog supplies) are not compared: they would need ORFS
 footprint scripts written for them.
 
+## Synthesis comparison with 3.1 mapping defaults
+
+**Three of 28 cases met setup after mapping and missed it after
+placement.** SiPath's ZX16 CPU and 32-bit multiply-accumulate unit (MAC)
+both lost their margin, as did the CPU mapped with Classic AREA 3.
+On the reference floorplans only GCD8 met setup after repair, with
+all seven recipes.
+
+### From mapping to repair
+
+For each design, OpenROAD reads the same SDC and SKY130A HD slow library
+(SS, 100 °C, 1.60 V) for every recipe. The three timing columns give
+**worst setup slack in ns**. A negative value misses the target.
+
+1. **Mapped** measures the netlist without wire load.
+2. **Placed** adds estimated wire parasitics after global placement.
+   The core dimensions and density target are fixed per design.
+3. **Repaired** applies common cell exclusions, runs `repair_design` and
+   setup repair, legalizes the placement and refreshes the parasitics.
+   The change includes legalization. Cell area is shown before and after
+   this step.
+
+| Design (period) | Recipe | Mapped | Placed | Repaired | Cell area (µm²) |
+|---|---|---:|---:|---:|---:|
+| GCD8 (10 ns) | Classic DELAY 4 | +5.048 | +4.935 | +4.906 | 2,178 → 2,193 |
+| GCD8 (10 ns) | Classic AREA 3 | +5.614 | +5.425 | +5.412 | 2,103 → 2,117 |
+| GCD8 (10 ns) | SiPath auto | +5.022 | +4.225 | +4.315 | 1,435 → 1,493 |
+| AES (3.6 ns) | Classic DELAY 4 | −4.286 | −5.160 | −3.424 | 122,240 → 132,010 |
+| AES (3.6 ns) | Classic AREA 3 | −1.642 | −2.928 | −1.388 | 123,089 → 132,590 |
+| AES (3.6 ns) | SiPath auto | −1.325 | −2.972 | −1.261 | 81,108 → 93,198 |
+| ZX16 AHB (10 ns) | Classic DELAY 4 | −2.200 | −2.837 | −2.142 | 27,415 → 30,008 |
+| ZX16 AHB (10 ns) | Classic AREA 3 | +0.117 | −1.361 | −0.435 | 27,050 → 27,386 |
+| ZX16 AHB (10 ns) | SiPath auto | +1.068 | −0.369 | −0.008 | 22,946 → 23,148 |
+| 32-bit MAC (18 ns) | Classic DELAY 4 | −13.378 | −15.307 | −12.862 | 74,324 → 76,771 |
+| 32-bit MAC (18 ns) | Classic AREA 3 | −8.271 | −9.768 | −8.265 | 55,612 → 57,865 |
+| 32-bit MAC (18 ns) | SiPath auto | +0.733 | −2.239 | −0.311 | 72,353 → 74,784 |
+
+These three recipes show the difference between the LibreLane Classic
+3.1.0 default (`classic-current`, DELAY 4 at typical), a stronger
+fixed recipe (`classic-best`, AREA 3 at slow) and SiPath's automatic ABC
+sweep at slow. AREA 3 had the best **mapped** slack in an earlier
+nine-strategy sweep. Both Classic recipes enable Booth recoding and the
+arithmetic tree. Classic uses mostly drive-2 cells and SiPath mostly
+drive-1 cells. The synthesis tools, allowed cells and search effort differ.
+
+Across [all seven recipes](../bench/synth/README.md#compare-synthesis-recipes-with-a-common-timing-check),
+repair improved setup in **22 of 28** cases and increased area in **all 28**.
+On GCD8, AREA 3 retained more slack than SiPath and used more cell area.
+On the MAC, SiPath came closer to meeting setup at the cost of about
+29% more cell area than AREA 3. On the CPU, −0.008 ns still misses setup.
+
+### How much does the floorplan matter?
+
+The [five-floorplan sweep](../bench/synth/floorplans.md) replayed all
+28 netlists **before repair**. At the reference core size, the sweep
+raised density by five and ten percentage points. At the higher target
+it also varied the core side by ±5%. The driver checks the density
+OpenROAD actually used and requires each reference result to match.
+
+Only AES changed recipe order across the [140 placements](../bench/results/synthesis-floorplans-3.1.json).
+With a 452 µm square core, AREA 3 led SiPath by 44 ps at 70% density.
+At 80%, SiPath led by 133 ps. Neither met 3.6 ns.
+
+The [separate post-repair checks](https://github.com/shalan/sipath/blob/e5a411f98a9a4bafab03eed58467400fe4c11b0d/bench/synth/repair.md)
+also found that the AES lead changed with the floorplan. On the reference
+floorplan, SiPath used about 30% less cell area than AREA 3 but still had
+24 slew and 6 fanout violations, versus 11 and 3 for AREA 3. These counts
+come from a separate electrical check. The repair table measures slack
+and area without certifying electrical closure.
+
+### Reproduce the comparison
+
+Start with the [pinned tools, PDK and external inputs](../bench/synth/README.md#reproduce)
+in the repository root. Keep the first run directory for the replay.
+
+```bash
+python bench/synthesis_matrix.py runs/matrix
+python bench/synthesis_floorplans.py runs/matrix runs/floorplans --jobs 4
+```
+
+For the independent repair measurement, use the
+[repair study revision](https://github.com/shalan/sipath/tree/e5a411f98a9a4bafab03eed58467400fe4c11b0d)
+from [#713](https://github.com/shalan/sipath/pull/713) and a fresh directory.
+
+```bash
+python bench/synthesis_matrix.py runs/repaired --repair
+```
+
+Compare [the original measurements](../bench/results/synthesis-3.1.json)
+with [the repair records](https://github.com/shalan/sipath/blob/e5a411f98a9a4bafab03eed58467400fe4c11b0d/bench/results/synthesis-repair-3.1.json)
+by design, recipe and netlist hash. These are single pre-CTS observations
+with ideal clocks. They cover no hold repair, routing, extraction,
+equivalence proof or signoff. The [routed comparison](#three-flows-one-judge)
+used different runs and tool versions.
+
 ## Synthesis bench
 
 Measured 2026-10-17, and again on 2026-10-19 with identical results, under the
@@ -574,15 +690,37 @@ other code.
 
 ## Exploration mode
 
-Measured 2026-10-19. `--explore` on gcd8 (ORFS image, Rosetta): 20 s from RTL
-to a PPA first cut at global routing; achievable period 3.39 ns (295 MHz)
-against the SDC's 10 ns, suggested `create_clock -period 3.56`, 1,637 µm² of
-cells, 0.87 mW.
+Run `sipath run gcd8 runs/estimate --explore` with the
+[full setup](../README.md#set-up-a-local-checkout). In a fresh run,
+open `runs/estimate/route_digital/0/ppa.json` and inspect
+`timing.clocks[].by_corner`. SiPath estimates each period as
+`period − setup_slack / N`, where the
+active clock edges and setup multicycle exception determine the path
+window `N` in cycles. At 10 ns with −1 ns slack, a full cycle implies
+11 ns and a half cycle implies 12 ns. The longest supported estimate
+limits each clock.
 
-Thread-count experiments are documented under [strict reproducibility](pdks-and-runtimes.md#strict-reproducibility-and-thread-experiments). Run multiple fresh repeats per thread count before assuming that changing resources preserves physical results.
+On 2026-12-29, GCD8 at [`1e8e947`](https://github.com/shalan/sipath/tree/1e8e947e1b9c3952a1d1d86b14b2535cb52b0e6d)
+used the locked Linux Arm64 image with 12 threads. At the typical corner
+with global-routing parasitics, `clk` had +6.932489 ns of limiting slack
+over one cycle. Subtracting that from 10 ns gives **3.067511 ns
+(326 MHz)**. Adding the default 5% margin and rounding up to 0.01 ns
+gave a **3.23 ns** period to test.
 
+With several physical clocks, check I/O and clock crossings separately.
+Missing evidence or an unsupported timing window can suppress an
+estimate. [Review the assumptions](flow.md#exploration-mode) and rerun
+static timing analysis at the proposed period.
+
+An earlier run on 2026-10-19 used the ORFS image under Rosetta. It
+reached global routing in 20 seconds, estimated 3.39 ns (295 MHz),
+suggested 3.56 ns and reported 1,637 µm² of cells at 0.87 mW.
 
 ## Thread-count reproducibility observation
+
+See [strict reproducibility](pdks-and-runtimes.md#strict-reproducibility-and-thread-experiments)
+for the procedure. Repeat each thread count with fresh runs before assuming
+that changing resources preserves physical results.
 
 On 2026-10-26, six fresh `gcd8.yaml` runs (two each at 1, 2 and 4 threads)
 completed with configured verification passed. Every available selected-stage
@@ -608,11 +746,3 @@ and the open_pdks release was `8afc8346a57fe1ab7934ba5a6056ea8b43078e71`.
 Other physical validation ran on the host concurrently. The elapsed times are
 observations, not a controlled scaling comparison. Matching artifacts on one
 small design do not establish general thread invariance or determinism.
-
-### Synthesis comparison with 3.1 mapping defaults
-
-See the [four-design synthesis experiment](../bench/synth/README.md#compare-synthesis-recipes-with-a-common-timing-check)
-for GCD8, AES, the ZX16 CPU and a pipelined multiplier. The same engine and slow
-library measure every netlist before and after global placement with
-estimated wire parasitics. The earlier full-flow
-tables above retain their original tool versions and signoff scope.

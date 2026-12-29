@@ -135,7 +135,10 @@ invalidate a checkpoint. [Inspect or resume a run](docs/flow.md#read-a-run).
 
 - **Estimate power, performance and area** with `sipath run gcd8 runs/estimate --explore`. This
   [fast path](docs/flow.md#exploration-mode) stops at global routing with
-  typical-corner estimates and skips equivalence and signoff.
+  typical-corner estimates and skips equivalence and signoff. Inspect
+  [each clock's limiting slack and cycle count](docs/benchmarks.md#exploration-mode)
+  in `ppa.json`. Frequency estimates account for opposite edges and setup
+  multicycle constraints.
 - **Improve a layout** with [adaptive placement](docs/flow.md#adaptive-rounds),
   [routing feedback](docs/flow.md#retrying-placement-with-detailed-route-feedback)
   or an [ECO](docs/flow.md#sweeps-and-ecos).
@@ -186,20 +189,32 @@ Colab uses OpenROAD 26Q3. The Docker image uses 26Q4, so results can differ.
 
 ### Place GCD8 without Docker
 
-From a checkout in a fresh Python 3.12 virtual environment, try the optional
-[wheel-based exercise](docs/quickstart.md). It installs the pinned SKY130
-PDK if missing and writes the mapped netlist, placed DEF and timing estimates.
+The [Python wheel quick start](docs/quickstart.md) runs on Ubuntu 24.04
+(x86-64 and Arm64) and macOS 26 (Apple silicon) with Python 3.12.
 
 ```bash
+git clone https://github.com/shalan/sipath.git
+cd sipath
+python3.12 -m venv .venv
+. .venv/bin/activate
 python -m pip install '.[quickstart]'
 sipath quickstart runs/first --install-pdk
 ```
 
-This exercise ends after placement. Use the following setup for routing and signoff.
+`--install-pdk` lets Ciel download the pinned SKY130 release (several GB) if needed.
+It reuses a matching installation and refuses to replace a conflicting one.
+Omit the flag to work offline with the PDK installed.
+
+Inspect `runs/first/gcd8.placed.def` and `runs/first/summary.json`. The
+[three hosts](docs/benchmarks.md#quick-start-on-linux-and-macos) placed
+153 cells and reported +6.344 ns setup and +0.322 ns hold at the typical
+corner. Choose a fresh output directory to repeat the exercise.
 
 ### Set up a local checkout
 
-Start with Git, Python 3.10 or later and Docker running on Linux or macOS.
+For routing and signoff, start with Git, Python 3.10 or later and Docker
+running on Linux or macOS. If you just placed GCD8 above, stay in the
+active environment and start at `python3 -m pip install -e . ciel==2.6.1`.
 The [setup guide](docs/pdks-and-runtimes.md#setup) also covers native Linux x86-64.
 
 ```bash
@@ -279,9 +294,10 @@ Keep `query_checkpoint` on per-call approval because it executes Tcl.
 
 ## Coming from LibreLane
 
-SiPath can read **LibreLane Classic JSON** and generate a YAML design.
-Start with a SKY130A HD embedded block and your implementation SDC.
-Analyze the original file before exporting.
+SiPath reads **LibreLane Classic JSON or version 3 YAML** for SKY130A HD
+embedded blocks. Bring your implementation SDC. Analyze the original
+configuration without installing a PDK, then review the report before
+exporting. Substitute `config.yaml` for `config.json` if you use YAML.
 
 ```sh
 sipath import librelane config.json --analyze --report migration.html
@@ -293,7 +309,13 @@ Review the defaults, warnings and paths in the report. Add
 Strict export stops on unresolved settings. Check the exported plan
 with `sipath run design.yaml --plan` before implementing the block.
 
-In the [GCD8 migration](docs/gallery.md#librelane-import), all 16 explicit
+The [3.1 migration guide](docs/classic.md#migrating-31-projects) covers
+`{DESIGN_DIR}` and `{PDK}` references, descending macro arrays and
+[portable ROM file defines](docs/design-files.md#rtl-data-files).
+The [429-entry inventory](docs/classic-3.1.md) distinguishes what the
+flow supports from what the importer translates automatically.
+
+In the [GCD8 migration from Classic 3.0.16](docs/gallery.md#librelane-import), all 16 explicit
 settings mapped. The report still flagged a 45% estimated Classic density
 versus SiPath's 55% default. Under the same layout checks, the Classic run
 had 33 slew violations and the imported run had zero. This comparison
@@ -302,7 +324,7 @@ covers one block. Recheck timing and physical rules on yours.
 <details>
 <summary>See the migration steps and the actual comparison report</summary>
 
-![Analyze the Classic JSON, review differences, export YAML and verify](docs/diagrams/librelane.svg)
+![Analyze the Classic configuration, review differences, export YAML and verify](docs/diagrams/librelane.svg)
 
 ![GCD8 Classic snapshot and proposed SiPath settings](docs/images/classic-report.png)
 
@@ -400,6 +422,16 @@ Choose SiPath when you want to postpone a decision until routed evidence
 is available. Budget for the extra routing work and checkpoint storage.
 If you already have a layout, [evaluate it independently](docs/evaluation.md)
 before moving the whole design.
+
+### Does synthesis timing survive placement?
+
+On the ZX16 CPU at 10 ns, SiPath's setup slack went from **+1.068 ns
+after mapping** to **−0.369 ns after global placement**. Repair and
+legalization brought it to **−0.008 ns**, still short of the target.
+On AES, changing placement density alone reversed the order of two
+synthesis recipes. The [four-design study](docs/benchmarks.md#synthesis-comparison-with-31-mapping-defaults)
+compares timing and cell area before clock tree synthesis. The routed
+layouts below come from a separate experiment.
 
 ### SiPath, ORFS and LibreLane under one judge
 
