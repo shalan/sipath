@@ -58,7 +58,7 @@ def sweep(ctx, cfg, mode, vcd, info, mapping, sample, ranges=None):
     try:
         paths = convert(ctx, cfg, vcd, mode, info["cycles"])
         for i, path in enumerate(paths):
-            project(path, path, mapping, ranges)
+            project(path, path, mapping, ranges, glitches_only=mode == "glitch")
             readings.append(sample(path, f"{mode} cycle {i}", info["ticks_per_cycle"]))
             if not cfg.keep_cycle_saif:
                 path.unlink()

@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from sipath_power.activity import cycle_files, trace_command, verilator, window
+from sipath_power.annotation import read_activity
 from sipath_power.profile import sweep, zero_activity
 
 VCD = r"""$timescale 1ps $end
@@ -159,6 +160,31 @@ class TraceTest(unittest.TestCase):
         src.write_text("")
         with self.assertRaisesRegex(ValueError, "empty SAIF"):
             zero_activity(src, dest)
+
+    def test_sweep_constants_are_independent_of_signal_order(self):
+        self.cfg.keep_cycle_saif = False
+        ctx = SimpleNamespace(dir=self.root)
+        info = {"cycles": 1, "ticks_per_cycle": 10000}
+        mapping = {("tie", "HI"): ("1", False), ("tie", "LO"): ("0", False),
+                   ("load", "A"): ("1", True), ("load", "B"): (("", "a"), False)}
+        # trace2power clears excluded rows in glitch-only SAIF. Such rows
+        # carry no duration, even when they precede the first active signal.
+        active = "(a (T0 4000) (T1 6000) (TX 0) (TZ 0) (TC 3) (IG 0))"
+        cleared = "(clk (T0 0) (T1 0) (TX 0) (TZ 0) (TC 0) (IG 0))"
+        for mode in ("peak", "glitch"):
+            for rows in ((active, cleared), (cleared, active)):
+                with self.subTest(mode=mode, first=rows[0]):
+                    path = self.root / f"{mode}.saif"
+                    path.write_text("(SAIFILE\n(DURATION 10000)\n(INSTANCE dut\n(NET\n"
+                                    + "\n".join(rows) + "\n)\n)\n)\n")
+                    with patch("sipath_power.profile.convert", return_value=[path]):
+                        pins, = sweep(ctx, self.cfg, mode, self.vcd, info, mapping,
+                                      lambda p, *_: read_activity(p)[2])
+                    ticks = "10000" if mode == "peak" else "0"
+                    self.assertEqual(pins["tie", "HI"], ("0", ticks, "0", "0", "0", "0"))
+                    self.assertEqual(pins["tie", "LO"], (ticks, "0", "0", "0", "0", "0"))
+                    self.assertEqual(pins["load", "A"], pins["tie", "LO"])
+                    self.assertEqual(pins["load", "B"], ("4000", "6000", "0", "0", "3", "0"))
 
     def test_failed_sweep_cleans_single_and_multi_cycle_output(self):
         self.cfg.keep_cycle_saif = False
