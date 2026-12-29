@@ -1101,9 +1101,11 @@ estimate wins. `limiting_cycles` and `limiting_slack_ns` identify its
 inputs. Raw setup slack can belong to another path.
 
 One physical clock includes I/O paths, including virtual I/O clocks with
-the same period. Unexplained design WNS or an unsupported timing window
-suppresses the estimate. With several physical clocks, each clock covers
-its own edge-triggered register paths. Check I/O and crossings separately.
+the same period. Unexplained design WNS or an unsupported timing window,
+such as a latch or `set_max_delay` path, suppresses the estimate. With
+several physical clocks, each clock covers the paths launched by its own
+edge-triggered registers and checked by the same clock, clock-gating enables
+and resets included. Check I/O, latches and crossings separately.
 `register_slack_ns` gives the register paths alone in both cases.
 
 This estimate assumes fixed delays and proportional clock waveforms. It

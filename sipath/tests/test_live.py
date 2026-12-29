@@ -939,6 +939,51 @@ endmodule
             self.assertIsNotNone(c["suggested_period_ns"])
         self.assertEqual(len(clocks), 2)
 
+    def test_ppa_clock_gate_enables_and_run_time(self):
+        """The enable of an AND clock gate, launched half a cycle earlier, limits clock a; that of a clock-gating cell
+        limits b. Neither ends at a register's data pin. OpenSTA's report is printed once per window, not per path."""
+        from sipath.steps.common import clock_estimates
+        from sipath.tools.openroad.ops.report import ppa_values
+        wd = _workdir("clock_gates")
+        if not KEEP:
+            self.addCleanup(_rmtree, wd)
+        os.makedirs(wd, exist_ok=True)
+        pdk = load_pdk("sky130A") if SKY130A else sky130hd(RUNNER.platform_root())
+        netlist, n = os.path.join(wd, "gates.v"), 60
+        hd = "sky130_fd_sc_hd__"
+        chain = lambda a, x: "".join(f" wire {x}{i}; {hd}buf_1 {x}b{i} (.A({f'{x}{i-1}' if i else a}), .X({x}{i}));"  # noqa: E731
+                                     for i in range(12))
+        body = (f" wire ea, eb, ga, gb; {hd}dfrtn_1 ra (.CLK_N(a), .D(d), .RESET_B(rst), .Q(ea));" + chain("ea", "p")
+                + f" {hd}and2_1 cga (.A(a), .B(p11), .X(ga)); {hd}dfxtp_1 rb (.CLK(b), .D(d), .Q(eb));" + chain("eb", "s")
+                + f" {hd}dlclkp_1 cgb (.CLK(b), .GATE(s11), .GCLK(gb));"
+                + "".join(f" {hd}dfxtp_1 {c}{i} (.CLK(g{c}), .D({f'q{c}[{i-1}]' if i else 'd'}), .Q(q{c}[{i}]));"
+                          for c in "ab" for i in range(n)))
+        with open(netlist, "w") as fh:
+            fh.write(f"module gates(a, b, d, rst, qa, qb); input a, b, d, rst; output [{n-1}:0] qa; "
+                     f"output [{n-1}:0] qb;{body} endmodule\n")
+        design = Design("gates", "gates", netlist, None, "macro")
+        RUNNER.mount(wd, *pdk.files())
+        with OpenRoadSession(wd, RUNNER, timeout=120) as s:
+            s.run("\n".join([tcl.HELPERS, f"read_lef {tcl.q(pdk.tech_lef)}",
+                             *[f"read_lef {tcl.q(f)}" for f in pdk.cell_lefs], *tcl._read_libs(pdk, design),
+                             f"read_verilog {tcl.q(netlist)}", "link_design gates",
+                             "create_clock -name a -period 10 [get_ports a]", "create_clock -name b -period 10 [get_ports b]",
+                             "set_clock_groups -asynchronous -group a -group b", "set_clock_gating_check -setup 0 -hold 0",
+                             "set ::reports 0", "rename sta::report_path_ends ::real_report",
+                             "proc sta::report_path_ends {args} { incr ::reports; uplevel 1 [list ::real_report {*}$args] }"]))
+            typ, views = pdk.typical().name, [c.name for c in pdk.analysis_corners()]
+            values = ppa_values(s, typ)
+            reports = int(s.value("set ::reports"))
+            clocks = clock_estimates(dict(zip(values[::2], values[1::2])), typ, views, 0)
+            # at the suggested periods every check is met, and only just
+            for c in clocks:
+                s.run(f"create_clock -name {c['clock']} -period {c['suggested_period_ns']} [get_ports {c['clock']}]")
+            worst = min(float(w) for _, w, _ in dict(zip(*[iter(ppa_values(s, typ))] * 2))["corners"])
+        self.assertEqual([c["by_corner"][c["limiting_corner"]]["limiting_cycles"] for c in clocks], [0.5, 1.0])
+        self.assertGreaterEqual(worst, -1e-6)
+        self.assertLess(worst, 0.02)
+        self.assertLessEqual(reports, 4 * len(views))  # two windows on a, one on b
+
     def test_clocks_that_share_registers_keep_their_own_estimate(self):
         """Two registers behind a clock mux are on both clocks, and the worst path into each clock's group is one
         between the clocks. Each clock's own path is still found, at every corner."""

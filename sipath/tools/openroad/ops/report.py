@@ -55,44 +55,52 @@ proc ::flow_ppa_cycles {end clk} {
   return [expr {$n + $fraction - ceil($fraction)}]
 }
 
+# The same window from the required time, for a path launched by one edge of
+# src. Uncertainty and CRPR move it by far less than the whole cycles rounded.
+proc ::flow_ppa_window {end src edge} {
+  if {!([$end is_output_delay] || [$end is_gated_clock] ||
+        ([$end is_check] && ![$end is_latch_check] && [$end check_role] in {setup recovery}))} {return unknown}
+  set period [$src period]
+  if {$period <= 0} {return unknown}
+  set launch [$src time $edge]
+  set fraction [expr {([[$end target_clk_edge] time] - $launch) / $period}]
+  set first [expr {1 + $fraction - ceil($fraction)}]
+  set capture [expr {[$end data_required_time] + [$end margin] - [$end target_clk_delay]}]
+  return [expr {$first + round(($capture - $launch) / $period - $first)}]
+}
+
 proc ::flow_ppa_samples {clk single args} {
-  set captures [all_registers -clock $clk -edge_triggered -data_pins]
   set sources {}
-  set queries {}
-  # Separate launch polarities so a tighter full-cycle slack cannot hide a
-  # half-cycle path to the same D pin. Also query by clock for shared pins
-  # behind a mux, where a cross-clock path may otherwise win every group.
-  if {[llength $captures]} {
-    foreach edge {rise fall} {
-      set launches [all_registers -${edge}_clock $clk -edge_triggered -output_pins]
-      if {![llength $launches]} continue
-      foreach pin $launches {dict set sources $pin 1}
-      lappend queries [list reg [list -from $launches -to $captures]]
-      if {!$single} {lappend queries [list reg [list -${edge}_from $clk -to $captures]]}
-    }
-  }
-  if {$single} {
-    if {[llength [all_inputs]]} {lappend queries [list io [list -from [all_inputs]]]}
-    if {[llength [all_outputs]]} {lappend queries [list io [list -to [all_outputs]]]}
-  }
+  foreach pin [all_registers -clock $clk -edge_triggered -output_pins] {dict set sources $pin 1}
   set worst {}
-  # One worst path per endpoint per query, never enumerate combinational paths.
-  set limit [expr {[llength [all_registers -data_pins]] + [llength [all_registers -async_pins]] +
-                   [llength [all_outputs]] + 1}]
-  foreach query $queries {
-    lassign $query kind selector
-    set ends [find_timing_paths -path_delay max {*}$selector -group_path_count $limit {*}$args]
-    foreach end $ends {
-      if {$kind eq "reg" && (![dict exists $sources [get_property $end startpoint]] ||
-          [get_property $end startpoint_clock] ne $clk || [get_property $end endpoint_clock] ne $clk)} continue
-      set cycles unknown
-      if {([$end is_check] && [$end check_role] in {setup recovery} && ![$end is_latch_check]) ||
-          [$end is_output_delay]} {
-        if {[catch {::flow_ppa_cycles $end $clk} cycles]} {set cycles unknown}
+  # From the clock's own edges, so that enables of clock gates and resets count
+  # and a cross-clock path cannot win where registers sit behind a mux. Separate
+  # edges, so a full-cycle path cannot hide a half-cycle one to the same pin.
+  foreach src [expr {$single ? [all_clocks] : [list $clk]}] {
+    foreach edge {rise fall} {
+      set found {}
+      foreach end [find_timing_paths -path_delay max -${edge}_from $src -group_path_count 10000000 {*}$args] {
+        set reg [expr {([$end is_check] || [$end is_gated_clock]) && ![$end is_latch_check] &&
+                       [dict exists $sources [get_property $end startpoint]] &&
+                       [get_property $end startpoint_clock] eq $clk && [get_property $end endpoint_clock] eq $clk}]
+        if {!$single && !$reg} continue
+        if {[catch {::flow_ppa_window $end $src $edge} window]} {set window unknown}
+        set key [list [expr {$reg ? "reg" : "io"}] $window]
+        set slack [$end slack]
+        if {![dict exists $found $key] || $slack < [lindex [dict get $found $key] 0]} {
+          dict set found $key [list $slack $end]
+        }
       }
-      set slack [expr {[$end slack] * 1e9}]
-      set key [list $kind $cycles]
-      if {![dict exists $worst $key] || $slack < [dict get $worst $key]} {dict set worst $key $slack}
+      # One report per window: its run time grows with the design.
+      dict for {key sample} $found {
+        lassign $key kind window
+        lassign $sample slack end
+        if {$window ne "unknown" && ([catch {::flow_ppa_cycles $end $clk} cycles] || $cycles eq "unknown" ||
+                                     abs($cycles - $window) > 1e-4)} {set window unknown}
+        set slack [expr {$slack * 1e9}]
+        set key [list $kind $window]
+        if {![dict exists $worst $key] || $slack < [dict get $worst $key]} {dict set worst $key $slack}
+      }
     }
   }
   return $worst
