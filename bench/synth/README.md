@@ -65,12 +65,11 @@ recipe. There SiPath and `classic-best` have the same worst slack after
 placement, within the spread below, and SiPath has half the TNS and 34%
 less cell area.
 
-The placed slacks depend on the floorplan. With the density changed by
-−0.05 to +0.10, the core side by 5%, or the same 50% utilization for every
-netlist, the worst slack of `classic-current`, `classic-best` and SiPath
-moved by up to 0.6 ns on the MAC, 0.4 ns on the CPU, 0.3 ns on AES and
-0.1 ns on GCD8. The order of the three stayed the same on GCD8, the CPU and the MAC.
-On AES, SiPath and `classic-best` changed places.
+The [five-floorplan sweep](floorplans.md) repeats placement of each
+netlist at matched densities. Only AES changes recipe order. At the
+reference density `classic-best` leads SiPath by 0.044 ns. Raising the
+target density from 0.70 to 0.80 in the same core puts SiPath ahead by
+0.133 ns. Both miss the 3.6 ns constraint throughout the sweep.
 
 `classic-baseline` replays the earlier GCD8 settings (AREA 0, Booth off,
 arithmetic tree off) in the same 3.1.0 driver. `classic-current` uses
