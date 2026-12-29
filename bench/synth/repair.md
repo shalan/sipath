@@ -12,6 +12,23 @@ from −2.239 to −0.311 ns. Both still miss setup. On AES the slack improves
 from −2.972 to −1.261 ns as cell area rises from 81,108 to 93,198 µm².
 GCD8 already meets timing. Some recipes lose a little slack on that design.
 
+The table is for one floorplan per design. Repeating the repair of two
+recipes on four more (density raised by 5 and 10 points, and the core side
+5% smaller and larger at the higher density) gave these ranges of worst
+setup slack in ns. They were measured separately and are not in the JSON.
+
+| Design | classic-best | sipath |
+|---|---:|---:|
+| gcd8 | +5.412 to +5.459 | +4.315 to +4.562 |
+| aes | -1.465 to -1.293 | -1.530 to -1.261 |
+| zx16_core_ahb | -0.539 to -0.408 | -0.055 to +0.033 |
+| mul32_mac | -8.502 to -8.077 | -0.781 to -0.197 |
+
+SiPath keeps its lead on the CPU and the MAC, and its CPU meets the target
+on one of the five. On AES each recipe leads on some floorplans, SiPath on
+two and `classic-best` on three. SiPath has less TNS and about 30% less
+cell area on all five.
+
 ## Results
 
 Each pair reads **globally placed → repaired and legalized** at SS 100 °C
@@ -80,4 +97,11 @@ The output includes `matrix.json`, the original two-stage table in
 `matrix.md`, and the paired table in `repair.md`. Each case has its own
 `judge.tcl` and `judge.log`. A failed or incomplete repair leaves prior
 measurements in JSON, marks that case failed and returns a nonzero exit
-status. Inspect the log for residual violations even on a completed run.
+status.
+
+The judge does not count the electrical violations left at the end, because
+setup repair and legalization can add some after `repair_design`. In a
+separate check of the two recipes above on the floorplans of the results
+table, only AES had any: 24 slew and 6 fanout violations for SiPath, 11 and
+3 for `classic-best`. Fixing them could
+change its slack and area.
