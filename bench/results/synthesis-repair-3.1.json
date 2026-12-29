@@ -1,0 +1,1594 @@
+{
+  "tools": {
+    "librelane": "3.1.0",
+    "pyosys": "0.72",
+    "lln-openroad": "26.4.post5"
+  },
+  "pdk": "8afc8346a57fe1ab7934ba5a6056ea8b43078e71",
+  "corner": "ss_100C_1v60",
+  "judge_sha256": "4ed5aa25f693a6b04cd8255f073fa6a80e888b8991cfbab7ee0c99e2e549f321",
+  "results": [
+    {
+      "design": "gcd8",
+      "recipe": "classic-baseline",
+      "requested": {
+        "SYNTH_STRATEGY": "AREA 0",
+        "SYNTH_ARITH_TREE": false,
+        "SYNTH_MUL_BOOTH": false
+      },
+      "status": "measured",
+      "floorplan": {
+        "core_side_um": 68,
+        "density": 0.6
+      },
+      "inputs": {
+        "gcd8.v": "90f3152c1285920e4b4111226eb52f732bd1c9c09e415dbf4fa6affeb31c5c1f",
+        "constraints.sdc": "d4dcc33e8031881a2c792c688ce64faa0c1ed5459f106be9a6c0f0b613062c7e",
+        "sky130_fd_sc_hd__ss_100C_1v60.lib": "9b24f0db3967ac67b4cae1f74bb480fd47922d18d0ed577e3c121739b412c361"
+      },
+      "settings": {
+        "SYNTH_STRATEGY": "AREA 0",
+        "SYNTH_ARITH_TREE": false,
+        "SYNTH_MUL_BOOTH": false,
+        "SYNTH_ABC_NEW": false,
+        "SYNTH_ABC_USE_MFS": true,
+        "map_corner": "nom_tt_025C_1v80"
+      },
+      "scripts": {
+        "AREA_0.abc": "89f07dd8342eca1a8cd3966d9d1912338f33ae634063e12aa3f6bac2067241c6"
+      },
+      "netlist": "32d93c4950d7517af638134eaa6beee24158eacf718b9e73ce0cba50f97dfb4b",
+      "period_ns": 10.0,
+      "cells": 126,
+      "area_um2": 1740.419,
+      "setup_slack_ns": 3.27115,
+      "tns_ns": 0.0,
+      "placed": {
+        "period_ns": 10.0,
+        "cells": 126,
+        "area_um2": 1740.419,
+        "setup_slack_ns": 3.03715,
+        "tns_ns": 0.0
+      },
+      "repaired": {
+        "period_ns": 10.0,
+        "cells": 133,
+        "area_um2": 1769.197,
+        "setup_slack_ns": 3.03713,
+        "tns_ns": 0.0
+      }
+    },
+    {
+      "design": "gcd8",
+      "recipe": "classic-current",
+      "requested": {
+        "SYNTH_STRATEGY": "DELAY 4",
+        "SYNTH_ARITH_TREE": true,
+        "SYNTH_MUL_BOOTH": true
+      },
+      "status": "measured",
+      "floorplan": {
+        "core_side_um": 68,
+        "density": 0.6
+      },
+      "inputs": {
+        "gcd8.v": "90f3152c1285920e4b4111226eb52f732bd1c9c09e415dbf4fa6affeb31c5c1f",
+        "constraints.sdc": "d4dcc33e8031881a2c792c688ce64faa0c1ed5459f106be9a6c0f0b613062c7e",
+        "sky130_fd_sc_hd__ss_100C_1v60.lib": "9b24f0db3967ac67b4cae1f74bb480fd47922d18d0ed577e3c121739b412c361"
+      },
+      "settings": {
+        "SYNTH_STRATEGY": "DELAY 4",
+        "SYNTH_ARITH_TREE": true,
+        "SYNTH_MUL_BOOTH": true,
+        "SYNTH_ABC_NEW": false,
+        "SYNTH_ABC_USE_MFS": true,
+        "map_corner": "nom_tt_025C_1v80"
+      },
+      "scripts": {
+        "DELAY_4.abc": "9bd3030a050692dabc7d6c3885a3008b74453f848d5c9de48d3f251ad115b31c"
+      },
+      "netlist": "63e4f30182f8d776c25101491d91c3d108bf922fecb0eaabd9c212bedfe064a3",
+      "period_ns": 10.0,
+      "cells": 184,
+      "area_um2": 2178.339,
+      "setup_slack_ns": 5.04796,
+      "tns_ns": 0.0,
+      "placed": {
+        "period_ns": 10.0,
+        "cells": 184,
+        "area_um2": 2178.339,
+        "setup_slack_ns": 4.93487,
+        "tns_ns": 0.0
+      },
+      "repaired": {
+        "period_ns": 10.0,
+        "cells": 188,
+        "area_um2": 2193.353,
+        "setup_slack_ns": 4.90579,
+        "tns_ns": 0.0
+      }
+    },
+    {
+      "design": "gcd8",
+      "recipe": "classic-slow",
+      "requested": {
+        "SYNTH_STRATEGY": "DELAY 4",
+        "SYNTH_ARITH_TREE": true,
+        "SYNTH_MUL_BOOTH": true,
+        "SYNTH_CORNER": "nom_ss_100C_1v60"
+      },
+      "status": "measured",
+      "floorplan": {
+        "core_side_um": 68,
+        "density": 0.6
+      },
+      "inputs": {
+        "gcd8.v": "90f3152c1285920e4b4111226eb52f732bd1c9c09e415dbf4fa6affeb31c5c1f",
+        "constraints.sdc": "d4dcc33e8031881a2c792c688ce64faa0c1ed5459f106be9a6c0f0b613062c7e",
+        "sky130_fd_sc_hd__ss_100C_1v60.lib": "9b24f0db3967ac67b4cae1f74bb480fd47922d18d0ed577e3c121739b412c361"
+      },
+      "settings": {
+        "SYNTH_STRATEGY": "DELAY 4",
+        "SYNTH_ARITH_TREE": true,
+        "SYNTH_MUL_BOOTH": true,
+        "SYNTH_ABC_NEW": false,
+        "SYNTH_ABC_USE_MFS": true,
+        "map_corner": "nom_ss_100C_1v60"
+      },
+      "scripts": {
+        "DELAY_4.abc": "9bd3030a050692dabc7d6c3885a3008b74453f848d5c9de48d3f251ad115b31c"
+      },
+      "netlist": "c56ebfab2d031355f50b7f15689f70ce7cff394c3ef30c8743513579359854ac",
+      "period_ns": 10.0,
+      "cells": 184,
+      "area_um2": 2264.672,
+      "setup_slack_ns": 5.21809,
+      "tns_ns": 0.0,
+      "placed": {
+        "period_ns": 10.0,
+        "cells": 184,
+        "area_um2": 2264.672,
+        "setup_slack_ns": 5.10639,
+        "tns_ns": 0.0
+      },
+      "repaired": {
+        "period_ns": 10.0,
+        "cells": 188,
+        "area_um2": 2279.686,
+        "setup_slack_ns": 5.0803,
+        "tns_ns": 0.0
+      }
+    },
+    {
+      "design": "gcd8",
+      "recipe": "classic-best",
+      "requested": {
+        "SYNTH_STRATEGY": "AREA 3",
+        "SYNTH_ARITH_TREE": true,
+        "SYNTH_MUL_BOOTH": true,
+        "SYNTH_CORNER": "nom_ss_100C_1v60"
+      },
+      "status": "measured",
+      "floorplan": {
+        "core_side_um": 68,
+        "density": 0.6
+      },
+      "inputs": {
+        "gcd8.v": "90f3152c1285920e4b4111226eb52f732bd1c9c09e415dbf4fa6affeb31c5c1f",
+        "constraints.sdc": "d4dcc33e8031881a2c792c688ce64faa0c1ed5459f106be9a6c0f0b613062c7e",
+        "sky130_fd_sc_hd__ss_100C_1v60.lib": "9b24f0db3967ac67b4cae1f74bb480fd47922d18d0ed577e3c121739b412c361"
+      },
+      "settings": {
+        "SYNTH_STRATEGY": "AREA 3",
+        "SYNTH_ARITH_TREE": true,
+        "SYNTH_MUL_BOOTH": true,
+        "SYNTH_ABC_NEW": false,
+        "SYNTH_ABC_USE_MFS": true,
+        "map_corner": "nom_ss_100C_1v60"
+      },
+      "scripts": {
+        "AREA_3.abc": "d3b6b9a063e30e5d9693edfc666cff16a22ab5437b1897ce8c816e0e9abce39a"
+      },
+      "netlist": "b601f6c6886a7581e8bc9b150b1e27b2ba8009ea54c131577d2e578849c417ad",
+      "period_ns": 10.0,
+      "cells": 194,
+      "area_um2": 2103.267,
+      "setup_slack_ns": 5.61424,
+      "tns_ns": 0.0,
+      "placed": {
+        "period_ns": 10.0,
+        "cells": 194,
+        "area_um2": 2103.267,
+        "setup_slack_ns": 5.42507,
+        "tns_ns": 0.0
+      },
+      "repaired": {
+        "period_ns": 10.0,
+        "cells": 197,
+        "area_um2": 2117.03,
+        "setup_slack_ns": 5.41238,
+        "tns_ns": 0.0
+      }
+    },
+    {
+      "design": "gcd8",
+      "recipe": "classic-no-tree",
+      "requested": {
+        "SYNTH_STRATEGY": "DELAY 4",
+        "SYNTH_ARITH_TREE": false,
+        "SYNTH_MUL_BOOTH": true
+      },
+      "status": "measured",
+      "floorplan": {
+        "core_side_um": 68,
+        "density": 0.6
+      },
+      "inputs": {
+        "gcd8.v": "90f3152c1285920e4b4111226eb52f732bd1c9c09e415dbf4fa6affeb31c5c1f",
+        "constraints.sdc": "d4dcc33e8031881a2c792c688ce64faa0c1ed5459f106be9a6c0f0b613062c7e",
+        "sky130_fd_sc_hd__ss_100C_1v60.lib": "9b24f0db3967ac67b4cae1f74bb480fd47922d18d0ed577e3c121739b412c361"
+      },
+      "settings": {
+        "SYNTH_STRATEGY": "DELAY 4",
+        "SYNTH_ARITH_TREE": false,
+        "SYNTH_MUL_BOOTH": true,
+        "SYNTH_ABC_NEW": false,
+        "SYNTH_ABC_USE_MFS": true,
+        "map_corner": "nom_tt_025C_1v80"
+      },
+      "scripts": {
+        "DELAY_4.abc": "9bd3030a050692dabc7d6c3885a3008b74453f848d5c9de48d3f251ad115b31c"
+      },
+      "netlist": "63e4f30182f8d776c25101491d91c3d108bf922fecb0eaabd9c212bedfe064a3",
+      "period_ns": 10.0,
+      "cells": 184,
+      "area_um2": 2178.339,
+      "setup_slack_ns": 5.04796,
+      "tns_ns": 0.0,
+      "placed": {
+        "period_ns": 10.0,
+        "cells": 184,
+        "area_um2": 2178.339,
+        "setup_slack_ns": 4.93487,
+        "tns_ns": 0.0
+      },
+      "repaired": {
+        "period_ns": 10.0,
+        "cells": 188,
+        "area_um2": 2193.353,
+        "setup_slack_ns": 4.90579,
+        "tns_ns": 0.0
+      }
+    },
+    {
+      "design": "gcd8",
+      "recipe": "classic-no-booth",
+      "requested": {
+        "SYNTH_STRATEGY": "DELAY 4",
+        "SYNTH_ARITH_TREE": true,
+        "SYNTH_MUL_BOOTH": false
+      },
+      "status": "measured",
+      "floorplan": {
+        "core_side_um": 68,
+        "density": 0.6
+      },
+      "inputs": {
+        "gcd8.v": "90f3152c1285920e4b4111226eb52f732bd1c9c09e415dbf4fa6affeb31c5c1f",
+        "constraints.sdc": "d4dcc33e8031881a2c792c688ce64faa0c1ed5459f106be9a6c0f0b613062c7e",
+        "sky130_fd_sc_hd__ss_100C_1v60.lib": "9b24f0db3967ac67b4cae1f74bb480fd47922d18d0ed577e3c121739b412c361"
+      },
+      "settings": {
+        "SYNTH_STRATEGY": "DELAY 4",
+        "SYNTH_ARITH_TREE": true,
+        "SYNTH_MUL_BOOTH": false,
+        "SYNTH_ABC_NEW": false,
+        "SYNTH_ABC_USE_MFS": true,
+        "map_corner": "nom_tt_025C_1v80"
+      },
+      "scripts": {
+        "DELAY_4.abc": "9bd3030a050692dabc7d6c3885a3008b74453f848d5c9de48d3f251ad115b31c"
+      },
+      "netlist": "63e4f30182f8d776c25101491d91c3d108bf922fecb0eaabd9c212bedfe064a3",
+      "period_ns": 10.0,
+      "cells": 184,
+      "area_um2": 2178.339,
+      "setup_slack_ns": 5.04796,
+      "tns_ns": 0.0,
+      "placed": {
+        "period_ns": 10.0,
+        "cells": 184,
+        "area_um2": 2178.339,
+        "setup_slack_ns": 4.93487,
+        "tns_ns": 0.0
+      },
+      "repaired": {
+        "period_ns": 10.0,
+        "cells": 188,
+        "area_um2": 2193.353,
+        "setup_slack_ns": 4.90579,
+        "tns_ns": 0.0
+      }
+    },
+    {
+      "design": "gcd8",
+      "recipe": "sipath",
+      "requested": {},
+      "status": "measured",
+      "floorplan": {
+        "core_side_um": 68,
+        "density": 0.6
+      },
+      "inputs": {
+        "gcd8.v": "90f3152c1285920e4b4111226eb52f732bd1c9c09e415dbf4fa6affeb31c5c1f",
+        "constraints.sdc": "d4dcc33e8031881a2c792c688ce64faa0c1ed5459f106be9a6c0f0b613062c7e",
+        "sky130_fd_sc_hd__ss_100C_1v60.lib": "9b24f0db3967ac67b4cae1f74bb480fd47922d18d0ed577e3c121739b412c361"
+      },
+      "image": "ghcr.io/shalan/sipath-tools@sha256:adf95721a20bbd0f2088ffc8c440780bf373f03687522f2f1e616398435b51bc",
+      "producer_tools": {
+        "openroad": "26Q4-2853-g93e80ffb10",
+        "yosys": "0.68+",
+        "iverilog": "12.0",
+        "verilator": "5.032",
+        "klayout": "0.30.13",
+        "magic": "8.3.685",
+        "netgen": "1.5.325",
+        "cvc": "1.1.7",
+        "cf-precheck": "1.3.7",
+        "quaigh": "0.0.6"
+      },
+      "scripts": {
+        "area_map.abc": "b0f19535db177d94a07837b8bf1812be1a9e3aa78cb5e791e3b5a5b58c92480c",
+        "orfs_area.abc": "ac960690b319d3feff0a6c2877c6458ced6c2fdd79651a23d0034202bf4bdb3f",
+        "delay_map.abc": "86be6ecb1578caa1de83a7831100ce519eb441adfb6f21a0a054bf18c4f813e3",
+        "delay_syn2.abc": "f447e21b3a8c9aa99f96269b7a91140b7c690e0b02d3b038789338a35ef73d21",
+        "delay_choice_deep_v3.abc": "24241fff8cec1e90a6dbd2671aadb435ea46a98aa232697a30a1fcbca4727cea",
+        "delay_map_resyn.abc": "bd0a75911564f0eb38d1cd1da0a3607dace7af498ce1d400188ca28314938fe3"
+      },
+      "settings": {
+        "equiv": "off",
+        "abc_recipe": "area_map",
+        "synth_opts": [],
+        "abc_sweep": "auto",
+        "map_corner": "ss_max"
+      },
+      "netlist": "70836bfd9186724771547dd91290b3e56b1edc8950859dd0366b6885e587d116",
+      "period_ns": 10.0,
+      "cells": 177,
+      "area_um2": 1435.126,
+      "setup_slack_ns": 5.02218,
+      "tns_ns": 0.0,
+      "placed": {
+        "period_ns": 10.0,
+        "cells": 177,
+        "area_um2": 1435.126,
+        "setup_slack_ns": 4.22539,
+        "tns_ns": 0.0
+      },
+      "repaired": {
+        "period_ns": 10.0,
+        "cells": 192,
+        "area_um2": 1492.682,
+        "setup_slack_ns": 4.31475,
+        "tns_ns": 0.0
+      }
+    },
+    {
+      "design": "aes",
+      "recipe": "classic-baseline",
+      "requested": {
+        "SYNTH_STRATEGY": "AREA 0",
+        "SYNTH_ARITH_TREE": false,
+        "SYNTH_MUL_BOOTH": false
+      },
+      "status": "measured",
+      "floorplan": {
+        "core_side_um": 452,
+        "density": 0.7
+      },
+      "inputs": {
+        "aes_cipher_top.v": "ab39a4a094dc8cfde90fcaa4c1aaf7dc9bf75b57ed762e11a985b88f6b23996c",
+        "aes_inv_cipher_top.v": "2f629dab66518aac9e76cb7dbbcf9365785e02531aadcca0cff8f4eb62c963a6",
+        "aes_inv_sbox.v": "ce684a8941f3bd0a1b1345bcb4eb1cff01399a28935f89ce5b8e0be31652bbb2",
+        "aes_key_expand_128.v": "bf06921c6fe80a69674f8b38160e8d677e1c4cc1a96befee2ac136bed3fe48c6",
+        "aes_rcon.v": "1e8a0d1f8c3da8d382adb94e98bacfab455683ca3bca282b982179c0f7607e8e",
+        "aes_sbox.v": "7f4fe4173d58017eb2520fb130b3b779d63a373463cb0198bd66c4371184d7fb",
+        "timescale.v": "0833b736793bc11f640ed66357614c0f5cf30a548a7e515333b1e46438b2cb6b",
+        "constraints.sdc": "4605fe121f475cc359ebaa1662e5179e54eb501e5fcb30037b066095134b30e1",
+        "sky130_fd_sc_hd__ss_100C_1v60.lib": "9b24f0db3967ac67b4cae1f74bb480fd47922d18d0ed577e3c121739b412c361"
+      },
+      "settings": {
+        "SYNTH_STRATEGY": "AREA 0",
+        "SYNTH_ARITH_TREE": false,
+        "SYNTH_MUL_BOOTH": false,
+        "SYNTH_ABC_NEW": false,
+        "SYNTH_ABC_USE_MFS": true,
+        "map_corner": "nom_tt_025C_1v80"
+      },
+      "scripts": {
+        "AREA_0.abc": "0c8604a636172f04b98067151e4ce3b8f57a9590476273b62e6f637d64981fbe"
+      },
+      "netlist": "12e1bd158176f7e033b4294645cc0d4711e57cd589b543892056731402e1f199",
+      "period_ns": 3.6,
+      "cells": 8614,
+      "area_um2": 90145.207,
+      "setup_slack_ns": -7.31338,
+      "tns_ns": -972.22121,
+      "placed": {
+        "period_ns": 3.6,
+        "cells": 8614,
+        "area_um2": 90145.207,
+        "setup_slack_ns": -8.96005,
+        "tns_ns": -1278.95161
+      },
+      "repaired": {
+        "period_ns": 3.6,
+        "cells": 10170,
+        "area_um2": 105259.701,
+        "setup_slack_ns": -3.62093,
+        "tns_ns": -557.65362
+      }
+    },
+    {
+      "design": "aes",
+      "recipe": "classic-current",
+      "requested": {
+        "SYNTH_STRATEGY": "DELAY 4",
+        "SYNTH_ARITH_TREE": true,
+        "SYNTH_MUL_BOOTH": true
+      },
+      "status": "measured",
+      "floorplan": {
+        "core_side_um": 452,
+        "density": 0.7
+      },
+      "inputs": {
+        "aes_cipher_top.v": "ab39a4a094dc8cfde90fcaa4c1aaf7dc9bf75b57ed762e11a985b88f6b23996c",
+        "aes_inv_cipher_top.v": "2f629dab66518aac9e76cb7dbbcf9365785e02531aadcca0cff8f4eb62c963a6",
+        "aes_inv_sbox.v": "ce684a8941f3bd0a1b1345bcb4eb1cff01399a28935f89ce5b8e0be31652bbb2",
+        "aes_key_expand_128.v": "bf06921c6fe80a69674f8b38160e8d677e1c4cc1a96befee2ac136bed3fe48c6",
+        "aes_rcon.v": "1e8a0d1f8c3da8d382adb94e98bacfab455683ca3bca282b982179c0f7607e8e",
+        "aes_sbox.v": "7f4fe4173d58017eb2520fb130b3b779d63a373463cb0198bd66c4371184d7fb",
+        "timescale.v": "0833b736793bc11f640ed66357614c0f5cf30a548a7e515333b1e46438b2cb6b",
+        "constraints.sdc": "4605fe121f475cc359ebaa1662e5179e54eb501e5fcb30037b066095134b30e1",
+        "sky130_fd_sc_hd__ss_100C_1v60.lib": "9b24f0db3967ac67b4cae1f74bb480fd47922d18d0ed577e3c121739b412c361"
+      },
+      "settings": {
+        "SYNTH_STRATEGY": "DELAY 4",
+        "SYNTH_ARITH_TREE": true,
+        "SYNTH_MUL_BOOTH": true,
+        "SYNTH_ABC_NEW": false,
+        "SYNTH_ABC_USE_MFS": true,
+        "map_corner": "nom_tt_025C_1v80"
+      },
+      "scripts": {
+        "DELAY_4.abc": "9bd3030a050692dabc7d6c3885a3008b74453f848d5c9de48d3f251ad115b31c"
+      },
+      "netlist": "ff0bdababb42d6acf535d13c9e5d15a372174e90f4ff388faa2da64140d63241",
+      "period_ns": 3.6,
+      "cells": 13164,
+      "area_um2": 122239.74,
+      "setup_slack_ns": -4.28585,
+      "tns_ns": -914.45864,
+      "placed": {
+        "period_ns": 3.6,
+        "cells": 13164,
+        "area_um2": 122239.74,
+        "setup_slack_ns": -5.15964,
+        "tns_ns": -1362.80986
+      },
+      "repaired": {
+        "period_ns": 3.6,
+        "cells": 13549,
+        "area_um2": 132010.356,
+        "setup_slack_ns": -3.42403,
+        "tns_ns": -862.58242
+      }
+    },
+    {
+      "design": "aes",
+      "recipe": "classic-slow",
+      "requested": {
+        "SYNTH_STRATEGY": "DELAY 4",
+        "SYNTH_ARITH_TREE": true,
+        "SYNTH_MUL_BOOTH": true,
+        "SYNTH_CORNER": "nom_ss_100C_1v60"
+      },
+      "status": "measured",
+      "floorplan": {
+        "core_side_um": 452,
+        "density": 0.7
+      },
+      "inputs": {
+        "aes_cipher_top.v": "ab39a4a094dc8cfde90fcaa4c1aaf7dc9bf75b57ed762e11a985b88f6b23996c",
+        "aes_inv_cipher_top.v": "2f629dab66518aac9e76cb7dbbcf9365785e02531aadcca0cff8f4eb62c963a6",
+        "aes_inv_sbox.v": "ce684a8941f3bd0a1b1345bcb4eb1cff01399a28935f89ce5b8e0be31652bbb2",
+        "aes_key_expand_128.v": "bf06921c6fe80a69674f8b38160e8d677e1c4cc1a96befee2ac136bed3fe48c6",
+        "aes_rcon.v": "1e8a0d1f8c3da8d382adb94e98bacfab455683ca3bca282b982179c0f7607e8e",
+        "aes_sbox.v": "7f4fe4173d58017eb2520fb130b3b779d63a373463cb0198bd66c4371184d7fb",
+        "timescale.v": "0833b736793bc11f640ed66357614c0f5cf30a548a7e515333b1e46438b2cb6b",
+        "constraints.sdc": "4605fe121f475cc359ebaa1662e5179e54eb501e5fcb30037b066095134b30e1",
+        "sky130_fd_sc_hd__ss_100C_1v60.lib": "9b24f0db3967ac67b4cae1f74bb480fd47922d18d0ed577e3c121739b412c361"
+      },
+      "settings": {
+        "SYNTH_STRATEGY": "DELAY 4",
+        "SYNTH_ARITH_TREE": true,
+        "SYNTH_MUL_BOOTH": true,
+        "SYNTH_ABC_NEW": false,
+        "SYNTH_ABC_USE_MFS": true,
+        "map_corner": "nom_ss_100C_1v60"
+      },
+      "scripts": {
+        "DELAY_4.abc": "9bd3030a050692dabc7d6c3885a3008b74453f848d5c9de48d3f251ad115b31c"
+      },
+      "netlist": "1248ed75f7187ec1fc5c8771f4872cadb8321d3a5a6020bc193053cb7e547700",
+      "period_ns": 3.6,
+      "cells": 13163,
+      "area_um2": 122367.354,
+      "setup_slack_ns": -3.98377,
+      "tns_ns": -946.06153,
+      "placed": {
+        "period_ns": 3.6,
+        "cells": 13163,
+        "area_um2": 122367.354,
+        "setup_slack_ns": -5.25333,
+        "tns_ns": -1448.88467
+      },
+      "repaired": {
+        "period_ns": 3.6,
+        "cells": 13543,
+        "area_um2": 132319.4,
+        "setup_slack_ns": -3.35438,
+        "tns_ns": -786.03446
+      }
+    },
+    {
+      "design": "aes",
+      "recipe": "classic-best",
+      "requested": {
+        "SYNTH_STRATEGY": "AREA 3",
+        "SYNTH_ARITH_TREE": true,
+        "SYNTH_MUL_BOOTH": true,
+        "SYNTH_CORNER": "nom_ss_100C_1v60"
+      },
+      "status": "measured",
+      "floorplan": {
+        "core_side_um": 452,
+        "density": 0.7
+      },
+      "inputs": {
+        "aes_cipher_top.v": "ab39a4a094dc8cfde90fcaa4c1aaf7dc9bf75b57ed762e11a985b88f6b23996c",
+        "aes_inv_cipher_top.v": "2f629dab66518aac9e76cb7dbbcf9365785e02531aadcca0cff8f4eb62c963a6",
+        "aes_inv_sbox.v": "ce684a8941f3bd0a1b1345bcb4eb1cff01399a28935f89ce5b8e0be31652bbb2",
+        "aes_key_expand_128.v": "bf06921c6fe80a69674f8b38160e8d677e1c4cc1a96befee2ac136bed3fe48c6",
+        "aes_rcon.v": "1e8a0d1f8c3da8d382adb94e98bacfab455683ca3bca282b982179c0f7607e8e",
+        "aes_sbox.v": "7f4fe4173d58017eb2520fb130b3b779d63a373463cb0198bd66c4371184d7fb",
+        "timescale.v": "0833b736793bc11f640ed66357614c0f5cf30a548a7e515333b1e46438b2cb6b",
+        "constraints.sdc": "4605fe121f475cc359ebaa1662e5179e54eb501e5fcb30037b066095134b30e1",
+        "sky130_fd_sc_hd__ss_100C_1v60.lib": "9b24f0db3967ac67b4cae1f74bb480fd47922d18d0ed577e3c121739b412c361"
+      },
+      "settings": {
+        "SYNTH_STRATEGY": "AREA 3",
+        "SYNTH_ARITH_TREE": true,
+        "SYNTH_MUL_BOOTH": true,
+        "SYNTH_ABC_NEW": false,
+        "SYNTH_ABC_USE_MFS": true,
+        "map_corner": "nom_ss_100C_1v60"
+      },
+      "scripts": {
+        "AREA_3.abc": "d3b6b9a063e30e5d9693edfc666cff16a22ab5437b1897ce8c816e0e9abce39a"
+      },
+      "netlist": "f8e4862baa8d876a8c46b01f0e0c7ec149b3bf604e92eaf2e94d37347a680863",
+      "period_ns": 3.6,
+      "cells": 14971,
+      "area_um2": 123089.308,
+      "setup_slack_ns": -1.64184,
+      "tns_ns": -418.5775,
+      "placed": {
+        "period_ns": 3.6,
+        "cells": 14971,
+        "area_um2": 123089.308,
+        "setup_slack_ns": -2.92782,
+        "tns_ns": -830.84651
+      },
+      "repaired": {
+        "period_ns": 3.6,
+        "cells": 15318,
+        "area_um2": 132589.662,
+        "setup_slack_ns": -1.38781,
+        "tns_ns": -301.52666
+      }
+    },
+    {
+      "design": "aes",
+      "recipe": "classic-no-tree",
+      "requested": {
+        "SYNTH_STRATEGY": "DELAY 4",
+        "SYNTH_ARITH_TREE": false,
+        "SYNTH_MUL_BOOTH": true
+      },
+      "status": "measured",
+      "floorplan": {
+        "core_side_um": 452,
+        "density": 0.7
+      },
+      "inputs": {
+        "aes_cipher_top.v": "ab39a4a094dc8cfde90fcaa4c1aaf7dc9bf75b57ed762e11a985b88f6b23996c",
+        "aes_inv_cipher_top.v": "2f629dab66518aac9e76cb7dbbcf9365785e02531aadcca0cff8f4eb62c963a6",
+        "aes_inv_sbox.v": "ce684a8941f3bd0a1b1345bcb4eb1cff01399a28935f89ce5b8e0be31652bbb2",
+        "aes_key_expand_128.v": "bf06921c6fe80a69674f8b38160e8d677e1c4cc1a96befee2ac136bed3fe48c6",
+        "aes_rcon.v": "1e8a0d1f8c3da8d382adb94e98bacfab455683ca3bca282b982179c0f7607e8e",
+        "aes_sbox.v": "7f4fe4173d58017eb2520fb130b3b779d63a373463cb0198bd66c4371184d7fb",
+        "timescale.v": "0833b736793bc11f640ed66357614c0f5cf30a548a7e515333b1e46438b2cb6b",
+        "constraints.sdc": "4605fe121f475cc359ebaa1662e5179e54eb501e5fcb30037b066095134b30e1",
+        "sky130_fd_sc_hd__ss_100C_1v60.lib": "9b24f0db3967ac67b4cae1f74bb480fd47922d18d0ed577e3c121739b412c361"
+      },
+      "settings": {
+        "SYNTH_STRATEGY": "DELAY 4",
+        "SYNTH_ARITH_TREE": false,
+        "SYNTH_MUL_BOOTH": true,
+        "SYNTH_ABC_NEW": false,
+        "SYNTH_ABC_USE_MFS": true,
+        "map_corner": "nom_tt_025C_1v80"
+      },
+      "scripts": {
+        "DELAY_4.abc": "9bd3030a050692dabc7d6c3885a3008b74453f848d5c9de48d3f251ad115b31c"
+      },
+      "netlist": "ff0bdababb42d6acf535d13c9e5d15a372174e90f4ff388faa2da64140d63241",
+      "period_ns": 3.6,
+      "cells": 13164,
+      "area_um2": 122239.74,
+      "setup_slack_ns": -4.28585,
+      "tns_ns": -914.45864,
+      "placed": {
+        "period_ns": 3.6,
+        "cells": 13164,
+        "area_um2": 122239.74,
+        "setup_slack_ns": -5.15964,
+        "tns_ns": -1362.80986
+      },
+      "repaired": {
+        "period_ns": 3.6,
+        "cells": 13549,
+        "area_um2": 132010.356,
+        "setup_slack_ns": -3.42403,
+        "tns_ns": -862.58242
+      }
+    },
+    {
+      "design": "aes",
+      "recipe": "classic-no-booth",
+      "requested": {
+        "SYNTH_STRATEGY": "DELAY 4",
+        "SYNTH_ARITH_TREE": true,
+        "SYNTH_MUL_BOOTH": false
+      },
+      "status": "measured",
+      "floorplan": {
+        "core_side_um": 452,
+        "density": 0.7
+      },
+      "inputs": {
+        "aes_cipher_top.v": "ab39a4a094dc8cfde90fcaa4c1aaf7dc9bf75b57ed762e11a985b88f6b23996c",
+        "aes_inv_cipher_top.v": "2f629dab66518aac9e76cb7dbbcf9365785e02531aadcca0cff8f4eb62c963a6",
+        "aes_inv_sbox.v": "ce684a8941f3bd0a1b1345bcb4eb1cff01399a28935f89ce5b8e0be31652bbb2",
+        "aes_key_expand_128.v": "bf06921c6fe80a69674f8b38160e8d677e1c4cc1a96befee2ac136bed3fe48c6",
+        "aes_rcon.v": "1e8a0d1f8c3da8d382adb94e98bacfab455683ca3bca282b982179c0f7607e8e",
+        "aes_sbox.v": "7f4fe4173d58017eb2520fb130b3b779d63a373463cb0198bd66c4371184d7fb",
+        "timescale.v": "0833b736793bc11f640ed66357614c0f5cf30a548a7e515333b1e46438b2cb6b",
+        "constraints.sdc": "4605fe121f475cc359ebaa1662e5179e54eb501e5fcb30037b066095134b30e1",
+        "sky130_fd_sc_hd__ss_100C_1v60.lib": "9b24f0db3967ac67b4cae1f74bb480fd47922d18d0ed577e3c121739b412c361"
+      },
+      "settings": {
+        "SYNTH_STRATEGY": "DELAY 4",
+        "SYNTH_ARITH_TREE": true,
+        "SYNTH_MUL_BOOTH": false,
+        "SYNTH_ABC_NEW": false,
+        "SYNTH_ABC_USE_MFS": true,
+        "map_corner": "nom_tt_025C_1v80"
+      },
+      "scripts": {
+        "DELAY_4.abc": "9bd3030a050692dabc7d6c3885a3008b74453f848d5c9de48d3f251ad115b31c"
+      },
+      "netlist": "ff0bdababb42d6acf535d13c9e5d15a372174e90f4ff388faa2da64140d63241",
+      "period_ns": 3.6,
+      "cells": 13164,
+      "area_um2": 122239.74,
+      "setup_slack_ns": -4.28585,
+      "tns_ns": -914.45864,
+      "placed": {
+        "period_ns": 3.6,
+        "cells": 13164,
+        "area_um2": 122239.74,
+        "setup_slack_ns": -5.15964,
+        "tns_ns": -1362.80986
+      },
+      "repaired": {
+        "period_ns": 3.6,
+        "cells": 13549,
+        "area_um2": 132010.356,
+        "setup_slack_ns": -3.42403,
+        "tns_ns": -862.58242
+      }
+    },
+    {
+      "design": "aes",
+      "recipe": "sipath",
+      "requested": {},
+      "status": "measured",
+      "floorplan": {
+        "core_side_um": 452,
+        "density": 0.7
+      },
+      "inputs": {
+        "aes_cipher_top.v": "ab39a4a094dc8cfde90fcaa4c1aaf7dc9bf75b57ed762e11a985b88f6b23996c",
+        "aes_inv_cipher_top.v": "2f629dab66518aac9e76cb7dbbcf9365785e02531aadcca0cff8f4eb62c963a6",
+        "aes_inv_sbox.v": "ce684a8941f3bd0a1b1345bcb4eb1cff01399a28935f89ce5b8e0be31652bbb2",
+        "aes_key_expand_128.v": "bf06921c6fe80a69674f8b38160e8d677e1c4cc1a96befee2ac136bed3fe48c6",
+        "aes_rcon.v": "1e8a0d1f8c3da8d382adb94e98bacfab455683ca3bca282b982179c0f7607e8e",
+        "aes_sbox.v": "7f4fe4173d58017eb2520fb130b3b779d63a373463cb0198bd66c4371184d7fb",
+        "timescale.v": "0833b736793bc11f640ed66357614c0f5cf30a548a7e515333b1e46438b2cb6b",
+        "constraints.sdc": "4605fe121f475cc359ebaa1662e5179e54eb501e5fcb30037b066095134b30e1",
+        "sky130_fd_sc_hd__ss_100C_1v60.lib": "9b24f0db3967ac67b4cae1f74bb480fd47922d18d0ed577e3c121739b412c361"
+      },
+      "image": "ghcr.io/shalan/sipath-tools@sha256:adf95721a20bbd0f2088ffc8c440780bf373f03687522f2f1e616398435b51bc",
+      "producer_tools": {
+        "openroad": "26Q4-2853-g93e80ffb10",
+        "yosys": "0.68+",
+        "iverilog": "12.0",
+        "verilator": "5.032",
+        "klayout": "0.30.13",
+        "magic": "8.3.685",
+        "netgen": "1.5.325",
+        "cvc": "1.1.7",
+        "cf-precheck": "1.3.7",
+        "quaigh": "0.0.6"
+      },
+      "scripts": {
+        "area_map.abc": "b0f19535db177d94a07837b8bf1812be1a9e3aa78cb5e791e3b5a5b58c92480c",
+        "orfs_area.abc": "ac960690b319d3feff0a6c2877c6458ced6c2fdd79651a23d0034202bf4bdb3f",
+        "delay_map.abc": "86be6ecb1578caa1de83a7831100ce519eb441adfb6f21a0a054bf18c4f813e3",
+        "delay_syn2.abc": "f447e21b3a8c9aa99f96269b7a91140b7c690e0b02d3b038789338a35ef73d21",
+        "delay_choice_deep_v3.abc": "24241fff8cec1e90a6dbd2671aadb435ea46a98aa232697a30a1fcbca4727cea",
+        "delay_map_resyn.abc": "bd0a75911564f0eb38d1cd1da0a3607dace7af498ce1d400188ca28314938fe3"
+      },
+      "settings": {
+        "equiv": "off",
+        "abc_recipe": "delay_map_resyn",
+        "synth_opts": [],
+        "abc_sweep": "auto",
+        "map_corner": "ss_max"
+      },
+      "netlist": "c20ace72ca6fc60a6ebd90a0bc197618c79e17f5b261e96cc5c03c54dcd9d86e",
+      "period_ns": 3.6,
+      "cells": 13454,
+      "area_um2": 81107.785,
+      "setup_slack_ns": -1.32491,
+      "tns_ns": -169.55543,
+      "placed": {
+        "period_ns": 3.6,
+        "cells": 13454,
+        "area_um2": 81107.785,
+        "setup_slack_ns": -2.9722,
+        "tns_ns": -407.89849
+      },
+      "repaired": {
+        "period_ns": 3.6,
+        "cells": 13872,
+        "area_um2": 93198.132,
+        "setup_slack_ns": -1.26104,
+        "tns_ns": -242.14251
+      }
+    },
+    {
+      "design": "zx16_core_ahb",
+      "recipe": "classic-baseline",
+      "requested": {
+        "SYNTH_STRATEGY": "AREA 0",
+        "SYNTH_ARITH_TREE": false,
+        "SYNTH_MUL_BOOTH": false
+      },
+      "status": "measured",
+      "floorplan": {
+        "core_side_um": 215,
+        "density": 0.7
+      },
+      "inputs": {
+        "zx16_core.v": "da502371ee6ba913c86fc3f8b604dfaf9d951b8bdbfa1fe7aba973bbfe033a84",
+        "zx16_alu.v": "c8ac87545279521374babd55d8fee57afeec2975ebdf22325ec3d915735f923f",
+        "zx16_core_ahb.v": "824cc0569a74256657975b0356a55cb3c16cad85ab3e063d37e4f53284f6f458",
+        "constraints.sdc": "e7c62cefc0644d2b60e41d03cc64ed868447088343a9241926619bb454c02842",
+        "sky130_fd_sc_hd__ss_100C_1v60.lib": "9b24f0db3967ac67b4cae1f74bb480fd47922d18d0ed577e3c121739b412c361"
+      },
+      "settings": {
+        "SYNTH_STRATEGY": "AREA 0",
+        "SYNTH_ARITH_TREE": false,
+        "SYNTH_MUL_BOOTH": false,
+        "SYNTH_ABC_NEW": false,
+        "SYNTH_ABC_USE_MFS": true,
+        "map_corner": "nom_tt_025C_1v80"
+      },
+      "scripts": {
+        "AREA_0.abc": "89f07dd8342eca1a8cd3966d9d1912338f33ae634063e12aa3f6bac2067241c6"
+      },
+      "netlist": "c410548ee4595db3c1522f6866783446bd7b621bd6d59a71c4db7371d8b1a6d7",
+      "period_ns": 10.0,
+      "cells": 2023,
+      "area_um2": 22345.18,
+      "setup_slack_ns": -8.6198,
+      "tns_ns": -855.63667,
+      "placed": {
+        "period_ns": 10.0,
+        "cells": 2023,
+        "area_um2": 22345.18,
+        "setup_slack_ns": -10.31161,
+        "tns_ns": -1134.07569
+      },
+      "repaired": {
+        "period_ns": 10.0,
+        "cells": 2148,
+        "area_um2": 24095.609,
+        "setup_slack_ns": -5.78936,
+        "tns_ns": -779.53077
+      }
+    },
+    {
+      "design": "zx16_core_ahb",
+      "recipe": "classic-current",
+      "requested": {
+        "SYNTH_STRATEGY": "DELAY 4",
+        "SYNTH_ARITH_TREE": true,
+        "SYNTH_MUL_BOOTH": true
+      },
+      "status": "measured",
+      "floorplan": {
+        "core_side_um": 215,
+        "density": 0.7
+      },
+      "inputs": {
+        "zx16_core.v": "da502371ee6ba913c86fc3f8b604dfaf9d951b8bdbfa1fe7aba973bbfe033a84",
+        "zx16_alu.v": "c8ac87545279521374babd55d8fee57afeec2975ebdf22325ec3d915735f923f",
+        "zx16_core_ahb.v": "824cc0569a74256657975b0356a55cb3c16cad85ab3e063d37e4f53284f6f458",
+        "constraints.sdc": "e7c62cefc0644d2b60e41d03cc64ed868447088343a9241926619bb454c02842",
+        "sky130_fd_sc_hd__ss_100C_1v60.lib": "9b24f0db3967ac67b4cae1f74bb480fd47922d18d0ed577e3c121739b412c361"
+      },
+      "settings": {
+        "SYNTH_STRATEGY": "DELAY 4",
+        "SYNTH_ARITH_TREE": true,
+        "SYNTH_MUL_BOOTH": true,
+        "SYNTH_ABC_NEW": false,
+        "SYNTH_ABC_USE_MFS": true,
+        "map_corner": "nom_tt_025C_1v80"
+      },
+      "scripts": {
+        "DELAY_4.abc": "9bd3030a050692dabc7d6c3885a3008b74453f848d5c9de48d3f251ad115b31c"
+      },
+      "netlist": "61ae5c308424c8a7664aa5cdd9d1e0aab82a8ec532fd1323cffe131e0007275e",
+      "period_ns": 10.0,
+      "cells": 2658,
+      "area_um2": 27415.043,
+      "setup_slack_ns": -2.1995,
+      "tns_ns": -249.86392,
+      "placed": {
+        "period_ns": 10.0,
+        "cells": 2658,
+        "area_um2": 27415.043,
+        "setup_slack_ns": -2.8371,
+        "tns_ns": -398.14277
+      },
+      "repaired": {
+        "period_ns": 10.0,
+        "cells": 2751,
+        "area_um2": 30007.531,
+        "setup_slack_ns": -2.14221,
+        "tns_ns": -278.80891
+      }
+    },
+    {
+      "design": "zx16_core_ahb",
+      "recipe": "classic-slow",
+      "requested": {
+        "SYNTH_STRATEGY": "DELAY 4",
+        "SYNTH_ARITH_TREE": true,
+        "SYNTH_MUL_BOOTH": true,
+        "SYNTH_CORNER": "nom_ss_100C_1v60"
+      },
+      "status": "measured",
+      "floorplan": {
+        "core_side_um": 215,
+        "density": 0.7
+      },
+      "inputs": {
+        "zx16_core.v": "da502371ee6ba913c86fc3f8b604dfaf9d951b8bdbfa1fe7aba973bbfe033a84",
+        "zx16_alu.v": "c8ac87545279521374babd55d8fee57afeec2975ebdf22325ec3d915735f923f",
+        "zx16_core_ahb.v": "824cc0569a74256657975b0356a55cb3c16cad85ab3e063d37e4f53284f6f458",
+        "constraints.sdc": "e7c62cefc0644d2b60e41d03cc64ed868447088343a9241926619bb454c02842",
+        "sky130_fd_sc_hd__ss_100C_1v60.lib": "9b24f0db3967ac67b4cae1f74bb480fd47922d18d0ed577e3c121739b412c361"
+      },
+      "settings": {
+        "SYNTH_STRATEGY": "DELAY 4",
+        "SYNTH_ARITH_TREE": true,
+        "SYNTH_MUL_BOOTH": true,
+        "SYNTH_ABC_NEW": false,
+        "SYNTH_ABC_USE_MFS": true,
+        "map_corner": "nom_ss_100C_1v60"
+      },
+      "scripts": {
+        "DELAY_4.abc": "9bd3030a050692dabc7d6c3885a3008b74453f848d5c9de48d3f251ad115b31c"
+      },
+      "netlist": "0482b78ea680c173a10d8de0b3af23f6be9a205771cef80c05946ea8c18db61f",
+      "period_ns": 10.0,
+      "cells": 2658,
+      "area_um2": 27608.98,
+      "setup_slack_ns": -1.91551,
+      "tns_ns": -254.92862,
+      "placed": {
+        "period_ns": 10.0,
+        "cells": 2658,
+        "area_um2": 27608.98,
+        "setup_slack_ns": -2.72287,
+        "tns_ns": -399.07867
+      },
+      "repaired": {
+        "period_ns": 10.0,
+        "cells": 2786,
+        "area_um2": 30678.173,
+        "setup_slack_ns": -1.93814,
+        "tns_ns": -248.98913
+      }
+    },
+    {
+      "design": "zx16_core_ahb",
+      "recipe": "classic-best",
+      "requested": {
+        "SYNTH_STRATEGY": "AREA 3",
+        "SYNTH_ARITH_TREE": true,
+        "SYNTH_MUL_BOOTH": true,
+        "SYNTH_CORNER": "nom_ss_100C_1v60"
+      },
+      "status": "measured",
+      "floorplan": {
+        "core_side_um": 215,
+        "density": 0.7
+      },
+      "inputs": {
+        "zx16_core.v": "da502371ee6ba913c86fc3f8b604dfaf9d951b8bdbfa1fe7aba973bbfe033a84",
+        "zx16_alu.v": "c8ac87545279521374babd55d8fee57afeec2975ebdf22325ec3d915735f923f",
+        "zx16_core_ahb.v": "824cc0569a74256657975b0356a55cb3c16cad85ab3e063d37e4f53284f6f458",
+        "constraints.sdc": "e7c62cefc0644d2b60e41d03cc64ed868447088343a9241926619bb454c02842",
+        "sky130_fd_sc_hd__ss_100C_1v60.lib": "9b24f0db3967ac67b4cae1f74bb480fd47922d18d0ed577e3c121739b412c361"
+      },
+      "settings": {
+        "SYNTH_STRATEGY": "AREA 3",
+        "SYNTH_ARITH_TREE": true,
+        "SYNTH_MUL_BOOTH": true,
+        "SYNTH_ABC_NEW": false,
+        "SYNTH_ABC_USE_MFS": true,
+        "map_corner": "nom_ss_100C_1v60"
+      },
+      "scripts": {
+        "AREA_3.abc": "d3b6b9a063e30e5d9693edfc666cff16a22ab5437b1897ce8c816e0e9abce39a"
+      },
+      "netlist": "6979107881b388146a18086e494774460e290a4acb248af3d2ee4a8985f2e972",
+      "period_ns": 10.0,
+      "cells": 3163,
+      "area_um2": 27049.692,
+      "setup_slack_ns": 0.11713,
+      "tns_ns": 0.0,
+      "placed": {
+        "period_ns": 10.0,
+        "cells": 3163,
+        "area_um2": 27049.692,
+        "setup_slack_ns": -1.36075,
+        "tns_ns": -138.47195
+      },
+      "repaired": {
+        "period_ns": 10.0,
+        "cells": 3175,
+        "area_um2": 27386.266,
+        "setup_slack_ns": -0.43515,
+        "tns_ns": -41.06111
+      }
+    },
+    {
+      "design": "zx16_core_ahb",
+      "recipe": "classic-no-tree",
+      "requested": {
+        "SYNTH_STRATEGY": "DELAY 4",
+        "SYNTH_ARITH_TREE": false,
+        "SYNTH_MUL_BOOTH": true
+      },
+      "status": "measured",
+      "floorplan": {
+        "core_side_um": 215,
+        "density": 0.7
+      },
+      "inputs": {
+        "zx16_core.v": "da502371ee6ba913c86fc3f8b604dfaf9d951b8bdbfa1fe7aba973bbfe033a84",
+        "zx16_alu.v": "c8ac87545279521374babd55d8fee57afeec2975ebdf22325ec3d915735f923f",
+        "zx16_core_ahb.v": "824cc0569a74256657975b0356a55cb3c16cad85ab3e063d37e4f53284f6f458",
+        "constraints.sdc": "e7c62cefc0644d2b60e41d03cc64ed868447088343a9241926619bb454c02842",
+        "sky130_fd_sc_hd__ss_100C_1v60.lib": "9b24f0db3967ac67b4cae1f74bb480fd47922d18d0ed577e3c121739b412c361"
+      },
+      "settings": {
+        "SYNTH_STRATEGY": "DELAY 4",
+        "SYNTH_ARITH_TREE": false,
+        "SYNTH_MUL_BOOTH": true,
+        "SYNTH_ABC_NEW": false,
+        "SYNTH_ABC_USE_MFS": true,
+        "map_corner": "nom_tt_025C_1v80"
+      },
+      "scripts": {
+        "DELAY_4.abc": "9bd3030a050692dabc7d6c3885a3008b74453f848d5c9de48d3f251ad115b31c"
+      },
+      "netlist": "61ae5c308424c8a7664aa5cdd9d1e0aab82a8ec532fd1323cffe131e0007275e",
+      "period_ns": 10.0,
+      "cells": 2658,
+      "area_um2": 27415.043,
+      "setup_slack_ns": -2.1995,
+      "tns_ns": -249.86392,
+      "placed": {
+        "period_ns": 10.0,
+        "cells": 2658,
+        "area_um2": 27415.043,
+        "setup_slack_ns": -2.8371,
+        "tns_ns": -398.14277
+      },
+      "repaired": {
+        "period_ns": 10.0,
+        "cells": 2751,
+        "area_um2": 30007.531,
+        "setup_slack_ns": -2.14221,
+        "tns_ns": -278.80891
+      }
+    },
+    {
+      "design": "zx16_core_ahb",
+      "recipe": "classic-no-booth",
+      "requested": {
+        "SYNTH_STRATEGY": "DELAY 4",
+        "SYNTH_ARITH_TREE": true,
+        "SYNTH_MUL_BOOTH": false
+      },
+      "status": "measured",
+      "floorplan": {
+        "core_side_um": 215,
+        "density": 0.7
+      },
+      "inputs": {
+        "zx16_core.v": "da502371ee6ba913c86fc3f8b604dfaf9d951b8bdbfa1fe7aba973bbfe033a84",
+        "zx16_alu.v": "c8ac87545279521374babd55d8fee57afeec2975ebdf22325ec3d915735f923f",
+        "zx16_core_ahb.v": "824cc0569a74256657975b0356a55cb3c16cad85ab3e063d37e4f53284f6f458",
+        "constraints.sdc": "e7c62cefc0644d2b60e41d03cc64ed868447088343a9241926619bb454c02842",
+        "sky130_fd_sc_hd__ss_100C_1v60.lib": "9b24f0db3967ac67b4cae1f74bb480fd47922d18d0ed577e3c121739b412c361"
+      },
+      "settings": {
+        "SYNTH_STRATEGY": "DELAY 4",
+        "SYNTH_ARITH_TREE": true,
+        "SYNTH_MUL_BOOTH": false,
+        "SYNTH_ABC_NEW": false,
+        "SYNTH_ABC_USE_MFS": true,
+        "map_corner": "nom_tt_025C_1v80"
+      },
+      "scripts": {
+        "DELAY_4.abc": "9bd3030a050692dabc7d6c3885a3008b74453f848d5c9de48d3f251ad115b31c"
+      },
+      "netlist": "61ae5c308424c8a7664aa5cdd9d1e0aab82a8ec532fd1323cffe131e0007275e",
+      "period_ns": 10.0,
+      "cells": 2658,
+      "area_um2": 27415.043,
+      "setup_slack_ns": -2.1995,
+      "tns_ns": -249.86392,
+      "placed": {
+        "period_ns": 10.0,
+        "cells": 2658,
+        "area_um2": 27415.043,
+        "setup_slack_ns": -2.8371,
+        "tns_ns": -398.14277
+      },
+      "repaired": {
+        "period_ns": 10.0,
+        "cells": 2751,
+        "area_um2": 30007.531,
+        "setup_slack_ns": -2.14221,
+        "tns_ns": -278.80891
+      }
+    },
+    {
+      "design": "zx16_core_ahb",
+      "recipe": "sipath",
+      "requested": {},
+      "status": "measured",
+      "floorplan": {
+        "core_side_um": 215,
+        "density": 0.7
+      },
+      "inputs": {
+        "zx16_core.v": "da502371ee6ba913c86fc3f8b604dfaf9d951b8bdbfa1fe7aba973bbfe033a84",
+        "zx16_alu.v": "c8ac87545279521374babd55d8fee57afeec2975ebdf22325ec3d915735f923f",
+        "zx16_core_ahb.v": "824cc0569a74256657975b0356a55cb3c16cad85ab3e063d37e4f53284f6f458",
+        "constraints.sdc": "e7c62cefc0644d2b60e41d03cc64ed868447088343a9241926619bb454c02842",
+        "sky130_fd_sc_hd__ss_100C_1v60.lib": "9b24f0db3967ac67b4cae1f74bb480fd47922d18d0ed577e3c121739b412c361"
+      },
+      "image": "ghcr.io/shalan/sipath-tools@sha256:adf95721a20bbd0f2088ffc8c440780bf373f03687522f2f1e616398435b51bc",
+      "producer_tools": {
+        "openroad": "26Q4-2853-g93e80ffb10",
+        "yosys": "0.68+",
+        "iverilog": "12.0",
+        "verilator": "5.032",
+        "klayout": "0.30.13",
+        "magic": "8.3.685",
+        "netgen": "1.5.325",
+        "cvc": "1.1.7",
+        "cf-precheck": "1.3.7",
+        "quaigh": "0.0.6"
+      },
+      "scripts": {
+        "area_map.abc": "b0f19535db177d94a07837b8bf1812be1a9e3aa78cb5e791e3b5a5b58c92480c",
+        "orfs_area.abc": "ac960690b319d3feff0a6c2877c6458ced6c2fdd79651a23d0034202bf4bdb3f",
+        "delay_map.abc": "86be6ecb1578caa1de83a7831100ce519eb441adfb6f21a0a054bf18c4f813e3",
+        "delay_syn2.abc": "f447e21b3a8c9aa99f96269b7a91140b7c690e0b02d3b038789338a35ef73d21",
+        "delay_choice_deep_v3.abc": "24241fff8cec1e90a6dbd2671aadb435ea46a98aa232697a30a1fcbca4727cea",
+        "delay_map_resyn.abc": "bd0a75911564f0eb38d1cd1da0a3607dace7af498ce1d400188ca28314938fe3"
+      },
+      "settings": {
+        "equiv": "off",
+        "abc_recipe": "delay_map",
+        "synth_opts": [],
+        "abc_sweep": "auto",
+        "map_corner": "ss_max"
+      },
+      "netlist": "0300c477391b1c2f8539dcd01ab34a0b35ba884cc14a3ac411eaf6dbc9499f32",
+      "period_ns": 10.0,
+      "cells": 3265,
+      "area_um2": 22945.757,
+      "setup_slack_ns": 1.06847,
+      "tns_ns": 0.0,
+      "placed": {
+        "period_ns": 10.0,
+        "cells": 3265,
+        "area_um2": 22945.757,
+        "setup_slack_ns": -0.36918,
+        "tns_ns": -14.42998
+      },
+      "repaired": {
+        "period_ns": 10.0,
+        "cells": 3281,
+        "area_um2": 23148.452,
+        "setup_slack_ns": -0.00774,
+        "tns_ns": -0.03618
+      }
+    },
+    {
+      "design": "mul32_mac",
+      "recipe": "classic-baseline",
+      "requested": {
+        "SYNTH_STRATEGY": "AREA 0",
+        "SYNTH_ARITH_TREE": false,
+        "SYNTH_MUL_BOOTH": false
+      },
+      "status": "measured",
+      "floorplan": {
+        "core_side_um": 372,
+        "density": 0.7
+      },
+      "inputs": {
+        "mul32_mac.v": "384ab12201b5cadc8e6dfe78ab88af9a38e1609e4e37d5f401d8e4291ebb6a00",
+        "constraints.sdc": "385092a31b98fcbed2fcb7c5923027ef1df943c17865096c9e994f0cbacc9742",
+        "sky130_fd_sc_hd__ss_100C_1v60.lib": "9b24f0db3967ac67b4cae1f74bb480fd47922d18d0ed577e3c121739b412c361"
+      },
+      "settings": {
+        "SYNTH_STRATEGY": "AREA 0",
+        "SYNTH_ARITH_TREE": false,
+        "SYNTH_MUL_BOOTH": false,
+        "SYNTH_ABC_NEW": false,
+        "SYNTH_ABC_USE_MFS": true,
+        "map_corner": "nom_tt_025C_1v80"
+      },
+      "scripts": {
+        "AREA_0.abc": "df809847cb3cf0d7afcc704082ab8763ad9ba57bcf9d4afe102ccbc4405975d2"
+      },
+      "netlist": "cdbc8168973c8a12b03a157c008de402125f8555d8733bfbb413ecad24597842",
+      "period_ns": 18.0,
+      "cells": 6201,
+      "area_um2": 56897.068,
+      "setup_slack_ns": -18.2245,
+      "tns_ns": -450.06523,
+      "placed": {
+        "period_ns": 18.0,
+        "cells": 6201,
+        "area_um2": 56897.068,
+        "setup_slack_ns": -19.83966,
+        "tns_ns": -519.04188
+      },
+      "repaired": {
+        "period_ns": 18.0,
+        "cells": 6379,
+        "area_um2": 58929.018,
+        "setup_slack_ns": -13.79082,
+        "tns_ns": -275.8595
+      }
+    },
+    {
+      "design": "mul32_mac",
+      "recipe": "classic-current",
+      "requested": {
+        "SYNTH_STRATEGY": "DELAY 4",
+        "SYNTH_ARITH_TREE": true,
+        "SYNTH_MUL_BOOTH": true
+      },
+      "status": "measured",
+      "floorplan": {
+        "core_side_um": 372,
+        "density": 0.7
+      },
+      "inputs": {
+        "mul32_mac.v": "384ab12201b5cadc8e6dfe78ab88af9a38e1609e4e37d5f401d8e4291ebb6a00",
+        "constraints.sdc": "385092a31b98fcbed2fcb7c5923027ef1df943c17865096c9e994f0cbacc9742",
+        "sky130_fd_sc_hd__ss_100C_1v60.lib": "9b24f0db3967ac67b4cae1f74bb480fd47922d18d0ed577e3c121739b412c361"
+      },
+      "settings": {
+        "SYNTH_STRATEGY": "DELAY 4",
+        "SYNTH_ARITH_TREE": true,
+        "SYNTH_MUL_BOOTH": true,
+        "SYNTH_ABC_NEW": false,
+        "SYNTH_ABC_USE_MFS": true,
+        "map_corner": "nom_tt_025C_1v80"
+      },
+      "scripts": {
+        "DELAY_4.abc": "9bd3030a050692dabc7d6c3885a3008b74453f848d5c9de48d3f251ad115b31c"
+      },
+      "netlist": "30bdac7b74c118d3ac36ca7aa38107d956a417483b01302432ab6659708411f7",
+      "period_ns": 18.0,
+      "cells": 7615,
+      "area_um2": 74323.779,
+      "setup_slack_ns": -13.37827,
+      "tns_ns": -211.53551,
+      "placed": {
+        "period_ns": 18.0,
+        "cells": 7615,
+        "area_um2": 74323.779,
+        "setup_slack_ns": -15.30749,
+        "tns_ns": -284.16682
+      },
+      "repaired": {
+        "period_ns": 18.0,
+        "cells": 7744,
+        "area_um2": 76771.13,
+        "setup_slack_ns": -12.86197,
+        "tns_ns": -193.69343
+      }
+    },
+    {
+      "design": "mul32_mac",
+      "recipe": "classic-slow",
+      "requested": {
+        "SYNTH_STRATEGY": "DELAY 4",
+        "SYNTH_ARITH_TREE": true,
+        "SYNTH_MUL_BOOTH": true,
+        "SYNTH_CORNER": "nom_ss_100C_1v60"
+      },
+      "status": "measured",
+      "floorplan": {
+        "core_side_um": 372,
+        "density": 0.7
+      },
+      "inputs": {
+        "mul32_mac.v": "384ab12201b5cadc8e6dfe78ab88af9a38e1609e4e37d5f401d8e4291ebb6a00",
+        "constraints.sdc": "385092a31b98fcbed2fcb7c5923027ef1df943c17865096c9e994f0cbacc9742",
+        "sky130_fd_sc_hd__ss_100C_1v60.lib": "9b24f0db3967ac67b4cae1f74bb480fd47922d18d0ed577e3c121739b412c361"
+      },
+      "settings": {
+        "SYNTH_STRATEGY": "DELAY 4",
+        "SYNTH_ARITH_TREE": true,
+        "SYNTH_MUL_BOOTH": true,
+        "SYNTH_ABC_NEW": false,
+        "SYNTH_ABC_USE_MFS": true,
+        "map_corner": "nom_ss_100C_1v60"
+      },
+      "scripts": {
+        "DELAY_4.abc": "9bd3030a050692dabc7d6c3885a3008b74453f848d5c9de48d3f251ad115b31c"
+      },
+      "netlist": "c6a93d455b59441fdc34b0deb60faadde01e9798a46c477d793347afa29306d8",
+      "period_ns": 18.0,
+      "cells": 7599,
+      "area_um2": 75302.218,
+      "setup_slack_ns": -11.98643,
+      "tns_ns": -165.92646,
+      "placed": {
+        "period_ns": 18.0,
+        "cells": 7599,
+        "area_um2": 75302.218,
+        "setup_slack_ns": -13.97288,
+        "tns_ns": -233.72444
+      },
+      "repaired": {
+        "period_ns": 18.0,
+        "cells": 7856,
+        "area_um2": 79693.933,
+        "setup_slack_ns": -11.55244,
+        "tns_ns": -156.43733
+      }
+    },
+    {
+      "design": "mul32_mac",
+      "recipe": "classic-best",
+      "requested": {
+        "SYNTH_STRATEGY": "AREA 3",
+        "SYNTH_ARITH_TREE": true,
+        "SYNTH_MUL_BOOTH": true,
+        "SYNTH_CORNER": "nom_ss_100C_1v60"
+      },
+      "status": "measured",
+      "floorplan": {
+        "core_side_um": 372,
+        "density": 0.7
+      },
+      "inputs": {
+        "mul32_mac.v": "384ab12201b5cadc8e6dfe78ab88af9a38e1609e4e37d5f401d8e4291ebb6a00",
+        "constraints.sdc": "385092a31b98fcbed2fcb7c5923027ef1df943c17865096c9e994f0cbacc9742",
+        "sky130_fd_sc_hd__ss_100C_1v60.lib": "9b24f0db3967ac67b4cae1f74bb480fd47922d18d0ed577e3c121739b412c361"
+      },
+      "settings": {
+        "SYNTH_STRATEGY": "AREA 3",
+        "SYNTH_ARITH_TREE": true,
+        "SYNTH_MUL_BOOTH": true,
+        "SYNTH_ABC_NEW": false,
+        "SYNTH_ABC_USE_MFS": true,
+        "map_corner": "nom_ss_100C_1v60"
+      },
+      "scripts": {
+        "AREA_3.abc": "d3b6b9a063e30e5d9693edfc666cff16a22ab5437b1897ce8c816e0e9abce39a"
+      },
+      "netlist": "9825eff21dc663c73e5d8036d1133fed5fba31be77902d0ad5bfb233b67592d0",
+      "period_ns": 18.0,
+      "cells": 6356,
+      "area_um2": 55612.087,
+      "setup_slack_ns": -8.27055,
+      "tns_ns": -74.02716,
+      "placed": {
+        "period_ns": 18.0,
+        "cells": 6356,
+        "area_um2": 55612.087,
+        "setup_slack_ns": -9.76842,
+        "tns_ns": -115.47978
+      },
+      "repaired": {
+        "period_ns": 18.0,
+        "cells": 6555,
+        "area_um2": 57865.499,
+        "setup_slack_ns": -8.26459,
+        "tns_ns": -85.36899
+      }
+    },
+    {
+      "design": "mul32_mac",
+      "recipe": "classic-no-tree",
+      "requested": {
+        "SYNTH_STRATEGY": "DELAY 4",
+        "SYNTH_ARITH_TREE": false,
+        "SYNTH_MUL_BOOTH": true
+      },
+      "status": "measured",
+      "floorplan": {
+        "core_side_um": 372,
+        "density": 0.7
+      },
+      "inputs": {
+        "mul32_mac.v": "384ab12201b5cadc8e6dfe78ab88af9a38e1609e4e37d5f401d8e4291ebb6a00",
+        "constraints.sdc": "385092a31b98fcbed2fcb7c5923027ef1df943c17865096c9e994f0cbacc9742",
+        "sky130_fd_sc_hd__ss_100C_1v60.lib": "9b24f0db3967ac67b4cae1f74bb480fd47922d18d0ed577e3c121739b412c361"
+      },
+      "settings": {
+        "SYNTH_STRATEGY": "DELAY 4",
+        "SYNTH_ARITH_TREE": false,
+        "SYNTH_MUL_BOOTH": true,
+        "SYNTH_ABC_NEW": false,
+        "SYNTH_ABC_USE_MFS": true,
+        "map_corner": "nom_tt_025C_1v80"
+      },
+      "scripts": {
+        "DELAY_4.abc": "9bd3030a050692dabc7d6c3885a3008b74453f848d5c9de48d3f251ad115b31c"
+      },
+      "netlist": "30bdac7b74c118d3ac36ca7aa38107d956a417483b01302432ab6659708411f7",
+      "period_ns": 18.0,
+      "cells": 7615,
+      "area_um2": 74323.779,
+      "setup_slack_ns": -13.37827,
+      "tns_ns": -211.53551,
+      "placed": {
+        "period_ns": 18.0,
+        "cells": 7615,
+        "area_um2": 74323.779,
+        "setup_slack_ns": -15.30749,
+        "tns_ns": -284.16682
+      },
+      "repaired": {
+        "period_ns": 18.0,
+        "cells": 7744,
+        "area_um2": 76771.13,
+        "setup_slack_ns": -12.86197,
+        "tns_ns": -193.69343
+      }
+    },
+    {
+      "design": "mul32_mac",
+      "recipe": "classic-no-booth",
+      "requested": {
+        "SYNTH_STRATEGY": "DELAY 4",
+        "SYNTH_ARITH_TREE": true,
+        "SYNTH_MUL_BOOTH": false
+      },
+      "status": "measured",
+      "floorplan": {
+        "core_side_um": 372,
+        "density": 0.7
+      },
+      "inputs": {
+        "mul32_mac.v": "384ab12201b5cadc8e6dfe78ab88af9a38e1609e4e37d5f401d8e4291ebb6a00",
+        "constraints.sdc": "385092a31b98fcbed2fcb7c5923027ef1df943c17865096c9e994f0cbacc9742",
+        "sky130_fd_sc_hd__ss_100C_1v60.lib": "9b24f0db3967ac67b4cae1f74bb480fd47922d18d0ed577e3c121739b412c361"
+      },
+      "settings": {
+        "SYNTH_STRATEGY": "DELAY 4",
+        "SYNTH_ARITH_TREE": true,
+        "SYNTH_MUL_BOOTH": false,
+        "SYNTH_ABC_NEW": false,
+        "SYNTH_ABC_USE_MFS": true,
+        "map_corner": "nom_tt_025C_1v80"
+      },
+      "scripts": {
+        "DELAY_4.abc": "9bd3030a050692dabc7d6c3885a3008b74453f848d5c9de48d3f251ad115b31c"
+      },
+      "netlist": "6c33e711d830a044b5bb96ea4bafa9ad713a2b1a6a91822019303bad51679f22",
+      "period_ns": 18.0,
+      "cells": 8184,
+      "area_um2": 83147.242,
+      "setup_slack_ns": -9.65247,
+      "tns_ns": -119.35504,
+      "placed": {
+        "period_ns": 18.0,
+        "cells": 8184,
+        "area_um2": 83147.242,
+        "setup_slack_ns": -11.37162,
+        "tns_ns": -191.89402
+      },
+      "repaired": {
+        "period_ns": 18.0,
+        "cells": 8541,
+        "area_um2": 88997.858,
+        "setup_slack_ns": -8.54445,
+        "tns_ns": -95.73657
+      }
+    },
+    {
+      "design": "mul32_mac",
+      "recipe": "sipath",
+      "requested": {},
+      "status": "measured",
+      "floorplan": {
+        "core_side_um": 372,
+        "density": 0.7
+      },
+      "inputs": {
+        "mul32_mac.v": "384ab12201b5cadc8e6dfe78ab88af9a38e1609e4e37d5f401d8e4291ebb6a00",
+        "constraints.sdc": "385092a31b98fcbed2fcb7c5923027ef1df943c17865096c9e994f0cbacc9742",
+        "sky130_fd_sc_hd__ss_100C_1v60.lib": "9b24f0db3967ac67b4cae1f74bb480fd47922d18d0ed577e3c121739b412c361"
+      },
+      "image": "ghcr.io/shalan/sipath-tools@sha256:adf95721a20bbd0f2088ffc8c440780bf373f03687522f2f1e616398435b51bc",
+      "producer_tools": {
+        "openroad": "26Q4-2853-g93e80ffb10",
+        "yosys": "0.68+",
+        "iverilog": "12.0",
+        "verilator": "5.032",
+        "klayout": "0.30.13",
+        "magic": "8.3.685",
+        "netgen": "1.5.325",
+        "cvc": "1.1.7",
+        "cf-precheck": "1.3.7",
+        "quaigh": "0.0.6"
+      },
+      "scripts": {
+        "area_map.abc": "b0f19535db177d94a07837b8bf1812be1a9e3aa78cb5e791e3b5a5b58c92480c",
+        "orfs_area.abc": "ac960690b319d3feff0a6c2877c6458ced6c2fdd79651a23d0034202bf4bdb3f",
+        "delay_map.abc": "86be6ecb1578caa1de83a7831100ce519eb441adfb6f21a0a054bf18c4f813e3",
+        "delay_syn2.abc": "f447e21b3a8c9aa99f96269b7a91140b7c690e0b02d3b038789338a35ef73d21",
+        "delay_choice_deep_v3.abc": "24241fff8cec1e90a6dbd2671aadb435ea46a98aa232697a30a1fcbca4727cea",
+        "delay_map_resyn.abc": "bd0a75911564f0eb38d1cd1da0a3607dace7af498ce1d400188ca28314938fe3"
+      },
+      "settings": {
+        "equiv": "off",
+        "abc_recipe": "delay_map",
+        "synth_opts": [],
+        "abc_sweep": "auto",
+        "map_corner": "ss_max"
+      },
+      "netlist": "ef1190dd8f3e344a0368b2eb4fc6d127855a307b453f32e07df1dbf6c6384974",
+      "period_ns": 18.0,
+      "cells": 13246,
+      "area_um2": 72353.146,
+      "setup_slack_ns": 0.73341,
+      "tns_ns": 0.0,
+      "placed": {
+        "period_ns": 18.0,
+        "cells": 13246,
+        "area_um2": 72353.146,
+        "setup_slack_ns": -2.23878,
+        "tns_ns": -2.23878
+      },
+      "repaired": {
+        "period_ns": 18.0,
+        "cells": 13277,
+        "area_um2": 74784.225,
+        "setup_slack_ns": -0.31111,
+        "tns_ns": -0.31111
+      }
+    }
+  ],
+  "repair_dont_use": [
+    "sky130_fd_sc_hd__a2111oi_0",
+    "sky130_fd_sc_hd__a2111oi_2",
+    "sky130_fd_sc_hd__a211oi_4",
+    "sky130_fd_sc_hd__a21boi_0",
+    "sky130_fd_sc_hd__a21boi_2",
+    "sky130_fd_sc_hd__a21oi_2",
+    "sky130_fd_sc_hd__a31o_4",
+    "sky130_fd_sc_hd__and2_0",
+    "sky130_fd_sc_hd__buf_16",
+    "sky130_fd_sc_hd__clkdlybuf4s*",
+    "sky130_fd_sc_hd__clkdlybuf4s15_1",
+    "sky130_fd_sc_hd__clkdlybuf4s18_1",
+    "sky130_fd_sc_hd__fa_4",
+    "sky130_fd_sc_hd__lpflow_*",
+    "sky130_fd_sc_hd__lpflow_bleeder_1",
+    "sky130_fd_sc_hd__lpflow_clkbufkapwr_1",
+    "sky130_fd_sc_hd__lpflow_clkbufkapwr_16",
+    "sky130_fd_sc_hd__lpflow_clkbufkapwr_2",
+    "sky130_fd_sc_hd__lpflow_clkbufkapwr_4",
+    "sky130_fd_sc_hd__lpflow_clkbufkapwr_8",
+    "sky130_fd_sc_hd__lpflow_clkinvkapwr_1",
+    "sky130_fd_sc_hd__lpflow_clkinvkapwr_16",
+    "sky130_fd_sc_hd__lpflow_clkinvkapwr_2",
+    "sky130_fd_sc_hd__lpflow_clkinvkapwr_4",
+    "sky130_fd_sc_hd__lpflow_clkinvkapwr_8",
+    "sky130_fd_sc_hd__lpflow_decapkapwr_12",
+    "sky130_fd_sc_hd__lpflow_decapkapwr_3",
+    "sky130_fd_sc_hd__lpflow_decapkapwr_4",
+    "sky130_fd_sc_hd__lpflow_decapkapwr_6",
+    "sky130_fd_sc_hd__lpflow_decapkapwr_8",
+    "sky130_fd_sc_hd__lpflow_inputiso0n_1",
+    "sky130_fd_sc_hd__lpflow_inputiso0p_1",
+    "sky130_fd_sc_hd__lpflow_inputiso1n_1",
+    "sky130_fd_sc_hd__lpflow_inputiso1p_1",
+    "sky130_fd_sc_hd__lpflow_inputisolatch_1",
+    "sky130_fd_sc_hd__lpflow_isobufsrc_1",
+    "sky130_fd_sc_hd__lpflow_isobufsrc_16",
+    "sky130_fd_sc_hd__lpflow_isobufsrc_2",
+    "sky130_fd_sc_hd__lpflow_isobufsrc_4",
+    "sky130_fd_sc_hd__lpflow_isobufsrc_8",
+    "sky130_fd_sc_hd__lpflow_isobufsrckapwr_16",
+    "sky130_fd_sc_hd__lpflow_lsbuf_lh_hl_isowell_tap_1",
+    "sky130_fd_sc_hd__lpflow_lsbuf_lh_hl_isowell_tap_2",
+    "sky130_fd_sc_hd__lpflow_lsbuf_lh_hl_isowell_tap_4",
+    "sky130_fd_sc_hd__lpflow_lsbuf_lh_isowell_4",
+    "sky130_fd_sc_hd__lpflow_lsbuf_lh_isowell_tap_1",
+    "sky130_fd_sc_hd__lpflow_lsbuf_lh_isowell_tap_2",
+    "sky130_fd_sc_hd__lpflow_lsbuf_lh_isowell_tap_4",
+    "sky130_fd_sc_hd__mux4_4",
+    "sky130_fd_sc_hd__o211a_4",
+    "sky130_fd_sc_hd__o211ai_4",
+    "sky130_fd_sc_hd__o21ai_0",
+    "sky130_fd_sc_hd__o311ai_0",
+    "sky130_fd_sc_hd__or2_0",
+    "sky130_fd_sc_hd__probe_p_*",
+    "sky130_fd_sc_hd__probe_p_8",
+    "sky130_fd_sc_hd__probec_p_*",
+    "sky130_fd_sc_hd__probec_p_8",
+    "sky130_fd_sc_hd__xnor3_1",
+    "sky130_fd_sc_hd__xnor3_2",
+    "sky130_fd_sc_hd__xnor3_4",
+    "sky130_fd_sc_hd__xor3_1",
+    "sky130_fd_sc_hd__xor3_2",
+    "sky130_fd_sc_hd__xor3_4"
+  ]
+}
