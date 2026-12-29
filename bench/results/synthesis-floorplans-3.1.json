@@ -1,0 +1,1415 @@
+{
+  "source_sha256": "9988398cb5eb79a8e2f4862de6434b04f305a6dffbefa0aa8d7860904647f6cc",
+  "judge_sha256": "7934aa90c576f206e91565f858798ecac88dc6926919ab45accee7313dfcb699",
+  "pdk": "8afc8346a57fe1ab7934ba5a6056ea8b43078e71",
+  "corner": "ss_100C_1v60",
+  "openroad": "26.4.post5",
+  "floorplans": {
+    "gcd8": {
+      "reference": {
+        "core_side_um": 68,
+        "density": 0.6
+      },
+      "plus5": {
+        "core_side_um": 68,
+        "density": 0.65
+      },
+      "plus10": {
+        "core_side_um": 68,
+        "density": 0.7
+      },
+      "smaller": {
+        "core_side_um": 64.6,
+        "density": 0.7
+      },
+      "larger": {
+        "core_side_um": 71.4,
+        "density": 0.7
+      }
+    },
+    "aes": {
+      "reference": {
+        "core_side_um": 452,
+        "density": 0.7
+      },
+      "plus5": {
+        "core_side_um": 452,
+        "density": 0.75
+      },
+      "plus10": {
+        "core_side_um": 452,
+        "density": 0.8
+      },
+      "smaller": {
+        "core_side_um": 429.4,
+        "density": 0.8
+      },
+      "larger": {
+        "core_side_um": 474.6,
+        "density": 0.8
+      }
+    },
+    "zx16_core_ahb": {
+      "reference": {
+        "core_side_um": 215,
+        "density": 0.7
+      },
+      "plus5": {
+        "core_side_um": 215,
+        "density": 0.75
+      },
+      "plus10": {
+        "core_side_um": 215,
+        "density": 0.8
+      },
+      "smaller": {
+        "core_side_um": 204.25,
+        "density": 0.8
+      },
+      "larger": {
+        "core_side_um": 225.75,
+        "density": 0.8
+      }
+    },
+    "mul32_mac": {
+      "reference": {
+        "core_side_um": 372,
+        "density": 0.7
+      },
+      "plus5": {
+        "core_side_um": 372,
+        "density": 0.75
+      },
+      "plus10": {
+        "core_side_um": 372,
+        "density": 0.8
+      },
+      "smaller": {
+        "core_side_um": 353.4,
+        "density": 0.8
+      },
+      "larger": {
+        "core_side_um": 390.6,
+        "density": 0.8
+      }
+    }
+  },
+  "results": [
+    {
+      "design": "gcd8",
+      "recipe": "classic-baseline",
+      "netlist": "32d93c4950d7517af638134eaa6beee24158eacf718b9e73ce0cba50f97dfb4b",
+      "placements": {
+        "reference": {
+          "period_ns": 10.0,
+          "cells": 126,
+          "area_um2": 1740.419,
+          "setup_slack_ns": 3.03715,
+          "tns_ns": 0.0,
+          "target_density": 0.6
+        },
+        "plus5": {
+          "period_ns": 10.0,
+          "cells": 126,
+          "area_um2": 1740.419,
+          "setup_slack_ns": 3.05104,
+          "tns_ns": 0.0,
+          "target_density": 0.65
+        },
+        "plus10": {
+          "period_ns": 10.0,
+          "cells": 126,
+          "area_um2": 1740.419,
+          "setup_slack_ns": 3.06415,
+          "tns_ns": 0.0,
+          "target_density": 0.7
+        },
+        "smaller": {
+          "period_ns": 10.0,
+          "cells": 126,
+          "area_um2": 1740.419,
+          "setup_slack_ns": 3.0661,
+          "tns_ns": 0.0,
+          "target_density": 0.7
+        },
+        "larger": {
+          "period_ns": 10.0,
+          "cells": 126,
+          "area_um2": 1740.419,
+          "setup_slack_ns": 3.06728,
+          "tns_ns": 0.0,
+          "target_density": 0.7
+        }
+      }
+    },
+    {
+      "design": "gcd8",
+      "recipe": "classic-current",
+      "netlist": "63e4f30182f8d776c25101491d91c3d108bf922fecb0eaabd9c212bedfe064a3",
+      "placements": {
+        "reference": {
+          "period_ns": 10.0,
+          "cells": 184,
+          "area_um2": 2178.339,
+          "setup_slack_ns": 4.93487,
+          "tns_ns": 0.0,
+          "target_density": 0.6
+        },
+        "plus5": {
+          "period_ns": 10.0,
+          "cells": 184,
+          "area_um2": 2178.339,
+          "setup_slack_ns": 4.93679,
+          "tns_ns": 0.0,
+          "target_density": 0.65
+        },
+        "plus10": {
+          "period_ns": 10.0,
+          "cells": 184,
+          "area_um2": 2178.339,
+          "setup_slack_ns": 4.93492,
+          "tns_ns": 0.0,
+          "target_density": 0.7
+        },
+        "smaller": {
+          "period_ns": 10.0,
+          "cells": 184,
+          "area_um2": 2178.339,
+          "setup_slack_ns": 4.92533,
+          "tns_ns": 0.0,
+          "target_density": 0.7
+        },
+        "larger": {
+          "period_ns": 10.0,
+          "cells": 184,
+          "area_um2": 2178.339,
+          "setup_slack_ns": 4.91051,
+          "tns_ns": 0.0,
+          "target_density": 0.7
+        }
+      }
+    },
+    {
+      "design": "gcd8",
+      "recipe": "classic-slow",
+      "netlist": "c56ebfab2d031355f50b7f15689f70ce7cff394c3ef30c8743513579359854ac",
+      "placements": {
+        "reference": {
+          "period_ns": 10.0,
+          "cells": 184,
+          "area_um2": 2264.672,
+          "setup_slack_ns": 5.10639,
+          "tns_ns": 0.0,
+          "target_density": 0.6
+        },
+        "plus5": {
+          "period_ns": 10.0,
+          "cells": 184,
+          "area_um2": 2264.672,
+          "setup_slack_ns": 5.11184,
+          "tns_ns": 0.0,
+          "target_density": 0.65
+        },
+        "plus10": {
+          "period_ns": 10.0,
+          "cells": 184,
+          "area_um2": 2264.672,
+          "setup_slack_ns": 5.11732,
+          "tns_ns": 0.0,
+          "target_density": 0.7
+        },
+        "smaller": {
+          "period_ns": 10.0,
+          "cells": 184,
+          "area_um2": 2264.672,
+          "setup_slack_ns": 5.12343,
+          "tns_ns": 0.0,
+          "target_density": 0.7
+        },
+        "larger": {
+          "period_ns": 10.0,
+          "cells": 184,
+          "area_um2": 2264.672,
+          "setup_slack_ns": 5.11909,
+          "tns_ns": 0.0,
+          "target_density": 0.7
+        }
+      }
+    },
+    {
+      "design": "gcd8",
+      "recipe": "classic-best",
+      "netlist": "b601f6c6886a7581e8bc9b150b1e27b2ba8009ea54c131577d2e578849c417ad",
+      "placements": {
+        "reference": {
+          "period_ns": 10.0,
+          "cells": 194,
+          "area_um2": 2103.267,
+          "setup_slack_ns": 5.42507,
+          "tns_ns": 0.0,
+          "target_density": 0.6
+        },
+        "plus5": {
+          "period_ns": 10.0,
+          "cells": 194,
+          "area_um2": 2103.267,
+          "setup_slack_ns": 5.42834,
+          "tns_ns": 0.0,
+          "target_density": 0.65
+        },
+        "plus10": {
+          "period_ns": 10.0,
+          "cells": 194,
+          "area_um2": 2103.267,
+          "setup_slack_ns": 5.44207,
+          "tns_ns": 0.0,
+          "target_density": 0.7
+        },
+        "smaller": {
+          "period_ns": 10.0,
+          "cells": 194,
+          "area_um2": 2103.267,
+          "setup_slack_ns": 5.4786,
+          "tns_ns": 0.0,
+          "target_density": 0.7
+        },
+        "larger": {
+          "period_ns": 10.0,
+          "cells": 194,
+          "area_um2": 2103.267,
+          "setup_slack_ns": 5.41818,
+          "tns_ns": 0.0,
+          "target_density": 0.7
+        }
+      }
+    },
+    {
+      "design": "gcd8",
+      "recipe": "classic-no-tree",
+      "netlist": "63e4f30182f8d776c25101491d91c3d108bf922fecb0eaabd9c212bedfe064a3",
+      "placements": {
+        "reference": {
+          "period_ns": 10.0,
+          "cells": 184,
+          "area_um2": 2178.339,
+          "setup_slack_ns": 4.93487,
+          "tns_ns": 0.0,
+          "target_density": 0.6
+        },
+        "plus5": {
+          "period_ns": 10.0,
+          "cells": 184,
+          "area_um2": 2178.339,
+          "setup_slack_ns": 4.93679,
+          "tns_ns": 0.0,
+          "target_density": 0.65
+        },
+        "plus10": {
+          "period_ns": 10.0,
+          "cells": 184,
+          "area_um2": 2178.339,
+          "setup_slack_ns": 4.93492,
+          "tns_ns": 0.0,
+          "target_density": 0.7
+        },
+        "smaller": {
+          "period_ns": 10.0,
+          "cells": 184,
+          "area_um2": 2178.339,
+          "setup_slack_ns": 4.92533,
+          "tns_ns": 0.0,
+          "target_density": 0.7
+        },
+        "larger": {
+          "period_ns": 10.0,
+          "cells": 184,
+          "area_um2": 2178.339,
+          "setup_slack_ns": 4.91051,
+          "tns_ns": 0.0,
+          "target_density": 0.7
+        }
+      }
+    },
+    {
+      "design": "gcd8",
+      "recipe": "classic-no-booth",
+      "netlist": "63e4f30182f8d776c25101491d91c3d108bf922fecb0eaabd9c212bedfe064a3",
+      "placements": {
+        "reference": {
+          "period_ns": 10.0,
+          "cells": 184,
+          "area_um2": 2178.339,
+          "setup_slack_ns": 4.93487,
+          "tns_ns": 0.0,
+          "target_density": 0.6
+        },
+        "plus5": {
+          "period_ns": 10.0,
+          "cells": 184,
+          "area_um2": 2178.339,
+          "setup_slack_ns": 4.93679,
+          "tns_ns": 0.0,
+          "target_density": 0.65
+        },
+        "plus10": {
+          "period_ns": 10.0,
+          "cells": 184,
+          "area_um2": 2178.339,
+          "setup_slack_ns": 4.93492,
+          "tns_ns": 0.0,
+          "target_density": 0.7
+        },
+        "smaller": {
+          "period_ns": 10.0,
+          "cells": 184,
+          "area_um2": 2178.339,
+          "setup_slack_ns": 4.92533,
+          "tns_ns": 0.0,
+          "target_density": 0.7
+        },
+        "larger": {
+          "period_ns": 10.0,
+          "cells": 184,
+          "area_um2": 2178.339,
+          "setup_slack_ns": 4.91051,
+          "tns_ns": 0.0,
+          "target_density": 0.7
+        }
+      }
+    },
+    {
+      "design": "gcd8",
+      "recipe": "sipath",
+      "netlist": "70836bfd9186724771547dd91290b3e56b1edc8950859dd0366b6885e587d116",
+      "placements": {
+        "reference": {
+          "period_ns": 10.0,
+          "cells": 177,
+          "area_um2": 1435.126,
+          "setup_slack_ns": 4.22539,
+          "tns_ns": 0.0,
+          "target_density": 0.6
+        },
+        "plus5": {
+          "period_ns": 10.0,
+          "cells": 177,
+          "area_um2": 1435.126,
+          "setup_slack_ns": 4.20925,
+          "tns_ns": 0.0,
+          "target_density": 0.65
+        },
+        "plus10": {
+          "period_ns": 10.0,
+          "cells": 177,
+          "area_um2": 1435.126,
+          "setup_slack_ns": 4.2805,
+          "tns_ns": 0.0,
+          "target_density": 0.7
+        },
+        "smaller": {
+          "period_ns": 10.0,
+          "cells": 177,
+          "area_um2": 1435.126,
+          "setup_slack_ns": 4.29782,
+          "tns_ns": 0.0,
+          "target_density": 0.7
+        },
+        "larger": {
+          "period_ns": 10.0,
+          "cells": 177,
+          "area_um2": 1435.126,
+          "setup_slack_ns": 4.31213,
+          "tns_ns": 0.0,
+          "target_density": 0.7
+        }
+      }
+    },
+    {
+      "design": "aes",
+      "recipe": "classic-baseline",
+      "netlist": "12e1bd158176f7e033b4294645cc0d4711e57cd589b543892056731402e1f199",
+      "placements": {
+        "reference": {
+          "period_ns": 3.6,
+          "cells": 8614,
+          "area_um2": 90145.207,
+          "setup_slack_ns": -8.96005,
+          "tns_ns": -1278.95161,
+          "target_density": 0.7
+        },
+        "plus5": {
+          "period_ns": 3.6,
+          "cells": 8614,
+          "area_um2": 90145.207,
+          "setup_slack_ns": -8.83019,
+          "tns_ns": -1275.25417,
+          "target_density": 0.75
+        },
+        "plus10": {
+          "period_ns": 3.6,
+          "cells": 8614,
+          "area_um2": 90145.207,
+          "setup_slack_ns": -8.79482,
+          "tns_ns": -1263.71416,
+          "target_density": 0.8
+        },
+        "smaller": {
+          "period_ns": 3.6,
+          "cells": 8614,
+          "area_um2": 90145.207,
+          "setup_slack_ns": -8.84585,
+          "tns_ns": -1266.04463,
+          "target_density": 0.8
+        },
+        "larger": {
+          "period_ns": 3.6,
+          "cells": 8614,
+          "area_um2": 90145.207,
+          "setup_slack_ns": -8.8055,
+          "tns_ns": -1247.85769,
+          "target_density": 0.8
+        }
+      }
+    },
+    {
+      "design": "aes",
+      "recipe": "classic-current",
+      "netlist": "ff0bdababb42d6acf535d13c9e5d15a372174e90f4ff388faa2da64140d63241",
+      "placements": {
+        "reference": {
+          "period_ns": 3.6,
+          "cells": 13164,
+          "area_um2": 122239.74,
+          "setup_slack_ns": -5.15964,
+          "tns_ns": -1362.80986,
+          "target_density": 0.7
+        },
+        "plus5": {
+          "period_ns": 3.6,
+          "cells": 13164,
+          "area_um2": 122239.74,
+          "setup_slack_ns": -5.18074,
+          "tns_ns": -1352.1798,
+          "target_density": 0.75
+        },
+        "plus10": {
+          "period_ns": 3.6,
+          "cells": 13164,
+          "area_um2": 122239.74,
+          "setup_slack_ns": -5.27267,
+          "tns_ns": -1356.81584,
+          "target_density": 0.8
+        },
+        "smaller": {
+          "period_ns": 3.6,
+          "cells": 13164,
+          "area_um2": 122239.74,
+          "setup_slack_ns": -5.19832,
+          "tns_ns": -1324.51059,
+          "target_density": 0.8
+        },
+        "larger": {
+          "period_ns": 3.6,
+          "cells": 13164,
+          "area_um2": 122239.74,
+          "setup_slack_ns": -5.33554,
+          "tns_ns": -1342.25597,
+          "target_density": 0.8
+        }
+      }
+    },
+    {
+      "design": "aes",
+      "recipe": "classic-slow",
+      "netlist": "1248ed75f7187ec1fc5c8771f4872cadb8321d3a5a6020bc193053cb7e547700",
+      "placements": {
+        "reference": {
+          "period_ns": 3.6,
+          "cells": 13163,
+          "area_um2": 122367.354,
+          "setup_slack_ns": -5.25333,
+          "tns_ns": -1448.88467,
+          "target_density": 0.7
+        },
+        "plus5": {
+          "period_ns": 3.6,
+          "cells": 13163,
+          "area_um2": 122367.354,
+          "setup_slack_ns": -5.21577,
+          "tns_ns": -1409.11429,
+          "target_density": 0.75
+        },
+        "plus10": {
+          "period_ns": 3.6,
+          "cells": 13163,
+          "area_um2": 122367.354,
+          "setup_slack_ns": -5.15148,
+          "tns_ns": -1392.62037,
+          "target_density": 0.8
+        },
+        "smaller": {
+          "period_ns": 3.6,
+          "cells": 13163,
+          "area_um2": 122367.354,
+          "setup_slack_ns": -5.02581,
+          "tns_ns": -1364.68786,
+          "target_density": 0.8
+        },
+        "larger": {
+          "period_ns": 3.6,
+          "cells": 13163,
+          "area_um2": 122367.354,
+          "setup_slack_ns": -5.3562,
+          "tns_ns": -1403.20121,
+          "target_density": 0.8
+        }
+      }
+    },
+    {
+      "design": "aes",
+      "recipe": "classic-best",
+      "netlist": "f8e4862baa8d876a8c46b01f0e0c7ec149b3bf604e92eaf2e94d37347a680863",
+      "placements": {
+        "reference": {
+          "period_ns": 3.6,
+          "cells": 14971,
+          "area_um2": 123089.308,
+          "setup_slack_ns": -2.92782,
+          "tns_ns": -830.84651,
+          "target_density": 0.7
+        },
+        "plus5": {
+          "period_ns": 3.6,
+          "cells": 14971,
+          "area_um2": 123089.308,
+          "setup_slack_ns": -2.79561,
+          "tns_ns": -813.97976,
+          "target_density": 0.75
+        },
+        "plus10": {
+          "period_ns": 3.6,
+          "cells": 14971,
+          "area_um2": 123089.308,
+          "setup_slack_ns": -2.78509,
+          "tns_ns": -811.34444,
+          "target_density": 0.8
+        },
+        "smaller": {
+          "period_ns": 3.6,
+          "cells": 14971,
+          "area_um2": 123089.308,
+          "setup_slack_ns": -2.71121,
+          "tns_ns": -794.5691,
+          "target_density": 0.8
+        },
+        "larger": {
+          "period_ns": 3.6,
+          "cells": 14971,
+          "area_um2": 123089.308,
+          "setup_slack_ns": -2.90738,
+          "tns_ns": -814.38983,
+          "target_density": 0.8
+        }
+      }
+    },
+    {
+      "design": "aes",
+      "recipe": "classic-no-tree",
+      "netlist": "ff0bdababb42d6acf535d13c9e5d15a372174e90f4ff388faa2da64140d63241",
+      "placements": {
+        "reference": {
+          "period_ns": 3.6,
+          "cells": 13164,
+          "area_um2": 122239.74,
+          "setup_slack_ns": -5.15964,
+          "tns_ns": -1362.80986,
+          "target_density": 0.7
+        },
+        "plus5": {
+          "period_ns": 3.6,
+          "cells": 13164,
+          "area_um2": 122239.74,
+          "setup_slack_ns": -5.18074,
+          "tns_ns": -1352.1798,
+          "target_density": 0.75
+        },
+        "plus10": {
+          "period_ns": 3.6,
+          "cells": 13164,
+          "area_um2": 122239.74,
+          "setup_slack_ns": -5.27267,
+          "tns_ns": -1356.81584,
+          "target_density": 0.8
+        },
+        "smaller": {
+          "period_ns": 3.6,
+          "cells": 13164,
+          "area_um2": 122239.74,
+          "setup_slack_ns": -5.19832,
+          "tns_ns": -1324.51059,
+          "target_density": 0.8
+        },
+        "larger": {
+          "period_ns": 3.6,
+          "cells": 13164,
+          "area_um2": 122239.74,
+          "setup_slack_ns": -5.33554,
+          "tns_ns": -1342.25597,
+          "target_density": 0.8
+        }
+      }
+    },
+    {
+      "design": "aes",
+      "recipe": "classic-no-booth",
+      "netlist": "ff0bdababb42d6acf535d13c9e5d15a372174e90f4ff388faa2da64140d63241",
+      "placements": {
+        "reference": {
+          "period_ns": 3.6,
+          "cells": 13164,
+          "area_um2": 122239.74,
+          "setup_slack_ns": -5.15964,
+          "tns_ns": -1362.80986,
+          "target_density": 0.7
+        },
+        "plus5": {
+          "period_ns": 3.6,
+          "cells": 13164,
+          "area_um2": 122239.74,
+          "setup_slack_ns": -5.18074,
+          "tns_ns": -1352.1798,
+          "target_density": 0.75
+        },
+        "plus10": {
+          "period_ns": 3.6,
+          "cells": 13164,
+          "area_um2": 122239.74,
+          "setup_slack_ns": -5.27267,
+          "tns_ns": -1356.81584,
+          "target_density": 0.8
+        },
+        "smaller": {
+          "period_ns": 3.6,
+          "cells": 13164,
+          "area_um2": 122239.74,
+          "setup_slack_ns": -5.19832,
+          "tns_ns": -1324.51059,
+          "target_density": 0.8
+        },
+        "larger": {
+          "period_ns": 3.6,
+          "cells": 13164,
+          "area_um2": 122239.74,
+          "setup_slack_ns": -5.33554,
+          "tns_ns": -1342.25597,
+          "target_density": 0.8
+        }
+      }
+    },
+    {
+      "design": "aes",
+      "recipe": "sipath",
+      "netlist": "c20ace72ca6fc60a6ebd90a0bc197618c79e17f5b261e96cc5c03c54dcd9d86e",
+      "placements": {
+        "reference": {
+          "period_ns": 3.6,
+          "cells": 13454,
+          "area_um2": 81107.785,
+          "setup_slack_ns": -2.9722,
+          "tns_ns": -407.89849,
+          "target_density": 0.7
+        },
+        "plus5": {
+          "period_ns": 3.6,
+          "cells": 13454,
+          "area_um2": 81107.785,
+          "setup_slack_ns": -2.92033,
+          "tns_ns": -411.23716,
+          "target_density": 0.75
+        },
+        "plus10": {
+          "period_ns": 3.6,
+          "cells": 13454,
+          "area_um2": 81107.785,
+          "setup_slack_ns": -2.65174,
+          "tns_ns": -385.5247,
+          "target_density": 0.8
+        },
+        "smaller": {
+          "period_ns": 3.6,
+          "cells": 13454,
+          "area_um2": 81107.785,
+          "setup_slack_ns": -2.68806,
+          "tns_ns": -404.74528,
+          "target_density": 0.8
+        },
+        "larger": {
+          "period_ns": 3.6,
+          "cells": 13454,
+          "area_um2": 81107.785,
+          "setup_slack_ns": -2.7767,
+          "tns_ns": -393.77367,
+          "target_density": 0.8
+        }
+      }
+    },
+    {
+      "design": "zx16_core_ahb",
+      "recipe": "classic-baseline",
+      "netlist": "c410548ee4595db3c1522f6866783446bd7b621bd6d59a71c4db7371d8b1a6d7",
+      "placements": {
+        "reference": {
+          "period_ns": 10.0,
+          "cells": 2023,
+          "area_um2": 22345.18,
+          "setup_slack_ns": -10.31161,
+          "tns_ns": -1134.07569,
+          "target_density": 0.7
+        },
+        "plus5": {
+          "period_ns": 10.0,
+          "cells": 2023,
+          "area_um2": 22345.18,
+          "setup_slack_ns": -10.22612,
+          "tns_ns": -1122.10947,
+          "target_density": 0.75
+        },
+        "plus10": {
+          "period_ns": 10.0,
+          "cells": 2023,
+          "area_um2": 22345.18,
+          "setup_slack_ns": -10.05183,
+          "tns_ns": -1099.50671,
+          "target_density": 0.8
+        },
+        "smaller": {
+          "period_ns": 10.0,
+          "cells": 2023,
+          "area_um2": 22345.18,
+          "setup_slack_ns": -10.10842,
+          "tns_ns": -1111.60174,
+          "target_density": 0.8
+        },
+        "larger": {
+          "period_ns": 10.0,
+          "cells": 2023,
+          "area_um2": 22345.18,
+          "setup_slack_ns": -10.10531,
+          "tns_ns": -1098.55458,
+          "target_density": 0.8
+        }
+      }
+    },
+    {
+      "design": "zx16_core_ahb",
+      "recipe": "classic-current",
+      "netlist": "61ae5c308424c8a7664aa5cdd9d1e0aab82a8ec532fd1323cffe131e0007275e",
+      "placements": {
+        "reference": {
+          "period_ns": 10.0,
+          "cells": 2658,
+          "area_um2": 27415.043,
+          "setup_slack_ns": -2.8371,
+          "tns_ns": -398.14277,
+          "target_density": 0.7
+        },
+        "plus5": {
+          "period_ns": 10.0,
+          "cells": 2658,
+          "area_um2": 27415.043,
+          "setup_slack_ns": -2.84803,
+          "tns_ns": -393.06057,
+          "target_density": 0.75
+        },
+        "plus10": {
+          "period_ns": 10.0,
+          "cells": 2658,
+          "area_um2": 27415.043,
+          "setup_slack_ns": -2.78429,
+          "tns_ns": -387.97274,
+          "target_density": 0.8
+        },
+        "smaller": {
+          "period_ns": 10.0,
+          "cells": 2658,
+          "area_um2": 27415.043,
+          "setup_slack_ns": -2.70677,
+          "tns_ns": -372.54456,
+          "target_density": 0.8
+        },
+        "larger": {
+          "period_ns": 10.0,
+          "cells": 2658,
+          "area_um2": 27415.043,
+          "setup_slack_ns": -2.78908,
+          "tns_ns": -382.41602,
+          "target_density": 0.8
+        }
+      }
+    },
+    {
+      "design": "zx16_core_ahb",
+      "recipe": "classic-slow",
+      "netlist": "0482b78ea680c173a10d8de0b3af23f6be9a205771cef80c05946ea8c18db61f",
+      "placements": {
+        "reference": {
+          "period_ns": 10.0,
+          "cells": 2658,
+          "area_um2": 27608.98,
+          "setup_slack_ns": -2.72287,
+          "tns_ns": -399.07867,
+          "target_density": 0.7
+        },
+        "plus5": {
+          "period_ns": 10.0,
+          "cells": 2658,
+          "area_um2": 27608.98,
+          "setup_slack_ns": -2.71021,
+          "tns_ns": -390.5095,
+          "target_density": 0.75
+        },
+        "plus10": {
+          "period_ns": 10.0,
+          "cells": 2658,
+          "area_um2": 27608.98,
+          "setup_slack_ns": -2.66501,
+          "tns_ns": -386.62763,
+          "target_density": 0.8
+        },
+        "smaller": {
+          "period_ns": 10.0,
+          "cells": 2658,
+          "area_um2": 27608.98,
+          "setup_slack_ns": -2.63181,
+          "tns_ns": -394.92285,
+          "target_density": 0.8
+        },
+        "larger": {
+          "period_ns": 10.0,
+          "cells": 2658,
+          "area_um2": 27608.98,
+          "setup_slack_ns": -2.72821,
+          "tns_ns": -386.54757,
+          "target_density": 0.8
+        }
+      }
+    },
+    {
+      "design": "zx16_core_ahb",
+      "recipe": "classic-best",
+      "netlist": "6979107881b388146a18086e494774460e290a4acb248af3d2ee4a8985f2e972",
+      "placements": {
+        "reference": {
+          "period_ns": 10.0,
+          "cells": 3163,
+          "area_um2": 27049.692,
+          "setup_slack_ns": -1.36075,
+          "tns_ns": -138.47195,
+          "target_density": 0.7
+        },
+        "plus5": {
+          "period_ns": 10.0,
+          "cells": 3163,
+          "area_um2": 27049.692,
+          "setup_slack_ns": -1.25273,
+          "tns_ns": -123.06264,
+          "target_density": 0.75
+        },
+        "plus10": {
+          "period_ns": 10.0,
+          "cells": 3163,
+          "area_um2": 27049.692,
+          "setup_slack_ns": -1.22064,
+          "tns_ns": -116.64581,
+          "target_density": 0.8
+        },
+        "smaller": {
+          "period_ns": 10.0,
+          "cells": 3163,
+          "area_um2": 27049.692,
+          "setup_slack_ns": -1.15515,
+          "tns_ns": -121.15548,
+          "target_density": 0.8
+        },
+        "larger": {
+          "period_ns": 10.0,
+          "cells": 3163,
+          "area_um2": 27049.692,
+          "setup_slack_ns": -1.19662,
+          "tns_ns": -122.54444,
+          "target_density": 0.8
+        }
+      }
+    },
+    {
+      "design": "zx16_core_ahb",
+      "recipe": "classic-no-tree",
+      "netlist": "61ae5c308424c8a7664aa5cdd9d1e0aab82a8ec532fd1323cffe131e0007275e",
+      "placements": {
+        "reference": {
+          "period_ns": 10.0,
+          "cells": 2658,
+          "area_um2": 27415.043,
+          "setup_slack_ns": -2.8371,
+          "tns_ns": -398.14277,
+          "target_density": 0.7
+        },
+        "plus5": {
+          "period_ns": 10.0,
+          "cells": 2658,
+          "area_um2": 27415.043,
+          "setup_slack_ns": -2.84803,
+          "tns_ns": -393.06057,
+          "target_density": 0.75
+        },
+        "plus10": {
+          "period_ns": 10.0,
+          "cells": 2658,
+          "area_um2": 27415.043,
+          "setup_slack_ns": -2.78429,
+          "tns_ns": -387.97274,
+          "target_density": 0.8
+        },
+        "smaller": {
+          "period_ns": 10.0,
+          "cells": 2658,
+          "area_um2": 27415.043,
+          "setup_slack_ns": -2.70677,
+          "tns_ns": -372.54456,
+          "target_density": 0.8
+        },
+        "larger": {
+          "period_ns": 10.0,
+          "cells": 2658,
+          "area_um2": 27415.043,
+          "setup_slack_ns": -2.78908,
+          "tns_ns": -382.41602,
+          "target_density": 0.8
+        }
+      }
+    },
+    {
+      "design": "zx16_core_ahb",
+      "recipe": "classic-no-booth",
+      "netlist": "61ae5c308424c8a7664aa5cdd9d1e0aab82a8ec532fd1323cffe131e0007275e",
+      "placements": {
+        "reference": {
+          "period_ns": 10.0,
+          "cells": 2658,
+          "area_um2": 27415.043,
+          "setup_slack_ns": -2.8371,
+          "tns_ns": -398.14277,
+          "target_density": 0.7
+        },
+        "plus5": {
+          "period_ns": 10.0,
+          "cells": 2658,
+          "area_um2": 27415.043,
+          "setup_slack_ns": -2.84803,
+          "tns_ns": -393.06057,
+          "target_density": 0.75
+        },
+        "plus10": {
+          "period_ns": 10.0,
+          "cells": 2658,
+          "area_um2": 27415.043,
+          "setup_slack_ns": -2.78429,
+          "tns_ns": -387.97274,
+          "target_density": 0.8
+        },
+        "smaller": {
+          "period_ns": 10.0,
+          "cells": 2658,
+          "area_um2": 27415.043,
+          "setup_slack_ns": -2.70677,
+          "tns_ns": -372.54456,
+          "target_density": 0.8
+        },
+        "larger": {
+          "period_ns": 10.0,
+          "cells": 2658,
+          "area_um2": 27415.043,
+          "setup_slack_ns": -2.78908,
+          "tns_ns": -382.41602,
+          "target_density": 0.8
+        }
+      }
+    },
+    {
+      "design": "zx16_core_ahb",
+      "recipe": "sipath",
+      "netlist": "0300c477391b1c2f8539dcd01ab34a0b35ba884cc14a3ac411eaf6dbc9499f32",
+      "placements": {
+        "reference": {
+          "period_ns": 10.0,
+          "cells": 3265,
+          "area_um2": 22945.757,
+          "setup_slack_ns": -0.36918,
+          "tns_ns": -14.42998,
+          "target_density": 0.7
+        },
+        "plus5": {
+          "period_ns": 10.0,
+          "cells": 3265,
+          "area_um2": 22945.757,
+          "setup_slack_ns": -0.39949,
+          "tns_ns": -11.02842,
+          "target_density": 0.75
+        },
+        "plus10": {
+          "period_ns": 10.0,
+          "cells": 3265,
+          "area_um2": 22945.757,
+          "setup_slack_ns": -0.28646,
+          "tns_ns": -6.86387,
+          "target_density": 0.8
+        },
+        "smaller": {
+          "period_ns": 10.0,
+          "cells": 3265,
+          "area_um2": 22945.757,
+          "setup_slack_ns": -0.28759,
+          "tns_ns": -10.82011,
+          "target_density": 0.8
+        },
+        "larger": {
+          "period_ns": 10.0,
+          "cells": 3265,
+          "area_um2": 22945.757,
+          "setup_slack_ns": -0.21027,
+          "tns_ns": -4.50249,
+          "target_density": 0.8
+        }
+      }
+    },
+    {
+      "design": "mul32_mac",
+      "recipe": "classic-baseline",
+      "netlist": "cdbc8168973c8a12b03a157c008de402125f8555d8733bfbb413ecad24597842",
+      "placements": {
+        "reference": {
+          "period_ns": 18.0,
+          "cells": 6201,
+          "area_um2": 56897.068,
+          "setup_slack_ns": -19.83966,
+          "tns_ns": -519.04188,
+          "target_density": 0.7
+        },
+        "plus5": {
+          "period_ns": 18.0,
+          "cells": 6201,
+          "area_um2": 56897.068,
+          "setup_slack_ns": -19.72494,
+          "tns_ns": -514.04625,
+          "target_density": 0.75
+        },
+        "plus10": {
+          "period_ns": 18.0,
+          "cells": 6201,
+          "area_um2": 56897.068,
+          "setup_slack_ns": -19.69293,
+          "tns_ns": -513.08076,
+          "target_density": 0.8
+        },
+        "smaller": {
+          "period_ns": 18.0,
+          "cells": 6201,
+          "area_um2": 56897.068,
+          "setup_slack_ns": -19.49768,
+          "tns_ns": -505.4663,
+          "target_density": 0.8
+        },
+        "larger": {
+          "period_ns": 18.0,
+          "cells": 6201,
+          "area_um2": 56897.068,
+          "setup_slack_ns": -19.53825,
+          "tns_ns": -505.30299,
+          "target_density": 0.8
+        }
+      }
+    },
+    {
+      "design": "mul32_mac",
+      "recipe": "classic-current",
+      "netlist": "30bdac7b74c118d3ac36ca7aa38107d956a417483b01302432ab6659708411f7",
+      "placements": {
+        "reference": {
+          "period_ns": 18.0,
+          "cells": 7615,
+          "area_um2": 74323.779,
+          "setup_slack_ns": -15.30749,
+          "tns_ns": -284.16682,
+          "target_density": 0.7
+        },
+        "plus5": {
+          "period_ns": 18.0,
+          "cells": 7615,
+          "area_um2": 74323.779,
+          "setup_slack_ns": -15.14273,
+          "tns_ns": -279.47758,
+          "target_density": 0.75
+        },
+        "plus10": {
+          "period_ns": 18.0,
+          "cells": 7615,
+          "area_um2": 74323.779,
+          "setup_slack_ns": -14.99349,
+          "tns_ns": -274.42605,
+          "target_density": 0.8
+        },
+        "smaller": {
+          "period_ns": 18.0,
+          "cells": 7615,
+          "area_um2": 74323.779,
+          "setup_slack_ns": -15.65766,
+          "tns_ns": -293.95677,
+          "target_density": 0.8
+        },
+        "larger": {
+          "period_ns": 18.0,
+          "cells": 7615,
+          "area_um2": 74323.779,
+          "setup_slack_ns": -15.54315,
+          "tns_ns": -290.67366,
+          "target_density": 0.8
+        }
+      }
+    },
+    {
+      "design": "mul32_mac",
+      "recipe": "classic-slow",
+      "netlist": "c6a93d455b59441fdc34b0deb60faadde01e9798a46c477d793347afa29306d8",
+      "placements": {
+        "reference": {
+          "period_ns": 18.0,
+          "cells": 7599,
+          "area_um2": 75302.218,
+          "setup_slack_ns": -13.97288,
+          "tns_ns": -233.72444,
+          "target_density": 0.7
+        },
+        "plus5": {
+          "period_ns": 18.0,
+          "cells": 7599,
+          "area_um2": 75302.218,
+          "setup_slack_ns": -13.95818,
+          "tns_ns": -232.08408,
+          "target_density": 0.75
+        },
+        "plus10": {
+          "period_ns": 18.0,
+          "cells": 7599,
+          "area_um2": 75302.218,
+          "setup_slack_ns": -13.90612,
+          "tns_ns": -229.77121,
+          "target_density": 0.8
+        },
+        "smaller": {
+          "period_ns": 18.0,
+          "cells": 7599,
+          "area_um2": 75302.218,
+          "setup_slack_ns": -13.74436,
+          "tns_ns": -225.7533,
+          "target_density": 0.8
+        },
+        "larger": {
+          "period_ns": 18.0,
+          "cells": 7599,
+          "area_um2": 75302.218,
+          "setup_slack_ns": -14.15877,
+          "tns_ns": -243.59952,
+          "target_density": 0.8
+        }
+      }
+    },
+    {
+      "design": "mul32_mac",
+      "recipe": "classic-best",
+      "netlist": "9825eff21dc663c73e5d8036d1133fed5fba31be77902d0ad5bfb233b67592d0",
+      "placements": {
+        "reference": {
+          "period_ns": 18.0,
+          "cells": 6356,
+          "area_um2": 55612.087,
+          "setup_slack_ns": -9.76842,
+          "tns_ns": -115.47978,
+          "target_density": 0.7
+        },
+        "plus5": {
+          "period_ns": 18.0,
+          "cells": 6356,
+          "area_um2": 55612.087,
+          "setup_slack_ns": -9.75481,
+          "tns_ns": -115.19091,
+          "target_density": 0.75
+        },
+        "plus10": {
+          "period_ns": 18.0,
+          "cells": 6356,
+          "area_um2": 55612.087,
+          "setup_slack_ns": -9.62263,
+          "tns_ns": -110.99013,
+          "target_density": 0.8
+        },
+        "smaller": {
+          "period_ns": 18.0,
+          "cells": 6356,
+          "area_um2": 55612.087,
+          "setup_slack_ns": -9.29754,
+          "tns_ns": -100.07445,
+          "target_density": 0.8
+        },
+        "larger": {
+          "period_ns": 18.0,
+          "cells": 6356,
+          "area_um2": 55612.087,
+          "setup_slack_ns": -9.23115,
+          "tns_ns": -99.32428,
+          "target_density": 0.8
+        }
+      }
+    },
+    {
+      "design": "mul32_mac",
+      "recipe": "classic-no-tree",
+      "netlist": "30bdac7b74c118d3ac36ca7aa38107d956a417483b01302432ab6659708411f7",
+      "placements": {
+        "reference": {
+          "period_ns": 18.0,
+          "cells": 7615,
+          "area_um2": 74323.779,
+          "setup_slack_ns": -15.30749,
+          "tns_ns": -284.16682,
+          "target_density": 0.7
+        },
+        "plus5": {
+          "period_ns": 18.0,
+          "cells": 7615,
+          "area_um2": 74323.779,
+          "setup_slack_ns": -15.14273,
+          "tns_ns": -279.47758,
+          "target_density": 0.75
+        },
+        "plus10": {
+          "period_ns": 18.0,
+          "cells": 7615,
+          "area_um2": 74323.779,
+          "setup_slack_ns": -14.99349,
+          "tns_ns": -274.42605,
+          "target_density": 0.8
+        },
+        "smaller": {
+          "period_ns": 18.0,
+          "cells": 7615,
+          "area_um2": 74323.779,
+          "setup_slack_ns": -15.65766,
+          "tns_ns": -293.95677,
+          "target_density": 0.8
+        },
+        "larger": {
+          "period_ns": 18.0,
+          "cells": 7615,
+          "area_um2": 74323.779,
+          "setup_slack_ns": -15.54315,
+          "tns_ns": -290.67366,
+          "target_density": 0.8
+        }
+      }
+    },
+    {
+      "design": "mul32_mac",
+      "recipe": "classic-no-booth",
+      "netlist": "6c33e711d830a044b5bb96ea4bafa9ad713a2b1a6a91822019303bad51679f22",
+      "placements": {
+        "reference": {
+          "period_ns": 18.0,
+          "cells": 8184,
+          "area_um2": 83147.242,
+          "setup_slack_ns": -11.37162,
+          "tns_ns": -191.89402,
+          "target_density": 0.7
+        },
+        "plus5": {
+          "period_ns": 18.0,
+          "cells": 8184,
+          "area_um2": 83147.242,
+          "setup_slack_ns": -11.0869,
+          "tns_ns": -188.37122,
+          "target_density": 0.75
+        },
+        "plus10": {
+          "period_ns": 18.0,
+          "cells": 8184,
+          "area_um2": 83147.242,
+          "setup_slack_ns": -10.86772,
+          "tns_ns": -177.50859,
+          "target_density": 0.8
+        },
+        "smaller": {
+          "period_ns": 18.0,
+          "cells": 8184,
+          "area_um2": 83147.242,
+          "setup_slack_ns": -10.91864,
+          "tns_ns": -181.72793,
+          "target_density": 0.8
+        },
+        "larger": {
+          "period_ns": 18.0,
+          "cells": 8184,
+          "area_um2": 83147.242,
+          "setup_slack_ns": -11.61372,
+          "tns_ns": -193.2681,
+          "target_density": 0.8
+        }
+      }
+    },
+    {
+      "design": "mul32_mac",
+      "recipe": "sipath",
+      "netlist": "ef1190dd8f3e344a0368b2eb4fc6d127855a307b453f32e07df1dbf6c6384974",
+      "placements": {
+        "reference": {
+          "period_ns": 18.0,
+          "cells": 13246,
+          "area_um2": 72353.146,
+          "setup_slack_ns": -2.23878,
+          "tns_ns": -2.23878,
+          "target_density": 0.7
+        },
+        "plus5": {
+          "period_ns": 18.0,
+          "cells": 13246,
+          "area_um2": 72353.146,
+          "setup_slack_ns": -2.29589,
+          "tns_ns": -2.29589,
+          "target_density": 0.75
+        },
+        "plus10": {
+          "period_ns": 18.0,
+          "cells": 13246,
+          "area_um2": 72353.146,
+          "setup_slack_ns": -2.19087,
+          "tns_ns": -2.19087,
+          "target_density": 0.8
+        },
+        "smaller": {
+          "period_ns": 18.0,
+          "cells": 13246,
+          "area_um2": 72353.146,
+          "setup_slack_ns": -1.96621,
+          "tns_ns": -1.96621,
+          "target_density": 0.8
+        },
+        "larger": {
+          "period_ns": 18.0,
+          "cells": 13246,
+          "area_um2": 72353.146,
+          "setup_slack_ns": -1.88072,
+          "tns_ns": -1.88072,
+          "target_density": 0.8
+        }
+      }
+    }
+  ]
+}
