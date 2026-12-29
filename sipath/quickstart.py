@@ -12,7 +12,7 @@ import sys
 import sysconfig
 from importlib.metadata import PackageNotFoundError, distribution
 
-from .toolchain import install_command, lock, pdk_status
+from .toolchain import install_command, lock, pdk_release
 
 VERSIONS = {"pyosys": "0.72", "lln-openroad": "26.4.post5"}
 EXAMPLE = Path(__file__).parent / "examples" / "rtl"
@@ -66,18 +66,28 @@ def tools():
 def technology(install):
     from .pdk import load, read_file
     variant = read_file(str(EXAMPLE.parent/"gcd8.yaml"))["pdk"]
-    family = next(k for k, v in lock()["pdks"].items() if variant in v["variants"])
-    root = Path(os.path.expanduser(os.environ.get("PDK_ROOT") or "~/.ciel"))
-    if not (root / variant).exists():
+    family, entry = next((k, v) for k, v in lock()["pdks"].items() if variant in v["variants"])
+    root = Path(os.environ.get("PDK_ROOT") or "~/.ciel").expanduser().absolute()
+    tree = root / variant
+    if not tree.exists():
         if not install:
             raise ValueError(f"{variant} is missing. Use --install-pdk to download the pinned release")
+        # Ciel enables *all* variants together, replacing existing symlinks.
+        for sibling in entry["variants"]:
+            if os.path.lexists(root / sibling):
+                raise ValueError(f"Refusing to replace {root / sibling}. Use a fresh PDK_ROOT")
         cmd = install_command(family, str(root))
         subprocess.run([sys.executable, "-m", "ciel", *cmd[1:]], check=True)
-    pdk = load(variant, pdk_root=str(root))
-    status = pdk_status(pdk)
-    if not status or not status["match"]:
+    if not tree.is_dir():
+        raise ValueError(f"Missing enabled {variant} tree in {root} after installation")
+    revision = pdk_release(str(tree), entry["variants"])
+    if revision != entry["version"]:
         raise ValueError(f"{variant} differs from the lock. Use a fresh PDK_ROOT or run sipath install-pdk")
-    return pdk, status["version"]
+    pdk = load(variant, pdk_root=str(root))
+    for view in (pdk.tech_lef, pdk.cell_lef[0], pdk.typical().liberty):
+        if not Path(view).is_file() or not Path(view).stat().st_size:
+            raise ValueError(f"Missing or empty {variant} view {view}. Check PDK_ROOT")
+    return pdk, revision
 
 
 def exercise(out, exe, pdk, release):
