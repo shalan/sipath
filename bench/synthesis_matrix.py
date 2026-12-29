@@ -1,0 +1,171 @@
+"""Compare mapped netlists with one independent SKY130 slow-corner judge.
+
+See bench/synth/README.md for the pinned environment. The legacy row replays
+the older *settings* in the same driver. It is not an older toolchain run.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+from importlib.metadata import version
+import json
+import math
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+import flow_compare as flows
+import synth_bench
+
+ROOT = Path(flows.ROOT)
+DESIGNS = ("gcd8", "aes", "zx16_core_ahb", "mul32_mac")
+LEGACY = dict(SYNTH_STRATEGY="AREA 0", SYNTH_ARITH_TREE=False, SYNTH_MUL_BOOTH=False)
+CURRENT = dict(SYNTH_STRATEGY="DELAY 4", SYNTH_ARITH_TREE=True, SYNTH_MUL_BOOTH=True)
+RECIPES = {"classic-baseline": LEGACY, "classic-current": CURRENT,
+           "classic-slow": {**CURRENT, "SYNTH_CORNER": "nom_ss_100C_1v60"},
+           # the best slack of the nine strategies on every design here, mapped at the slow corner as SiPath is
+           "classic-best": {**CURRENT, "SYNTH_STRATEGY": "AREA 3", "SYNTH_CORNER": "nom_ss_100C_1v60"},
+           "classic-no-tree": {**CURRENT, "SYNTH_ARITH_TREE": False},
+           "classic-no-booth": {**CURRENT, "SYNTH_MUL_BOOTH": False}, "sipath": {}}
+TOOLS = {"librelane": "3.1.0", "pyosys": "0.72", "lln-openroad": "26.4.post5"}
+SCL = "sky130_fd_sc_hd"
+LIB = f"lib/{SCL}__ss_100C_1v60.lib"
+JUDGE = """
+set root $::env(MATRIX_LIB)
+read_lef $root/techlef/sky130_fd_sc_hd__nom.tlef
+read_lef $root/lef/sky130_fd_sc_hd.lef
+read_liberty $root/lib/sky130_fd_sc_hd__ss_100C_1v60.lib
+read_verilog $::env(MATRIX_NETLIST)
+link_design $::env(MATRIX_TOP)
+read_sdc $::env(MATRIX_SDC)
+if {[llength [get_clocks $::env(MATRIX_CLOCK)]] != 1} { error "missing benchmark clock" }
+puts "MATRIX [get_property [get_clocks $::env(MATRIX_CLOCK)] period] [llength [[ord::get_db_block] getInsts]] [expr {1e12*[rsz::design_area]}] [sta::worst_slack -max] [sta::total_negative_slack -max]"
+"""
+
+
+def workload(name, out):
+    if name in ("gcd8", "aes"):
+        w = flows.load_workload(name)
+        w["sdc"] = flows.common_sdc(w, str(out))
+        return w
+    e = next(e for e in synth_bench.manifest() if e["name"] == name)
+    root = Path(synth_bench.BENCH)
+    if name == "zx16_core_ahb":
+        rev = subprocess.check_output(["git", "-C", root/"external/zx16", "rev-parse", "HEAD"], text=True)
+        if (rev.strip() != "64839e48ade02ac83e86b4ccadbfbd16e6900785" or
+                subprocess.check_output(["git", "-C", root/"external/zx16", "status", "--porcelain", "--", "rtl"])):
+            raise ValueError("fetch the pinned ZX16 revision")
+    return dict(name=name, top=e["top"], rtl=[str(root/f) for f in e["files"]], sdc=str(root/e["sdc"]),
+                clock_port=e["clock"], clock_period_ns=e["period_ps"]/1000)
+
+
+def run(cmd, folder, label, env=None):
+    with (folder/f"{label}.log").open("w") as log:
+        subprocess.run(cmd, cwd=folder, env=env, stdout=log, stderr=subprocess.STDOUT, check=True, timeout=900)
+
+
+def classic(w, recipe, folder, pdk, row):
+    conf = dict(DESIGN_NAME=w["top"], VERILOG_FILES=w["rtl"], CLOCK_PORT=w["clock_port"],
+                CLOCK_PERIOD=w["clock_period_ns"], PNR_SDC_FILE=w["sdc"], SIGNOFF_SDC_FILE=w["sdc"],
+                **RECIPES[recipe])
+    (folder/"config.json").write_text(json.dumps(conf, indent=2))
+    run([sys.executable, "-m", "librelane", "--manual-pdk", "--pdk-root", str(pdk), "--pdk", "sky130A",
+         "--scl", SCL, "--only", "Yosys.Synthesis", "--run-tag", "matrix", "config.json"], folder, "map")
+    result = folder/"runs/matrix"
+    resolved = json.loads((result/"resolved.json").read_text())
+    row["settings"] = {k: resolved[k] for k in (*CURRENT, "SYNTH_ABC_NEW", "SYNTH_ABC_USE_MFS")}
+    if any(resolved[k] != v for k, v in RECIPES[recipe].items()):
+        raise ValueError("effective synthesis options differ from requested options")
+    row["settings"]["map_corner"] = resolved["SYNTH_CORNER"] or resolved["DEFAULT_CORNER"]
+    row["scripts"] = {p.name: flows.sha256(p) for p in result.glob("*-yosys-synthesis/*.abc")}
+    return result/"final/nl"/(w["top"]+".nl.v")
+
+
+def sipath(w, folder, row):
+    from sipath import designfile
+    from sipath.config import Config
+    cfg = Config.load()
+    if cfg.runtime != "docker" or cfg.image != flows.tools_image(cfg.platform):
+        raise ValueError("use the qualified SiPath Docker image")
+    row["image"] = cfg.image
+    row["producer_tools"] = flows.tool_versions("sipath")
+    data = dict(name=w["name"], top=w["top"], sdc=w["sdc"], rtl=w["rtl"], mode="macro", pdk="sky130A", core_utilization=0.35)
+    d = designfile.design_from_dict(data, str(folder))
+    f = designfile.run(d, str(folder/"run"), flow_steps=[{"step": "synth", "variants": [{"equiv": "off"}]}])
+    a = f.steps["synth"].selected
+    from sipath.synth import map_corner
+    row["scripts"] = {p.name: flows.sha256(p) for p in (folder/"run/synth/0/abc").glob("*/*.abc")}
+    row["settings"] = dict(equiv=a.params.get("equiv"), abc_recipe=a.metrics.get("abc_recipe"), synth_opts=a.params.get("synth_opts", []),
+                           abc_sweep=a.params.get("abc_sweep") or "auto",
+                           map_corner=map_corner(f.pdk, a.params.get("map_corner")).name)
+    return Path(a.outputs["netlist"])
+
+
+def measurement(log, expected):
+    records = [line.split()[1:] for line in log.splitlines() if line.startswith("MATRIX ")]
+    if len(records) != 1:
+        raise ValueError("expected exactly one STA measurement")
+    period, cells, area, wns, tns = map(float, records[0])
+    if (not math.isclose(period, expected, abs_tol=1e-5) or not cells.is_integer() or cells <= 0
+            or not 0 < area < 1e15 or not abs(wns) < 1e9 or not abs(tns) < 1e15):
+        raise ValueError("invalid or unconstrained STA measurement")
+    return dict(period_ns=period, cells=int(cells), area_um2=round(area, 3),
+                setup_slack_ns=round(wns, 5), tns_ns=round(tns, 5))
+
+
+def main():
+    from sipath.toolchain import lock, pdk_release
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("out", type=Path)
+    parser.add_argument("--designs", nargs="+", choices=DESIGNS, default=DESIGNS)
+    parser.add_argument("--recipes", nargs="+", choices=RECIPES, default=list(RECIPES))
+    args = parser.parse_args()
+    tools = {name: version(name) for name in TOOLS}
+    if tools != TOOLS:
+        parser.error(f"expected {TOOLS}, found {tools}")
+    if len(set(args.recipes)) != len(args.recipes) or len(set(args.designs)) != len(args.designs):
+        parser.error("duplicate design or recipe")
+    pdk = Path(flows.pdk_root())
+    rev = pdk_release(str(pdk/"sky130A"))
+    if rev != lock()["pdks"]["sky130"]["version"]:
+        parser.error("install the locked SKY130 release")
+    lib = pdk/"sky130A/libs.ref"/SCL
+    out = args.out.resolve()
+    if out.exists():
+        parser.error("choose a new results directory")
+    out.mkdir(parents=True)
+    rows = []
+    for name in args.designs:
+        for recipe in args.recipes:
+            folder = out/name/recipe
+            folder.mkdir(parents=True)
+            row = dict(design=name, recipe=recipe, requested=RECIPES[recipe], status="failed")
+            rows.append(row)
+            try:
+                w = workload(name, out)
+                inputs = [*w["rtl"], w["sdc"], lib/LIB]
+                row["inputs"] = {Path(p).name: flows.sha256(p) for p in inputs}
+                if None in row["inputs"].values():
+                    raise ValueError("missing input")
+                net = sipath(w, folder, row) if recipe == "sipath" else classic(w, recipe, folder, pdk, row)
+                row["netlist"] = flows.sha256(net)
+                if not row["netlist"]:
+                    raise ValueError("missing mapped netlist")
+                (folder/"judge.tcl").write_text(JUDGE)
+                env = dict(os.environ, MATRIX_LIB=str(lib), MATRIX_TOP=w["top"], MATRIX_NETLIST=str(net),
+                           MATRIX_SDC=w["sdc"], MATRIX_CLOCK=w["clock_port"])
+                run([str(Path(sys.executable).parent/"openroad"), "-no_init", "-no_splash", "-exit", "judge.tcl"],
+                    folder, "judge", env)
+                row.update(measurement((folder/"judge.log").read_text(), w["clock_period_ns"]), status="measured")
+            except Exception as exc:
+                row["error"] = str(exc)
+            print(name, recipe, row["status"], row.get("error", row.get("setup_slack_ns")), flush=True)
+            report = dict(tools=tools, pdk=rev, corner="ss_100C_1v60", judge_sha256=hashlib.sha256(JUDGE.encode()).hexdigest(),
+                          results=rows)
+            (out/"matrix.json").write_text(json.dumps(report, indent=2)+"\n")
+    return int(any(row["status"] != "measured" for row in rows))
+
+
+if __name__ == "__main__":
+    sys.exit(main())
