@@ -2,8 +2,16 @@
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
-from sipath_power.annotation import bus_ranges, project, read_activity, routes
+from sipath_power.annotation import (
+    bus_ranges,
+    project,
+    projection,
+    read_activity,
+    routes,
+)
 
 from sipath.liberty import CellLibrary
 from sipath.netlist import Module
@@ -17,6 +25,7 @@ def gate(function):
 
 LIB = CellLibrary.from_dict({
     "repeat": gate("A"), "flip": gate("!A"), "and": gate("A*B"),
+    "filler": {"liberty": False},
     "diode": {"pins": {"D": {"direction": "input"}}},
     "tie": {"pins": {"HI": {"direction": "output", "function": "1"}, "LO": {"direction": "output", "function": "0"}}},
     "flop": {"pins": {"D": {"direction": "input"}, "Q": {"direction": "output", "function": "IQ"},
@@ -24,12 +33,37 @@ LIB = CellLibrary.from_dict({
 
 
 def saif(path, rows):
-    path.write_text("(SAIFILE\n(INSTANCE dut\n(NET\n" + "".join(
+    path.write_text("(SAIFILE\n(DURATION 10)\n(INSTANCE dut\n(NET\n" + "".join(
         f"({pin} (T0 {10 - high}) (T1 {high}) (TX 0) (TZ 0) (TC {count}) (IG 0))\n" for pin, high, count in rows)
         + ")\n)\n)\n")
 
 
 class AnnotationTest(unittest.TestCase):
+    def test_projection_includes_a_tie_used_only_as_a_spare(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ctx = SimpleNamespace(session=object(), design=SimpleNamespace(top="dut"), path=root.joinpath)
+            (root / "power_layout.v").write_text(
+                "module dut (a); input a; tie spare (); filler fill (); endmodule\n")
+            src, dst = root / "avg.saif", root / "layout.saif"
+            saif(src, [("a", 4, 2)])
+            with (patch("sipath_power.annotation.write_verilog"),
+                  patch("sipath_power.annotation.liberty.query", return_value=LIB) as query):
+                mapping = projection(ctx, src, {})
+            query.assert_called_once_with(ctx.session, {"tie", "filler"})
+            project(src, dst, mapping)
+            self.assertEqual(read_activity(dst)[2], {
+                ("", "a"): ("6", "4", "0", "0", "2", "0"),
+                ("spare", "HI"): ("0", "10", "0", "0", "0", "0"),
+                ("spare", "LO"): ("10", "0", "0", "0", "0", "0"),
+            })
+
+    def test_disconnected_logic_keeps_only_measured_outputs(self):
+        module = Module("dut")
+        module.inst("spare", "flop")
+        measured = {("spare", "Q"), ("spare", "D")}
+        self.assertEqual(routes(module, LIB, measured), {("spare", "Q"): (("spare", "Q"), False)})
+
     def test_inserted_chain_and_repaired_pin_swap(self):
         module = Module("chip")
         module.port("d", "input", 2)
