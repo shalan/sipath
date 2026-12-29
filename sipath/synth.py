@@ -126,7 +126,7 @@ def _read_rtl(d, autowire: bool, frontend: str = "yosys") -> list[str]:
     Interface-only ``rtl_blackboxes`` and native-reader ``rtl_verilog`` files are
     read first (slang then takes them as extern modules); ``rtl_parameters`` set
     the top's parameters (``-G`` for slang, ``chparam`` for Yosys)."""
-    defs = " ".join(f"-D{k}" + (f"={v}" if v not in ("", None) else "") for k, v in d.rtl_defines.items())
+    defs = yosys.defines(d)
     incs = " ".join(f"-I{yosys.include_dir(i)}" for i in d.rtl_includes)
     params = _parameters(d)
     first = [f"read_verilog -lib -overwrite {ys_path(f)}" for f in d.rtl_blackboxes]

@@ -8,10 +8,16 @@ A test keeps the declarations in step with the dataclasses they fill
 """
 from __future__ import annotations
 
+import os
 from dataclasses import replace
 
 from .fields import F, PIN_PLACEMENT, Field, check_object
 
+
+DEFINE_FILE = {
+    "file": F("path", "file relative to the design, included in RTL data", required=True),
+    "quoted": F("bool", "wrap the path in Verilog double quotes", required=True),
+}
 
 STRAP = {
     "layer": F("str", "routing layer", required=True),
@@ -181,7 +187,7 @@ DESIGN = {
     "netlist": F("path", "flattened gate-level Verilog (or give rtl)"),
     "layout": F("path", "a routed OpenROAD database from another flow (ORFS, LibreLane): the run starts from it instead of the netlist (default flow: extract, signoff), so SiPath's checks judge that layout; netlist: its final netlist"),
     "rtl": F("list[path]", "RTL (Verilog/SystemVerilog) files; the synth step writes the netlist"),
-    "rtl_defines": F("dict", "RTL defines: name -> value (\"\" for a bare define)"),
+    "rtl_defines": F("dict", 'RTL defines map names to literals ("" for bare) or {file: relative/path, quoted: true}'),
     "rtl_data": F("list[path]", "additional RTL inputs such as ROM initialization files (mounted and fingerprinted)"),
     "rtl_includes": F("list[path]", "RTL include directories"),
     "rtl_parameters": F("dict", "top-level parameters: name -> numeric literal (e.g. 1, 32'h2000_0000), for synthesis and lint"),
@@ -301,6 +307,17 @@ def validate(data: dict, required: bool = True) -> None:
     spec = DESIGN if required else {k: replace(f, required=False) for k, f in DESIGN.items()}
     # The Python API and design files share the pin shape and semantic checks.
     check_object("", spec, {k: v for k, v in data.items() if k != "pin_placement"}, errors)
+    if isinstance(data.get("rtl_defines"), dict):
+        for name, value in data["rtl_defines"].items():
+            if isinstance(value, list):
+                errors.append(f"rtl_defines.{name}: expected a scalar or file definition")
+            if isinstance(value, dict):
+                key = f"rtl_defines.{name}"
+                check_object(key, DEFINE_FILE, value, errors)
+                path = value.get("file")
+                if isinstance(path, str) and (not path or os.path.isabs(path) or
+                                              any(c in path for c in '"\r\n\x00')):
+                    errors.append(f"{key}.file: expected a relative file path")
     if data.get("pin_placement") is not None:
         from .design import check_pin_placement
         die = None if any(e.startswith("die:") for e in errors) else data.get("die")
@@ -390,7 +407,10 @@ def json_schema() -> dict:
         return {"type": "object", "additionalProperties": False,
                 "properties": {k: one(f) for k, f in spec.items()},
                 "required": [k for k, f in spec.items() if f.required]}
-    return {"$schema": "https://json-schema.org/draft/2020-12/schema", "title": "flow design file", **obj(DESIGN)}
+    design = obj(DESIGN)
+    design["properties"]["rtl_defines"]["additionalProperties"] = {
+        "oneOf": [{"type": ["string", "number", "boolean", "null"]}, obj(DEFINE_FILE)]}
+    return {"$schema": "https://json-schema.org/draft/2020-12/schema", "title": "flow design file", **design}
 
 
 def markdown() -> str:
