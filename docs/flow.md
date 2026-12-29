@@ -1090,12 +1090,20 @@ integration, optimized at the typical corner only. Timing and power come from
 global-routing parasitics (placement estimates when the flow stops before
 routing). `ppa.json` / `ppa.md` and the run report give cell area,
 utilization, WNS/TNS/WHS, total power, wirelength, and per clock the
-achievable period (period − WNS), fmax and a suggested `create_clock` period
-(achievable + 5%, the `ppa` step's `margin`). A `ppa` step in a full flow
-sees several corners. Its slack, achievable period, fmax and power are then
-the typical corner's. It also lists setup and hold slack at each corner, and
-the suggested period is for the slowest one.
+estimated period and frequency for each active analysis corner. Each
+estimate subtracts the worst same-clock register setup slack in that
+view from the clock period. This assumes single-cycle paths. Inspect
+multicycle and opposite-edge constraints separately. The estimates exclude
+I/O, latch and cross-domain paths. Design-wide setup and hold still include
+all applicable checks and determine the timing verdict.
 
+The suggested period adds the `ppa` margin (5% by default) to the longest
+estimated period for that clock. Missing evidence leaves the affected cells
+empty and suppresses the suggestion. Generated clocks receive no independent
+SDC suggestion. The top-level clock fields use the typical corner and
+`ppa_fmax_mhz` is populated only for a single clock. See
+`timing.clocks[].by_corner` for the matrix and `limiting_corner` for the
+slowest complete view of each clock.
 
 For route-aware placement searches that compare extracted setup slack,
 `--explore` keeps the branches and compares their **global-routing setup

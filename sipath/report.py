@@ -257,6 +257,14 @@ def markdown(workdir: str, r: dict) -> str:
                 f"| cell area | {ar['std_cell_um2']} um2 ({ar['cells']} cells), utilization {ar['utilization']} |",
                 f"| WNS / TNS / WHS | {_fmt(tm['wns_ns'])} / {_fmt(tm['tns_ns'])} / {_fmt(tm['whs_ns'])} ns |"]
         for c in tm.get("clocks", []):
+            if "by_corner" in c:
+                for view, point in c["by_corner"].items():
+                    out.append(f"| {c['clock']} at {view} | same-clock setup {_fmt(point['setup_slack_ns'])} ns, "
+                               f"estimated fmax {_fmt(point['fmax_mhz'])} MHz |")
+                if c.get("suggested_corner"):
+                    out.append(f"| {c['clock']} | suggested period {c['suggested_period_ns']} ns "
+                               f"for corner {c['suggested_corner']} |")
+                continue
             out.append(f"| clock {c['clock']} | period {c['period_ns']} ns, achievable {c['achievable_period_ns']} ns "
                        f"(fmax {c['fmax_mhz']} MHz), suggested period {c['suggested_period_ns']} ns"
                        + (f" for corner {c['suggested_corner']} |" if c.get("suggested_corner") else " |"))
