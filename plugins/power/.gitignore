@@ -1,0 +1,5 @@
+examples/power-image.id
+*.egg-info/
+__pycache__/
+build/
+dist/

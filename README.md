@@ -471,6 +471,7 @@ and Bambu CRC8, or [try one of 17 recipes](docs/examples.md).
 | [Bambu](plugins/bambu/README.md) | C-to-RTL synthesis with a CRC-8 example |
 | [FABulous](plugins/fabulous/README.md) | Hardened eFPGA tiles, fabric assembly and grid checks |
 | [Optuna](plugins/optuna/README.md) | Seeded parameter tuning with feedback from measured trials |
+| [SiPath Power](plugins/power/README.md) | Measure average and per-cycle power for a simulated workload on an extracted SKY130A layout and check a peak budget |
 | [DFFRAM](plugins/dffram/README.md) | Build or import 1RW and 1RW1R RAMs for SKY130 HD and IHP SG13G2 |
 
 Install a plugin in SiPath's Python environment, for example with

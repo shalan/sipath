@@ -11,6 +11,12 @@ changes are not summarized here. For those, see `git log` and the
 The following changes are recorded by commit until a tagged release
 includes them.
 
+- **[SiPath Power](plugins/power/README.md)** — The optional `sipath-power`
+  plugin estimates average and per-cycle power on extracted SKY130A layouts
+  from a gate-level simulation. It maps activity through buffers and inverters
+  added during layout and reports the busiest cycle. By default, a peak budget
+  requires full pin coverage. The default flow and vectorless estimates are
+  unchanged.
 - **Timing with many unconnected pins** — The `timing` step checks that every
   connected net has parasitics. It asked OpenROAD about each unconnected pin
   separately, again for every corner. It now asks once per pin, in groups. On

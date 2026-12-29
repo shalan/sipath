@@ -1,0 +1,36 @@
+name: gcd8
+top: gcd8
+mode: macro
+pdk: sky130A
+rtl: [../../../sipath/examples/rtl/gcd8.v]
+sdc: gcd8.sdc
+core_utilization: 0.35
+core_margin: 6.0
+is_core: false
+plugins: [sipath_power]
+extensions:
+  power:
+    testbench: tb/gcd8_power_tb.sv
+    sim_top: gcd8_power_tb
+    vcd_scope: gcd8_power_tb.dut
+    clock: clk
+    modes: [average, peak, glitch]
+    max_cycles: 1000
+    timeout_s: 300
+    corner: tt_nom
+    allow_partial: false
+    peak_budget_w: null
+flow:
+- step: synth
+- step: floorplan
+- step: physical
+- step: place
+- step: cts
+- step: route_analog
+- step: route_digital
+- step: route_repair
+- step: fill
+- step: extract
+- step: power_activity
+- step: power_profile
+- step: signoff

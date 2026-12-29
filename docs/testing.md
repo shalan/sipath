@@ -128,19 +128,23 @@ Netgen LVS, for the same source commit and child digest on each platform.
   3.12 and 3.14: the unit tests, a check that the generated reference is
   current, and a check of the wheel's contents (what it must carry and what it
   must not). Tests that need an open_pdks tree skip there, with the reason.
-  The `fabulous-plugin`, `bambu-plugin` and `dffram-plugin` jobs test the
-  three in-tree plugins. SiFT,
-  the design-for-test plugin, is tested in its own repository
+  The `fabulous-plugin`, `bambu-plugin`, `dffram-plugin`, `optuna-plugin` and
+  `power-plugin` jobs test the five in-tree plugins. SiFT, the design-for-test
+  plugin, is tested in its own repository
   ([shalan/sift-dft](https://github.com/shalan/sift-dft)), against sipath's main.
   So is SASIC, the structured-ASIC plugin
   ([shalan/SASIC](https://github.com/shalan/SASIC)), on its pull requests and
   every night.
 - **`plugin-live`** runs nightly and on manual dispatch. Separate jobs install
-  Bambu and FABulous from distributions and run their physical suites outside
-  the checkout with SKY130A and the locked AMD64 image. Skipped or empty suites
-  fail qualification. A failed job retains its run logs for seven days.
+  Bambu, FABulous and [SiPath Power](../plugins/power/README.md) from
+  distributions and run their physical suites outside the checkout with
+  SKY130A and the locked AMD64 tools. The power job also builds the image
+  with trace2power and checks clock gates, activity coverage, cycle alignment,
+  hierarchy and resume on extracted designs. Skipped or empty suites fail
+  qualification. A failed job retains its run logs for seven days.
   To repeat locally, install the plugin and its prerequisites, then run
-  `SIPATH_PLUGIN_LIVE=1 python -I scripts/plugin_live.py bambu` (or `fabulous`).
+  `SIPATH_PLUGIN_LIVE=1 python -I scripts/plugin_live.py bambu` (or replace
+  `bambu` with `fabulous` or `power`).
   Set `SIPATH_PLUGIN_KEEP` to an existing directory to preserve the work.
   Its `nightly-alert` job (scheduled runs only) keeps one open issue, "Nightly
   plugin run failing", in the same way as `live`'s below.

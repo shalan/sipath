@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        plugin: [bambu, fabulous]
+        plugin: [bambu, fabulous, power]
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
@@ -46,6 +46,11 @@ jobs:
       - name: Build the checksum-pinned Bambu compiler
         if: matrix.plugin == 'bambu'
         run: docker build --platform linux/amd64 -t sipath-bambu:2026.11 plugins/bambu/docker
+      - name: Build the pinned simulation and activity tools
+        if: matrix.plugin == 'power'
+        run: |
+          docker build --platform "$SIPATH_PLATFORM" -t sipath-power:0.1.0 plugins/power/docker
+          docker image inspect --format '{{.Id}}' sipath-power:0.1.0 > plugins/power/examples/power-image.id
       - name: Exercise installed plugin through physical signoff and resume
         working-directory: ${{ runner.temp }}
         shell: bash
@@ -91,7 +96,7 @@ jobs:
             fi
             exit 0
           fi
-          body="Bambu and FABulous jobs: $PHYSICAL, at $SHA: $RUN_URL"
+          body="Bambu, FABulous and power jobs: $PHYSICAL, at $SHA: $RUN_URL"
           if [ -n "$number" ]; then
             gh issue comment "$number" --body "Still failing. $body"
           else

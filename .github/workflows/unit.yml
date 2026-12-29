@@ -15,6 +15,19 @@ concurrency:  # a newer push supersedes a run still going on the same ref
   cancel-in-progress: true
 
 jobs:
+  power-plugin:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install and verify the optional power plugin
+        run: |
+          python -m pip install . ./plugins/power
+          sipath plugins
+          python -m unittest discover -v -s plugins/power/tests
+
   fabulous-plugin:
     runs-on: ubuntu-latest
     steps:

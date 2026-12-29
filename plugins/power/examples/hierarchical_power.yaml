@@ -1,0 +1,33 @@
+name: pair
+top: pair
+mode: macro
+pdk: sky130A
+netlist: tb/pair.v
+sdc: pair.sdc
+die: [0, 0, 76, 76]
+core_margin: 6.0
+is_core: false
+plugins: [sipath_power]
+extensions:
+  power:
+    testbench: tb/pair_tb.sv
+    sim_top: pair_tb
+    vcd_scope: pair_tb.dut
+    modes: [glitch]
+    scopes:
+    - {name: whole, vcd_scope: pair_tb.dut, netlist_instance: "."}
+    - {name: left, vcd_scope: pair_tb.dut.u_left, netlist_instance: u_left}
+    - {name: right, vcd_scope: pair_tb.dut.u_right, netlist_instance: u_right}
+flow:
+- step: floorplan
+- step: physical
+- step: place
+- step: cts
+- step: route_analog
+- step: route_digital
+- step: route_repair
+- step: fill
+- step: extract
+- step: power_activity
+- step: power_profile
+- step: signoff
