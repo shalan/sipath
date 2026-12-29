@@ -145,10 +145,13 @@ The plugin traces each layout pin back to the simulated driver using the
 extracted netlist. This follows swapped inputs and buffers inserted during
 layout. A traversed inverter exchanges time high and time low while preserving
 the transition count. The same mapping applies to the average and both cycle
-sweeps. Antenna diodes take the activity of their net, tie cells are constant,
-and an output without a net keeps its own simulated activity. Bus bits follow the
-declared range, so `[0:7]` and `[15:8]` ports map to the right pins. Other pins
-without an unambiguous measured driver stay unannotated.
+sweeps. Antenna diodes take the activity of their net. Tie cells hold their
+Liberty value for the full SAIF duration in average and peak reports. In a
+glitch-only trace, the converter clears all activity fields for signals without
+repeated transitions. The plugin does the same for tie cells. An output without
+a net keeps its own simulated activity. Bus bits follow the declared range,
+so `[0:7]` and `[15:8]` ports map to the right pins. Other pins without an
+unambiguous measured driver stay unannotated.
 
 | File in the selected profile attempt | Contents |
 |---|---|

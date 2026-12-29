@@ -161,12 +161,16 @@ def projection(ctx, average, ranges):
     return routes(module, library, data)
 
 
-def project(source, target, mapping, ranges=None):
+def project(source, target, mapping, ranges=None, *, glitches_only=False):
     """Write only physical ports and instance pins. Discard stale sink data."""
     header, root, data = read_activity(source, ranges)
-    low, high, x, z, _, _ = map(int, next(iter(data.values())))
-    duration = low + high + x + z
-    data.update({"0": (duration, 0, 0, 0, 0, 0), "1": (0, duration, 0, 0, 0, 0)})
+    durations = [int(value) for value in re.findall(r"\(DURATION (\d+)\)", header)]
+    if len(durations) != 1 or not durations[0]:
+        raise ValueError(f"expected one positive SAIF DURATION in {source}")
+    # trace2power clears every field of excluded signals in glitch-only
+    # reports. Constants never glitch, including behind an inverter.
+    ticks = 0 if glitches_only else durations[0]
+    data.update({"0": (ticks, 0, 0, 0, 0, 0), "1": (0, ticks, 0, 0, 0, 0)})
     groups = defaultdict(list)
     for (inst, pin), (driver, invert) in mapping.items():
         if driver not in data:

@@ -81,10 +81,22 @@ class AnnotationTest(unittest.TestCase):
     def test_missing_activity_in_cycle_stops_measurement(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp)/"cycle"
-            src.write_text("(SAIFILE\n(INSTANCE dut\n(NET\n"
+            src.write_text("(SAIFILE\n(DURATION 10)\n(INSTANCE dut\n(NET\n"
                            "(b (T0 0) (T1 0) (TX 0) (TZ 0) (TC 0) (IG 0))\n)\n)\n)\n")
             with self.assertRaisesRegex(ValueError, "missing driver"):
                 project(src, src, {("buf", "A"): (("", "d"), True)})
+
+    def test_invalid_duration_stops_projection_before_overwrite(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "cycle"
+            for header in ("", "(DURATION 0)", "(DURATION 1)\n(DURATION 2)"):
+                with self.subTest(header=header):
+                    original = (f"(SAIFILE\n{header}\n(INSTANCE dut\n(NET\n"
+                                "(a (T0 4) (T1 6) (TX 0) (TZ 0) (TC 1) (IG 0))\n)\n)\n)\n")
+                    src.write_text(original)
+                    with self.assertRaisesRegex(ValueError, "DURATION"):
+                        project(src, src, {("tie", "HI"): ("1", False)})
+                    self.assertEqual(src.read_text(), original)
 
     def test_bus_bits_keep_their_declared_numbers(self):
         """The converter numbers every bus from its rightmost bit, 0 up, except a one-bit bus."""
@@ -116,7 +128,7 @@ class AnnotationTest(unittest.TestCase):
         m.inst("f", "flop", D="high", Q="q")
         with tempfile.TemporaryDirectory() as tmp:
             src, dst = Path(tmp)/"s", Path(tmp)/"d"
-            src.write_text("(SAIFILE\n(INSTANCE dut\n(NET\n(d (T0 4) (T1 6) (TX 0) (TZ 0) (TC 3) (IG 0))\n"
+            src.write_text("(SAIFILE\n(DURATION 10)\n(INSTANCE dut\n(NET\n(d (T0 4) (T1 6) (TX 0) (TZ 0) (TC 3) (IG 0))\n"
                            "(a (T0 10) (T1 0) (TX 0) (TZ 0) (TC 0) (IG 0))\n(b (T0 9) (T1 1) (TX 0) (TZ 0) (TC 1) "
                            "(IG 0))\n)\n(INSTANCE f\n(NET\n(Q (T0 1) (T1 9) (TX 0) (TZ 0) (TC 1) (IG 0))\n"
                            "(QN (T0 9) (T1 1) (TX 0) (TZ 0) (TC 1) (IG 0))\n)\n)\n)\n)\n")
