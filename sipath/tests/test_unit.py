@@ -12155,6 +12155,8 @@ class Scheduler(unittest.TestCase):
                                      ["gen", "10", "1", "0"]],
                     clock_setup=[["0", "tt", "-1"], ["0", "ss", "-2"], ["1", "tt", "4"], ["1", "ss", "6"],
                                  ["3", "tt", "3"], ["3", "ss", "2"]])
+        for sample in data["clock_setup"]:
+            sample.extend(["reg", "1"])
         a, b, v, g = clock_estimates(data, "tt", ["tt", "ss"], 0.05)
         self.assertEqual((a["limiting_corner"], a["suggested_period_ns"], a["fmax_mhz"]), ("ss", 7.35, 166.7))
         self.assertEqual((b["limiting_corner"], b["suggested_period_ns"], b["worst_fmax_mhz"]), ("tt", 16.8, 62.5))
@@ -12171,17 +12173,39 @@ class Scheduler(unittest.TestCase):
         from sipath.steps.common import clock_estimates
         data = dict(wns="4.6", corners=[["tt", "4.6", "0.5"], ["ss", "0.73", "1.3"]],
                     clocks=[["io", "18", "0", "1"], ["clk", "18", "0", "0"]],
-                    clock_setup=[["1", "tt", "13"], ["1", "ss", "9.39"]])
+                    clock_setup=[["1", "tt", "13", "reg", 1], ["1", "ss", "9.39", "reg", 1],
+                                 ["1", "tt", "4.6", "io", 1], ["1", "ss", "0.73", "io", 1]])
         io, clk = clock_estimates(data, "tt", ["tt", "ss"], 0.05)
         self.assertEqual((clk["scope"], clk["fmax_mhz"], clk["limiting_corner"], clk["suggested_period_ns"]),
                          ("design", 74.6, "ss", 18.14))
         self.assertEqual(clk["by_corner"]["ss"]["register_slack_ns"], 9.39)
         self.assertIsNone(io["suggested_period_ns"])
-        data["clock_setup"] = []  # no register-to-register path: the I/O paths alone set the period
+        data["clock_setup"] = data["clock_setup"][2:]  # I/O only
         self.assertEqual(clock_estimates(data, "tt", ["tt", "ss"], 0.05)[1]["suggested_period_ns"], 18.14)
         # one corner: the design's slacks are only in wns
-        one = dict(wns="0.73", corners=[], clocks=data["clocks"], clock_setup=[["1", "tt", "9.39"]])
+        one = dict(wns="0.73", corners=[], clocks=data["clocks"], clock_setup=[["1", "tt", "0.73", "io", 1]])
         self.assertEqual(clock_estimates(one, "tt", ["tt"], 0.05)[1]["achievable_period_ns"], 17.27)
+
+    def test_ppa_clock_windows(self):
+        from sipath.steps.common import clock_estimates
+        data = dict(wns="1", corners=[["ss", "-2", "0"]],
+                    clocks=[["clk", "10", "0", "0"]],
+                    clock_setup=[[0, "tt", 1, "reg", 1], [0, "tt", 1.5, "reg", 2],
+                                 [0, "ss", -2, "io", 1], [0, "ss", -1.5, "reg", 0.5]])
+        clk = clock_estimates(data, "tt", ["tt", "ss"], 0)[0]
+        tt, ss = (clk["by_corner"][v] for v in ("tt", "ss"))
+        # Neither limiting path is the raw WNS path.
+        self.assertEqual((tt["setup_slack_ns"], tt["limiting_cycles"], tt["achievable_period_ns"]), (1, 2, 9.25))
+        self.assertEqual((ss["setup_slack_ns"], ss["limiting_cycles"], ss["achievable_period_ns"]), (-2, 0.5, 13))
+        self.assertEqual((tt["limiting_slack_ns"], ss["limiting_slack_ns"]), (1.5, -1.5))
+        self.assertEqual((clk["limiting_corner"], clk["suggested_period_ns"]), ("ss", 13))
+        for invalid in ("unknown", 0, -1, "NaN", "Inf"):
+            data["clock_setup"][-1][-1] = invalid
+            clk = clock_estimates(data, "tt", ["tt", "ss"], 0)[0]
+            self.assertIsNone(clk["suggested_period_ns"])
+            self.assertIsNone(clk["by_corner"]["ss"]["fmax_mhz"])
+        data["clock_setup"] = [[0, "tt", 1.5, "reg", 2]]
+        self.assertIsNone(clock_estimates(data, "tt", ["tt"], 0)[0]["fmax_mhz"])  # unexplained WNS
 
     def test_ppa_uses_one_corner_and_every_corners_parasitics(self):
         from types import SimpleNamespace as NS
@@ -12197,7 +12221,7 @@ class Scheduler(unittest.TestCase):
                 values = ("std_area 80.0 macro_area 0.0 cells 9 core_area 200.0 wns 6.0 tns 0.0 whs 0.3 corners {%s} "
                           "clocks {{clk 10.0 0 0}} clock_setup {%s}" % (
                               " ".join("{%s %s 0.5}" % (c, slack[c]) for c in corners if len(corners) > 1),
-                              " ".join("{0 %s %s}" % (c, slack[c]) for c in corners)))
+                              " ".join("{0 %s %s reg 1}" % (c, slack[c]) for c in corners)))
                 def tcl(script, **kw):
                     ran.append(script)
                     return NS(output="Total 1.0e-05 2.0e-05 3.0e-10 3.0e-05 100.0%\n", value=values, rc=0)

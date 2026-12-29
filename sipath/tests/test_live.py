@@ -900,6 +900,90 @@ class OpenRoad(unittest.TestCase):
         self.assertEqual(found["aes"]["effective"], {"name": "clk", "period_ns": 8.0})
         self.assertEqual(found["aes"]["others"], [{"name": "vclk_clk", "period_ns": 8.0, "sources": []}])
 
+    def test_ppa_opposite_edge_and_multicycle(self):
+        from sipath.steps.common import clock_estimates
+        from sipath.tools.openroad.ops.report import ppa_values
+        wd = _workdir("clock_windows")
+        if not KEEP:
+            self.addCleanup(_rmtree, wd)
+        pdk = load_pdk("sky130A") if SKY130A else sky130hd(RUNNER.platform_root())
+        netlist = os.path.join(wd, "windows.v")
+        with open(netlist, "w") as fh:
+            fh.write("""module windows(input a, b, d, rst, output x, y);
+  wire m, n;
+  sky130_fd_sc_hd__dfxtp_1 r1 (.CLK(a), .D(d), .Q(m));
+  sky130_fd_sc_hd__dfrtn_1 r2 (.CLK_N(a), .D(m), .RESET_B(rst), .Q(x));
+  sky130_fd_sc_hd__dfxtp_1 r3 (.CLK(b), .D(d), .Q(n));
+  sky130_fd_sc_hd__dfxtp_1 r4 (.CLK(b), .D(n), .Q(y));
+endmodule
+""")
+        design = Design("windows", "windows", netlist, None, "macro")
+        RUNNER.mount(wd, *pdk.files())
+        with OpenRoadSession(wd, RUNNER, timeout=120) as s:
+            s.run("\n".join([tcl.HELPERS, f"read_lef {tcl.q(pdk.tech_lef)}",
+                             *[f"read_lef {tcl.q(f)}" for f in pdk.cell_lefs], *tcl._read_libs(pdk, design),
+                             f"read_verilog {tcl.q(netlist)}", "link_design windows",
+                             "create_clock -name a -period 10 [get_ports a]",
+                             "create_clock -name b -period 10 [get_ports b]",
+                             "set_multicycle_path 2 -setup -from [get_cells r3] -to [get_cells r4]",
+                             "set_clock_uncertainty -setup 0.12 [all_clocks]"]))
+            typ, views = pdk.typical().name, [c.name for c in pdk.analysis_corners()]
+            values = ppa_values(s, typ)
+        clocks = clock_estimates(dict(zip(values[::2], values[1::2])), typ, views, 0)
+        for c in clocks:
+            factor = {"a": 0.5, "b": 2.0}[c["clock"]]
+            for sample in c["by_corner"].values():
+                self.assertEqual(sample["limiting_cycles"], factor)
+                self.assertAlmostEqual(sample["achievable_period_ns"], 10 - sample["setup_slack_ns"] / factor,
+                                       places=4)
+            self.assertIsNotNone(c["suggested_period_ns"])
+        self.assertEqual(len(clocks), 2)
+
+    def test_ppa_clock_gate_enables_and_run_time(self):
+        """The enable of an AND clock gate, launched half a cycle earlier, limits clock a; that of a clock-gating cell
+        limits b. Neither ends at a register's data pin. OpenSTA's report is printed once per window, not per path."""
+        from sipath.steps.common import clock_estimates
+        from sipath.tools.openroad.ops.report import ppa_values
+        wd = _workdir("clock_gates")
+        if not KEEP:
+            self.addCleanup(_rmtree, wd)
+        os.makedirs(wd, exist_ok=True)
+        pdk = load_pdk("sky130A") if SKY130A else sky130hd(RUNNER.platform_root())
+        netlist, n = os.path.join(wd, "gates.v"), 60
+        hd = "sky130_fd_sc_hd__"
+        chain = lambda a, x: "".join(f" wire {x}{i}; {hd}buf_1 {x}b{i} (.A({f'{x}{i-1}' if i else a}), .X({x}{i}));"  # noqa: E731
+                                     for i in range(12))
+        body = (f" wire ea, eb, ga, gb; {hd}dfrtn_1 ra (.CLK_N(a), .D(d), .RESET_B(rst), .Q(ea));" + chain("ea", "p")
+                + f" {hd}and2_1 cga (.A(a), .B(p11), .X(ga)); {hd}dfxtp_1 rb (.CLK(b), .D(d), .Q(eb));" + chain("eb", "s")
+                + f" {hd}dlclkp_1 cgb (.CLK(b), .GATE(s11), .GCLK(gb));"
+                + "".join(f" {hd}dfxtp_1 {c}{i} (.CLK(g{c}), .D({f'q{c}[{i-1}]' if i else 'd'}), .Q(q{c}[{i}]));"
+                          for c in "ab" for i in range(n)))
+        with open(netlist, "w") as fh:
+            fh.write(f"module gates(a, b, d, rst, qa, qb); input a, b, d, rst; output [{n-1}:0] qa; "
+                     f"output [{n-1}:0] qb;{body} endmodule\n")
+        design = Design("gates", "gates", netlist, None, "macro")
+        RUNNER.mount(wd, *pdk.files())
+        with OpenRoadSession(wd, RUNNER, timeout=120) as s:
+            s.run("\n".join([tcl.HELPERS, f"read_lef {tcl.q(pdk.tech_lef)}",
+                             *[f"read_lef {tcl.q(f)}" for f in pdk.cell_lefs], *tcl._read_libs(pdk, design),
+                             f"read_verilog {tcl.q(netlist)}", "link_design gates",
+                             "create_clock -name a -period 10 [get_ports a]", "create_clock -name b -period 10 [get_ports b]",
+                             "set_clock_groups -asynchronous -group a -group b", "set_clock_gating_check -setup 0 -hold 0",
+                             "set ::reports 0", "rename sta::report_path_ends ::real_report",
+                             "proc sta::report_path_ends {args} { incr ::reports; uplevel 1 [list ::real_report {*}$args] }"]))
+            typ, views = pdk.typical().name, [c.name for c in pdk.analysis_corners()]
+            values = ppa_values(s, typ)
+            reports = int(s.value("set ::reports"))
+            clocks = clock_estimates(dict(zip(values[::2], values[1::2])), typ, views, 0)
+            # at the suggested periods every check is met, and only just
+            for c in clocks:
+                s.run(f"create_clock -name {c['clock']} -period {c['suggested_period_ns']} [get_ports {c['clock']}]")
+            worst = min(float(w) for _, w, _ in dict(zip(*[iter(ppa_values(s, typ))] * 2))["corners"])
+        self.assertEqual([c["by_corner"][c["limiting_corner"]]["limiting_cycles"] for c in clocks], [0.5, 1.0])
+        self.assertGreaterEqual(worst, -1e-6)
+        self.assertLess(worst, 0.02)
+        self.assertLessEqual(reports, 4 * len(views))  # two windows on a, one on b
+
     def test_clocks_that_share_registers_keep_their_own_estimate(self):
         """Two registers behind a clock mux are on both clocks, and the worst path into each clock's group is one
         between the clocks. Each clock's own path is still found, at every corner."""

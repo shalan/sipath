@@ -1090,15 +1090,29 @@ integration, optimized at the typical corner only. Timing and power come from
 global-routing parasitics (placement estimates when the flow stops before
 routing). `ppa.json` / `ppa.md` and the run report give cell area,
 utilization, WNS/TNS/WHS, total power, wirelength, and per clock the
-estimated period and frequency for each active analysis corner: the clock
-period less the worst setup slack in that view. With one real clock
-(virtual I/O clocks aside) this is the design's setup slack, I/O paths
-included. With several, each clock's own register paths count and I/O,
-latch and cross-domain paths do not, so check I/O before using a suggested
-period. `register_slack_ns` gives the register paths alone in both cases.
-Estimates assume single-cycle paths. Inspect multicycle and opposite-edge
-constraints separately. Design-wide setup and hold still include all
-applicable checks and determine the timing verdict.
+estimated period and frequency for each active analysis corner.
+
+For a path spanning `N` cycles the estimated period is
+`period − setup_slack / N`. OpenSTA supplies the active edges, waveform
+and setup multicycle exception. A rising-to-falling path with 50% duty
+uses 0.5 cycles, or 1.5 with a two-cycle setup exception. At a 10 ns
+period, −1 ns of slack on a half-cycle path implies 12 ns. The longest
+estimate wins. `limiting_cycles` and `limiting_slack_ns` identify its
+inputs. Raw setup slack can belong to another path.
+
+One physical clock includes I/O paths, including virtual I/O clocks with
+the same period. Unexplained design WNS or an unsupported timing window,
+such as a latch or `set_max_delay` path, suppresses the estimate. With
+several physical clocks, each clock covers the paths launched by its own
+edge-triggered registers and checked by the same clock, clock-gating enables
+and resets included. Check I/O, latches and crossings separately.
+`register_slack_ns` gives the register paths alone in both cases.
+
+This estimate assumes fixed delays and proportional clock waveforms. It
+uses the worst path to each endpoint per query, separating rising and
+falling register launches. Different exceptions sharing an endpoint and
+launch polarity can hide a limiting path. Recheck the proposed period
+in STA. Design-wide setup and hold still determine the timing verdict.
 
 The suggested period adds the `ppa` margin (5% by default) to the longest
 estimated period for that clock. Missing evidence leaves the affected cells
