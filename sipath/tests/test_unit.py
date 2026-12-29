@@ -12149,6 +12149,40 @@ class Scheduler(unittest.TestCase):
                                  params.DECLARED.pop("my_threads_step")))
         params.check("my_threads_step", {"threads": 2})
 
+    def test_ppa_clock_evidence_is_local(self):
+        from sipath.steps.common import clock_estimates
+        data = dict(wns=-99, clocks=[["fast", "5", "0", "0"], ["bus", "20", "0", "0"], ["virt", "10", "0", "1"],
+                                     ["gen", "10", "1", "0"]],
+                    clock_setup=[["0", "tt", "-1"], ["0", "ss", "-2"], ["1", "tt", "4"], ["1", "ss", "6"],
+                                 ["3", "tt", "3"], ["3", "ss", "2"]])
+        a, b, v, g = clock_estimates(data, "tt", ["tt", "ss"], 0.05)
+        self.assertEqual((a["limiting_corner"], a["suggested_period_ns"], a["fmax_mhz"]), ("ss", 7.35, 166.7))
+        self.assertEqual((b["limiting_corner"], b["suggested_period_ns"], b["worst_fmax_mhz"]), ("tt", 16.8, 62.5))
+        self.assertIsNone(v["fmax_mhz"])
+        self.assertIsNone(g["sdc"])
+        data["clock_setup"][1][2] = "Inf"
+        a = clock_estimates(data, "tt", ["tt", "ss"], 0)[0]
+        self.assertIsNone(a["by_corner"]["ss"]["fmax_mhz"])
+        self.assertIsNone(a["suggested_period_ns"])
+
+    def test_ppa_only_clock_counts_io_paths(self):
+        """One real clock and its virtual I/O twin: the period must also fit the I/O paths (a multiplier with
+        9.39 ns of register slack but 0.73 ns from an input cannot run at 9.04 ns)."""
+        from sipath.steps.common import clock_estimates
+        data = dict(wns="4.6", corners=[["tt", "4.6", "0.5"], ["ss", "0.73", "1.3"]],
+                    clocks=[["io", "18", "0", "1"], ["clk", "18", "0", "0"]],
+                    clock_setup=[["1", "tt", "13"], ["1", "ss", "9.39"]])
+        io, clk = clock_estimates(data, "tt", ["tt", "ss"], 0.05)
+        self.assertEqual((clk["scope"], clk["fmax_mhz"], clk["limiting_corner"], clk["suggested_period_ns"]),
+                         ("design", 74.6, "ss", 18.14))
+        self.assertEqual(clk["by_corner"]["ss"]["register_slack_ns"], 9.39)
+        self.assertIsNone(io["suggested_period_ns"])
+        data["clock_setup"] = []  # no register-to-register path: the I/O paths alone set the period
+        self.assertEqual(clock_estimates(data, "tt", ["tt", "ss"], 0.05)[1]["suggested_period_ns"], 18.14)
+        # one corner: the design's slacks are only in wns
+        one = dict(wns="0.73", corners=[], clocks=data["clocks"], clock_setup=[["1", "tt", "9.39"]])
+        self.assertEqual(clock_estimates(one, "tt", ["tt"], 0.05)[1]["achievable_period_ns"], 17.27)
+
     def test_ppa_uses_one_corner_and_every_corners_parasitics(self):
         from types import SimpleNamespace as NS
         from sipath import steps
@@ -12161,7 +12195,9 @@ class Scheduler(unittest.TestCase):
             def run(corners, spefs):
                 ran = []
                 values = ("std_area 80.0 macro_area 0.0 cells 9 core_area 200.0 wns 6.0 tns 0.0 whs 0.3 corners {%s} "
-                          "clocks {{clk 10.0}}" % " ".join("{%s %s 0.5}" % (c, slack[c]) for c in corners if len(corners) > 1))
+                          "clocks {{clk 10.0 0 0}} clock_setup {%s}" % (
+                              " ".join("{%s %s 0.5}" % (c, slack[c]) for c in corners if len(corners) > 1),
+                              " ".join("{0 %s %s}" % (c, slack[c]) for c in corners)))
                 def tcl(script, **kw):
                     ran.append(script)
                     return NS(output="Total 1.0e-05 2.0e-05 3.0e-10 3.0e-05 100.0%\n", value=values, rc=0)
