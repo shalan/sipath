@@ -26,6 +26,7 @@ import uuid
 from dataclasses import dataclass
 
 from ...config import ORFS_IMAGE, Config
+from ..process import stop_container
 ORFS_OPENROAD = "/OpenROAD-flow-scripts/tools/install/OpenROAD/bin/openroad"
 ORFS_PLATFORMS = "/OpenROAD-flow-scripts/flow/platforms"
 # host copies of the image's platform directories (DockerRunner.host_platforms), one tree per image id
@@ -217,7 +218,7 @@ class DockerRunner:
         return cmd, {}
 
     def kill(self, name: str):
-        subprocess.run(["docker", "kill", name], capture_output=True)
+        stop_container(name)
 
     def tool_command(self, workdir: str, args: list[str], image: str | None = None,
                      env: dict | None = None, name: str | None = None) -> list[str]:
