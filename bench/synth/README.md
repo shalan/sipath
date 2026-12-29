@@ -58,10 +58,19 @@ while cell area stays constant because the experiment stops before repair.
 | mul32_mac | classic-no-booth | 18 | -9.652 → -11.372 | -119.36 → -191.89 | 83,147 → 83,147 |
 | mul32_mac | sipath | 18 | +0.733 → -2.239 | 0.00 → -2.24 | 72,353 → 72,353 |
 
-Wire delay changes the conclusion for two SiPath runs. The ZX16 AHB CPU
-and 32-bit MAC meet the target after mapping and miss it after placement.
-AES misses 3.6 ns for every recipe. On AES the SiPath advantage over
-`classic-best` after mapping disappears after placement.
+Wire delay changes the conclusion for three runs. SiPath on the ZX16 AHB
+CPU and the 32-bit MAC, and `classic-best` on the CPU, meet the target
+after mapping and miss it after placement. AES misses 3.6 ns for every
+recipe. There SiPath and `classic-best` have the same worst slack after
+placement, within the spread below, and SiPath has half the TNS and 34%
+less cell area.
+
+The placed slacks depend on the floorplan. With the density changed by
+−0.05 to +0.10, the core side by 5%, or the same 50% utilization for every
+netlist, the worst slack of `classic-current`, `classic-best` and SiPath
+moved by up to 0.6 ns on the MAC, 0.4 ns on the CPU, 0.3 ns on AES and
+0.1 ns on GCD8. The order of the three stayed the same on GCD8, the CPU and the MAC.
+On AES, SiPath and `classic-best` changed places.
 
 `classic-baseline` replays the earlier GCD8 settings (AREA 0, Booth off,
 arithmetic tree off) in the same 3.1.0 driver. `classic-current` uses
