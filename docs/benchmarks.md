@@ -612,6 +612,7 @@ small design do not establish general thread invariance or determinism.
 ### Synthesis comparison with 3.1 mapping defaults
 
 See the [four-design synthesis experiment](../bench/synth/README.md#compare-synthesis-recipes-with-a-common-timing-check)
-for GCD8, AES, the ZX16 CPU and a pipelined multiplier. These pre-layout
-measurements use one timing engine and slow library. The earlier full-flow
+for GCD8, AES, the ZX16 CPU and a pipelined multiplier. The same engine and slow
+library measure every netlist before and after global placement with
+estimated wire parasitics. The earlier full-flow
 tables above retain their original tool versions and signoff scope.

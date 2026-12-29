@@ -1,4 +1,4 @@
-"""Compare mapped netlists with one independent SKY130 slow-corner judge.
+"""Compare mapped and globally placed netlists with one independent SKY130 slow-corner judge.
 
 See bench/synth/README.md for the pinned environment. The legacy row replays
 the older *settings* in the same driver. It is not an older toolchain run.
@@ -31,6 +31,13 @@ RECIPES = {"classic-baseline": LEGACY, "classic-current": CURRENT,
 TOOLS = {"librelane": "3.1.0", "pyosys": "0.72", "lln-openroad": "26.4.post5"}
 SCL = "sky130_fd_sc_hd"
 LIB = f"lib/{SCL}__ss_100C_1v60.lib"
+# Fixed before the run. Never resize the floorplan to suit a recipe's netlist.
+PLACEMENT = {
+    "gcd8": {"core_side_um": 68, "density": 0.60},
+    "aes": {"core_side_um": 452, "density": 0.70},
+    "zx16_core_ahb": {"core_side_um": 215, "density": 0.70},
+    "mul32_mac": {"core_side_um": 372, "density": 0.70},
+}
 JUDGE = """
 set root $::env(MATRIX_LIB)
 read_lef $root/techlef/sky130_fd_sc_hd__nom.tlef
@@ -40,7 +47,19 @@ read_verilog $::env(MATRIX_NETLIST)
 link_design $::env(MATRIX_TOP)
 read_sdc $::env(MATRIX_SDC)
 if {[llength [get_clocks $::env(MATRIX_CLOCK)]] != 1} { error "missing benchmark clock" }
-puts "MATRIX [get_property [get_clocks $::env(MATRIX_CLOCK)] period] [llength [[ord::get_db_block] getInsts]] [expr {1e12*[rsz::design_area]}] [sta::worst_slack -max] [sta::total_negative_slack -max]"
+proc measure {stage} {
+    puts "$stage [get_property [get_clocks $::env(MATRIX_CLOCK)] period] [llength [[ord::get_db_block] getInsts]] [expr {1e12*[rsz::design_area]}] [sta::worst_slack -max] [sta::total_negative_slack -max]"
+}
+measure MATRIX
+set side $::env(MATRIX_SIDE)
+initialize_floorplan -die_area "0 0 [expr {$side+12}] [expr {$side+12}]" -core_area "6 6 [expr {$side+6}] [expr {$side+6}]" -site unithd
+make_tracks
+place_pins -hor_layers met3 -ver_layers met2
+global_placement -density $::env(MATRIX_DENSITY)
+set_wire_rc -signal -layer met2
+set_wire_rc -clock -layer met3
+estimate_parasitics -placement
+measure PLACED
 """
 
 
@@ -102,16 +121,32 @@ def sipath(w, folder, row):
     return Path(a.outputs["netlist"])
 
 
-def measurement(log, expected):
-    records = [line.split()[1:] for line in log.splitlines() if line.startswith("MATRIX ")]
+def measurement(log, expected, stage="MATRIX"):
+    records = [line.split()[1:] for line in log.splitlines() if line.startswith(stage + " ")]
     if len(records) != 1:
-        raise ValueError("expected exactly one STA measurement")
+        raise ValueError(f"expected exactly one {stage} STA measurement")
     period, cells, area, wns, tns = map(float, records[0])
-    if (not math.isclose(period, expected, abs_tol=1e-5) or not cells.is_integer() or cells <= 0
-            or not 0 < area < 1e15 or not abs(wns) < 1e9 or not abs(tns) < 1e15):
+    if (not 0 < period < math.inf or not math.isclose(period, expected, abs_tol=1e-5)
+            or not cells.is_integer() or cells <= 0
+            or not 0 < area < 1e15 or not abs(wns) < 1e9 or not -1e15 < tns <= 0):
         raise ValueError("invalid or unconstrained STA measurement")
     return dict(period_ns=period, cells=int(cells), area_um2=round(area, 3),
                 setup_slack_ns=round(wns, 5), tns_ns=round(tns, 5))
+
+
+def comparison_table(rows):
+    """Use the same ordering and precision in the run directory and in the README."""
+    lines = ["| Design | Recipe | Period (ns) | Setup (ns) | TNS (ns) | Cell area (µm²) |",
+             "|---|---|---:|---:|---:|---:|"]
+    for row in rows:
+        label = f"| {row['design']} | {row['recipe']} |"
+        if row["status"] != "measured":
+            lines.append(f"{label} — | failed | — | — |")
+            continue
+        values = [f"{row[k]:{fmt}} → {row['placed'][k]:{fmt}}" for k, fmt in
+                  (("setup_slack_ns", "+.3f"), ("tns_ns", ".2f"), ("area_um2", ",.0f"))]
+        lines.append(f"{label} {row['period_ns']:g} | " + " | ".join(values) + " |")
+    return "\n".join(lines)
 
 
 def main():
@@ -142,6 +177,7 @@ def main():
             folder.mkdir(parents=True)
             row = dict(design=name, recipe=recipe, requested=RECIPES[recipe], status="failed")
             rows.append(row)
+            row["floorplan"] = PLACEMENT[name]
             try:
                 w = workload(name, out)
                 inputs = [*w["rtl"], w["sdc"], lib/LIB]
@@ -154,16 +190,29 @@ def main():
                     raise ValueError("missing mapped netlist")
                 (folder/"judge.tcl").write_text(JUDGE)
                 env = dict(os.environ, MATRIX_LIB=str(lib), MATRIX_TOP=w["top"], MATRIX_NETLIST=str(net),
-                           MATRIX_SDC=w["sdc"], MATRIX_CLOCK=w["clock_port"])
-                run([str(Path(sys.executable).parent/"openroad"), "-no_init", "-no_splash", "-exit", "judge.tcl"],
-                    folder, "judge", env)
-                row.update(measurement((folder/"judge.log").read_text(), w["clock_period_ns"]), status="measured")
+                           MATRIX_SDC=w["sdc"], MATRIX_CLOCK=w["clock_port"],
+                           MATRIX_SIDE=str(row["floorplan"]["core_side_um"]),
+                           MATRIX_DENSITY=str(row["floorplan"]["density"]))
+                try:
+                    run([str(Path(sys.executable).parent/"openroad"), "-no_init", "-no_splash", "-threads", "2",
+                         "-exit", "judge.tcl"], folder, "judge", env)
+                except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                    # Preserve the mapped observation if placement failed later.
+                    log = (folder/"judge.log").read_text()
+                    if any(line.startswith("MATRIX ") for line in log.splitlines()):
+                        row.update(measurement(log, w["clock_period_ns"]))
+                    raise
+                log = (folder/"judge.log").read_text()
+                row.update(measurement(log, w["clock_period_ns"]))
+                row["placed"] = measurement(log, w["clock_period_ns"], "PLACED")
+                row["status"] = "measured"
             except Exception as exc:
                 row["error"] = str(exc)
             print(name, recipe, row["status"], row.get("error", row.get("setup_slack_ns")), flush=True)
             report = dict(tools=tools, pdk=rev, corner="ss_100C_1v60", judge_sha256=hashlib.sha256(JUDGE.encode()).hexdigest(),
                           results=rows)
             (out/"matrix.json").write_text(json.dumps(report, indent=2)+"\n")
+    (out/"matrix.md").write_text(comparison_table(rows)+"\n")
     return int(any(row["status"] != "measured" for row in rows))
 
 
