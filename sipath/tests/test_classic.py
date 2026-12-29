@@ -397,12 +397,12 @@ class ClassicVersionThree(unittest.TestCase):
 
     def test_strict_round_trip(self):
         t = self.t
-        r = t.inspect(VERILOG_DEFINES=["TOP={DESIGN_NAME}", "KEEP={{abc}}"],
+        r = t.inspect(VERILOG_DEFINES=["TOP={DESIGN_NAME}", "PERIOD={CLOCK_PERIOD}"],
                       PNR_SDC_FILE="dir::{DESIGN_NAME}.sdc", OPENROAD_THREADS=4)
         self.assertEqual(r["errors"], [])
         self.assertEqual(t.cli("--strict", "--output", t.out), 0)
         d, _ = designfile.load(str(t.out))
-        self.assertEqual(d.rtl_defines, {"TOP": "d", "KEEP": "{abc}"})
+        self.assertEqual(d.rtl_defines, {"TOP": "d", "PERIOD": "10"})
         for step in ("floorplan", "place", "cts", "route_digital", "signoff"):
             self.assertEqual(d.step_defaults[step]["threads"], 4)
         self.assertNotIn("synth", d.step_defaults)
@@ -418,7 +418,7 @@ class ClassicVersionThree(unittest.TestCase):
                       dict(SYNTH_ABC_NEW=True), dict(DRT_DISABLE_AUTO_TAPER=["foo"]),
                       *(dict(VERILOG_DEFINES=[f"A={s}"]) for s in
                         ["{FUTURE}", "{meta}", "{DESIGN_NAME.foo}", "{DESIGN_NAME[0]}",
-                         "{DESIGN_NAME!r}", "{DESIGN_NAME:16}", "{"])]:
+                         "{DESIGN_NAME!r}", "{DESIGN_NAME:16}", "{", "{{abc}}", "{{DESIGN_NAME}}", "{{{{abc}}}}"])]:
             with self.subTest(extra=extra):
                 self.assertTrue(t.inspect(**extra)["errors"])
                 self.assertEqual(t.cli("--strict", "--output", t.out), 1)
@@ -457,6 +457,19 @@ class ClassicVersionThree(unittest.TestCase):
                     {**instances, "u_1_2_5_2_1": {}}, {"u_{BAD}": instances[name]},
                     *({name: dict(array=dict(grid, dimensions=d))} for d in ([0, 2], [2, 0.5], [1, 65537]))]:
             self.assertTrue(t.inspect(MACROS={"ram": dict(macro, instances=bad)})["errors"])
+
+    def test_numbers_keep_their_source_text(self):
+        # the text Classic 3.1.0 substitutes for each number; 1.1 for 1.10 would name another file or directory
+        t = self.t
+        base = {k: v for k, v in t.cfg.items() if k != "FP_SIZING"}
+        for text, want in [("1.10", "1.10"), ("2", "2"), ("1.0", "1.0"), ("0.00002", "0.00002"), ("1e1", "1E+1")]:
+            body = json.dumps(base)[:-1] + f', "FP_ASPECT_RATIO": {text}, "VERILOG_DEFINES": ["A={{FP_ASPECT_RATIO}}"]}}'
+            for name in ("config.json", "config.yaml"):  # the JSON text is also a YAML document
+                t.path = t.src/name
+                t.path.write_text(body)
+                with self.subTest(text=text, name=name):
+                    r = Importer(t.path, t.out).run()
+                    self.assertEqual(r["design"]["rtl_defines"], {"A": want})
 
     def test_yaml_subset(self):
         t = self.t

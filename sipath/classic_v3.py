@@ -15,7 +15,7 @@ def substitute(text, symbols, budget):
             if spec or conversion or not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", name):
                 raise ValueError("only simple {VARIABLE} references are supported")
             value = symbols.get(name)
-            if type(value) not in (int, float, str) or (isinstance(value, str) and value.startswith("dir::")):
+            if type(value) not in (int, float, Decimal, str) or (isinstance(value, str) and value.startswith("dir::")):
                 raise ValueError(f"need a preceding scalar value for {{{name}}}")
             item += str(value)
         budget[0] -= len(item)
@@ -28,7 +28,11 @@ def substitute(text, symbols, budget):
 def interpolate(value, symbols, budget):
     # Keys are literal. The macro placement pass interprets array names separately.
     if isinstance(value, str) and ("{" in value or "}" in value):
-        return substitute(value, symbols, budget)
+        value = substitute(value, symbols, budget)
+        if "{" in value or "}" in value:
+            # Classic 3.1.0 loads its first result again: {{NAME}} becomes the value of NAME, {{other}} an error
+            raise ValueError("review literal braces, Classic 3.1 expands a version 3 string twice")
+        return value
     if isinstance(value, list):
         return [interpolate(v, symbols, budget) for v in value]
     if isinstance(value, dict):
@@ -67,7 +71,7 @@ def placements(instances, budget):
                     "location": [float(x0 + dx * x), float(y0 + dy * y)], "orientation": pos.get("orientation")}
 
 
-def load_yaml(text, limit):
+def load_yaml(text, limit, parse_float=float):
     """Read the version 3 YAML subset without implicit YAML 1.1 coercions."""
     import json
     import yaml
@@ -100,7 +104,7 @@ def load_yaml(text, limit):
         if node.style is not None:
             return s
         if s in ("true", "false", "null") or re.fullmatch(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?", s):
-            return json.loads(s)
+            return json.loads(s, parse_float=parse_float)
         if (s.lower() in ("", "~", "null", "true", "false", ".inf", "-.inf", "+.inf", ".nan")
                 or re.match(r"^[+-]?(?:[0-9]|\.[0-9])", s)):
             raise ValueError(f"quote ambiguous YAML scalar {s!r} or use a JSON number")

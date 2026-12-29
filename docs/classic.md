@@ -157,7 +157,9 @@ anchors, aliases, tags and merge keys first. Use JSON for older schemas.
 Both formats reject duplicate keys and excessive nesting.
 
 Version 3 strings can reference earlier scalar values by simple name.
-Double braces keep a literal brace. The report preserves source values.
+Numbers keep their source text, so `1.10` stays `1.10`. Classic 3.1.0 expands
+each string twice, which turns `{{NAME}}` into the value of `NAME`. Strings that
+keep a literal brace therefore require review. The report preserves source values.
 Attribute access, indexing, format conversions, unknown references and
 references to unresolved file lists require manual review. The importer
 limits total expanded text to 4 MiB and each grid to 65,536 placements.

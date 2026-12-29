@@ -6,6 +6,7 @@ instantiate the tool runner.
 """
 from __future__ import annotations
 
+from decimal import Decimal
 from fnmatch import fnmatchcase
 import glob
 import html
@@ -148,7 +149,7 @@ def check_depth(text):
             depth -= 1
 
 
-def read(path):
+def read(path, parse_float=float):
     def unique(pairs):
         obj = {}
         for k, v in pairs:
@@ -159,11 +160,11 @@ def read(path):
     try:
         text = Path(path).read_text(encoding="utf-8")
         if Path(path).suffix.lower() in (".yaml", ".yml"):
-            obj = classic_v3.load_yaml(text, MAX_JSON_DEPTH)
+            obj = classic_v3.load_yaml(text, MAX_JSON_DEPTH, parse_float)
         else:
             check_depth(text)
-            obj = json.loads(text, object_pairs_hook=unique)
-        json.dumps(obj, allow_nan=False)
+            obj = json.loads(text, object_pairs_hook=unique, parse_float=parse_float)
+        json.dumps(obj, allow_nan=False, default=str)
     except RecursionError as exc:
         raise ValueError(f"{path}: JSON nesting is too deep") from exc
     except yaml.YAMLError as exc:
@@ -251,6 +252,8 @@ class Importer:
         meta = self.raw.get("meta", {})
         version = meta.get("version", 1) if isinstance(meta, dict) else None
         self.v3 = type(version) is int and version == 3
+        # Classic substitutes a number as its source text (1.10, not 1.1)
+        self.exact = read(source, Decimal) if self.v3 else {}
         self.expansion_budget = [4 * 1024 * 1024]
         self.permissive = type(version) is int and version < 2
         self.values = {}
@@ -757,7 +760,7 @@ class Importer:
                 value = row["value"]
                 if self.v3 and key != "meta":
                     value = classic_v3.interpolate(value, symbols, self.expansion_budget)
-                    symbols[name] = value
+                    symbols[name] = self.exact[name] if type(value) is float else value
                 comment = key.startswith(("//", "#"))
                 reject_expressions(value, comment=comment)
                 if comment:
