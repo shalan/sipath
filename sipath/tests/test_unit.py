@@ -9772,7 +9772,7 @@ class ResumeIntegrity(unittest.TestCase):
         self.assertEqual(f.attempts[0].status, "budget")
 
 
-from .test_classic import ClassicImport
+from .test_classic import ClassicImport, ClassicVersionThree
 
 
 class CliExitCodes(unittest.TestCase):

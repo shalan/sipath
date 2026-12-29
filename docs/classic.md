@@ -1,6 +1,6 @@
 # Import a LibreLane Classic block
 
-Start with the original JSON design file. A resolved snapshot can supply context for the report.
+Start with the original JSON design file or version 3 YAML. A resolved snapshot can supply context for the report.
 It does not identify which settings the designer chose.
 
 ```sh
@@ -49,7 +49,7 @@ relative utilization in percent, absolute die coordinates, signal layers, select
 settings and simple power stripes. The aliases `ROUTING_CORES` and `FP_PDN_MULTILAYER`
 are accepted. Unknown settings, duplicate keys and incompatible schema features require review.
 All four margin multipliers use the HD row height (2.72 µm) and site width (0.46 µm).
-The importer supports only JSON and the SKY130A HD profile. Use the optional
+The importer targets the SKY130A HD profile. Use the optional
 `--pdk sky130A` to select that profile explicitly. Keep all output paths
 distinct and choose existing directories. Existing files are preserved.
 Resolve all nested `ref::`, `refg::`, `expr::` and `pdk_dir::` values first.
@@ -129,3 +129,54 @@ the macro channels. No automatic geometry change is made to pass this check.
 The importer accepts rectangular obstructions, supported row and router settings,
 paired pin dimensions and explicit track spacing. Advanced pin order files,
 arbitrary NDR specifications and independent voltage domains require review.
+
+## Migrating 3.1 projects
+
+The [setting inventory](classic-3.1.md) separates support in the flow from
+automatic translation. A release number and a configuration schema version
+have different meanings. A 3.1 project can still use version 1 JSON.
+
+For example, with a matching RTL file and standalone SDC, save this as
+`config.yaml` and run `sipath import librelane config.yaml --analyze`.
+
+```yaml
+meta: {version: 3}
+DESIGN_NAME: gcd8
+CLOCK_PORT: clk
+CLOCK_PERIOD: 10
+VERILOG_FILES: dir::{DESIGN_NAME}.v
+PNR_SDC_FILE: dir::constraints.sdc
+VERILOG_DEFINES:
+  - TOP={DESIGN_NAME}
+OPENROAD_THREADS: 4
+```
+
+The YAML subset accepts explicit version 3, string keys, lists, mappings
+and JSON-style scalar values. Quote strings that look numeric. Resolve
+anchors, aliases, tags and merge keys first. Use JSON for older schemas.
+Both formats reject duplicate keys and excessive nesting.
+
+Version 3 strings can reference earlier scalar values by simple name.
+Numbers keep their source text, so `1.10` stays `1.10`. Classic 3.1.0 expands
+each string twice, which turns `{{NAME}}` into the value of `NAME`. Strings that
+keep a literal brace therefore require review. The report preserves source values.
+Attribute access, indexing, format conversions, unknown references and
+references to unresolved file lists require manual review. The importer
+limits total expanded text to 4 MiB and each grid to 65,536 placements.
+
+Under a macro's `instances`, a key such as `bank_{X}_{Y}` can have
+`array: {offset: [10, 10], step: [60, 80], dimensions: [2, 3]}` and
+`orientation: N`. This places two rows and three columns of existing
+instances in microns. X/COL varies fastest, Y/ROW selects the row and
+SEQ starts at zero. An explicit location or repeated name stops export.
+
+`OPENROAD_THREADS` sets each built-in OpenROAD step's attempt budget.
+Check the effect on parallel branches and signoff check sharing. The older
+`DRT_THREADS` and `ROUTING_CORES` keys use this scope with schema 3 or
+a resolved snapshot containing `OPENROAD_THREADS`. Without that evidence
+legacy aliases retain the digital routing scope. Supply the resolved
+snapshot for older schemas produced by 3.1.
+
+The source defaults for ABC, arithmetic trees and Booth recoding can change
+the mapped netlist. Recheck synthesis. Explicit unsupported controls such
+as `SYNTH_ABC_NEW` and `DRT_DISABLE_AUTO_TAPER` block strict export.
