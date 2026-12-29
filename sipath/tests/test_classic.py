@@ -485,6 +485,79 @@ class ClassicVersionThree(unittest.TestCase):
             self.assertEqual(t.cli("--strict", "--output", t.out), 0)
             t.out.unlink()
 
+    def test_file_defines_survive_relocation(self):
+        import shutil
+        import subprocess
+        from types import SimpleNamespace
+        from sipath import synth
+        from sipath.tools import yosys
+
+        t = self.t
+        (t.src/"d.v").write_text("""module d(input clk, output reg [7:0] q);
+reg [7:0] mem[0:1];
+initial $readmemh(`ROM, mem);
+always @(posedge clk) q <= mem[0];
+endmodule
+""")
+        (t.src/"d.hex").write_text("5a\n35\n")
+        result = t.inspect(VERILOG_DEFINES=['ROM="{DESIGN_DIR}/{DESIGN_NAME}.hex"',
+                                            'RAW={DESIGN_DIR}/d.hex', "N=3", "FLAG", 'TAG="top"'])
+        self.assertEqual(result["errors"], [])
+        self.assertEqual(result["design"]["rtl_defines"], {
+            "ROM": {"file": "input/d.hex", "quoted": True}, "RAW": {"file": "input/d.hex", "quoted": False},
+            "N": "3", "FLAG": "", "TAG": '"top"'})
+        self.assertEqual(t.cli("--strict", "--output", t.out), 0)
+        self.assertNotIn(str(t.src), t.out.read_text())
+        original, _ = designfile.load(str(t.out))
+        self.assertEqual(original.rtl_defines["RAW"], str(t.src/"d.hex"))
+        moved = t.root/"different checkout"
+        moved.mkdir()
+        t.src.rename(moved/"input")
+        t.out.rename(moved/t.out.name)
+        d, _ = designfile.load(str(moved/t.out.name))
+        rom = moved/"input/d.hex"
+        self.assertEqual(d.rtl_defines["ROM"], f'"{rom}"')
+        self.assertEqual(d.rtl_defines["RAW"], str(rom))
+        self.assertEqual(d.rtl_data, [str(rom)])
+        self.assertIn(str(rom), d.input_files())
+        # A file-backed define uses one token even in a checkout with spaces.
+        work = t.root/"work"
+        work.mkdir()
+        ctx = SimpleNamespace(design=d, dir=str(work))
+        yosys._prepare_inputs(ctx)
+        commands = synth._read_rtl(d, True)
+        self.assertIn('-DROM=".sipath-data-', commands[0])
+        self.assertIn('-DRAW=.sipath-data-', commands[0])
+        self.assertIn('-DN=3 -DFLAG -DTAG="top"', commands[0])
+        self.assertEqual(len(list(work.glob(".sipath-data-*"))), 1)
+        if shutil.which("yosys"):
+            rom.write_text("a5\n35\n")
+            (work/"check.ys").write_text("\n".join(commands + ["proc", "memory", "opt", "write_json out.json"]))
+            subprocess.run(["yosys", "-q", "-s", "check.ys"], cwd=work, check=True)
+            bits = json.loads((work/"out.json").read_text())["modules"]["d"]["ports"]["q"]["bits"]
+            self.assertEqual(bits, list("10100101"))
+
+    def test_file_define_guards(self):
+        from sipath import schema
+        t = self.t
+        (t.src/"d.hex").touch()
+        for token in ("{DESIGN_DIR}/missing", "{DESIGN_DIR}", "{DESIGN_DIR}/.", "prefix{DESIGN_DIR}/d.hex",
+                      "{DESIGN_DIR}/*.hex", "{DESIGN_DIR}//d.hex", '{DESIGN_DIR}/d.hex"',
+                      "{DESIGN_DIR}/d.hex:{DESIGN_DIR}/d.hex"):
+            with self.subTest(token=token):
+                self.assertTrue(t.inspect(VERILOG_DEFINES=["ROM=" + token])["errors"])
+                self.assertEqual(t.cli("--strict", "--output", t.out), 1)
+                self.assertFalse(t.out.exists())
+        old = t.inspect(meta={"version": 2}, VERILOG_FILES=["dir::d.v"],
+                        VERILOG_DEFINES=["ROM={DESIGN_DIR}/d.hex"])
+        self.assertEqual(old["design"]["rtl_defines"]["ROM"], "{DESIGN_DIR}/d.hex")
+        indirect = t.inspect(PNR_SDC_FILE="{DESIGN_DIR}/d.sdc", VERILOG_DEFINES=["SDC={PNR_SDC_FILE}"])
+        self.assertIn("direct {DESIGN_DIR}", str(indirect["errors"]))
+        for spec in (["d.hex"], {"file": "d.hex"}, {"file": 3, "quoted": False}, {"file": "/tmp/d.hex", "quoted": True},
+                     {"file": "d.hex", "quoted": "yes"}, {"file": "d.hex", "quoted": True, "extra": 2}):
+            with self.subTest(spec=spec), self.assertRaisesRegex(ValueError, "rtl_defines.ROM"):
+                schema.validate({"rtl_defines": {"ROM": spec}}, required=False)
+
     def test_project_context_and_grid_guards(self):
         t = self.t
         (t.src/"d.lef").touch()

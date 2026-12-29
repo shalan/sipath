@@ -296,6 +296,23 @@ Literal filenames remain traceable through comments and line continuations.
 
 ### RTL data files
 
+To give a Verilog macro a file path, use a relative `file` and specify
+whether the RTL expects a quoted string. A design that reads
+``$readmemh(`ROM, mem)`` can use
+
+```yaml
+rtl_defines:
+  ROM: {file: rom/boot.hex, quoted: true}
+  WIDTH: 8
+```
+
+SiPath resolves the path relative to the design file when it loads the
+design. It adds the file to `rtl_data` for mounting and fingerprinting.
+Use `quoted: false` when the RTL supplies its own quotes. The Yosys
+adapter makes a local link when the file path needs a single argument
+without spaces. Keep the file in the same relative location when moving
+the design. Ordinary scalar defines stay literal.
+
 List additional inputs such as ROM images in `rtl_data: [rom/boot.hex]`.
 Paths are relative to the design file and are validated, mounted and hashed.
 This declaration does not rewrite filenames inside Verilog. SiPath also

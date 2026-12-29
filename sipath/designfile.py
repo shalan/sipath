@@ -152,6 +152,16 @@ def design_from_dict(data: dict, base: str) -> Design:
     kw["rtl_verilog"] = [_path(base, p) for p in data.get("rtl_verilog", [])]
     kw["rtl_blackboxes"] = [_path(base, p) for p in data.get("rtl_blackboxes", [])]
     kw["rtl_data"] = [_path(base, p) for p in data.get("rtl_data", [])]
+    if data.get("rtl_defines"):
+        # Keep the source dictionary portable. Only the runtime Design holds
+        # absolute values. rtl_data handles mounting and fingerprinting.
+        kw["rtl_defines"] = dict(data["rtl_defines"])
+        for name, spec in data["rtl_defines"].items():
+            if isinstance(spec, dict):
+                path = _path(os.path.abspath(base), spec["file"])
+                if path not in kw["rtl_data"]:
+                    kw["rtl_data"].append(path)
+                kw["rtl_defines"][name] = f'"{path}"' if spec["quoted"] else path
     kw["rtl_includes"] = [_path(base, p) for p in data.get("rtl_includes", [])]
     kw.setdefault("netlist", None)
     kw["pads"] = [Pad(**p) for p in data.get("pads", [])]

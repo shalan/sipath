@@ -25,6 +25,26 @@ def include_dir(path: str) -> str:
     return ".sipath-inc-" + digest(os.path.abspath(path))
 
 
+def _data_links(design):
+    """Yosys splits attached -D arguments at spaces even inside Verilog quotes."""
+    from ..fingerprint import digest
+    defines = getattr(design, "rtl_defines", {}) or {}
+    values = {v for v in defines.values() if isinstance(v, str)}
+    for path in getattr(design, "rtl_data", ()):
+        path = os.fspath(path)
+        if (path in values or f'"{path}"' in values) and filename(path) != path:
+            yield path, ".sipath-data-" + digest(os.path.abspath(path))
+
+
+def defines(design):
+    aliases = {}
+    for path, alias in _data_links(design):
+        aliases[path] = alias
+        aliases[f'"{path}"'] = f'"{alias}"'
+    return " ".join(f"-D{k}" + (f"={aliases.get(str(v), v)}" if v not in ("", None) else "")
+                    for k, v in design.rtl_defines.items())
+
+
 def _needs_file_list(paths):
     return any(filename(p) != os.fspath(p) for p in paths)
 
@@ -44,6 +64,12 @@ def _prepare_inputs(ctx):
         with open(os.path.join(ctx.dir, ".sipath-sources.f"), "w") as stream:
             for path in paths:
                 stream.write(f'"{path}"\n')
+
+    for path, name in _data_links(design):
+        link = os.path.join(ctx.dir, name)
+        target = os.path.abspath(path)
+        if not os.path.islink(link) or os.readlink(link) != target:
+            os.symlink(target, link)
 
     # Keep the include root intact, including relative paths within its
     # headers. Scripts run in the attempt (or individual ABC recipe) dir.
