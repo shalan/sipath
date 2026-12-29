@@ -21,31 +21,38 @@ delay target, no post-synthesis repairs).
 
 ## Compare synthesis recipes with a common timing check
 
-The [24 measurements](../results/synthesis-3.1.json) cover four designs,
-each with six recipes. Each cell below gives **worst setup slack in ns /
+The [28 measurements](../results/synthesis-3.1.json) cover four designs,
+each with seven recipes. Each cell below gives **worst setup slack in ns /
 cell area in µm²** after technology mapping. Positive slack meets the
 specified period in this pre-layout estimate.
 
-| Design | Period (ns) | Earlier settings | Classic 3.1 defaults | Classic 3.1 slow map | SiPath auto |
-|---|---:|---:|---:|---:|---:|
-| GCD8 | 10 | +3.271 / 1,740 | +5.048 / 2,178 | +5.218 / 2,265 | +5.022 / 1,435 |
-| AES | 3.6 | −7.313 / 90,145 | −4.286 / 122,240 | −3.984 / 122,367 | −1.325 / 81,108 |
-| ZX16 AHB CPU | 10 | −8.620 / 22,345 | −2.200 / 27,415 | −1.916 / 27,609 | +1.068 / 22,946 |
-| 32-bit MAC | 18 | −18.224 / 56,897 | −13.378 / 74,324 | −11.986 / 75,302 | +0.733 / 72,353 |
+| Design | Period (ns) | Earlier settings | Classic 3.1 defaults | Classic 3.1 slow map | Classic 3.1 best strategy | SiPath auto |
+|---|---:|---:|---:|---:|---:|---:|
+| GCD8 | 10 | +3.271 / 1,740 | +5.048 / 2,178 | +5.218 / 2,265 | +5.614 / 2,103 | +5.022 / 1,435 |
+| AES | 3.6 | −7.313 / 90,145 | −4.286 / 122,240 | −3.984 / 122,367 | −1.642 / 123,089 | −1.325 / 81,108 |
+| ZX16 AHB CPU | 10 | −8.620 / 22,345 | −2.200 / 27,415 | −1.916 / 27,609 | +0.117 / 27,050 | +1.068 / 22,946 |
+| 32-bit MAC | 18 | −18.224 / 56,897 | −13.378 / 74,324 | −11.986 / 75,302 | −8.271 / 55,612 | +0.733 / 72,353 |
 
 The earlier settings reproduce the saved GCD8 project choices of `AREA 0`,
 Booth off and arithmetic tree off in the **same 3.1.0 driver**. The current
 recipe uses `DELAY 4`, Booth on and arithmetic tree on. Both map at typical.
-The slow-map control changes only the mapping library to SS. The remaining
-two controls switch off Booth or the arithmetic tree separately. Disabling
-Booth improved the MAC slack to −9.652 ns at 83,147 µm². Disabling the tree
-alone left area and slack unchanged in these four runs.
+The slow-map control changes only the mapping library to SS. SiPath tries
+several recipes and keeps one, so the best-strategy column gives Classic the
+same chance: of its nine strategies at SS, `AREA 3` has the best slack on
+every design here. The remaining two controls switch off Booth or the
+arithmetic tree separately. Disabling Booth improved the MAC slack to
+−9.652 ns at 83,147 µm². Disabling the tree alone left area and slack
+unchanged in these four runs.
 
 Each netlist was read back into the same OpenROAD wheel with the same design
 SDC, technology and cell LEFs and SS 100 °C 1.60 V Liberty. The SiPath
 synthesizer uses the locked tools image and an automatic ABC sweep at the
 slow corner. The other rows use Pyosys 0.72 with one strategy each.
 Different tools, cell policies and optimization effort affect results.
+Classic excludes most drive-1 cells and maps mainly to drive 2, SiPath mainly
+to drive 1. That accounts for much of the area difference, and without wire
+load the timing check favors the smaller cells. These slacks do not predict
+the slack after placement.
 There is one run per case, with no routed parasitics, no equivalence proof
 and no physical verification. AES missed its 3.6 ns goal in every case.
 Keep the [routed comparisons](../../docs/benchmarks.md) separate.

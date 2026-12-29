@@ -107,6 +107,39 @@
     },
     {
       "design": "gcd8",
+      "recipe": "classic-best",
+      "requested": {
+        "SYNTH_STRATEGY": "AREA 3",
+        "SYNTH_ARITH_TREE": true,
+        "SYNTH_MUL_BOOTH": true,
+        "SYNTH_CORNER": "nom_ss_100C_1v60"
+      },
+      "status": "measured",
+      "inputs": {
+        "gcd8.v": "90f3152c1285920e4b4111226eb52f732bd1c9c09e415dbf4fa6affeb31c5c1f",
+        "constraints.sdc": "d4dcc33e8031881a2c792c688ce64faa0c1ed5459f106be9a6c0f0b613062c7e",
+        "sky130_fd_sc_hd__ss_100C_1v60.lib": "9b24f0db3967ac67b4cae1f74bb480fd47922d18d0ed577e3c121739b412c361"
+      },
+      "settings": {
+        "SYNTH_STRATEGY": "AREA 3",
+        "SYNTH_ARITH_TREE": true,
+        "SYNTH_MUL_BOOTH": true,
+        "SYNTH_ABC_NEW": false,
+        "SYNTH_ABC_USE_MFS": true,
+        "map_corner": "nom_ss_100C_1v60"
+      },
+      "scripts": {
+        "AREA_3.abc": "d3b6b9a063e30e5d9693edfc666cff16a22ab5437b1897ce8c816e0e9abce39a"
+      },
+      "netlist": "b601f6c6886a7581e8bc9b150b1e27b2ba8009ea54c131577d2e578849c417ad",
+      "period_ns": 10.0,
+      "cells": 194,
+      "area_um2": 2103.267,
+      "setup_slack_ns": 5.61424,
+      "tns_ns": 0.0
+    },
+    {
+      "design": "gcd8",
       "recipe": "classic-no-tree",
       "requested": {
         "SYNTH_STRATEGY": "DELAY 4",
@@ -328,6 +361,45 @@
       "area_um2": 122367.354,
       "setup_slack_ns": -3.98377,
       "tns_ns": -946.06153
+    },
+    {
+      "design": "aes",
+      "recipe": "classic-best",
+      "requested": {
+        "SYNTH_STRATEGY": "AREA 3",
+        "SYNTH_ARITH_TREE": true,
+        "SYNTH_MUL_BOOTH": true,
+        "SYNTH_CORNER": "nom_ss_100C_1v60"
+      },
+      "status": "measured",
+      "inputs": {
+        "aes_cipher_top.v": "ab39a4a094dc8cfde90fcaa4c1aaf7dc9bf75b57ed762e11a985b88f6b23996c",
+        "aes_inv_cipher_top.v": "2f629dab66518aac9e76cb7dbbcf9365785e02531aadcca0cff8f4eb62c963a6",
+        "aes_inv_sbox.v": "ce684a8941f3bd0a1b1345bcb4eb1cff01399a28935f89ce5b8e0be31652bbb2",
+        "aes_key_expand_128.v": "bf06921c6fe80a69674f8b38160e8d677e1c4cc1a96befee2ac136bed3fe48c6",
+        "aes_rcon.v": "1e8a0d1f8c3da8d382adb94e98bacfab455683ca3bca282b982179c0f7607e8e",
+        "aes_sbox.v": "7f4fe4173d58017eb2520fb130b3b779d63a373463cb0198bd66c4371184d7fb",
+        "timescale.v": "0833b736793bc11f640ed66357614c0f5cf30a548a7e515333b1e46438b2cb6b",
+        "constraints.sdc": "4605fe121f475cc359ebaa1662e5179e54eb501e5fcb30037b066095134b30e1",
+        "sky130_fd_sc_hd__ss_100C_1v60.lib": "9b24f0db3967ac67b4cae1f74bb480fd47922d18d0ed577e3c121739b412c361"
+      },
+      "settings": {
+        "SYNTH_STRATEGY": "AREA 3",
+        "SYNTH_ARITH_TREE": true,
+        "SYNTH_MUL_BOOTH": true,
+        "SYNTH_ABC_NEW": false,
+        "SYNTH_ABC_USE_MFS": true,
+        "map_corner": "nom_ss_100C_1v60"
+      },
+      "scripts": {
+        "AREA_3.abc": "d3b6b9a063e30e5d9693edfc666cff16a22ab5437b1897ce8c816e0e9abce39a"
+      },
+      "netlist": "f8e4862baa8d876a8c46b01f0e0c7ec149b3bf604e92eaf2e94d37347a680863",
+      "period_ns": 3.6,
+      "cells": 14971,
+      "area_um2": 123089.308,
+      "setup_slack_ns": -1.64184,
+      "tns_ns": -418.5775
     },
     {
       "design": "aes",
@@ -561,6 +633,41 @@
     },
     {
       "design": "zx16_core_ahb",
+      "recipe": "classic-best",
+      "requested": {
+        "SYNTH_STRATEGY": "AREA 3",
+        "SYNTH_ARITH_TREE": true,
+        "SYNTH_MUL_BOOTH": true,
+        "SYNTH_CORNER": "nom_ss_100C_1v60"
+      },
+      "status": "measured",
+      "inputs": {
+        "zx16_core.v": "da502371ee6ba913c86fc3f8b604dfaf9d951b8bdbfa1fe7aba973bbfe033a84",
+        "zx16_alu.v": "c8ac87545279521374babd55d8fee57afeec2975ebdf22325ec3d915735f923f",
+        "zx16_core_ahb.v": "824cc0569a74256657975b0356a55cb3c16cad85ab3e063d37e4f53284f6f458",
+        "constraints.sdc": "e7c62cefc0644d2b60e41d03cc64ed868447088343a9241926619bb454c02842",
+        "sky130_fd_sc_hd__ss_100C_1v60.lib": "9b24f0db3967ac67b4cae1f74bb480fd47922d18d0ed577e3c121739b412c361"
+      },
+      "settings": {
+        "SYNTH_STRATEGY": "AREA 3",
+        "SYNTH_ARITH_TREE": true,
+        "SYNTH_MUL_BOOTH": true,
+        "SYNTH_ABC_NEW": false,
+        "SYNTH_ABC_USE_MFS": true,
+        "map_corner": "nom_ss_100C_1v60"
+      },
+      "scripts": {
+        "AREA_3.abc": "d3b6b9a063e30e5d9693edfc666cff16a22ab5437b1897ce8c816e0e9abce39a"
+      },
+      "netlist": "6979107881b388146a18086e494774460e290a4acb248af3d2ee4a8985f2e972",
+      "period_ns": 10.0,
+      "cells": 3163,
+      "area_um2": 27049.692,
+      "setup_slack_ns": 0.11713,
+      "tns_ns": 0.0
+    },
+    {
+      "design": "zx16_core_ahb",
       "recipe": "classic-no-tree",
       "requested": {
         "SYNTH_STRATEGY": "DELAY 4",
@@ -770,6 +877,39 @@
       "area_um2": 75302.218,
       "setup_slack_ns": -11.98643,
       "tns_ns": -165.92646
+    },
+    {
+      "design": "mul32_mac",
+      "recipe": "classic-best",
+      "requested": {
+        "SYNTH_STRATEGY": "AREA 3",
+        "SYNTH_ARITH_TREE": true,
+        "SYNTH_MUL_BOOTH": true,
+        "SYNTH_CORNER": "nom_ss_100C_1v60"
+      },
+      "status": "measured",
+      "inputs": {
+        "mul32_mac.v": "384ab12201b5cadc8e6dfe78ab88af9a38e1609e4e37d5f401d8e4291ebb6a00",
+        "constraints.sdc": "385092a31b98fcbed2fcb7c5923027ef1df943c17865096c9e994f0cbacc9742",
+        "sky130_fd_sc_hd__ss_100C_1v60.lib": "9b24f0db3967ac67b4cae1f74bb480fd47922d18d0ed577e3c121739b412c361"
+      },
+      "settings": {
+        "SYNTH_STRATEGY": "AREA 3",
+        "SYNTH_ARITH_TREE": true,
+        "SYNTH_MUL_BOOTH": true,
+        "SYNTH_ABC_NEW": false,
+        "SYNTH_ABC_USE_MFS": true,
+        "map_corner": "nom_ss_100C_1v60"
+      },
+      "scripts": {
+        "AREA_3.abc": "d3b6b9a063e30e5d9693edfc666cff16a22ab5437b1897ce8c816e0e9abce39a"
+      },
+      "netlist": "9825eff21dc663c73e5d8036d1133fed5fba31be77902d0ad5bfb233b67592d0",
+      "period_ns": 18.0,
+      "cells": 6356,
+      "area_um2": 55612.087,
+      "setup_slack_ns": -8.27055,
+      "tns_ns": -74.02716
     },
     {
       "design": "mul32_mac",

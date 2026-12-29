@@ -24,6 +24,8 @@ LEGACY = dict(SYNTH_STRATEGY="AREA 0", SYNTH_ARITH_TREE=False, SYNTH_MUL_BOOTH=F
 CURRENT = dict(SYNTH_STRATEGY="DELAY 4", SYNTH_ARITH_TREE=True, SYNTH_MUL_BOOTH=True)
 RECIPES = {"classic-baseline": LEGACY, "classic-current": CURRENT,
            "classic-slow": {**CURRENT, "SYNTH_CORNER": "nom_ss_100C_1v60"},
+           # the best slack of the nine strategies on every design here, mapped at the slow corner as SiPath is
+           "classic-best": {**CURRENT, "SYNTH_STRATEGY": "AREA 3", "SYNTH_CORNER": "nom_ss_100C_1v60"},
            "classic-no-tree": {**CURRENT, "SYNTH_ARITH_TREE": False},
            "classic-no-booth": {**CURRENT, "SYNTH_MUL_BOOTH": False}, "sipath": {}}
 TOOLS = {"librelane": "3.1.0", "pyosys": "0.72", "lln-openroad": "26.4.post5"}
