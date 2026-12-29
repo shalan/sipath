@@ -385,3 +385,94 @@ class ClassicImport(unittest.TestCase):
         r = self.inspect(GPL_CELL_PADDING="2")
         self.assertEqual(next(x for x in r["defaults"] if x["key"] == "PL_TARGET_DENSITY_PCT")["value"], 55)
         self.assertIn("Review cell padding", str(r["errors"]))
+
+
+class ClassicVersionThree(unittest.TestCase):
+    def setUp(self):
+        self.t = ClassicImport()
+        self.t.setUp()
+        self.addCleanup(self.t.doCleanups)
+        self.t.cfg.pop("ROUTING_CORES")
+        self.t.cfg.update(meta={"version": 3}, VERILOG_FILES="dir::{DESIGN_NAME}.v")
+
+    def test_strict_round_trip(self):
+        t = self.t
+        r = t.inspect(VERILOG_DEFINES=["TOP={DESIGN_NAME}", "KEEP={{abc}}"],
+                      PNR_SDC_FILE="dir::{DESIGN_NAME}.sdc", OPENROAD_THREADS=4)
+        self.assertEqual(r["errors"], [])
+        self.assertEqual(t.cli("--strict", "--output", t.out), 0)
+        d, _ = designfile.load(str(t.out))
+        self.assertEqual(d.rtl_defines, {"TOP": "d", "KEEP": "{abc}"})
+        for step in ("floorplan", "place", "cts", "route_digital", "signoff"):
+            self.assertEqual(d.step_defaults[step]["threads"], 4)
+        self.assertNotIn("synth", d.step_defaults)
+        self.assertIn("TOP={DESIGN_NAME}", report_html(r))
+        self.assertIn("DELAY 4", report_html(r))
+        r = t.inspect(meta={"version": 2}, VERILOG_FILES=["dir::d.v"], VERILOG_DEFINES=["A={DESIGN_NAME}"])
+        self.assertEqual(r["design"]["rtl_defines"]["A"], "{DESIGN_NAME}")
+
+    def test_review_required(self):
+        t = self.t
+        for extra in [dict(OPENROAD_THREADS=0), dict(OPENROAD_THREADS=3, DRT_THREADS=2),
+                      dict(OPENROAD_THREADS=4, ROUTING_CORES=4), dict(meta={"version": 4}),
+                      dict(SYNTH_ABC_NEW=True), dict(DRT_DISABLE_AUTO_TAPER=["foo"]),
+                      *(dict(VERILOG_DEFINES=[f"A={s}"]) for s in
+                        ["{FUTURE}", "{meta}", "{DESIGN_NAME.foo}", "{DESIGN_NAME[0]}",
+                         "{DESIGN_NAME!r}", "{DESIGN_NAME:16}", "{"])]:
+            with self.subTest(extra=extra):
+                self.assertTrue(t.inspect(**extra)["errors"])
+                self.assertEqual(t.cli("--strict", "--output", t.out), 1)
+                self.assertFalse(t.out.exists())
+
+    def test_thread_alias_tracks_source_release(self):
+        t = self.t
+        for alias in ("ROUTING_CORES", "DRT_THREADS"):
+            r = t.inspect(**{alias: 3})
+            self.assertEqual(r["design"]["step_defaults"]["place"]["threads"], 3)
+            t.inspect(meta={"version": 1}, VERILOG_FILES="dir::d.v", **{alias: 3})
+            snap = t.root/"resolved.json"
+            snap.write_text('{"OPENROAD_THREADS":3}')
+            r = Importer(t.path, t.out, resolved=snap).run()
+            self.assertEqual(r["errors"], [])
+            self.assertEqual(r["design"]["step_defaults"]["cts"]["threads"], 3)
+            snap.write_text('{"OPENROAD_THREADS":4}')
+            self.assertTrue(Importer(t.path, t.out, resolved=snap).run()["errors"])
+
+    def test_array(self):
+        t = self.t
+        for ext in ("lef", "gds"):
+            (t.src/f"d.{ext}").touch()
+        grid = dict(offset=[1, 2], step=[0.1, 4], dimensions=[2, 3])
+        name = "u_{ROW}_{COL}_{SEQ}_{X}_{Y}"
+        instances = {name: dict(array=grid, orientation="FN")}
+        macro = dict(instances=instances, lef=["dir::{DESIGN_NAME}.lef"], gds=["dir::d.gds"])
+        result = t.inspect(MACROS={"ram": macro})
+        self.assertEqual(result["errors"], [])
+        self.assertEqual(t.cli("--strict", "--output", t.out), 0)
+        rows = result["design"]["macros"]
+        self.assertEqual(len(rows), 6)
+        self.assertEqual((rows[5]["inst"], rows[5]["location"], rows[5]["orient"]),
+                         ("u_1_2_5_2_1", [1.2, 6], "MY"))
+        for bad in [{"x": instances[name]}, {name: dict(instances[name], location=[0, 0])},
+                    {**instances, "u_1_2_5_2_1": {}}, {"u_{BAD}": instances[name]},
+                    *({name: dict(array=dict(grid, dimensions=d))} for d in ([0, 2], [2, 0.5], [1, 65537]))]:
+            self.assertTrue(t.inspect(MACROS={"ram": dict(macro, instances=bad)})["errors"])
+
+    def test_yaml_subset(self):
+        t = self.t
+        t.path = t.src/"config.yaml"
+        t.path.write_text("""meta: {version: 3}
+DESIGN_NAME: d
+CLOCK_PORT: clk
+CLOCK_PERIOD: 10.0
+VERILOG_FILES: dir::{DESIGN_NAME}.v
+PNR_SDC_FILE: dir::d.sdc
+VERILOG_DEFINES:
+  - TOP={DESIGN_NAME}
+""")
+        self.assertEqual(t.cli("--strict", "--output", t.out), 0)
+        self.assertEqual(designfile.load(str(t.out))[0].rtl_defines["TOP"], "d")
+        for bad in ["x: 1\nx: 2", "x: &a [*a]", "x: !!str yes", "x: 013", "x: [", "x: "+"["*33+"]"*33]:
+            t.path.write_text("meta: {version: 3}\n"+bad)
+            with self.assertRaises(ValueError):
+                read(t.path)

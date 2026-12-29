@@ -18,7 +18,7 @@ import sys
 
 import yaml
 
-from . import params, schema
+from . import classic_v3, params, schema
 from .synth import clock_period_ps
 
 ALIASES = {"FP_PDN_MULTILAYER": "PDN_MULTILAYER", "ROUTING_CORES": "DRT_THREADS",
@@ -63,7 +63,7 @@ DECIMALS = {*MARGINS, "CLOCK_PERIOD", "FP_ASPECT_RATIO", "FP_CORE_UTIL", "FP_PRU
             "IO_PIN_CORNER_AVOIDANCE", "IO_PIN_MIN_DISTANCE", "PDN_RAIL_WIDTH",
             *(f"IO_PIN_{axis}_{field}" for axis in "HV" for field in PIN_PAIRS),
             *(f"PDN_{axis}{field}" for axis in "HV" for field in ("WIDTH", "OFFSET", "PITCH", "SPACING"))}
-INTEGERS = {"DRT_THREADS", "DRT_OPT_ITERS", "GRT_MACRO_EXTENSION", "GRT_OVERFLOW_ITERS", "GPL_CELL_PADDING"}
+INTEGERS = {"OPENROAD_THREADS", "DRT_THREADS", "DRT_OPT_ITERS", "GRT_MACRO_EXTENSION", "GRT_OVERFLOW_ITERS", "GPL_CELL_PADDING"}
 BOOLEANS = {"PL_TIMING_DRIVEN", "PL_ROUTABILITY_DRIVEN", "RUN_ANTENNA_REPAIR", "RUN_DRT",
             "RUN_FILL_INSERTION", "ERROR_ON_PDN_VIOLATIONS", "FP_TEMPLATE_COPY_POWER_PINS",
             "GRT_ALLOW_CONGESTION", "IO_PIN_MIN_DISTANCE_IN_TRACKS", "PDN_MULTILAYER", "PDN_ENABLE_PINS",
@@ -158,13 +158,18 @@ def read(path):
         return obj
     try:
         text = Path(path).read_text(encoding="utf-8")
-        check_depth(text)
-        obj = json.loads(text, object_pairs_hook=unique)
+        if Path(path).suffix.lower() in (".yaml", ".yml"):
+            obj = classic_v3.load_yaml(text, MAX_JSON_DEPTH)
+        else:
+            check_depth(text)
+            obj = json.loads(text, object_pairs_hook=unique)
         json.dumps(obj, allow_nan=False)
     except RecursionError as exc:
         raise ValueError(f"{path}: JSON nesting is too deep") from exc
+    except yaml.YAMLError as exc:
+        raise ValueError(f"{path}: invalid YAML, {exc}") from exc
     except json.JSONDecodeError as exc:
-        raise ValueError(f"{path}: only JSON is supported, {exc}") from exc
+        raise ValueError(f"{path}: only JSON is supported for this extension, {exc}") from exc
     except ValueError as exc:
         raise ValueError(f"{path}: {exc}") from exc
     if not isinstance(obj, dict):
@@ -245,6 +250,8 @@ class Importer:
         self.raw = read(source)
         meta = self.raw.get("meta", {})
         version = meta.get("version", 1) if isinstance(meta, dict) else None
+        self.v3 = type(version) is int and version == 3
+        self.expansion_budget = [4 * 1024 * 1024]
         self.permissive = type(version) is int and version < 2
         self.values = {}
         self.resolved = read(resolved) if resolved else {}
@@ -256,8 +263,14 @@ class Importer:
         self.data = {"mode": "macro", "pdk": pdk or self.raw.get("PDK") or self.resolved.get("PDK") or PROFILE["pdk"]}
         self.notes.append("Embedded block on the selected profile. Review the target PDK, boundary drive/load, "
                           "placement density, clock layers, grid fitting, optimization corners and signoff checks.")
+        modern_threads = self.v3 or "OPENROAD_THREADS" in self.resolved or "OPENROAD_THREADS" in self.raw
+        if modern_threads or "SYNTH_ARITH_TREE" in self.resolved:
+            self.notes.append("Check synthesis defaults independently of the schema version. Classic 3.1 defaults "
+                              "to DELAY 4, arithmetic trees and Booth mapping. SiPath keeps its own recipe.")
         for name, value in self.raw.items():
             key = ALIASES.get(name, name)
+            if name in ("ROUTING_CORES", "DRT_THREADS") and modern_threads:
+                key = "OPENROAD_THREADS"
             self.rows[name] = dict(key=name, canonical=key, value=value)
             if key in self.keys:
                 self.errors.append(f"{name} conflicts with {self.keys[key]}")
@@ -298,7 +311,7 @@ class Importer:
             instances = spec.get("instances")
             if not isinstance(instances, dict) or not instances or "lef" not in views:
                 raise ValueError(f"{master}: provide instances and one LEF")
-            for inst, pos in instances.items():
+            for inst, pos in classic_v3.placements(instances, self.expansion_budget):
                 if not inst or inst in seen or not isinstance(pos, dict) or set(pos) - {"location", "orientation"}:
                     raise ValueError(f"{master}: invalid or duplicate instance {inst}")
                 seen.add(inst)
@@ -321,6 +334,8 @@ class Importer:
         if key == "meta":
             if isinstance(value, dict) and type(value.get("version", 1)) is not int:
                 raise ValueError("meta.version must be an integer")
+            if isinstance(value, dict) and value.get("version", 1) not in (1, 2, 3):
+                raise ValueError("unsupported meta.version")
             if (not isinstance(value, dict) or value.get("flow") not in (None, "Classic")
                     or value.get("substituting_steps") or value.get("step")
                     or set(value) - {"flow", "version", "librelane_version", "substituting_steps", "step"}):
@@ -515,6 +530,15 @@ class Importer:
             if type(value) is not bool or "PDN_MULTILAYER" not in self.keys:
                 raise ValueError("provide PDN_MULTILAYER and a boolean pin selection")
             return "pdn.pin_layers"
+        if key == "OPENROAD_THREADS":
+            # Use built-ins only. Import must work before plugin discovery.
+            params.check("route_digital", {"threads": value})
+            for step, declared in params.BUILTIN.items():
+                if any(p.name == "threads" for p in declared):
+                    d.setdefault("step_defaults", {}).setdefault(step, {})["threads"] = value
+            self.notes.append("OpenROAD steps receive explicit per-attempt threads. Signoff shares this budget "
+                              "with KLayout. Check the run and parallelism budgets before launching.")
+            return "step_defaults (all built-in OpenROAD steps).threads"
         if key in STEPS:
             step, arg = STEPS[key]
             if arg == "density":
@@ -620,6 +644,9 @@ class Importer:
         if d["pdk"] != PROFILE["pdk"] or self.resolved.get("STD_CELL_LIBRARY", PROFILE["scl"]) != PROFILE["scl"]:
             self.errors.append("unsupported PDK or standard-cell library")
         if self.resolved:
+            if ("OPENROAD_THREADS" in self.keys and "OPENROAD_THREADS" in self.resolved
+                    and self.get("OPENROAD_THREADS") != self.resolved["OPENROAD_THREADS"]):
+                self.errors.append("resolved snapshot disagrees with the project on OPENROAD_THREADS")
             for k in ("DESIGN_NAME", "PDK", "CLOCK_PERIOD", "FP_CORE_UTIL", "CLOCK_PORT"):
                 expected = d["pdk"] if k == "PDK" else self.get(k)
                 if expected is not None and k in self.resolved and self.resolved[k] != expected:
@@ -723,10 +750,14 @@ class Importer:
     def run(self):
         # Normalize first so aliases, pairs and dependent defaults see the same
         # typed values regardless of source order. Reports keep the raw input.
+        symbols = {}
         for name, row in self.rows.items():
             try:
                 key = row["canonical"]
                 value = row["value"]
+                if self.v3 and key != "meta":
+                    value = classic_v3.interpolate(value, symbols, self.expansion_budget)
+                    symbols[name] = value
                 comment = key.startswith(("//", "#"))
                 reject_expressions(value, comment=comment)
                 if comment:
