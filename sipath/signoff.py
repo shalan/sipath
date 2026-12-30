@@ -877,7 +877,10 @@ def lvs_full(ctx, gds: str) -> dict:
         ref, ref_info = reference_cdl(fh.read(), libs, {}, supplies(ctx), so.get("device_prefix", ""))
     if ref_info["missing"]:
         return {"match": False, "reason": f"no subcircuit for {ref_info['missing']}", "errors": 0, "report": None}
-    text, info = lf.prepare([ref], so.get("lvs_full_aliases"), so.get("device_prefix", ""))
+    text, info = lf.prepare([ref], so.get("lvs_full_aliases"), so.get("device_prefix", ""), top=d.top,
+                            empty_cells=so.get("lvs_empty_physical_cells", ()), suffix=so.get("lvs_mos_suffix", ""))
+    if problem := lf.incomplete(info):
+        return problem
     sch = ctx.path(f"{d.top}.full.spice")
     with open(sch, "w") as fh:
         fh.write(text)
@@ -1467,8 +1470,11 @@ def run(ctx) -> dict:
     if "lvs_full" in results:
         summary["lvs_full"] = results["lvs_full"]
         if not summary["lvs_full"]["match"]:
-            failures.append(f"lvs_full: {summary['lvs_full'].get('reason') or 'netlists do not match'} "
-                            f"({summary['lvs_full']['errors']} mismatches, report {summary['lvs_full']['report']})")
+            result = summary["lvs_full"]
+            detail = result.get("reason") or "netlists do not match"
+            if result.get("report"):
+                detail += f" ({result['errors']} reported errors, report {result['report']})"
+            failures.append(f"lvs_full: {detail}")
     if "lvs_netgen" in results:
         summary["lvs_netgen"] = results["lvs_netgen"]
         if not summary["lvs_netgen"]["match"]:

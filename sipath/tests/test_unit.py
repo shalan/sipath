@@ -13492,6 +13492,54 @@ class Limits(unittest.TestCase):
 class FullDeviceLvs(unittest.TestCase):
     """P0.4: schematics prepared for the PDK's full-device LVS deck."""
 
+    def test_required_schematic_hierarchy(self):
+        from sipath import lvs_full as lf
+        adc = (".subckt ADC a b\n Xlogic a b control\n.ends\n"
+               ".subckt control a b\n Xdecode a b / decoder3to8\n+ gain=2\n.ends\n.end\n")
+        decoder = ".subckt DECODER3TO8 a b\nXstage a b buffer\n.ends\n"
+        buffer = ".subckt buffer a b\nM1 b a 0 0 nfet_01v8 W=0.5 L=0.15\n.ends\n"
+        _, info = lf.prepare([adc], top="ADC")
+        self.assertEqual(lf.incomplete(info)["status"], "incomplete_reference")
+        self.assertIn("missing subcircuit decoder3to8 at ADC/Xlogic/Xdecode", lf.incomplete(info)["reason"])
+        _, info = lf.prepare([adc, ".subckt decoder3to8 a b\n* stub\n.ends\n"], top="ADC")
+        self.assertEqual(info["unresolved"][0]["problem"], "empty")
+        text, info = lf.prepare([adc], top="ADC", libs=[decoder, buffer], device_prefix="sky130_fd_pr__")
+        self.assertIsNone(lf.incomplete(info))
+        self.assertEqual(info["from_libs"], ["DECODER3TO8", "buffer"])
+        self.assertIn("sky130_fd_pr__nfet_01v8", text)
+        self.assertTrue(text.strip().endswith(".end"))
+        for bad, why in ((decoder.replace("Xstage a b buffer", "Xstage a b ADC"), "recursive"),
+                         (decoder.replace("a b buffer", "a buffer"), "port count differs")):
+            _, info = lf.prepare([adc], top="ADC", libs=[bad, buffer])
+            self.assertEqual(info["unresolved"][0]["problem"], why)
+        _, info = lf.prepare([buffer, adc], top="buffer")
+        self.assertFalse(info["unresolved"])
+
+    def test_devices_of_the_deck_are_not_missing_subcircuits(self):
+        from sipath import lvs_full as lf
+        for device in ("photodiode", "fuse_m2", "rf_ind_03_90", "esd_nfet_g5v0d10v5", "special_nfet_01v8",
+                       "rf_nfet_01v8_aM02W1p65L0p15", "res_high_po_0p35", "cap_mim_m3_1", "pnp_05v5_W3p40L3p40"):
+            text = f".subckt cell a b\nX1 a b sky130_fd_pr__{device} m=1\n.ends\n"
+            _, info = lf.prepare([text], top="cell", device_prefix="sky130_fd_pr__")
+            self.assertEqual(info["unresolved"], [], device)
+
+    def test_full_deck_dimensions_preserve_changed_device(self):
+        from sipath import lvs_full as lf
+        buf = (".subckt buf a b\nX0 b a 0 0 sky130_fd_pr__nfet_01v8 w=650000u l=150000u\n"
+               "X1 0 a b 0 sky130_fd_pr__nfet_01v8 w=650000u l=150000u\n.ends\n")
+        for width, expected in (("650000", "1.3u"), ("750000", "1.4u")):
+            ref, info = lf.prepare([buf.replace("650000", width, 1)], top="buf",
+                                   device_prefix="sky130_fd_pr__", suffix="u")
+            self.assertIsNone(lf.incomplete(info))
+            self.assertIn(f"W={expected} L=0.15u", ref)
+            self.assertEqual(info["parallel_merged"], 1)
+            again, _ = lf.prepare([ref], top="buf", device_prefix="sky130_fd_pr__", suffix="u", si_input=True)
+            self.assertEqual(again, ref)
+        _, info = lf.prepare([buf.replace("sky130_fd_pr__nfet_01v8", "decoder3to8")], top="buf",
+                             device_prefix="sky130_fd_pr__")
+        self.assertTrue(lf.incomplete(info))
+
+
     def test_prepare_aliases_prefix_and_library_cells(self):
         from sipath import lvs_full
         sch = (".subckt top a b vss vdd\n"

@@ -12,8 +12,9 @@ Part of the [SiPath documentation](README.md).
   A design whose synthesis merges, duplicates or re-encodes
   registers can stay inconclusive. aes, whose S-box registers Yosys moves,
   is proven by the induction over undefined values.
-- Full-device LVS with the PDK's deck runs but matches neither dp8 nor the
-  ChipFoundry ADC yet; the standard-cell LVS is the gating check.
+- [Full-device LVS](device-lvs.md) still disagrees on DP8's tie and diode
+  cells. The ChipFoundry ADC lacks a decoder schematic and is reported
+  as incomplete before comparison. Standard-cell LVS remains the usual gate.
 - No second voltage domain: 3.3 V analog supplies reach macro pins from
   supply pads, but there is no 3.3 V cell region, level shifting or
   voltage-aware check, and 3.3 V supplies from wrapper pins are not routed.
