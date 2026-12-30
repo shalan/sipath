@@ -753,7 +753,7 @@ class Flow:
             if a.status in ("running", "pending"):
                 a.status = "interrupted"  # the process that ran it is gone
             if a.status in ("ok", "selected", "rejected", "kept"):
-                from .verdict import signoff_evidence, views_evidence
+                from .verdict import release_unsettled, signoff_evidence, views_evidence
                 reason = None
                 if a.parent and a.parent.status == "stale":
                     reason = f"parent {a.parent.id} stale on resume"
@@ -767,6 +767,8 @@ class Flow:
                         signoff_evidence(a.outputs, a.metrics)
                         views_evidence(a.outputs)  # damaged or replaced views are made again (#97)
                         reason = artifacts_changed(a)  # a truncated GDS, a lost SPEF, an edited report (#104)
+                        if not reason and (open_checks := release_unsettled(a.outputs)):  # evidence can arrive later
+                            reason = f"no verdict yet: {', '.join(open_checks)}"
                     except ValueError as exc:
                         reason = str(exc)
                 if reason:

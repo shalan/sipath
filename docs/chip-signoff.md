@@ -20,13 +20,16 @@ Keep the normal wrapper checks. At the end of the design file use
 The check must directly follow the selected assembly. When external
 tools run separately, first produce the assembly, then add the release
 step and use `--resume` in the same run directory. A newly generated
-stream requires new evidence if its bytes differ. A profile path in a
+stream requires new evidence if its bytes differ. A check without a
+verdict, for example because its report did not exist yet, runs again on
+`--resume`. A profile path in a
 flow variant is relative to the design file. The API takes an absolute
 profile path. All paths inside the bundle are relative to the profile.
 
 The step runs KLayout DRC and density on the final GDS and compares all
 polygon layers, including fill, against a separate export of the integrated
-database. The comparison requires a single common top. As with the
+database. A byte copy of the final GDS is refused as that export. The
+comparison requires a single common top. As with the
 existing stream XOR, text labels are outside its scope.
 
 The frame compositor currently produces a GDS. A release also needs an

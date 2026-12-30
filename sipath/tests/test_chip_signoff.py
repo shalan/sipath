@@ -119,6 +119,43 @@ class ChipSignoff(unittest.TestCase):
         self.assertTrue(Path(release.selected.checkpoint).is_file())
         self.assertEqual(verdict.exit_code(flow.verification()), 3)
 
+    def test_a_late_report_is_read_on_resume(self):
+        from sipath import demo
+        from .common import Design, sky130hd
+
+        def assembly(ctx):
+            chip = ctx.path("chip.gds")
+            Path(chip).write_text("assembled")
+            ctx.outputs.update(self.assembly.outputs, checkpoint=chip, chip_gds=chip)
+            ctx.metrics["chip_check_pass"] = True
+        assembly.tool, assembly.declared_as = True, "integrate"
+        assembly.provides, assembly.requires = {"chip_gds"}, set()
+
+        def clean(ctx, chip, *, top):
+            report = Path(ctx.path("markers.xml"))
+            report.write_text(f"<report-database><top-cell>{top}</top-cell><items/></report-database>")
+            return dict(count=0, report=str(report))
+
+        def same(ctx, *_, **__):
+            Path(ctx.path("chip_xor.json")).write_text(json.dumps(dict(layers_compared=3, differences={})))
+        pdk = sky130hd("/p")
+        pdk.signoff = dict(pdk.signoff or {}, **self.ctx.pdk.signoff)
+        (self.root / "profile.json").write_text(json.dumps(self.profile))
+
+        def run(resume):
+            flow = scheduler.Flow(Design("fake", "fake", "x.v", "x.sdc", "macro", floorplan_def="x.def"), pdk,
+                                  str(self.root / "flow"), demo.fake_factory(), validate_inputs=False, resume=resume)
+            parent = flow.step("integrate", assembly).selected
+            with patch("sipath.signoff.drc", side_effect=clean) as drc, patch("sipath.signoff.density", side_effect=clean), \
+                    patch("sipath.signoff._runner"), patch("sipath.tools.klayout.batch", side_effect=same):
+                result = flow.step("proof", steps.STEPS["chip_signoff"], parent=parent, variants=[self.ctx.params])
+            return result.selected.outputs["checks"]["release_timing"]["status"], drc.call_count
+        (self.root / "timing.json").rename(self.root / "late.json")
+        self.assertEqual(run(False), ("inconclusive", 1))
+        (self.root / "late.json").rename(self.root / "timing.json")
+        self.assertEqual(run(True), ("passed", 1))
+        self.assertEqual(run(True), ("passed", 0))  # a settled result is reused
+
     def test_coverage_and_failures(self):
         self.change("timing", lambda x: x["corners"]["ss"].update(hold_ns=-0.01))
         self.change("lvs", lambda x: x["connections"]["pads"].update(pad1="rst", pad2="clk"))
@@ -145,6 +182,10 @@ class ChipSignoff(unittest.TestCase):
         self.profile["gds_sha256"] = cs.sha(self.assembly.checkpoint)
         del self.profile["reports"]["erc"]
         self.assertEqual(self.evaluate(), {"evidence": "inconclusive"})
+        self.profile["reports"]["erc"] = "erc.json"
+        (self.root / "a.gds").write_bytes(Path(self.assembly.checkpoint).read_bytes())
+        self.assertEqual(self.evaluate(), {"evidence": "inconclusive"})
+        self.assertIn("copy of the final stream", self.ctx.outputs["checks"]["release_evidence"]["detail"])
         self.assembly.outputs["chipcheck"]["tops"] = ["other"]
         self.assertEqual(self.evaluate(), {"evidence": "inconclusive"})
         Path(self.assembly.checkpoint).write_text("changed")

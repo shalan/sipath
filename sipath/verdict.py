@@ -540,6 +540,12 @@ def waiver_expired(outputs):
         return True
 
 
+def release_unsettled(outputs):
+    """The release checks without a verdict: evidence was missing or unusable, and may be there on the next try."""
+    checks = (outputs or {}).get("checks") if "chip_signoff" in (outputs or {}) else None
+    return sorted(n for n, c in (checks or {}).items() if isinstance(c, dict) and c.get("status") == "inconclusive")
+
+
 def verify(g: dict, *, require_digests=False) -> dict:
     """Recheck recorded artifacts on the result chain. Reports also flag legacy gaps."""
     from .fingerprint import file_hash

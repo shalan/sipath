@@ -219,6 +219,7 @@ def evaluate(ctx, source, profile_file, ev):
     bindings = dict(ev.bind(inputs), gds=ev.files[chip], spef=ev.bind(spef), decks=ev.bind(prof["decks"]))
     require(len(set(bindings[k] for k in ("database", "powered_netlist", "sdc", "gds"))) == 4,
             "expected distinct database, netlist, SDC and layout")
+    require(bindings["export"] != bindings["gds"], "the database export is a copy of the final stream")
     approvals = prof.get("waivers", {})
     require(isinstance(approvals, dict) and set(approvals) <= {"drc", "density"}, "unsupported waiver scope")
     results = {}
