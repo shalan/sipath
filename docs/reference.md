@@ -504,6 +504,7 @@ Set per attempt in `variants` (design file `flow:` or MCP `run_step`), or as def
 
 | parameter | type | default | allowed | description |
 |---|---|---|---|---|
+| `assembly_views` | bool | false |  | publish checked OpenFrame netlists, pad models and wrapper corner references for post-integration verification |
 | `drc` | bool | false |  | full-chip KLayout DRC of the assembled chip (slow; the frame's IO cells carry their own waivers) |
 | `seal_ring` | bool | false |  | add the harness's seal ring (frame.seal_ring) as the frame's compositor does, centred on the die (its opening may be smaller than the die, so it can sit on the die's outer band); the chip check requires it placed once, centred, touching none of the frame's shapes on any layer, and reports its opening |
 

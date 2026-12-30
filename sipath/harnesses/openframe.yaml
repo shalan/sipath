@@ -31,6 +31,13 @@ frame:
   views: [sources/openframe/chip_io_openframe.mag]   # beside the top view
   cells: sources/openframe/frame                      # Caravel cells: mag/ (+ hexdigits, primitives), gds/
   netlist: sources/openframe/chip_io_openframe.v
+  simulation:
+    frame_cells: [constant_block, user_id_programming, xres_buf]
+    por: openframe_por.v
+    verilog:
+      sky130_fd_sc_hd: [primitives, sky130_fd_sc_hd]
+      sky130_fd_sc_hvl: [primitives, sky130_fd_sc_hvl]
+      sky130_fd_io: [sky130_fd_io, sky130_ef_io]
   seal_ring: sources/openframe/advSeal_6um_gen.gds.gz
 precheck:                     # ChipFoundry's cf-precheck (sipath.precheck): golden files at the frame's commit
   golden: sources/openframe/golden
