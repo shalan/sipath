@@ -21,9 +21,9 @@ Part of the [SiPath documentation](README.md).
   yet. A top-level IHP die meets the density minimums only with free area
   around its core: gcd8 passes with a 40 µm core margin, but with 6 µm its
   Activ (32%) and Metal2 (34.9%) fall short. No gate-level simulation.
-- Seven SKY130 HD cells stay excluded from synthesis and sizing. In
-  [per-cell tests](lvs-qualification.md) the PDK's finger-level SPICE
-  topology resolves the pairing failures. Routed qualification is pending.
+- Seven sky130 HD cells are kept out of synthesis and sizing: the KLayout LVS
+  deck has pairing failures with the reduced CDL. In [per-cell tests](lvs-qualification.md)
+  the PDK's finger-level SPICE topology resolves them. Routed qualification is pending.
 - The ORFS platform descriptions `sky130hd` and `ihp-sg13g2-orfs` lack
   signoff decks. Their default flows end at extraction. The `sky130hd`
   description can fall back to typical-only analysis if its optional
