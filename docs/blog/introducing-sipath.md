@@ -566,8 +566,9 @@ and the [parameter reference](../reference.md) cover the rest.
   workload.
 - **Scale.** Tuning runs on one machine.
 - **PDKs.** SKY130 and IHP SG13G2 only. GF180MCU is not supported.
-- **One voltage domain.** There is no 3.3 V cell region, level shifting
-  or voltage-aware check.
+- **Mixed voltage.** A [reference island](../voltage-island.md) routes
+  1.8 V and 3.3 V from wrapper pins and inserts level shifters in both
+  directions. The general placer still assumes a single site width.
 - **Caravel.** Only experimental wrapper checks. OpenFrame is the
   supported harness.
 - **Simulation.** The optional [gate replay](../gate-replay.md) runs a functional

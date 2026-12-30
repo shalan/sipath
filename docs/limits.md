@@ -16,8 +16,9 @@ Part of the [SiPath documentation](README.md).
   cells. The ChipFoundry ADC lacks a decoder schematic and is reported
   as incomplete before comparison. Standard-cell LVS remains the usual gate.
 - No second voltage domain: 3.3 V analog supplies reach macro pins from
-  supply pads, but there is no 3.3 V cell region, level shifting or
-  voltage-aware check, and 3.3 V supplies from wrapper pins are not routed.
+  supply pads in the default flow. The separate [HD/HVL reference island](voltage-island.md)
+  implements two voltages, pin-fed rails and both crossing directions on one
+  fixed template. General domain assignment and mixed-site placement are open.
 - PDKs: Sky130 and IHP SG13G2, each with its PDK's signoff decks; no gf180mcu
   yet. IHP top-level density is sensitive to core placement. For the
   utilization-sized GCD8 control use an 8 µm margin and recheck all rules.

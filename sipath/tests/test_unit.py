@@ -56,6 +56,85 @@ class QualificationIsolation(unittest.TestCase):
             self.assertEqual(env[key], "candidate")
 
 
+class VoltageIsland(unittest.TestCase):
+    def setUp(self):
+        from sipath.islands import sky130
+        self.edges = sky130.EDGES
+        self.cells = sky130.inputs()
+        self.views = {pair: dict(master=master, function="buffer", rails=dict(sky130.pins("VDD33"), LVPWR="VDD18"))
+                      for pair, master in (((1800, 3300), sky130.UP), ((3300, 1800), sky130.DOWN))}
+
+    def test_both_directions_and_existing_insertions(self):
+        from sipath.islands import insert
+        cells, changes = insert(self.cells, self.edges, self.views)
+        self.assertEqual(changes["inserted"], ["up", "down"])
+        self.assertEqual(self.cells["high"]["in"], "lo")
+        self.assertEqual(cells["high"]["in"], "translated_up")
+        self.assertEqual(cells["sink"]["in"], "translated_down")
+        again, changes = insert(cells, self.edges, self.views)
+        self.assertEqual(again, cells)
+        self.assertEqual(changes["inserted"], [])
+        self.assertEqual(changes["reused"], ["up", "down"])
+        cells["down"]["rails"]["LVPWR"] = "VDD33"
+        with self.assertRaisesRegex(ValueError, "wrong master, direction, signal or supply"):
+            insert(cells, self.edges, self.views)
+
+    def test_uncovered_wrong_direction_duplicate_missing_cell_and_bad_supply(self):
+        from sipath.islands import insert
+        with self.assertRaisesRegex(ValueError, "unresolved"):
+            insert(self.cells, self.edges[:1], self.views)
+        with self.assertRaisesRegex(ValueError, "ambiguous"):
+            insert(self.cells, self.edges * 2, self.views)
+        with self.assertRaisesRegex(ValueError, "no qualified"):
+            insert(self.cells, self.edges, {})
+        cells, _ = insert(self.cells, self.edges, self.views)
+        cells["down"]["master"] = cells["up"]["master"]
+        with self.assertRaisesRegex(ValueError, "wrong master"):
+            insert(cells, self.edges, self.views)
+        self.views[1800, 3300]["rails"] = {}
+        with self.assertRaisesRegex(ValueError, "no qualified"):
+            insert(self.cells, self.edges, self.views)
+
+    def test_the_container_sees_the_decks_behind_a_linked_pdk(self):
+        import sys
+        from pathlib import Path
+        from sipath.islands import __main__ as island
+        runner = unittest.mock.Mock()
+        pdk = types.SimpleNamespace(trees=lambda: ["/store/versions/v1/sky130A"], files=lambda: ["/decks/drc/main.drc"])
+        with tempfile.TemporaryDirectory() as tmp, \
+                unittest.mock.patch.dict(sys.modules, {"sipath.islands.verify": types.SimpleNamespace(check=None)}), \
+                unittest.mock.patch.multiple(
+                    island, find_openroad=lambda cfg: runner, load=lambda *a: pdk,
+                    pdk_status=lambda p: {"version": "v1", "locked": "v1", "tree": "/link/sky130A"},
+                    check_lefs=unittest.mock.Mock(side_effect=ValueError("stop here"))):
+            with self.assertRaisesRegex(ValueError, "stop here"):
+                island.run(Path(tmp) / "out")
+        mounted = runner.mount.call_args[0]
+        self.assertIn("/store/versions/v1/sky130A", mounted)
+        self.assertIn("/decks/drc/main.drc", mounted)
+
+    def test_materialized_rows_and_voltage_contract(self):
+        from sipath.islands import sky130, timing
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with unittest.mock.patch.object(sky130, "contracts", return_value=self.views):
+                cells, _ = sky130.implement(root, root)
+                self.assertEqual((root / "placement.def").read_text().count("ROW R_"), 3)
+                self.assertEqual((root / "powered.v").read_text().count(".LVPWR(VDD18)"), 2)
+                self.assertEqual(sky130.implement(root, root, cells)[1]["inserted"], [])
+                cells["src"]["rails"]["VPB"] = "VDD33"
+                with self.assertRaisesRegex(ValueError, "rail binding"):
+                    sky130.implement(root, root, cells)
+            bad = root / "wrong.lib"
+            bad.write_text('voltage_map("LVPWR", 3.3);')
+            with self.assertRaisesRegex(ValueError, "unqualified voltage"):
+                sky130.contracts(bad)
+            text, lengths = timing.parasitics()
+            self.assertEqual(text.count("*D_NET"), 6)
+            self.assertTrue(all(r["ohm"] > 0 and r["pf"] > 0 for r in lengths.values()))
+
+
 class RtlIncludeDependencies(unittest.TestCase):
     def test_literal_transitive_headers_ignore_unrelated_outputs(self):
         from pathlib import Path
