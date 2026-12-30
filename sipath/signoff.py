@@ -891,7 +891,8 @@ def lvs_full(ctx, gds: str) -> dict:
     if ref_info["missing"]:
         return {"match": False, "reason": f"no subcircuit for {ref_info['missing']}", "errors": 0, "report": None}
     text, info = lf.prepare([ref], so.get("lvs_full_aliases"), so.get("device_prefix", ""), top=d.top,
-                            empty_cells=so.get("lvs_empty_physical_cells", ()), suffix=so.get("lvs_mos_suffix", ""))
+                            empty_cells=so.get("lvs_empty_physical_cells", ()), suffix=so.get("lvs_mos_suffix", ""),
+                            x_devices=so.get("lvs_full_x_devices"))
     if problem := lf.incomplete(info):
         return problem
     sch = ctx.path(f"{d.top}.full.spice")

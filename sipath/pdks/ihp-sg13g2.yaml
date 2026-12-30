@@ -156,6 +156,20 @@ signoff:
   # the PDK's KLayout LVS deck: every device class
   lvs_full_deck: ${pdk_root}/${variant}/libs.tech/klayout/tech/lvs/sg13g2.lvs
   lvs_full_cell_spice: ["${pdk_root}/${variant}/libs.ref/${scl}/spice/sg13g2_stdcell.spice"]
+  # Only the two fillers are empty in both CDL and SPICE. Decaps contain MOS devices.
+  lvs_empty_physical_cells: [sg13g2_fill_1, sg13g2_fill_2]
+  # X calls in device SPICE need native KLayout cards (rule_decks/globals.lvs).
+  lvs_full_x_devices:
+    sg13_lv_nmos: M
+    sg13_lv_pmos: M
+    sg13_hv_nmos: M
+    sg13_hv_pmos: M
+    rfnmos: M
+    rfpmos: M
+    rfnmoshv: M
+    rfpmoshv: M
+    dantenna: D
+    dpantenna: D
   lvs_threads: 8
   # drawing layer -> text layer (the map's NAME lines), low to high: supply nets get one label on the highest
   label_layers: {Metal1: [8, 0, 8, 25], Metal2: [10, 0, 10, 25], Metal3: [30, 0, 30, 25],
