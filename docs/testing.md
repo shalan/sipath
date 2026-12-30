@@ -196,8 +196,9 @@ Netgen LVS, for the same source commit and child digest on each platform.
   OpenFrame entry bounds wrapper signoff, while precheck and chip checks
   remain separate required assertions.
   `LiveTwoRail` takes the two-supply example through signoff, its views and an
-  ECO, checks that one wrongly tied cell is found, and covers nested blocks
-  and a refused region.
+  ECO, checks that a wrongly tied cell and a clock buffer on the wrong supply
+  are found, and covers nested blocks, a refused region, and a block that can
+  be off behind isolation cells.
   The live classes
   `LiveRouteSearchMacro` and `LiveRouteSearchOpenFrame` exercise the shipped
   YAMLs, stop/resume inside placement, check the extracted decision and final

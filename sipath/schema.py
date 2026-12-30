@@ -131,6 +131,15 @@ POWER_DOMAIN = {
     "macros": F("list[str]", "hard macros by instance name, * and ? only; every macro needs one domain"),
     "pads": F("list[str]", "pads by instance name, * and ? only; every pad needs one domain"),
     "pins": F("dict", "further supply pins of its standard cells: pin regex -> net of a declared domain"),
+    "signals": F("list[str]", "ports, and macro or pad pins (u_adc/D[*]), at this domain's level, * and ? only; a port no "
+                              "domain names is at the level of the domain on VDD/VSS, a pin where its library says"),
+}
+DIRECT_CROSSING = {
+    "from": F("str", "the driver's domain", required=True),
+    "to": F("str", "the receiver's domain", required=True),
+    "without": F("list[str]", "what the crossing does without: level_shifter, isolation", required=True),
+    "nets": F("list[str]", "only these nets, * and ? only; unset: every net from one to the other"),
+    "reason": F("str", "why it is safe, for the reader of the report", required=True),
 }
 CONFIG = {
     "strict_reproducibility": F("bool", "serialize attempts and include execution resources in resume fingerprints; "
@@ -236,6 +245,8 @@ DESIGN = {
         "exclude": F("dict", "intended gaps: {category: [name patterns]}, * and ? only")}),
     "power_domains": F("list[object]", "supplies, returns, voltages and what each supplies (#739); unset: one domain, "
                                        "VDD and VSS", fields=POWER_DOMAIN),
+    "direct_crossings": F("list[object]", "signals between two power domains approved without a level shifter or an "
+                                          "isolation cell (#740)", fields=DIRECT_CROSSING),
     "floorplan_def": F("path", "macro mode: die, rows and pins (else die or core_utilization, pins placed "
                                 "by the flow)"),
     "die": F("box", "die area (um); die mode, or macro mode without floorplan_def"),

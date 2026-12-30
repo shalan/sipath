@@ -440,6 +440,7 @@ class Design:
     row_rules: dict = field(default_factory=dict, kw_only=True)
     constraint_coverage: dict = field(default_factory=dict, kw_only=True)  # {require, exclude}: sipath.coverage
     power_domains: list = field(default_factory=list, kw_only=True)  # rails and what is on each: sipath.power_domains
+    direct_crossings: list = field(default_factory=list, kw_only=True)  # approved without a crossing cell: sipath.crossings
 
     def __post_init__(self):
         self.pin_placement = pin_settings(self.pin_placement)
@@ -796,7 +797,7 @@ class Design:
                                                  for c in cuts):
             problems.append(f"timing_loop_cuts takes instance pins, inst/pin (no patterns): {cuts}")
         problems += coverage_policy_problems(self.constraint_coverage or {})
-        if self.power_domains:
+        if self.power_domains or self.direct_crossings:
             from . import power_domains
             problems += power_domains.problems(self, pdk)
         return problems

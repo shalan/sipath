@@ -17,6 +17,14 @@ includes them.
   and signoff compares every supply pin with the declaration. Unknown nets and
   cells, macros or pads without one clear owner are refused. Designs without
   `power_domains` run as before.
+- **[Signals between power domains](docs/power-domains.md#signals-between-domains)** —
+  Each one is checked against what the libraries declare, before layout and as
+  the required signoff check `crossings`: missing, reversed, unpowered or
+  out-of-range level shifters, missing isolation, and shorts between supplies.
+  Limits that no library states count as not qualified. `direct_crossings`
+  approves an interface with a reason. Buffers added in layout now stay on the
+  supply that keeps the signal alive. Before, the always-on timer of
+  `two_rail.yaml` got its clock through buffers on the core's supply.
 - **[SiPath Power](plugins/power/README.md)** — The optional `sipath-power`
   plugin estimates average and per-cycle power on extracted SKY130A layouts
   from a gate-level simulation. It maps activity through buffers and inverters

@@ -2,8 +2,9 @@
 every sizing step runs."""
 from __future__ import annotations
 
-from .. import datapath, power_domains
-from ..tools.openroad.ops import place as place_ops, structure as structure_ops
+from .. import crossings, datapath, power_domains
+from ..tools.openroad.ops import eco as eco_ops, place as place_ops, structure as structure_ops
+from ..tools.openroad.tcl import described
 
 
 def _snap_box(session, box_um):
@@ -29,26 +30,43 @@ def exclusive_regions(d) -> list[str]:
     """The names of the regions no other cell may stand in: fences, and power domains with rows of their own."""
     return [g.name for g in d.groups if g.kind == "fence"] + power_domains.region_names(d)
 
-def enforce_fences(session, names, rounds: int = 4, supplied=()) -> dict:
+def enforce_fences(session, names, rounds: int = 4, supplied=(), keep_out=()) -> dict:
     """Keep fence regions (dbRegion EXCLUSIVE) exclusive.
 
     OpenROAD keeps members inside a fence but does not keep later-inserted
     cells (repair buffers, clock buffers) out. A non-member found inside a
     fence joins it when it drives a member (it serves the fence); otherwise
     it is moved just outside and the design is re-legalized. A power domain
-    (``supplied``) takes in only cells the tools added: a cell of the
-    netlist keeps the supply the design gives it."""
+    (``supplied``) takes in only cells the tools added, and not those of
+    ``keep_out``: a cell of the netlist keeps the supply the design gives it."""
     stats = {"adopted": 0, "evicted": 0}
     if not names:
         return stats
     for rnd in range(rounds):
-        res = structure_ops.enforce_fences_round(session, rnd, names, supplied)
+        res = structure_ops.enforce_fences_round(session, rnd, names, supplied, keep_out)
         stats["adopted"] += int(res[0])
         stats["evicted"] += int(res[1])
         if res == ["0", "0"]:
             break
         place_ops.detailed_placement(session)
     return stats
+
+def keep_regions(ctx, names) -> dict:
+    """``enforce_fences`` after a step that added cells. With power domains, the tools' buffers first go to the side
+    where they keep working: one that feeds an always-on cell must not be on a supply that can be off."""
+    d, s = ctx.design, ctx.session
+    supplied, moves, stay = power_domains.region_names(d), {}, []
+    if supplied and crossings.sided(power_domains.resolve(d, ctx.pdk)):
+        netlist = ctx.path("regions.v")
+        eco_ops.write_verilog(s, netlist)
+        moves, stay = crossings.buffers(ctx, netlist, structure_ops.added_members(s, supplied), described(ctx.pdk, d))
+        if moves:
+            if (n := structure_ops.join_regions(s, moves)) != len(moves):
+                raise RuntimeError(f"power domains: only {n} of {len(moves)} buffers found, e.g. {sorted(moves)[:4]}")
+            place_ops.detailed_placement(s)
+    stats = enforce_fences(s, names, supplied=supplied, keep_out=stay)
+    return {**stats, "rehomed": len(moves)} if supplied else stats
+
 
 def compact_cluster(session, g, avoid=()):
     """Pull a cluster's cells into a packed block at their centroid."""

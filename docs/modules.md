@@ -72,6 +72,8 @@ on any import that crosses these rules.
 | `fields.py` | Field declarations and structural checks shared by the Python design API and file schema |
 | `netlist.py`, `lef.py`, `sdc.py`, `decks.py` | Verilog netlist model; LEF macros, pins and touching pins; an SDC's clock ports and the files it sources; the files a KLayout rule deck includes |
 | `power_domains.py` | the power intent of `power_domains`: resolved and checked, its synthesis boundaries and strap geometry, and signoff's check of the powered netlist ([guide](power-domains.md)) |
+| `crossings.py` | the signals between power domains: level shifters, isolation, shorts and the supplies of both ends, before layout and at signoff, and which domain an added buffer belongs in ([guide](power-domains.md#signals-between-domains)) |
+| `libpower.py` | what Liberty and LEF declare about supplies and signal levels: each pin's supply, level shifters with direction and ranges, isolation cells |
 | `density.py` | a density deck's log read into each layer's density, limits, area and headroom |
 | `heatmap.py` | heatmap CSVs (`gui::dump_heatmap`): read, summarised (peak, p95, hot share, hot regions), queried by box, drawn as SVG |
 

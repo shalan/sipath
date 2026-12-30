@@ -165,8 +165,9 @@ def _tokens(text: str, keep_escapes: bool = False):
 
 
 def parse_verilog(text: str, top: str | None = None, *, keep_escapes: bool = False,
-                  assign_constants: bool = False) -> Module:
-    """Parse a flat structural module (the first one, or ``top``)."""
+                  assign_constants: bool = False, header_ports: bool = False) -> Module:
+    """Parse a flat structural module (the first one, or ``top``). ``header_ports``: read the ports a module declares in
+    its header, ``module m(input a)``, too; without it, such a module has no ``ports``, which callers rely on."""
     toks = list(_tokens(text, keep_escapes))
     pos = 0
     modules: dict[str, Module] = {}
@@ -200,17 +201,28 @@ def parse_verilog(text: str, top: str | None = None, *, keep_escapes: bool = Fal
             continue
         take("module")
         mod = Module(take()[1])
+        declared: dict[str, Port] = {}
+        bounds: dict[str, tuple[int, int]] = {}  # declared bus -> (left, right) index as declared
         if peek()[1] == "(":
-            depth = 0
+            depth, way, rng, last = 0, None, None, ""
             while True:
-                t = take()[1]
+                kind, t = take()
+                if way and kind == "num" and last == "[":  # a range in the header: [msb:lsb]
+                    take(":")
+                    rng = (int(t), int(take()[1]))
+                elif kind == "id" and depth == 1:
+                    if t in ("input", "output", "inout"):
+                        way, rng = t if header_ports else None, None
+                    elif way and t not in ("wire", "reg", "logic"):  # a port declared here, not in the body
+                        declared[t] = Port(t, way, abs(rng[0] - rng[1]) + 1 if rng else 0, min(rng) if rng else 0)
+                        if rng:
+                            bounds[t] = rng
                 depth += t == "("
                 depth -= t == ")"
+                last = t
                 if depth == 0:
                     break
         take(";")
-        declared: dict[str, Port] = {}
-        bounds: dict[str, tuple[int, int]] = {}  # declared bus -> (left, right) index as declared
 
         def bits_of(consts: bool = False) -> list[str]:
             """An operand as bits, most significant first: name, name[i],
@@ -342,6 +354,6 @@ def _const_bits(val: str) -> list[str]:
     return [f"1'b{(v >> i) & 1}" for i in range(width - 1, -1, -1)]
 
 
-def read_verilog(path, top=None) -> Module:
+def read_verilog(path, top=None, **options) -> Module:
     with open(path) as f:
-        return parse_verilog(f.read(), top)
+        return parse_verilog(f.read(), top, **options)

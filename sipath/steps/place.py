@@ -11,8 +11,8 @@ from ..tools.openroad.ops import db, floorplan as fp_ops, place as place_ops
 from ..tools.openroad.session import SessionDied, TclError
 from ..tools.openroad.tcl import tcl_words
 from .common import check_placement, clock_nets, reconnect_supplies, reports, routability_check, tie_max_fanout
-from .structure import (cluster_spread, compact_cluster, datapath_check, enforce_fences, exclusive_regions,
-                        fence_violations, reabut_all)
+from .structure import (cluster_spread, compact_cluster, datapath_check, exclusive_regions,
+                        fence_violations, keep_regions, reabut_all)
 
 log = logging.getLogger("sipath")
 
@@ -202,7 +202,7 @@ def place(ctx):
     if p.get("improve_placement", True) and not fences:
         # ORFS's placement cleanup: shorter wires, less congestion for the router
         place_ops.improve_placement(s)
-    ctx.outputs["fence_evicted"] = enforce_fences(s, fences, supplied=power_domains.region_names(d))
+    ctx.outputs["fence_evicted"] = keep_regions(ctx, fences)
     check_placement(ctx)
     for g in clusters:
         ctx.outputs["clusters"][g.name]["spread_legal_um"] = cluster_spread(s, g)
@@ -322,7 +322,7 @@ def cts(ctx):
     ctx.outputs["reabut"] = reabut_all(ctx)
     place_ops.detailed_placement(s)
     fences = exclusive_regions(ctx.design)
-    ctx.outputs["fence_evicted"] = enforce_fences(s, fences, supplied=power_domains.region_names(ctx.design))
+    ctx.outputs["fence_evicted"] = keep_regions(ctx, fences)
     check_placement(ctx)
     bad = fence_violations(s, fences)
     if bad:

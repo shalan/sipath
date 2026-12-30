@@ -16,8 +16,9 @@ Part of the [SiPath documentation](README.md).
   cells. The ChipFoundry ADC lacks a decoder schematic and is reported
   as incomplete before comparison. Standard-cell LVS remains the usual gate.
 - Standard cells run at one voltage. [Power domains](power-domains.md) can
-  have separate supplies, and macros and pads other voltages, but signals
-  between domains are not checked. The separate [HD/HVL reference island](voltage-island.md)
+  have separate supplies, and macros and pads other voltages. Signals between
+  domains are checked, but level shifters and isolation cells are not inserted.
+  The separate [HD/HVL reference island](voltage-island.md)
   implements two voltages, pin-fed rails and both crossing directions on one
   fixed template. Mixed-site placement is open.
 - PDKs: Sky130 and IHP SG13G2, each with its PDK's signoff decks; no gf180mcu

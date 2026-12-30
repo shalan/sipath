@@ -16,7 +16,7 @@ import os
 
 from . import analog, equiv, liberty, steps, wires
 from .netlist import read_verilog
-from .power_domains import region_names, resolve
+from .power_domains import resolve
 from .tools.openroad.ops import db as db_ops
 from .tools.openroad.ops import eco as eco_ops
 from .tools.openroad.ops import floorplan as fp_ops
@@ -107,7 +107,7 @@ def run_eco(ctx):
         fp_ops.region_members(s, intent)
     place_ops.detailed_placement(s)
     fences = steps.exclusive_regions(d)
-    ctx.outputs["fence_evicted"] = steps.enforce_fences(s, fences, supplied=region_names(d))
+    ctx.outputs["fence_evicted"] = steps.keep_regions(ctx, fences)
     steps.check_placement(ctx)
     bad = steps.fence_violations(s, fences)
     if bad:
@@ -438,7 +438,7 @@ def post_route_repair(ctx, max_iter: int = 2, max_patch: int | None = None, drv_
         steps.reabut_all(ctx)
         place_ops.detailed_placement(s)
         fences = steps.exclusive_regions(d)
-        steps.enforce_fences(s, fences, supplied=region_names(d))
+        steps.keep_regions(ctx, fences)
         steps.check_placement(ctx)
         bad = steps.fence_violations(s, fences)
         if bad:
