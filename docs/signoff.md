@@ -134,10 +134,10 @@ uses its own full-device LVS deck and three timing corners.
   caps, resistors, diodes), also as `sipath lvs <gds> <top> <schematic...> --pdk <name>`
   for a macro. Schematics are prepared for the deck (device aliases, the
   device prefix on CDL models, cell SPICE for black boxes, parallel MOS merged
-  as the deck merges the layout's). Not yet matching: the ChipFoundry ADC's
-  vendor schematic lacks its `decoder3to8`; on dp8 the deck and the PDK's cell
-  netlists disagree (parallel devices merged across cells, tap diodes and tie
-  resistors, well pins).
+  as the deck merges the layout's). The driver reports missing or empty
+  reachable subcircuits before comparison. Supply authentic missing views
+  with `--lib`. See [full-device qualification](device-lvs.md) for the
+  remaining DP8 tie and diode discrepancies and the ADC dependency.
   `lvs_netgen`: a second LVS engine, the open sky130 path that LibreLane and
   ChipFoundry's precheck use. Magic reads the GDS and extracts its devices and
   connections (`ext2spice lvs`, no parasitics) in the Magic image; Netgen

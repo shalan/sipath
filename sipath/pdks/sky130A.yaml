@@ -238,6 +238,13 @@ signoff:
   lvs_full_deck: ${pdk_root}/${variant}/libs.tech/klayout/lvs/sky130.lvs
   # cell netlists with every device (the CDL leaves out tap diodes and tie resistors)
   lvs_full_cell_spice: ["${pdk_root}/${variant}/libs.ref/${scl}/spice/${scl}.spice"]
+  # The full-device reader takes SI lengths. The standard-cell reader
+  # uses bare microns. Treat X-prefixed PDK devices as primitives.
+  lvs_mos_suffix: u
+  lvs_full_options: {convert_subckts: "true", schematic_simplify: "true"}
+  lvs_empty_physical_cells: [sky130_fd_sc_hd__fill_1, sky130_fd_sc_hd__fill_2,
+                             sky130_fd_sc_hd__fill_4, sky130_fd_sc_hd__fill_8,
+                             sky130_fd_sc_hd__tapvpwrvgnd_1]
   lvs_full_aliases:   # schematic device names the deck spells differently (Xschem's MIM caps)
     sky130_fd_pr__cap_mim_m3_1: sky130_fd_pr__model__cap_mim
     sky130_fd_pr__cap_mim_m3_2: sky130_fd_pr__model__cap_mim_m4
