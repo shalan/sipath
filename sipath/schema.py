@@ -216,6 +216,10 @@ DESIGN = {
                                        "OpenSTA breaks a loop"),
     "signoff_sdc": F("path", "independent signoff constraints for the signoff / timing STA (independent STA "
                              "compares evaluated port clocks with sdc's); unset: sdc"),
+    "constraint_coverage": F("object", "what the SDC must cover at every stage (#738); unset: recorded, never fatal", fields={
+        "require": F("list[str]", "categories that fail the stage when they find something: clocks, inputs, outputs, "
+                                  "io_delays, endpoints, unmatched, changes"),
+        "exclude": F("dict", "intended gaps: {category: [name patterns]}, * and ? only")}),
     "floorplan_def": F("path", "macro mode: die, rows and pins (else die or core_utilization, pins placed "
                                 "by the flow)"),
     "die": F("box", "die area (um); die mode, or macro mode without floorplan_def"),

@@ -140,16 +140,20 @@ def _evaluated(applied: str) -> str:
     return os.path.splitext(applied)[0] + ".evaluated"
 
 
-def read_tcl(sdc: str, applied: str) -> tuple[str, str]:
-    """Tcl for a script with a linked design: (read ``sdc``, record its evaluation). The first goes where the
-    script reads the SDC. The second comes last: it resolves the generated clocks and writes the constraints as
-    applied and the file ``parse`` reads. Its own failure is recorded, and never fails the script."""
+def read_tcl(sdc: str) -> str:
+    """Tcl that reads ``sdc`` in a script of its own, watched as a flow session does it."""
+    from .tools.openroad.tcl import SDC_WATCH, read_sdc
+    return SDC_WATCH + read_sdc(sdc)
+
+
+def evaluate_tcl(applied: str) -> str:
+    """Tcl that records the evaluation of the SDC read before: it resolves the generated clocks and writes the
+    constraints as ``applied`` and the file ``parse`` reads. Its own failure is recorded, and fails nothing."""
     from .tools.openroad.ops.report import CLOCKS_TCL
     from .tools.openroad.tcl import q
     evaluated = q(_evaluated(applied))
-    return (f"file delete {q(applied)} {evaluated}\nputs SIPATH_SDC_BEGIN\nread_sdc {q(sdc)}\nputs SIPATH_SDC_END",
-            _EVALUATE.replace("@CLOCKS@", CLOCKS_TCL.strip()).replace("@APPLIED@", q(applied))
-            .replace("@EVALUATED@", evaluated))
+    return f"file delete {q(applied)} {evaluated}\n" + _EVALUATE.replace("@CLOCKS@", CLOCKS_TCL.strip()).replace(
+        "@APPLIED@", q(applied)).replace("@EVALUATED@", evaluated)
 
 
 def _names(word: str) -> list[str]:

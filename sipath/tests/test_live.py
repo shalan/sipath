@@ -221,6 +221,56 @@ class LiveRtl(unittest.TestCase):
                 self.assertEqual((found["boundary"]["outputs"], found["boundary"]["outputs_other"]), (709, 1))
                 self.assertEqual((found["warnings"], found["unresolved"]), ([], []))
 
+    def test_constraint_coverage_across_mapping_and_cts(self):
+        """#738: a register renamed after synthesis leaves a wildcard exception without an OpenSTA warning; a missing
+        generated clock and an inconsistent delay fail before the recipes run."""
+        from sipath import designfile, registry
+        from sipath.scheduler import StepFailed
+        wd = _workdir("coverage")
+        if not KEEP:
+            self.addCleanup(_rmtree, wd)
+
+        def rename(ctx):
+            ctx.session.run("[::flow_inst {s[3]_reg}] rename bank_s3")
+        registry.register_step("rename_738", rename, replace=True, requires=("power_grid",), provides=())
+        with open(os.path.join(wd, "t.v"), "w") as fh:
+            fh.write("module t(input clk, input rst_n, input [3:0] a, output reg [3:0] y);\n  reg div; reg [3:0] s;\n"
+                     "  always @(posedge clk or negedge rst_n) if (!rst_n) div <= 0; else div <= ~div;\n"
+                     "  always @(posedge clk or negedge rst_n) if (!rst_n) s <= 0; else s <= a;\n"
+                     "  always @(posedge div or negedge rst_n) if (!rst_n) y <= 0; else y <= y + s;\nendmodule\n")
+        clk = "create_clock -name clk -period 10 [get_ports clk]\nset_false_path -from [get_ports rst_n]\n"
+        div = "create_generated_clock -name div2 -source [get_ports clk] -divide_by 2 [get_pins div_reg/Q]\n"
+        delays = "set_input_delay 1 -clock clk [get_ports {a[*]}]\nset_output_delay 1 -clock clk [get_ports {y[*]}]\n"
+        false_path = "set_false_path -from [get_cells {s[*]_reg}] \\\n  -to [get_cells {y[0]_reg}]\n"
+        for name, sdc in (("good", clk + div + delays + false_path),
+                          ("bad", clk + delays + "set_input_delay -min 2 -clock clk [get_ports {a[0]}]\n")):
+            with open(os.path.join(wd, f"{name}.sdc"), "w") as fh:
+                fh.write(sdc)
+            with open(os.path.join(wd, f"{name}.yaml"), "w") as fh:
+                fh.write(f"name: t\ntop: t\nmode: macro\npdk: sky130A\nrtl: [t.v]\nsdc: {name}.sdc\nclock_ports: [clk]\n"
+                         "core_utilization: 0.3\ncore_margin: 6.0\nis_core: false\nconstraint_coverage:\n"
+                         "  require: [clocks, inputs, outputs, io_delays, endpoints, unmatched, changes]\nflow:\n"
+                         "- step: synth\n  variants: [{equiv: 'off', abc: delay_map}]\n- step: floorplan\n"
+                         "- step: physical\n- step: rename_738\n- step: place\n- step: cts\n")
+
+        def failed(name):
+            with self.assertLogs("sipath", "WARNING"), self.assertRaises(StepFailed):
+                designfile.run(os.path.join(wd, f"{name}.yaml"), os.path.join(wd, name), RUNNER)
+            return _read_json(os.path.join(wd, name, "graph.json"))["attempts"][-1]
+        bad = failed("bad")
+        self.assertEqual(bad["step"], "synth")
+        self.assertRegex(bad["error"], r"before mapping: constraint_coverage: clocks: 4 .*y\[0\]_reg/CLK has no clock")
+        self.assertIn("a[0] has a -min delay of 2 ns above its -max of 1 ns", bad["error"])
+        self.assertFalse(os.path.exists(os.path.join(bad["dir"], "t.synth.v")))  # no recipe ran
+        good = failed("good")  # clean on the synthesized netlist: only the rename is reported
+        self.assertEqual(good["step"], "cts")
+        self.assertRegex(good["error"], r"set_false_path -from matched 4 object\(s\), now 3, without s\[3\]_reg \(line 6:")
+        rec = _read_json(good["outputs"]["constraint_coverage"]["file"])
+        self.assertEqual({k: len(v) for k, v in rec["findings"].items() if v}, {"changes": 1})
+        self.assertEqual({c["name"]: (c["period_ns"], c["registers"]) for c in rec["clocks"]},
+                         {"clk": (10.0, 5), "div2": (20.0, 4)})
+        self.assertEqual(rec["timing"]["kind"], "estimate")
+
     def test_gcd8_rtl_to_signoff(self):
         from sipath import designfile
         wd = _workdir("gcd8")
@@ -273,6 +323,13 @@ class LiveRtl(unittest.TestCase):
         s = _read_json(f.steps["signoff"].selected.outputs["signoff"])
         self.assertTrue(s["pass"], s["failures"])
         self.assertEqual((s["drc"]["count"], s["lvs"]["match"], s["antenna"]["violations"]), (0, True, 0))
+        # #738: every stage's coverage against the synthesized netlist's, estimates apart from extracted timing
+        for step, stage, kind in (("synth", "synth", "estimate"), ("cts", "cts", "estimate"),
+                                  ("route_digital", "route", "extracted"), ("extract", "extract", "extracted"),
+                                  ("signoff", "signoff", "extracted")):
+            covered = f.steps[step].selected.outputs["constraint_coverage"]
+            self.assertEqual((covered["stage"], covered["timing"]["kind"], covered["findings"]), (stage, kind, {}))
+        self.assertEqual(_read_json(covered["file"])["reference"], {"stage": "synth", "same_sdc": True})
         # the PDK description's limits are under the names the deck logs, for every layer it logs (#548)
         self.assertEqual({k: {"max": x.get("max")} for k, x in s["density"]["layers"].items()},
                          f.pdk.signoff["density_limits"])

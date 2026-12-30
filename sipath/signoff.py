@@ -952,6 +952,7 @@ def _spef_digests(parent, spefs):
 def timing(ctx, verilog: str, spef_corners: dict | None) -> dict:
     """Independent STA: a fresh OpenROAD process with only the final netlist,
     Liberty, SDC and SPEF files."""
+    from . import coverage
     from .tools.openroad.session import OpenRoadSession
     from .steps import design_rule_counts
     d, pdk = ctx.design, ctx.pdk
@@ -987,8 +988,8 @@ def timing(ctx, verilog: str, spef_corners: dict | None) -> dict:
     with OpenRoadSession(wd, r, timeout=timeout) as s:
         sdc = d.signoff_sdc or d.sdc
         library_slew = bool((ctx.params or {}).get("library_slew"))
-        s.run("\n".join([*out, tcl._timing_setup(pdk, d, every, sdc=sdc, library_slew=library_slew),
-                         "set_propagated_clock [all_clocks]"]))
+        s.sdc_output = s.run("\n".join([*out, tcl._timing_setup(pdk, d, every, sdc=sdc, library_slew=library_slew),
+                                        "set_propagated_clock [all_clocks]"])).output
         # the constraints as applied (PDK rules, then the SDC), kept for audit
         applied = os.path.join(wd, "applied.sdc")
         s.run(f"write_sdc -no_timestamp {q(applied)}")
@@ -1085,6 +1086,9 @@ def timing(ctx, verilog: str, spef_corners: dict | None) -> dict:
         else:
             with open(files["annotation"]) as fh:
                 res.update(_annotation(s, fh.read(), kinds))
+        if spefs:  # not for a clock probe
+            coverage.live(ctx, "signoff", s, sdc, os.path.join(wd, "signoff"), "rcx",
+                          fail=(ctx.params or {}).get("fail_on_violation", True))
     return res
 
 

@@ -14,7 +14,83 @@ def require_files(files) -> str:
     return "\n".join(f"if {{![file exists {q(f)}]}} {{ error {q('missing input file: ' + f)} }}" for f in files)
 
 
-HELPERS = r"""
+# The SDC commands that constrain something, watched while an SDC is read (#738).
+SDC_COMMANDS = {
+    "clock": ("create_clock", "create_generated_clock", "set_clock_uncertainty", "set_clock_latency",
+              "set_clock_transition", "set_propagated_clock", "set_clock_gating_check", "set_clock_sense"),
+    "exception": ("set_false_path", "set_multicycle_path", "set_max_delay", "set_min_delay", "set_clock_groups",
+                  "set_disable_timing", "set_case_analysis", "set_logic_zero", "set_logic_one", "set_logic_dc",
+                  "group_path", "set_data_check", "set_max_time_borrow"),
+    "io": ("set_input_delay", "set_output_delay", "set_input_transition", "set_drive", "set_driving_cell", "set_load"),
+    "limit": ("set_max_transition", "set_max_capacitance", "set_max_fanout", "set_min_pulse_width"),
+}
+
+SDC_WATCH = r"""
+# What each SDC command matched (#738). OpenSTA drops a path exception whose objects are gone and only warns.
+# ::flow_sdc_log holds {command text {option count names} ...} in reading order. The markers on the output tell
+# which command a warning belongs to: its objects are looked up before ENTER, its own checks come before LEAVE.
+set ::flow_sdc_commands {@COMMANDS@}
+set ::flow_sdc_log {}
+set ::flow_sdc_depth 0
+proc ::flow_sdc_watch {on} {
+  if {$on} { set ::flow_sdc_log {}; set ::flow_sdc_depth 0 }
+  foreach c $::flow_sdc_commands {
+    if {[info commands ::$c] eq {}} continue
+    trace [expr {$on ? "add" : "remove"}] execution ::$c {enter leave} ::flow_sdc_seen
+  }
+}
+proc ::flow_sdc_seen {words args} {
+  if {[lindex $args end] eq "leave"} {
+    if {[incr ::flow_sdc_depth -1] == 0} { puts "SIPATH_SDC_LEAVE [llength $::flow_sdc_log]" }
+    return
+  }
+  if {[incr ::flow_sdc_depth] > 1} return
+  if {[catch {::flow_sdc_entry $words} entry]} { set entry [list [lindex $words 0] {}] }
+  lappend ::flow_sdc_log $entry
+  puts "SIPATH_SDC_ENTER [llength $::flow_sdc_log]"
+}
+proc ::flow_sdc_entry {words} {
+  set name [namespace tail [lindex $words 0]]
+  # the innermost command that was written, before substitution
+  set text {}
+  for {set i [info frame]} {$i > 0} {incr i -1} {
+    set f [info frame $i]
+    if {![dict exists $f cmd]} continue
+    set text [dict get $f cmd]
+    if {[string first $name $text] >= 0 && ![string match "*::flow_sdc_*" $text]} break
+    set text {}
+  }
+  regsub -all {\s*\\?\n\s*} [string trim $text] { } text
+  set out [list $name $text]
+  set option {}
+  foreach w [lrange $words 1 end] {
+    if {[regexp {^-[a-z_]+$} $w]} { set option $w; continue }
+    set names {}
+    set objects 1
+    foreach o $w {
+      if {![regexp {^_[0-9a-f]+_p_\w+$} $o]} { set objects 0; break }
+      if {[llength $names] < 1000} { lappend names [::flow_sdc_name $o] }
+    }
+    if {$objects && $option ni {-name -comment}} { lappend out [list $option [llength $w] $names] }
+    set option {}
+  }
+  return $out
+}
+proc ::flow_sdc_name {object} {
+  if {![catch {get_full_name $object} name] || ![catch {get_name $object} name]} { return $name }
+  return $object
+}
+""".replace("@COMMANDS@", " ".join(c for kind in SDC_COMMANDS.values() for c in kind))
+
+
+def read_sdc(sdc: str) -> str:
+    """Read an SDC and note what each of its commands matches (SDC_WATCH; a script replayed outside a flow session
+    has no such helper and only reads it)."""
+    return ("puts SIPATH_SDC_BEGIN\ncatch {::flow_sdc_watch 1}\n"
+            f"try {{\nread_sdc {q(sdc)}\n}} finally {{ catch {{::flow_sdc_watch 0}} }}\nputs SIPATH_SDC_END")
+
+
+HELPERS = SDC_WATCH + r"""
 # Timing-loop cuts (#44): the design's timing_loop_cuts pins (::flow_loop_cuts,
 # set by the timing setup) lifted from their nets while timing runs, so OpenSTA
 # sees no loop there (set_disable_timing does not move where it breaks one).
@@ -447,7 +523,7 @@ def loop_cuts(script: str) -> str:
 
 
 def _timing_setup(pdk: Pdk, d: Design, corners=None, *, sdc: str | None = None, library_slew: bool = False) -> str:
-    out = [*constraints_setup(pdk, d, library_slew), f"read_sdc {q(sdc or d.sdc)}", rc_setup(pdk, d, corners),
+    out = [*constraints_setup(pdk, d, library_slew), read_sdc(sdc or d.sdc), rc_setup(pdk, d, corners),
            f"set ::flow_loop_cuts {qlist(list(getattr(d, 'timing_loop_cuts', None) or []))}"]
     if pdk.dont_use:
         out.append(f"set_dont_use {qlist(pdk.dont_use)}")

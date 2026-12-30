@@ -1466,20 +1466,21 @@ def synth_timing(ctx, netlist: str) -> dict:
     (``timing_corner``) with the SDC and the Liberty's wire-load model (a
     pre-placement estimate, comparable across synthesis variants, judged the
     way synth_flow found reliable). Unconstrained designs give None.
-    ``constraints``: the SDC as OpenSTA evaluated it (sipath.constraints)."""
-    from . import constraints
+    ``constraints``: the SDC as OpenSTA evaluated it (sipath.constraints). ``coverage``: what it constrains
+    (sipath.coverage)."""
+    from . import constraints, coverage
     from .tools.openroad.tcl import constraints_setup, design_lefs
     d, pdk = ctx.design, ctx.pdk
     corner = timing_corner(pdk, (ctx.params or {}).get("timing_corner"))
     std, others = _corner_libs(pdk, d, corner)
     wl = default_wire_load(std)
     script, applied = ctx.path("synth_sta.tcl"), ctx.path("applied.sdc")
-    read, evaluate = constraints.read_tcl(d.sdc, applied)
+    evaluate = constraints.evaluate_tcl(applied) + "\n" + coverage.record_tcl(applied)
     with open(script, "w") as f:
         lefs = design_lefs(pdk, d)
         f.write(STA_TCL.format(lefs="\n".join(f"read_lef {q(x)}" for x in lefs), std=q(std),
                                others="\n".join(f"read_liberty {q(o)}" for o in others), netlist=q(netlist),
-                               top=d.top, sdc=read, evaluate=evaluate, constraints="\n".join(constraints_setup(pdk, d)),
+                               top=d.top, sdc=constraints.read_tcl(d.sdc), evaluate=evaluate, constraints="\n".join(constraints_setup(pdk, d)),
                                wire_load=f"set_wire_load_mode top\nset_wire_load_model -name {wl}" if wl else ""))
     binary = getattr(_runner(ctx), "binary", None) or "openroad"
     out = run_tool(ctx, [binary, "-no_init", "-no_splash", "-exit", script], ctx.path("synth_sta.log"), timeout=1800)
@@ -1487,8 +1488,12 @@ def synth_timing(ctx, netlist: str) -> dict:
     if not m:
         raise RuntimeError(f"synth: no timing estimate (log {ctx.path('synth_sta.log')})")
     num = lambda x: round(float(x), 4) if abs(float(x)) < 1e29 else None  # noqa: E731
+    evaluated = constraints.parse(out, applied, _liberty_load_unit_ff(std))
+    covered = coverage.parse(out, applied, d.sdc, evaluated)
+    if "timing" in covered:
+        covered["timing"].update(kind="estimate", parasitics=f"wire load {wl}" if wl else "no wires")
     return {"wns_ns": num(m.group(1)), "tns_ns": num(m.group(2)), "corner": corner.name if corner else None,
-            "wire_load": wl, "constraints": constraints.parse(out, applied, _liberty_load_unit_ff(std))}
+            "wire_load": wl, "constraints": evaluated, "coverage": covered}
 
 
 def _liberty_cells(paths) -> dict[str, bool]:
@@ -1698,7 +1703,7 @@ def _evaluate_before_mapping(ctx, fe: str) -> dict:
                              int(p.get("clock_gating_min_flops", 3)) if p.get("clock_gating") else None))
     yosys.script(view, script, view.path("synth.log"), view.path("synth.out"))
     strip_signed(out)
-    return synth_timing(view, out)["constraints"]
+    return synth_timing(view, out)
 
 
 def _view(ctx, wdir: str):
@@ -1777,9 +1782,22 @@ def synth(ctx):
             ctx.metrics["verilator_warnings"] = v["warnings"]
             if v["warnings"] and p.get("lint_strict", False):
                 raise RuntimeError(f"lint: {v['warnings']} Verilator warning(s) (lint_strict): {v['by_code']}")
-    from . import constraints, scores
+    from . import constraints, coverage, scores
     std, _ = _libs(pdk, d)
-    given = constraints.abc_inputs(d, pdk, p, _liberty_load_unit_ff(std), lambda: _evaluate_before_mapping(ctx, fe))
+    early: dict = {}  # the evaluation before mapping, if anything needs it
+
+    def evaluate():
+        early.update(early or _evaluate_before_mapping(ctx, fe))
+        return early["constraints"]
+    if (getattr(d, "constraint_coverage", None) or {}).get("require"):  # what it requires fails here, not after routing
+        try:
+            evaluate()
+        except Exception as e:  # noqa: BLE001 - the tool's own reason, without its stack trace
+            raise coverage.CoverageError(f"synth: constraint_coverage: the SDC cannot be evaluated: "
+                                         f"{constraints.failure(e)}") from e
+    given = constraints.abc_inputs(d, pdk, p, _liberty_load_unit_ff(std), evaluate)
+    first = coverage.finish(ctx, "before mapping", early["coverage"], ctx.path("constraints/coverage.json")) \
+        if early else None
     ctx.outputs["abc_inputs"] = given
     period, target = given["period_ps"], given["target_ps"]
     constr = None  # written into each recipe's own directory (its container's working mount)
@@ -1816,7 +1834,7 @@ def synth(ctx):
     if getattr(ctx.design, "pin_placement", None):
         ctx.design.check_pin_names(out, ctx.pdk)
     if win.timing:
-        evaluated = win.timing.pop("constraints")
+        evaluated, covered = win.timing.pop("constraints"), win.timing.pop("coverage")
         ctx.outputs.update(synth_timing=win.timing, constraints={"stage": "synth", "sdc": d.sdc, **evaluated})
         if evaluated.get("error"):
             given["notes"].append(f"the SDC's evaluation on the netlist was not recorded: {evaluated['error']}")
@@ -1824,7 +1842,9 @@ def synth(ctx):
             given["notes"] += [f"ABC's inputs differ from the evaluated SDC: {x}"
                                for x in constraints.differences(given, evaluated)]
             given["notes"] += [x for x in evaluated["unresolved"] if x not in given["notes"]]
-        if evaluated["warnings"]:
+        covered = coverage.finish(ctx, "synth", covered, ctx.path("synth_coverage.json"),
+                                  first if first and not first.get("error") else None)
+        if evaluated["warnings"] and not any(covered[k].get("unmatched") for k in ("findings", "excluded")):
             given["notes"].append(f"OpenSTA warned {evaluated['warning_count']} time(s) reading the SDC, e.g. "
                                   f"{evaluated['warnings'][0]}")
     for note in given["notes"]:

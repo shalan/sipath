@@ -88,6 +88,10 @@ uses its own full-device LVS deck and three timing corners.
     Liberty limits: the PDK's `max_transition` is not applied and any
     `set_max_transition` left in the SDC fails the check. Capacitance and
     fanout limits stay.
+  - **Constraint coverage.** What the signoff SDC constrains is compared with
+    the synthesized netlist's record in `sta/signoff_coverage.rpt`. A design's
+    `constraint_coverage` can make a gap or a change fatal
+    ([constraint coverage](constraint-coverage.md)).
   - **Electrical scope.** `drv_scope: core` (default) counts standard-cell
     pins, the pins the PDK limits are written for; IO-ring cells, hard macros
     and top-level ports are reported apart (`drv_excluded`, by master type and

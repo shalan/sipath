@@ -327,6 +327,11 @@ def reports(ctx, tag: str) -> dict:
             ctx.outputs[f"{tag}_timing_loops"] = loops
             log.warning("%s: %d combinational timing loop(s), cut at %s: timing in their domains is unreliable",
                         tag, len(loops), [lp.get("cut") for lp in loops][:4])
+    if getattr(ctx, "design", None) is not None:
+        from .. import coverage
+        stage = "extract" if tag == "signoff" else tag  # the signoff step records its own
+        with report_ops.loop_cuts(s, ctx.design):
+            coverage.live(ctx, stage, s, ctx.design.sdc, ctx.path(stage))
     return files
 
 

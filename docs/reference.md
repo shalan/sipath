@@ -33,6 +33,7 @@ YAML or JSON; relative paths are relative to the file. Keys not listed are error
 | `timing_loops` | str |  | combinational timing loops found by signoff's STA (check_setup -loops): fail (the default: the levelizer breaks a loop where it first meets it, so arrivals and slews in its domain are unreliable) or accept (intended loops, listed in the verdict) (one of: fail, accept) |
 | `timing_loop_cuts` | list[str] |  | instance pins (inst/pin) where intended combinational loops are cut for timing (#44): lifted from their nets, their pin capacitance kept as a load, in every timing report, timing and design repair and signoff STA, and connected again before anything else runs; set_disable_timing does not move where OpenSTA breaks a loop |
 | `signoff_sdc` | path |  | independent signoff constraints for the signoff / timing STA (independent STA compares evaluated port clocks with sdc's); unset: sdc |
+| `constraint_coverage` | object |  | what the SDC must cover at every stage (#738); unset: recorded, never fatal |
 | `floorplan_def` | path |  | macro mode: die, rows and pins (else die or core_utilization, pins placed by the flow) |
 | `die` | box |  | die area (um); die mode, or macro mode without floorplan_def |
 | `core_margins` | object |  | Independent die insets (um), replaces core_margin |
@@ -89,6 +90,13 @@ YAML or JSON; relative paths are relative to the file. Keys not listed are error
 | `pin_placement` | object |  | Macro pin placement or DEF interface checks |
 | `inputs` | object |  | generated inputs |
 | `flow` | list[object] |  | steps in order; default: the standard chain |
+
+### constraint_coverage
+
+| key | type | required | description |
+|---|---|---|---|
+| `require` | list[str] |  | categories that fail the stage when they find something: clocks, inputs, outputs, io_delays, endpoints, unmatched, changes |
+| `exclude` | dict |  | intended gaps: {category: [name patterns]}, * and ? only |
 
 ### core_margins
 
