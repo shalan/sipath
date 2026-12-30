@@ -15,8 +15,9 @@ Part of the [SiPath documentation](README.md).
 - Full-device LVS with the PDK's deck runs but matches neither dp8 nor the
   ChipFoundry ADC yet; the standard-cell LVS is the gating check.
 - No second voltage domain: 3.3 V analog supplies reach macro pins from
-  supply pads, but there is no 3.3 V cell region, level shifting or
-  voltage-aware check, and 3.3 V supplies from wrapper pins are not routed.
+  supply pads in the default flow. The separate [HD/HVL reference island](voltage-island.md)
+  implements two voltages, pin-fed rails and both crossing directions on one
+  fixed template. General domain assignment and mixed-site placement are open.
 - PDKs: Sky130 and IHP SG13G2, each with its PDK's signoff decks; no gf180mcu
   yet. A top-level IHP die meets the density minimums only with free area
   around its core: gcd8 passes with a 40 µm core margin, but with 6 µm its
