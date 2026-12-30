@@ -1,0 +1,15 @@
+{
+  "image": "ghcr.io/shalan/sipath-tools@sha256:adf95721a20bbd0f2088ffc8c440780bf373f03687522f2f1e616398435b51bc",
+  "input_fingerprints": {
+    "density.drc": "cc2f1457cbc6334f",
+    "feol_fill.drc": "663fca073398fac4",
+    "fill.json": "23a0b2b5f11a57a7",
+    "gcd8.sdc": "9632479ac45b94ab",
+    "gcd8.v": "90f3152c1285920e",
+    "ihp-sg13g2.drc": "fe5dfdb174f1e7b7",
+    "sg13g2.lvs": "ca2889c02ed828d6"
+  },
+  "pdk": "e73adb4045731ddec21634146d536380057f6a26",
+  "platform": "linux/arm64",
+  "threads": 4
+}

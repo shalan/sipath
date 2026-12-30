@@ -122,13 +122,42 @@ and with one raster from (0, 0), keeps the fuller one, and logs both counts in
 `feol_fill.log`. Density can therefore move up or down by a point or two when the
 die or core margin changes slightly.
 
-Measured on gcd8 with `is_core: true` (PDK density deck; the minimums are
-35% for Activ and Metal1–5, 15% for GatPoly and 25% for TopMetal1/2):
+### IHP GCD8 margin sweep
 
-| Core margin | Activ | GatPoly | Metal1 | Metal2 | Metal3 | Metal4 | Metal5 | TopMetal1 | TopMetal2 |
-|---|---|---|---|---|---|---|---|---|---|
-| 40 µm | 40.9 | 25.6 | 46.4 | 42.9 | 41.3 | 44.5 | 44.8 | 40.6 | 43.0 |
-| 6 µm | 33.6 | 23.0 | 42.8 | 34.9 | 36.6 | 41.8 | 42.7 | 35.7 | 39.3 |
+For the shipped RTL and 10 ns SDC, use `is_core: true`, utilization 0.35
+and `core_margin: 8.0` for a compact passing control. This sizes the die
+from utilization. A fixed die or a different power ring needs its own sweep.
+
+| Margin (µm) | Die (µm²) | Activ (%) | Metal2 (%) | Density |
+|---:|---:|---:|---:|---|
+| 6 | 9,805.95 | 33.6213 | 34.8838 | AFil.g and M2.j |
+| 7 | 10,206.05 | 34.3100 | 35.5612 | AFil.g |
+| 8 | 10,614.15 | 37.1857 | 36.6351 | Pass |
+| 9 | 11,030.25 | 33.9503 | 36.0726 | AFil.g |
+| 10 | 11,454.35 | 35.8187 | 35.4804 | Pass |
+| 12 | 12,326.55 | 34.5310 | 36.8806 | AFil.g |
+| 14 | 13,230.75 | 34.7853 | 38.5986 | AFil.g |
+| 16 | 14,166.95 | 36.8641 | 38.7183 | Pass |
+| 24 | 18,231.75 | 38.1003 | 41.0138 | Pass |
+| 40 | 27,897.35 | 40.8710 | 42.8620 | Pass |
+
+Both minima are 35%. Each percentage is the density deck's layer fraction
+times 100 over its total die area, including eligible fill. At 6 µm the
+deficits are 135.19 µm² Activ and 11.39 µm² Metal2. The 8 µm control costs
+8.24% more die area and fits 85 Activ squares versus 29. At 9 µm only 67
+fit. The fill raster and keep-outs change discretely. A larger margin alone
+does not guarantee a pass.
+
+All ten runs had zero main-deck DRC and antenna violations, matching LVS,
+clean electrical checks and positive setup and hold slack across all three
+corners. For the measured inputs see the
+[locked image, PDK and file fingerprints](../bench/ihp-gcd8/inputs.json)
+and [areas and worst slacks](../bench/ihp-gcd8/measurements.csv).
+
+Run `SIPATH_THREADS=4 python3 -m bench.ihp_margin runs/ihp-margins` in
+the pinned ARM64 environment. Use a fresh directory. The benchmark checks
+the deliberate failures, preserves each graph, layout, raw report and log,
+and writes the CSV. Rerun with `--collect` to validate those saved runs.
 
 With the 40 µm margin the die meets every density rule and signs off: DRC 0
 with the main deck and with the PDK's `sg13g2_maximal.drc`, LVS matches, no

@@ -1475,6 +1475,10 @@ def run(ctx) -> dict:
         summary["density"]["scope"] = "top level" if top_level else "embedded macro: informational"
         if summary["density"]["count"] and top_level:
             off = "; ".join(density_outside(summary["density"]))  # empty: a rule on windows of the die, not all of it
+            if any(v.get("missing_um2", 0) > 0 for v in summary["density"].get("layers", {}).values()):
+                hint = "Sweep core_margin and recheck density after routing and fill. Fill area can change in steps."
+                summary["density"]["recommendation"] = hint
+                off = f"{off}. {hint}" if off else hint
             failures.append(f"density: {summary['density']['count']} violations {summary['density']['by_rule']}"
                             + (f": {off}" if off else "") + f" (metal density {summary['density']['metal_density']})")
     if "lvs" in results:
