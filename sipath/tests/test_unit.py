@@ -10777,6 +10777,7 @@ proc get_nets {args} {return $::nets}
         for actual, nets, via, error in (
                 (pin, net, through, None),
                 ("d3/X", net, through, f"missing or ambiguous timing object: {pin}"),
+                (f"{pin} d[4]/X", net, through, f"missing or ambiguous timing object: {pin}"),
                 (pin, "", through, f"expected one net at {pin}"),
                 (pin, "count[3] count[4]", through, f"expected one net at {pin}"),
                 (pin, net, missing, f"missing or ambiguous timing object: {missing}")):
@@ -10794,12 +10795,13 @@ proc get_nets {args} {return $::nets}
                     self.assertIn(f"SIPATH_PIN {pin} {net}", run.stdout)
                     self.assertIn("SIPATH_DONE", run.stdout)
 
-    def test_duplicate_annotation_rows_despite_correct_unique_count(self):
-        # The declared count matches the set of names even after adding the duplicate.
+    def test_duplicate_annotation_rows_despite_a_matching_count(self):
+        # The declared count matches the set of names after adding the duplicate, or the rows with it.
         full = "Found 1 unannotated drivers.\n d[3]/X\n"
         partial = "Found 1 partially unannotated drivers.\n u[3]/b/X\n  load/A\n"
         self.assertEqual(self.sta._missing(full + partial), {"d[3]/X", "u[3]/b/X"})
-        for report in (full + " d[3]/X\n" + partial, full + partial + " u\\[3\\]/b/X\n"):
+        for report in (full + " d[3]/X\n" + partial, full + partial + " u\\[3\\]/b/X\n",
+                       full.replace("1", "2") + " d[3]/X\n" + partial):
             with self.subTest(report=report), self.assertRaisesRegex(ValueError, "incomplete driver list"):
                 self.sta._missing(report)
 
