@@ -359,6 +359,8 @@ STEP_PARAMS: dict[str, list[Param]] = {
     "integrate": [
         Param("drc", "bool", False, "full-chip KLayout DRC of the assembled chip (slow; the frame's IO cells "
               "carry their own waivers)"),
+        Param("drc_required", "bool", True, "gate verification on post-seal DRC markers when enabled. "
+              "Set false for an explicitly informational survey of frame rules"),
         Param("seal_ring", "bool", False, "add the harness's seal ring (frame.seal_ring) as the frame's "
               "compositor does, centred on the die (its opening may be smaller than the die, so it can sit on "
               "the die's outer band); the chip check requires it placed once, centred, touching none of the "

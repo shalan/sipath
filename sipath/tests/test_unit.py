@@ -5995,6 +5995,40 @@ class Verdict(unittest.TestCase):
                  "signoff": {"selected": "signoff.0" if last_selected else None, "parent": "floorplan.0"}}
         return self.graph(td, a, steps)
 
+    def test_chip_drc_uses_the_final_stream_and_all_reports(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from sipath import verdict
+        from sipath.steps.finish import _chip_drc
+        with tempfile.TemporaryDirectory() as td:
+            chip, deck, a, b = [os.path.join(td, n) for n in ("chip.gds", "deck", "a", "b")]
+            for path in (chip, deck, a, b):
+                _write_json(path, {})
+            for count, mode, status, code in [
+                (0, {}, "passed", 0), (1, {}, "failed", 1), (25, {}, "failed", 1),
+                (1, {"drc_required": False}, "failed", 0), (0, {"drc": False}, "skipped", 0),
+                (None, {}, "inconclusive", 3), (False, {}, "inconclusive", 3), (-1, {}, "inconclusive", 3),
+            ]:
+                ctx = SimpleNamespace(outputs={}, params={"drc": True, **mode}, metrics={"chip_check_pass": True},
+                                      pdk=SimpleNamespace(signoff={"drc_deck": deck}))
+                with patch("sipath.signoff.drc", return_value=dict(count=count, reports=[a, b])) as run:
+                    _chip_drc(ctx, chip, "assembled")
+                    if ctx.params["drc"]:
+                        run.assert_called_once_with(ctx, chip, top="assembled")
+                    else:
+                        run.assert_not_called()
+                g = self.chain(td, {"result": "equivalent for 10 cycles from reset"}, self.signoff(td, "ok"))
+                for step, parent, outputs in [("integrate", "signoff.0", ctx.outputs), ("views", "integrate.0", {})]:
+                    g["attempts"].append(dict(id=step+".0", step=step, parent=parent, kind="tool", outputs=outputs))
+                    g["steps"][step] = dict(selected=step+".0", parent=parent)
+                v = verdict.verify(g)
+                self.assertEqual(v["checks"]["chip_drc"]["status"], status)
+                self.assertEqual(verdict.exit_code(v), code, v)
+                if status == "passed":
+                    os.unlink(b)
+                    self.assertEqual(verdict.exit_code(verdict.verify(g)), 3)
+                    _write_json(b, {})
+
     def test_synthesis_alias_cannot_hide_equivalence(self):
         from sipath import verdict
         with tempfile.TemporaryDirectory() as td:
