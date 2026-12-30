@@ -78,7 +78,11 @@ detailed_placement
 check_placement -verbose
 estimate_parasitics -placement
 measure REPAIRED
+# Count at the final placement, after setup repair can introduce new violations.
+puts "REPAIRED_DRV [sta::max_slew_violation_count] [sta::max_capacitance_violation_count] [sta::max_fanout_violation_count]"
+report_check_types -max_slew -max_capacitance -max_fanout -violators -no_line_splits -digits 6 > repaired.rpt
 """
+DRV_KEYS = ("drv_slew", "drv_cap", "drv_fanout")
 
 
 def workload(name, out):
@@ -152,6 +156,15 @@ def measurement(log, expected, stage="MATRIX"):
                 setup_slack_ns=round(wns, 5), tns_ns=round(tns, 5))
 
 
+def electrical_counts(log):
+    """Require all three OpenSTA counters, including explicit zeros."""
+    records = [fields[1:] for fields in map(str.split, log.splitlines()) if fields[:1] == ["REPAIRED_DRV"]]
+    if len(records) != 1 or len(records[0]) != len(DRV_KEYS) or not all(
+            value.isascii() and value.isdecimal() for value in records[0]):
+        raise ValueError("expected one REPAIRED_DRV measurement with three nonnegative integers")
+    return dict(zip(DRV_KEYS, map(int, records[0])))
+
+
 def comparison_table(rows):
     """Use the same ordering and precision in the run directory and in the README."""
     lines = ["| Design | Recipe | Period (ns) | Setup (ns) | TNS (ns) | Cell area (µm²) |",
@@ -169,15 +182,16 @@ def comparison_table(rows):
 
 def repair_table(rows):
     """Show the cost as well as the timing effect of repair."""
-    lines = ["| Design | Recipe | Setup (ns) | TNS (ns) | Cells | Cell area (µm²) |",
-             "|---|---|---:|---:|---:|---:|"]
+    lines = ["| Design | Recipe | Setup (ns) | TNS (ns) | Cells | Cell area (µm²) | Final slew/cap/fanout |",
+             "|---|---|---:|---:|---:|---:|---:|"]
     for row in rows:
         label = f"| {row['design']} | {row['recipe']} |"
         if row["status"] != "measured":
-            lines.append(f"{label} failed | — | — | — |")
+            lines.append(f"{label} failed | — | — | — | — |")
             continue
         values = [f"{row['placed'][k]:{fmt}} → {row['repaired'][k]:{fmt}}" for k, fmt in
                   (("setup_slack_ns", "+.3f"), ("tns_ns", ".2f"), ("cells", ",d"), ("area_um2", ",.0f"))]
+        values.append("/".join(str(row["repaired"][key]) for key in DRV_KEYS))
         lines.append(f"{label} " + " | ".join(values) + " |")
     return "\n".join(lines)
 
@@ -197,6 +211,7 @@ def judge(row, folder, env, period, repair):
         row["placed"] = measurement(log, period, "PLACED")
         if repair:
             row["repaired"] = measurement(log, period, "REPAIRED")
+            row["repaired"].update(electrical_counts(log))
     except ValueError:
         if failure is None:
             raise
@@ -211,7 +226,7 @@ def main():
     parser.add_argument("--designs", nargs="+", choices=DESIGNS, default=DESIGNS)
     parser.add_argument("--recipes", nargs="+", choices=RECIPES, default=list(RECIPES))
     parser.add_argument("--repair", action="store_true",
-                        help="also measure after electrical repair, setup repair and legalization")
+                        help="also measure timing, area and residual electrical violations after repair and legalization")
     args = parser.parse_args()
     tools = {name: version(name) for name in TOOLS}
     if tools != TOOLS:
