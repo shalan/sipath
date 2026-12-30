@@ -1,8 +1,8 @@
 # Introducing SiPath: why another RTL-to-GDS flow?
 
-*26 December 2026. SiPath's own numbers are from revision
-[`e3e3059`](https://github.com/shalan/sipath/tree/e3e305944309ba7dc9cfb60839606cf93577c8ce).
-The three-flow comparison comes from the records linked beside it.*
+*26 December 2026, updated 29 December. The routed GCD8 walkthrough and
+tuning runs use [`e3e3059`](https://github.com/shalan/sipath/tree/e3e305944309ba7dc9cfb60839606cf93577c8ce).
+The synthesis, quick start and three-flow comparisons link to their own records.*
 
 You change one placement setting and gain 215 ps of setup margin. Would
 you keep the change? On our eight-bit GCD block it also cost 52 ps of hold
@@ -14,8 +14,8 @@ three from the same floorplan and kept the results.
 Open-source silicon already has working flows. LibreLane, the successor
 to OpenLane, and OpenROAD-flow-scripts (ORFS) take RTL to GDS with Yosys,
 OpenROAD and KLayout, and designs built with them have taped out on open
-shuttles. SiPath runs the same tools. We built it for the questions that
-come after the first GDS:
+shuttles. SiPath runs the same tools. We built it so a team could keep
+several layouts, compare them after routing and explain its choice.
 
 - **Which layout should you keep?** A change that helps setup can hurt
   hold, and a better placement estimate can disappear after routing.
@@ -58,6 +58,35 @@ or an AI agent runs the experiments. Stay with your current flow if it
 already closes your blocks, if you need a PDK that SiPath lacks, or if
 turnaround matters more than signoff at every corner. The
 [limits below](#where-sipath-is-not-ready-yet) are part of that decision.
+
+## Would you pick the same netlist after placement?
+
+At a 3.6 ns target, SiPath's AES netlist had 317 ps more setup slack
+than LibreLane Classic's AREA 3 recipe after mapping. Add estimated wire
+delay in a 452 µm square core and the choice depends on placement density.
+
+| AES before clock tree synthesis | SiPath auto | Classic AREA 3 | More setup slack |
+|---|---:|---:|---|
+| Mapped, no wire load | −1.325 ns | −1.642 ns | SiPath by 317 ps |
+| Placed at 70% density | −2.972 ns | −2.928 ns | Classic by 44 ps |
+| Placed at 80% density | −2.652 ns | −2.785 ns | SiPath by 133 ps |
+
+We held the netlists, constraints and slow-corner timing model fixed
+between placements. The synthesis tools, allowed cells and search
+effort differed. SiPath tried several ABC recipes. AREA 3 was the
+strongest of nine Classic strategies for mapped slack in an earlier sweep.
+Across [140 placements on four designs](../benchmarks.md#how-much-does-the-floorplan-matter),
+only AES changed the order of the recipes.
+
+Would repair settle it? At 70% density, after setup repair and legalization,
+SiPath reached −1.261 ns using 93,198 µm² of cell area. AREA 3 reached
+−1.388 ns using 132,590 µm². Both still missed setup and both had slew
+and fanout violations. The order after repair also depends on the
+floorplan. Over [five of them](../../bench/synth/repair.md), SiPath had
+more slack on two and AREA 3 on three, while SiPath used about 30% less
+cell area on all five. Given [those results](../benchmarks.md#from-mapping-to-repair),
+we would keep the smaller netlist and check whether its area advantage
+survives routing and electrical repair.
 
 ## Give the baseline a chance to win
 
@@ -151,11 +180,12 @@ it left out. See [the run's verdict](../signoff.md#the-runs-verdict).
 
 ## Three flows under one judge
 
-The [benchmark](../benchmarks.md#three-flows-one-judge) runs all three
-flows with their default settings from the same RTL, SDC, utilization and
-routing limits. It then re-extracts every routed database and runs the
-same signoff on it. The PDK's reference slew and fanout limits are in the
-SDC that every flow reads.
+The [routed benchmark](../benchmarks.md#three-flows-one-judge) used a
+separate set of runs and tool versions. Each flow ran with its default
+settings from the same RTL, SDC, utilization and routing limits for a given
+workload. The SDC included the PDK's reference slew and fanout limits. We
+re-extracted every routed database and ran the same layout checks on each
+one.
 
 | Workload | Flow | Common judge | Worst setup | Slew violations | Cell area | Wall time |
 |---|---|---|---:|---:|---:|---:|
@@ -197,7 +227,7 @@ Read the rows with their limits:
 <details>
 <summary>Repeat the GCD8 comparison</summary>
 
-On an ARM64 Docker host, follow the [quick start](../../README.md#quick-start)
+On an ARM64 Docker host, follow the [full setup](../../README.md#set-up-a-local-checkout)
 to install the PDK and the SiPath tools image. Pull the locked LibreLane
 image, then run the comparison from the repository root.
 
@@ -264,8 +294,22 @@ The same file scales from a block to a chip:
 ## Try it on one block
 
 The repository includes the [GCD block](../../sipath/examples/rtl/gcd8.v)
-with a 10 ns clock on SKY130A. After the
-[quick start](../../README.md#quick-start) setup, run:
+with a 10 ns clock on SKY130A. To see your first placement without
+Docker, start in the repository root with a fresh Python 3.12 environment.
+
+```bash
+python -m pip install '.[quickstart]'
+sipath quickstart runs/first --install-pdk
+```
+
+The flag lets Ciel fetch the locked SKY130 release if needed.
+On [Linux and macOS](../benchmarks.md#quick-start-on-linux-and-macos),
+`runs/first/summary.json` showed 153 cells with +6.344 ns setup and
++0.322 ns hold. These are typical-corner placement estimates. This
+exercise ends before clock tree synthesis.
+
+For a routed layout, follow the [full setup](../../README.md#set-up-a-local-checkout)
+and start a fresh run with the reference flow.
 
 ```bash
 python3 -m sipath run gcd8 runs/gcd8 --plan
@@ -288,6 +332,24 @@ To trace a number, find the setup slack in `report.html`, then
 `timing__setup__ws` in `runs/gcd8/metrics.json`. Follow `head` in
 `runs/gcd8/graph.json` back through each attempt's `parent` to the
 placement and synthesis that produced it.
+
+### How fast could the block run?
+
+Try `sipath run gcd8 runs/estimate --explore` for a quick estimate with
+global-routing parasitics. For a fresh run, open
+`runs/estimate/route_digital/0/ppa.json`. The
+[GCD8 example](../benchmarks.md#exploration-mode) shows how SiPath went
+from a 3.068 ns period estimate to a 3.23 ns suggestion.
+
+The available time depends on the launch and capture edges. For example,
+with a 10 ns clock and −1 ns of slack, a full-cycle path needs an
+estimated 11 ns period. A rising-to-falling path at 50% duty needs 12 ns
+because it gets only half the period.
+
+SiPath accounts for setup multicycle exceptions and reports estimates
+per clock. With multiple physical clocks, check I/O and crossings
+separately. Use the [estimate](../flow.md#exploration-mode) to choose
+a period to test, then rerun timing analysis with that constraint.
 
 ## Moving a design over
 
@@ -320,16 +382,32 @@ list them in `allow_excluded`.
 your synthesis output. SiPath then floorplans, places and routes it, and
 your synthesis stays where it is.
 
-**3. Move the whole flow.** For a LibreLane Classic block with a JSON
-configuration on SKY130A HD, start with the [importer](../classic.md). It
-reports what maps, what differs and what needs your review, and it can
-write the design file:
+**3. Move the whole flow.** For a SKY130A HD embedded block, give the
+[importer](../classic.md) your LibreLane Classic JSON or version 3 YAML
+and a standalone implementation SDC. Start with the report, which you
+can generate without a PDK. Review it before exporting.
 
 ```sh
 sipath import librelane config.json --analyze --report migration.html
+sipath import librelane config.json --strict --output design.yaml
 ```
 
-There is no importer for ORFS. Most basic settings map directly:
+If strict export stops, resolve the settings flagged in `migration.html`
+and retry. Once the importer writes `design.yaml`, run
+`sipath run design.yaml --plan` in its directory to check prerequisites.
+
+All 16 explicit inputs in [our GCD8 example](../gallery.md#librelane-import)
+mapped, yet the estimated placement density changed from 45% to a 55%
+default. Check defaults as well as warnings. The [3.1 inventory](../classic-3.1.md)
+reviews 428 settings plus metadata. Only a subset translates automatically.
+
+Version 3 supports [project references and descending macro arrays](../classic.md#migrating-31-projects).
+For example, a ROM define such as `ROM="{DESIGN_DIR}/rom/boot.hex"`
+can become a [relative file reference](../design-files.md#rtl-data-files).
+Move the ROM with the project and SiPath will resolve and fingerprint
+the file at its new location.
+
+For ORFS, translate the configuration by hand. Start with these settings.
 
 | LibreLane | ORFS | SiPath design file |
 |---|---|---|

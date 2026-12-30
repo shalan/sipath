@@ -1,7 +1,8 @@
 # Place GCD8 with Python wheels
 
 Use a new Python 3.12 environment on a system with matching Pyosys and
-OpenROAD wheels. The tested host is Apple silicon with macOS 26.
+OpenROAD wheels. The tested hosts are macOS 26 on Apple silicon and
+Ubuntu 24.04 on x86-64 and Arm64.
 Wheel availability varies by platform. If pip cannot resolve the pinned
 versions, use the [standard setup](pdks-and-runtimes.md#setup).
 
