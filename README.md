@@ -8,10 +8,14 @@
 <h1 align="center">Physical design for engineers and AI agents.</h1>
 
 **SiPath is an open-source RTL-to-GDS flow for exploring, implementing and
-verifying chip designs.** Try several placements from one floorplan and
-choose between them using extracted timing. Run the same experiment
-from YAML, from Python or with an AI agent over MCP. [SiPath Lab](#sipath-lab) can suggest where
-to start the next experiment.
+verifying chip designs.** By default it [compares six synthesis recipes](#synthesis-and-equivalence).
+Try several placements from one floorplan, choose between them using
+extracted timing and inspect [the constraints applied at signoff](#sdc-and-timing-signoff).
+With [SiFT](#design-for-test-with-sift), replay manufacturing tests on
+the routed netlist.
+
+Run the same experiment from YAML, from Python or with an AI agent over
+MCP. [SiPath Lab](#sipath-lab) can suggest where to start the next experiment.
 
 **[Quick start](#quick-start)** · [AI agents](#physical-design-with-ai-agents) · [Migrate from LibreLane](#coming-from-librelane) · [Flow](#the-reference-flow) · [Features](#features) · [Layouts](docs/gallery.md) · [Results](#results) · [Docs](docs/README.md)
 
@@ -350,8 +354,8 @@ and preview your design with `sipath run design.yaml --plan`.
 
 | Design task | What you can control |
 |---|---|
-| [Synthesis and equivalence](docs/synthesis.md) | Compare ABC recipes and inspect induction, bounded checks and timeouts. |
-| [Constraints and timing](docs/signoff.md) | Separate implementation and signoff SDCs. Inspect applied constraints and extracted setup and hold by corner. |
+| [Synthesis](docs/synthesis.md) | Try Booth multiplication, alternative adder architectures and [clock gating](docs/synthesis.md#clock-gating). |
+| [Timing](docs/flow.md#exploration-mode) | See how half-cycle and multicycle paths affect the suggested period for each clock and which corner limits it. |
 | [Macro placement](docs/examples.md#5-hard-macros-comparing-placers) | Fix locations, group banks by shared bus bits or compare seeded search, OpenROAD MPL and CD-LNS. |
 | [Pins](docs/pin-placement.md) and [power](docs/pdn-geometry.md) | Place pins, check templates and configure rails, rings and stripes. |
 | [Placement and CTS](docs/flow.md#placement-and-cts) | Try densities and inspect timing and congestion before routing. |
@@ -360,17 +364,45 @@ and preview your design with `sipath run design.yaml --plan`.
 | [Verification](docs/signoff.md) | Inspect DRC, density, LVS, antenna, electrical and timing checks and their scope. |
 | [Automation](docs/examples.md#12-an-eco-from-python) | Script ECOs in Python or [drive a search over MCP](docs/agents.md#running-a-tuning-campaign). |
 
+### Synthesis and equivalence
+
+All six ABC recipes met the 10 ns setup target on [GCD8](docs/blog/introducing-sipath.md#which-netlist-goes-to-placement).
+SiPath chose a netlist with **19% less cell area** than the fastest mapping.
+By default, OpenSTA estimates setup slack at the slow corner. Among
+netlists that meet setup, SiPath picks the one with the least cell area.
+If all miss, it picks the best slack. In `graph.json`, the synthesis attempt's
+`outputs.abc_sweep` lists the alternatives and explains the choice.
+
+SiPath checks the selected netlist against the RTL. The
+[equivalence result](docs/synthesis.md) distinguishes an induction proof
+from a check over a bounded number of cycles. A timeout is inconclusive
+by default.
+
+### SDC and timing signoff
+
+Use a tighter slew target during implementation and the Liberty limits at
+signoff. With separate `sdc` and `signoff_sdc` files, SiPath evaluates each
+in its own process, saves both applied constraint sets and fails timing
+signoff if the clock source ports differ. Set `library_slew: true` to judge
+slew by the Liberty limits, since [signoff](docs/signoff.md) otherwise applies
+the PDK's own transition limit. A transition override left in the signoff
+SDC then fails the check.
+[Try the two-file example](docs/blog/introducing-sipath.md#which-constraints-did-signoff-use).
+
 ### Design for test with SiFT
 
-The optional [SiFT plugin](https://github.com/shalan/sift-dft) inserts scan,
-stitches chains after placement, generates and grades patterns and
-replays them on the routed design. Inspect chain integrity, functional
-equivalence and test timing alongside the physical results.
+The optional [SiFT plugin](https://github.com/shalan/sift-dft) adds design
+for test (DFT) to the flow. It replaces flip-flops with scan cells before
+placement and stitches chains afterward. At signoff it checks chain integrity,
+functional equivalence with test mode off, and shift and capture timing.
+It then generates and grades test patterns on the final netlist and
+[replays them on the routed design](docs/blog/introducing-sipath.md#can-the-tester-reach-the-logic).
 
-In [SiFT's PicoRV32 compression experiment](https://github.com/shalan/sift-dft/blob/95e75530c4b1284fabc3a3cef114ce323b21614c/docs/sift.md#scan-compression),
-40 internal chains on two pins preserved **99.98% test coverage**
-while reducing test data by a factor of 11.3 and test time by a factor
-of 31 relative to two uncompressed chains.
+In [SiFT's PicoRV32 experiment](https://github.com/shalan/sift-dft/blob/95e75530c4b1284fabc3a3cef114ce323b21614c/docs/sift.md#results),
+two scan channels served 40 compressed chains. Compared with two
+uncompressed chains, test time fell from **87.81 ms to 2.85 ms** (about
+31× faster) and test data shrank by a factor of 11.3 at the same
+**99.98% test coverage**.
 
 <details>
 <summary>Follow scan insertion through routed replay</summary>
@@ -416,7 +448,7 @@ their interfaces. Verify analog internals separately. See the
 |---|---|
 | [ORFS](https://github.com/The-OpenROAD-Project/OpenROAD-flow-scripts/blob/20253ba8421cf2d9e57001da128d8b7e37b40468/docs/user/FlowVariables.md) | Set Make variables for the reference flow. [AutoTuner](https://github.com/The-OpenROAD-Project/OpenROAD-flow-scripts/blob/20253ba8421cf2d9e57001da128d8b7e37b40468/docs/user/InstructionsForAutoTuner.md) searches a JSON space with Ray. [Claude Code](https://github.com/The-OpenROAD-Project/OpenROAD-flow-scripts/blob/20253ba8421cf2d9e57001da128d8b7e37b40468/docs/user/ClaudeCode.md) can work inside the container. |
 | [LibreLane Classic](https://github.com/librelane/librelane/blob/cacba4a2c0b0c5a4319753752f88ea6276c0a79f/librelane/flows/classic.py) | Run a configured sequence of steps. Use [synthesis exploration](https://github.com/librelane/librelane/blob/cacba4a2c0b0c5a4319753752f88ea6276c0a79f/librelane/flows/synth_explore.py) or write a [custom Python flow](https://github.com/librelane/librelane/blob/cacba4a2c0b0c5a4319753752f88ea6276c0a79f/docs/source/usage/writing_custom_flows.md). |
-| [SiPath](docs/flow.md) | Branch inside one run from YAML, Python or MCP. Share early steps, choose between placements after extraction and inspect every retained attempt. |
+| [SiPath](docs/flow.md) | The default synthesis step selects a mapping by timing and area. Branch inside a run from YAML, Python or MCP to compare placements after extraction. |
 
 Choose SiPath when you want to postpone a decision until routed evidence
 is available. Budget for the extra routing work and checkpoint storage.
