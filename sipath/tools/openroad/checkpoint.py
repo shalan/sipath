@@ -88,13 +88,14 @@ class OpenRoadCheckpoints:
         """The design's inputs (no parent), a tool step's output as the netlist, or the parent's database."""
         parent = self._producer(parent)
         if parent is None and getattr(design, "layout", None):  # another flow's routed database
-            session.run(tcl.load_layout(pdk, design))
+            script = tcl.load_layout(pdk, design)
         elif parent is None:
-            session.run(tcl.load_root(pdk, design))
+            script = tcl.load_root(pdk, design)
         elif parent.kind == "tool":  # e.g. after synthesis: its netlist is the design
-            session.run(tcl.load_root(pdk, design, netlist=parent.checkpoint))
+            script = tcl.load_root(pdk, design, netlist=parent.checkpoint)
         else:
-            session.run(tcl.load_checkpoint(pdk, design, parent.checkpoint))
+            script = tcl.load_checkpoint(pdk, design, parent.checkpoint)
+        session.sdc_output = getattr(session.run(script), "output", "")  # OpenSTA's warnings on the SDC (sipath.coverage)
 
     def metrics(self, session) -> dict:
         """Every attempt's metrics, as the flow's helpers report them, with the parasitics they used, the threads

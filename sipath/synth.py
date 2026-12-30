@@ -298,39 +298,6 @@ def _liberty_load_unit_ff(liberty: str) -> float:
     return float(m.group(1)) * {"ff": 1.0, "pf": 1000.0, "nf": 1e6}.get(m.group(2).lower(), 1000.0)
 
 
-def abc_boundary(pdk, d, std: str) -> tuple[str, float] | None:
-    """(driving cell, output load in fF) for ABC's constraint file: the SDC's
-    first ``set_driving_cell -lib_cell`` and ``set_load`` (Tcl variables
-    resolved), else the PDK's boundary defaults for an embedded macro (a die's
-    ports are pads); None when neither gives a driving cell. ABC reads only these
-    two statements, with the load in fF (an SDC passed to it as is loses the
-    load: OpenSTA's ``set_load -pin_load`` reads as 0)."""
-    with open(d.sdc) as f:
-        sdc = f.read()
-    vars_ = dict(re.findall(r"^\s*set\s+(\w+)\s+([0-9.eE+-]+)\s*$", sdc, re.M))
-    val = lambda v: float(vars_.get(v.strip("${}"), "nan")) if v.startswith("$") else float(v)  # noqa: E731
-    cell = load = None
-    m = re.search(r"set_driving_cell\b[^\n]*?-lib_cell\s+(\S+)", sdc)
-    if m:
-        cell = m.group(1).split("/")[-1]
-    for ln in sdc.splitlines():
-        toks = ln.split("#", 1)[0].split()
-        if toks[:1] == ["set_load"]:
-            vals = [x for x in toks[1:] if re.fullmatch(r"\$\{?\w+\}?|[0-9.]+(?:[eE][+-]?\d+)?", x)]
-            if vals:
-                load = val(vals[0])
-                break
-    c = dict(pdk.constraints or {}) if d.mode == "macro" else {}
-    if cell is None and c.get("driving_cell"):
-        cell = c["driving_cell"][0]
-    if load is None and c.get("output_load") is not None:
-        load = float(c["output_load"])
-    if not cell:
-        return None
-    ff = (load or 0.0) * _liberty_load_unit_ff(std)
-    return cell, round(ff, 4)
-
-
 def clock_gating_lines(liberty: str, min_flops: int, dont_use_patterns=()) -> list[str]:
     """Yosys lines that put an integrated clock-gating cell in front of each set of at least ``min_flops`` flops
     sharing a clock and an enable (``clockgate``, the smallest ICG of ``liberty`` not on the dont-use list).
@@ -402,15 +369,16 @@ def yosys_version(text: str) -> tuple[int, int] | None:
     return (int(m.group(1)), int(m.group(2))) if m else None
 
 
-def synth_script(pdk, d, out: str, abc_script: str, port_buffers: bool = True, fe: str = "yosys",
+def synth_script(pdk, d, out: str, abc_script: str | None, port_buffers: bool = True, fe: str = "yosys",
                  retime: bool = False, opts=(), keep_names: bool = True, constr: str | None = None,
                  synth_abc: bool = False, corner=None, clock_gating: int | None = None) -> str:
     """Generic synthesis (``synth -noabc``, front-end options), register names
     kept, flops mapped (dfflibmap), logic mapped by ABC with ``abc_script`` (a
-    file with the recipe, {D} resolved) and the boundary model ``constr``, on
-    the Liberty of ``corner`` (None: the typical one). ``clock_gating``: the
-    fewest flops that get a clock gate (``clock_gating_lines``, after generic
-    synthesis and before the flops are mapped); None: none."""
+    file with the recipe, {D} resolved; None: a plain ``map``, the quickest)
+    and the boundary model ``constr``, on the Liberty of ``corner`` (None: the
+    typical one). ``clock_gating``: the fewest flops that get a clock gate
+    (``clock_gating_lines``, after generic synthesis and before the flops are
+    mapped); None: none."""
     std, others = _corner_libs(pdk, d, corner) if corner is not None else _libs(pdk, d)
     du = " ".join(f"-dont_use {p}" for p in dont_use(pdk, d))
     flags, post = front_end_options(opts)
@@ -426,7 +394,8 @@ def synth_script(pdk, d, out: str, abc_script: str, port_buffers: bool = True, f
               f"dfflibmap -liberty {ys_path(std)} {du}",
               *latch_lines(std, dont_use(pdk, d)),
               "opt",
-              f"abc -liberty {ys_path(std)} {du}" + (f" -constr {ys_path(constr)}" if constr else "") + f" -script {abc_script}",
+              f"abc -liberty {ys_path(std)} {du}" + (f" -constr {ys_path(constr)}" if constr else "")
+              + f" -script {abc_script or '+strash;,map'}",
               "setundef -zero",
               "splitnets",
               "opt_clean -purge"]
@@ -1438,10 +1407,10 @@ read_liberty {std}
 read_verilog {netlist}
 link_design {top}
 {constraints}
-read_sdc {sdc}
+{sdc}
 {wire_load}
 puts "SYNTHSTA [sta::worst_slack -max] [sta::total_negative_slack -max]"
-"""
+{evaluate}"""
 
 
 def timing_corner(pdk, name: str | None = None):
@@ -1496,18 +1465,22 @@ def synth_timing(ctx, netlist: str) -> dict:
     """Setup WNS/TNS of the synthesized netlist: OpenSTA at the slow corner
     (``timing_corner``) with the SDC and the Liberty's wire-load model (a
     pre-placement estimate, comparable across synthesis variants, judged the
-    way synth_flow found reliable). Unconstrained designs give None."""
+    way synth_flow found reliable). Unconstrained designs give None.
+    ``constraints``: the SDC as OpenSTA evaluated it (sipath.constraints). ``coverage``: what it constrains
+    (sipath.coverage)."""
+    from . import constraints, coverage
     from .tools.openroad.tcl import constraints_setup, design_lefs
     d, pdk = ctx.design, ctx.pdk
     corner = timing_corner(pdk, (ctx.params or {}).get("timing_corner"))
     std, others = _corner_libs(pdk, d, corner)
     wl = default_wire_load(std)
-    script = ctx.path("synth_sta.tcl")
+    script, applied = ctx.path("synth_sta.tcl"), ctx.path("applied.sdc")
+    evaluate = constraints.evaluate_tcl(applied) + "\n" + coverage.record_tcl(applied)
     with open(script, "w") as f:
         lefs = design_lefs(pdk, d)
         f.write(STA_TCL.format(lefs="\n".join(f"read_lef {q(x)}" for x in lefs), std=q(std),
                                others="\n".join(f"read_liberty {q(o)}" for o in others), netlist=q(netlist),
-                               top=d.top, sdc=q(d.sdc), constraints="\n".join(constraints_setup(pdk, d)),
+                               top=d.top, sdc=constraints.read_tcl(d.sdc), evaluate=evaluate, constraints="\n".join(constraints_setup(pdk, d)),
                                wire_load=f"set_wire_load_mode top\nset_wire_load_model -name {wl}" if wl else ""))
     binary = getattr(_runner(ctx), "binary", None) or "openroad"
     out = run_tool(ctx, [binary, "-no_init", "-no_splash", "-exit", script], ctx.path("synth_sta.log"), timeout=1800)
@@ -1515,8 +1488,12 @@ def synth_timing(ctx, netlist: str) -> dict:
     if not m:
         raise RuntimeError(f"synth: no timing estimate (log {ctx.path('synth_sta.log')})")
     num = lambda x: round(float(x), 4) if abs(float(x)) < 1e29 else None  # noqa: E731
+    evaluated = constraints.parse(out, applied, _liberty_load_unit_ff(std))
+    covered = coverage.parse(out, applied, d.sdc, evaluated)
+    if "timing" in covered:
+        covered["timing"].update(kind="estimate", parasitics=f"wire load {wl}" if wl else "no wires")
     return {"wns_ns": num(m.group(1)), "tns_ns": num(m.group(2)), "corner": corner.name if corner else None,
-            "wire_load": wl}
+            "wire_load": wl, "constraints": evaluated, "coverage": covered}
 
 
 def _liberty_cells(paths) -> dict[str, bool]:
@@ -1713,6 +1690,31 @@ def ungate_for_equivalence(netlist: str, liberty_paths, out: str) -> tuple[str, 
     return out, len(gates)
 
 
+def _evaluate_before_mapping(ctx, fe: str) -> dict:
+    """The SDC evaluated on a netlist mapped quickly by the same front end (sipath.constraints): its registers
+    and ports have the names the recipes' netlists will have, so constraints on them resolve."""
+    d, pdk, p = ctx.design, ctx.pdk, ctx.params
+    view = _view(ctx, ctx.path("constraints"))
+    out, script = view.path(f"{d.top}.v"), view.path("synth.ys")
+    with open(script, "w") as f:
+        f.write(synth_script(pdk, d, out, None, p.get("port_buffers", True), fe, bool(p.get("retime", False)),
+                             p.get("synth_opts") or (), bool(p.get("keep_names", True)), None,
+                             bool(p.get("synth_abc", False)), map_corner(pdk, p.get("map_corner")),
+                             int(p.get("clock_gating_min_flops", 3)) if p.get("clock_gating") else None))
+    yosys.script(view, script, view.path("synth.log"), view.path("synth.out"))
+    strip_signed(out)
+    return synth_timing(view, out)
+
+
+def _view(ctx, wdir: str):
+    """The context of one mapping, working in ``wdir``."""
+    import types
+    os.makedirs(wdir, exist_ok=True)
+    return types.SimpleNamespace(dir=wdir, path=lambda n: os.path.join(wdir, n), design=ctx.design, pdk=ctx.pdk,
+                                 params=ctx.params, runner=getattr(ctx, "runner", None),
+                                 config=getattr(ctx, "config", None), session=getattr(ctx, "session", None))
+
+
 def _recipe_sweep(ctx, names, run):
     """Keep internal recipe parallelism within this attempt's allocation."""
     from concurrent.futures import ThreadPoolExecutor
@@ -1780,15 +1782,28 @@ def synth(ctx):
             ctx.metrics["verilator_warnings"] = v["warnings"]
             if v["warnings"] and p.get("lint_strict", False):
                 raise RuntimeError(f"lint: {v['warnings']} Verilator warning(s) (lint_strict): {v['by_code']}")
-    from . import scores
-    period = p.get("abc_period_ps") or clock_period_ps(d.sdc)
-    target = abc_target_ps(p.get("abc_target", "none"), period)
+    from . import constraints, coverage, scores
     std, _ = _libs(pdk, d)
+    early: dict = {}  # the evaluation before mapping, if anything needs it
+
+    def evaluate():
+        early.update(early or _evaluate_before_mapping(ctx, fe))
+        return early["constraints"]
+    if (getattr(d, "constraint_coverage", None) or {}).get("require"):  # what it requires fails here, not after routing
+        try:
+            evaluate()
+        except Exception as e:  # noqa: BLE001 - the tool's own reason, without its stack trace
+            raise coverage.CoverageError(f"synth: constraint_coverage: the SDC cannot be evaluated: "
+                                         f"{constraints.failure(e)}") from e
+    given = constraints.abc_inputs(d, pdk, p, _liberty_load_unit_ff(std), evaluate)
+    first = coverage.finish(ctx, "before mapping", early["coverage"], ctx.path("constraints/coverage.json")) \
+        if early else None
+    ctx.outputs["abc_inputs"] = given
+    period, target = given["period_ps"], given["target_ps"]
     constr = None  # written into each recipe's own directory (its container's working mount)
-    bound = abc_boundary(pdk, d, std) if p.get("abc_boundary", True) else None
-    if bound:
-        constr = f"set_driving_cell {bound[0]}\nset_load {bound[1]}\n"
-        ctx.outputs["abc_boundary"] = {"driving_cell": bound[0], "load_ff": bound[1]}
+    if given["driving_cell"]:
+        constr = f"set_driving_cell {given['driving_cell']}\nset_load {given['load_ff']}\n"
+        ctx.outputs["abc_boundary"] = {"driving_cell": given["driving_cell"], "load_ff": given["load_ff"]}
     names = sweep_recipes(p)
     if len(names) == 1:
         ctx.metrics["synth_recipe_workers"] = 1
@@ -1804,6 +1819,11 @@ def synth(ctx):
         scores.synth_select(ok, p.get("synth_fallback", "best_slack"))
     if win is None:
         raise RuntimeError(f"synth: no recipe selected ({why})")
+    if lost := [r for r in results if r.error]:  # the others were never compared
+        why += f"; {len(lost)} of {len(results)} recipes failed"
+        given["notes"].append(f"{len(lost)} of {len(results)} recipes failed and were not compared, e.g. "
+                              f"{lost[0].params['abc']}: {lost[0].error}")
+    ctx.metrics["synth_recipes_failed"] = len(lost)
     out = ctx.path(f"{d.top}.synth.v")
     if win.out != out:
         import shutil as _sh
@@ -1814,7 +1834,21 @@ def synth(ctx):
     if getattr(ctx.design, "pin_placement", None):
         ctx.design.check_pin_names(out, ctx.pdk)
     if win.timing:
-        ctx.outputs["synth_timing"] = win.timing
+        evaluated, covered = win.timing.pop("constraints"), win.timing.pop("coverage")
+        ctx.outputs.update(synth_timing=win.timing, constraints={"stage": "synth", "sdc": d.sdc, **evaluated})
+        if evaluated.get("error"):
+            given["notes"].append(f"the SDC's evaluation on the netlist was not recorded: {evaluated['error']}")
+        else:
+            given["notes"] += [f"ABC's inputs differ from the evaluated SDC: {x}"
+                               for x in constraints.differences(given, evaluated)]
+            given["notes"] += [x for x in evaluated["unresolved"] if x not in given["notes"]]
+        covered = coverage.finish(ctx, "synth", covered, ctx.path("synth_coverage.json"),
+                                  first if first and not first.get("error") else None)
+        if evaluated["warnings"] and not any(covered[k].get("unmatched") for k in ("findings", "excluded")):
+            given["notes"].append(f"OpenSTA warned {evaluated['warning_count']} time(s) reading the SDC, e.g. "
+                                  f"{evaluated['warnings'][0]}")
+    for note in given["notes"]:
+        logging.getLogger("sipath").warning("synth: %s", note)
     if len(results) > 1:
         ctx.outputs["abc_sweep"] = {"selected": win.params["abc"], "why": why,
                                     "results": [{"recipe": r.params["abc"], "error": r.error,
@@ -1885,13 +1919,10 @@ def _synth_one(ctx, recipe: str, wdir: str, fe: str, target, constr, period):
     None): netlist, checks, area, timing estimate. Returns a candidate
     (metrics, params, out, log, script, timing, error)."""
     import types
-    from . import recipes
+    from . import constraints, recipes
     from .netlist import read_verilog
     d, pdk, p = ctx.design, ctx.pdk, ctx.params
-    os.makedirs(wdir, exist_ok=True)
-    view = types.SimpleNamespace(dir=wdir, path=lambda n: os.path.join(wdir, n), design=d, pdk=pdk, params=p,
-                                 runner=getattr(ctx, "runner", None), config=getattr(ctx, "config", None),
-                                 session=getattr(ctx, "session", None))
+    view = _view(ctx, wdir)
     cand = types.SimpleNamespace(params={"abc": recipe}, metrics={}, out=None, log=None, script=None, timing=None,
                                  error=None)
     try:
@@ -1941,6 +1972,13 @@ def _synth_one(ctx, recipe: str, wdir: str, fe: str, target, constr, period):
             cand.timing = synth_timing(view, out)
             cand.metrics.update(synth_wns_ns=cand.timing["wns_ns"], synth_tns_ns=cand.timing["tns_ns"],
                                 synth_timing_corner=cand.timing["corner"])
+            evaluated = cand.timing["constraints"]
+            if not p.get("abc_period_ps") and not evaluated.get("error"):
+                try:
+                    clock = constraints.target_clock(evaluated["clocks"], p.get("abc_target_clock"))
+                    cand.metrics["synth_period_ns"] = clock["period_ps"] / 1000
+                except ValueError:  # no clock with a period: nothing to report
+                    cand.metrics["synth_period_ns"] = None
         cand.out, cand.log, cand.script = out, log, script
     except Exception as e:  # one recipe failing does not fail the sweep
         cand.error = f"{type(e).__name__}: {str(e).strip().splitlines()[-1][:300] if str(e).strip() else ''}"

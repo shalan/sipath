@@ -115,6 +115,8 @@ def auto(m):
         return synth_wns_then_area(m)
     if m.get("chip_check_pass") is not None:  # chip integration: an assembled chip that passes its checks
         return (1, 0) if m["chip_check_pass"] else None
+    if m.get("chip_signoff_pass") is not None:
+        return (int(m["chip_signoff_pass"]), 0)  # keep a failed result for the verdict and report
     if m.get("precheck_pass") is not None:  # a tapeout precheck: passing, then the fewest failed checks
         return (1 if m["precheck_pass"] else 0, -(m.get("precheck_failed") or 0))
     return None

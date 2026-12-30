@@ -1,6 +1,10 @@
 # Signoff
 
-Part of the [SiPath documentation](README.md).
+Part of the [SiPath documentation](README.md). See the [independent SKY130 profile](independent-signoff.md) for a runnable comparison of DRC, LVS and stream-out engines.
+
+For a design inside a frame, wrapper signoff and assembly alone leave
+[final-chip verification](chip-signoff.md) omitted. Run `chip_signoff`
+after `integrate` with independent evidence for the complete assembly.
 
 The `signoff` step (`sipath/signoff.py`) checks the final database. Each
 check can also run as a step of its own. The deck names and nine timing
@@ -88,6 +92,10 @@ uses its own full-device LVS deck and three timing corners.
     Liberty limits: the PDK's `max_transition` is not applied and any
     `set_max_transition` left in the SDC fails the check. Capacitance and
     fanout limits stay.
+  - **Constraint coverage.** What the signoff SDC constrains is compared with
+    the synthesized netlist's record in `sta/signoff_coverage.rpt`. A design's
+    `constraint_coverage` can make a gap or a change fatal
+    ([constraint coverage](constraint-coverage.md)).
   - **Electrical scope.** `drv_scope: core` (default) counts standard-cell
     pins, the pins the PDK limits are written for; IO-ring cells, hard macros
     and top-level ports are reported apart (`drv_excluded`, by master type and
@@ -134,10 +142,10 @@ uses its own full-device LVS deck and three timing corners.
   caps, resistors, diodes), also as `sipath lvs <gds> <top> <schematic...> --pdk <name>`
   for a macro. Schematics are prepared for the deck (device aliases, the
   device prefix on CDL models, cell SPICE for black boxes, parallel MOS merged
-  as the deck merges the layout's). Not yet matching: the ChipFoundry ADC's
-  vendor schematic lacks its `decoder3to8`; on dp8 the deck and the PDK's cell
-  netlists disagree (parallel devices merged across cells, tap diodes and tie
-  resistors, well pins).
+  as the deck merges the layout's). The driver reports missing or empty
+  reachable subcircuits before comparison. Supply authentic missing views
+  with `--lib`. See [full-device qualification](device-lvs.md) for the
+  remaining DP8 tie and diode discrepancies and the ADC dependency.
   `lvs_netgen`: a second LVS engine, the open sky130 path that LibreLane and
   ChipFoundry's precheck use. Magic reads the GDS and extracts its devices and
   connections (`ext2spice lvs`, no parasitics) in the Magic image; Netgen

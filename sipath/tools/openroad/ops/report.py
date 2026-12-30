@@ -167,28 +167,43 @@ def ppa_values(s, corner: str):
     return tcl_parse(s.value(f"set __corner {q(corner)}\n{PPA_TCL}"))
 
 
+# Every clock as the evaluated SDC left it, as a flat Tcl list in ``__ck_o``. A generated clock has no period or
+# waveform until its master is resolved, which reading the SDC does not do (its period read 0, #737).
+CLOCKS_TCL = """
+catch {sta::update_generated_clks}
+set __ck_o {}
+foreach __ck [all_clocks] {
+  set __ck_pins [get_property $__ck sources]
+  set __ck_wave [$__ck waveform]
+  lappend __ck_o [get_name $__ck] [$__ck period] [$__ck is_generated] [$__ck is_virtual] \\
+    [llength $__ck_wave] {*}$__ck_wave [llength $__ck_pins]
+  foreach __ck_pin $__ck_pins { lappend __ck_o [get_full_name $__ck_pin] [get_property $__ck_pin is_port] }
+}
+"""
+
+
+def parse_clocks(text: str) -> list[dict]:
+    """CLOCKS_TCL's list: ``{name, period_ns, waveform_ns, sources: [{name, port}], virtual, generated}``."""
+    from ..tcl import tcl_words
+    words = iter(tcl_words(text))
+    true = ("1", "true")
+    ns = lambda s: float(f"{float(s) * 1e9:.6g}")  # noqa: E731 - a 32-bit float: 12.5 ns reads 12.499999
+    clocks = []
+    for name in words:
+        period, generated, virtual = ns(next(words)), next(words) in true, next(words) in true
+        wave = [ns(next(words)) for _ in range(int(next(words)))]
+        sources = [{"name": next(words), "port": next(words) in true} for _ in range(int(next(words)))]
+        clocks.append({"name": name, "period_ns": period, "waveform_ns": wave, "sources": sources,
+                       "virtual": virtual, "generated": generated})
+    return clocks
+
+
 def evaluated_clocks(s) -> list[dict]:
     """Every clock as the evaluated SDC left it: ``{name, period_ns, sources: [{name, port}]}`` (no sources: a
     virtual clock). The period is OpenSTA's own, in seconds, so it does not depend on the Liberty's time unit;
     a Tcl variable the SDC sets but no ``create_clock`` uses changes nothing here. (Runs at global level: its
     variables keep clear of the session's own ``::__src``.)"""
-    from ..tcl import tcl_words
-    w = tcl_words(s.value("""
-set __ck_o {}
-foreach __ck [all_clocks] {
-  set __ck_pins [get_property $__ck sources]
-  lappend __ck_o [get_name $__ck] [$__ck period] [llength $__ck_pins]
-  foreach __ck_pin $__ck_pins { lappend __ck_o [get_full_name $__ck_pin] [get_property $__ck_pin is_port] }
-}
-set __ck_o
-"""))
-    clocks, i = [], 0
-    while i + 3 <= len(w):
-        name, period, n = w[i], float(w[i + 1]), int(w[i + 2])
-        src = [{"name": w[i + 3 + 2 * k], "port": w[i + 4 + 2 * k] in ("1", "true")} for k in range(n)]
-        clocks.append({"name": name, "period_ns": round(period * 1e9, 6), "sources": src})
-        i += 3 + 2 * n
-    return clocks
+    return [{k: c[k] for k in ("name", "period_ns", "sources")} for c in parse_clocks(s.value(CLOCKS_TCL + "set __ck_o"))]
 
 
 def clock_source_ports(s) -> list[str]:

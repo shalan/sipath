@@ -39,7 +39,7 @@ SIMPLE = ("name", "top", "mode", "pin_placement", "die", "core_margin", "analog_
           "allow_excluded", "step_defaults", "rtl_defines", "rtl_parameters", "rtl_keep_hierarchy",
           "core_utilization", "aspect_ratio", "auto_blackbox",
           "plugins", "extensions", "supply_names", "harness", "harness_options", "timing_loops", "timing_loop_cuts",
-          "dont_touch", "core_margins", "core_area", "row_rules")
+          "dont_touch", "core_margins", "core_area", "row_rules", "constraint_coverage")
 
 
 def default_flow(d: Design, pdk=None) -> list[dict]:
@@ -360,7 +360,13 @@ def load(path: str, generate: bool = True) -> tuple[Design, list[dict]]:
     d = design_from_dict(data, base)
     if not d.pdk:
         raise ValueError(f"{path}: no 'pdk' given")
-    return d, list(data.get("flow") or default_flow(d))
+    flow = list(data.get("flow") or default_flow(d))
+    for item in flow:
+        if isinstance(item, dict) and item.get("step") == "chip_signoff":
+            for variant in item.get("variants") or []:
+                if isinstance(variant, dict) and isinstance(variant.get("profile"), str) and variant["profile"]:
+                    variant["profile"] = _path(base, variant["profile"])
+    return d, flow
 
 
 def build(d: Design, workdir: str, runner, config=None, resume: bool = False, explore: bool = False):

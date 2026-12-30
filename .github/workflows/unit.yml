@@ -58,11 +58,11 @@ jobs:
         run: python -m pip install -e .
       - name: Unit tests
         run: >-
-          python -m unittest -v sipath.tests.test_unit sipath.tests.test_tune sipath.tests.test_tune_workers
+          python -m unittest -v sipath.tests.test_unit sipath.tests.test_assembly sipath.tests.test_tune sipath.tests.test_tune_workers
           sipath.tests.test_refine sipath.tests.test_tradeoffs sipath.tests.test_quickstart
-      - name: Validate synthesis benchmarks
+      - name: Validate the benchmark scripts
         if: matrix.python == '3.12'
-        run: python -m unittest discover -s bench -p 'test_synthesis*.py'
+        run: python -m unittest discover -s bench -p 'test_*.py'
       - name: Example RTL simulations
         if: matrix.python == '3.12'
         run: |

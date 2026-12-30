@@ -6,6 +6,9 @@ from .common import *  # noqa: F401,F403  (helpers, fixtures and the modules the
 from .common import _big_def, _check_limits, _check_outputs, _lib, _pins, _read_json, _rmtree, _workdir, _write_json  # noqa: F401
 
 
+from .test_chip_signoff import ChipSignoff  # noqa: F401
+
+
 class QualificationIsolation(unittest.TestCase):
     def test_candidate_owns_lint_even_if_host_has_verilator(self):
         from sipath import synth
@@ -392,6 +395,20 @@ class Netlist(unittest.TestCase):
             d = {i.conns["Q"]: v.get(i.conns["D"]) for i in m.instances if "dfxtp" in i.cell}
             self.assertEqual(sum(d[f"sum[{i}]"] << i for i in range(9)), a + b)
             self.assertEqual(sum(d[f"prod[{i}]"] << i for i in range(8)), x * y)
+
+
+class EmptyFillCdl(unittest.TestCase):
+    def test_keep_physical_or_unrecognized_content(self):
+        from sipath.lvs_fill import compact
+        cell = "sky130_fd_sc_hd__fill_2"
+        definition = f".SUBCKT {cell} VGND VNB VPB VPWR\n* no devices\n.ENDS {cell}\n"
+        call = f"XFILLER_1 gnd gnd vdd vdd {cell}\n"
+        self.assertEqual(compact(definition + call + ".ENDS\n", [cell]), (definition + ".ENDS\n", 1))
+        for data in (definition.replace("* no devices", "C1 VGND VPWR 1p") + call,
+                     definition + definition + call, definition.replace("VNB", "SIGNAL") + call,
+                     definition + call.replace("gnd gnd", "gnd sub"), definition + call + "+ params",
+                     definition + call.replace("XFILLER_", "Xother"), call):
+            self.assertEqual(compact(data, [cell])[1], 0)
 
 
 class BusNetlist(unittest.TestCase):
@@ -1981,6 +1998,55 @@ class PdkFiles(unittest.TestCase):
                         if re.search(r"sky130|sg13g2|\bmet[1-5]\b|\bli1\b|\bMetal[1-5]\b", line, re.I):
                             bad.append(f"{f}:{k}: {line.strip()}")
         self.assertEqual(bad, [])
+
+
+class VerificationScope(unittest.TestCase):
+    def test_plugin_only_needs_no_physical_context(self):
+        from sipath.verification_scope import record_scope
+        summary = {"checks": ["custom_grid"], "required": ["custom_grid"]}
+        self.assertEqual(record_scope(types.SimpleNamespace(pdk=None), summary, None, None, []), [])
+        self.assertNotIn("verification_scope", summary)
+
+    def test_independent_engines_disagree(self):
+        from sipath.verification_scope import record_scope
+        ctx = types.SimpleNamespace(params={"magic_drc_input": "def", "approved_abstracts": []},
+                                    design=types.SimpleNamespace(top="top", pads=[], macros=[]),
+                                    pdk=types.SimpleNamespace(signoff={"magic_rc": __file__}))
+        summary = dict(checks=["drc", "magic_drc", "lvs", "lvs_netgen", "xor"],
+                       required=["drc", "lvs_netgen"], gds={"file": __file__},
+                       drc={"gds": __file__, "abstract_macros": ["u_mem"], "count": 0},
+                       magic_drc={"count": 1}, lvs={"match": True, "blackboxed": {"u_mem": "ram"}},
+                       lvs_netgen={"match": False, "report": "short.rpt"}, xor={"ignored_layers": ["1/4"]})
+        self.assertEqual([f.split(":")[0] for f in record_scope(ctx, summary, "top.def", "top.v",
+                         ["magic_drc: spacing", "lvs_netgen: short"])], ["drc", "lvs"])
+        rows = summary["verification_scope"]
+        self.assertEqual(rows["magic_drc"]["layout"], "top.def")
+        self.assertTrue(rows["magic_drc"]["def_fill_excluded"])
+        self.assertTrue(rows["drc"]["layout_digest"])
+        self.assertTrue(rows["drc"]["failed"])
+        self.assertEqual(rows["lvs"]["outcome"], "match")
+        self.assertEqual(rows["lvs_netgen"]["outcome"], "mismatch")
+        self.assertTrue(rows["lvs_netgen"]["required"])
+        self.assertEqual(rows["xor"]["ignored_layers"], ["1/4"])
+        ctx.params = {"approved_abstracts": ["u_mem"]}
+        self.assertFalse(record_scope(ctx, summary, "top.def", "top.v", []))
+        self.assertEqual(summary["verification_scope"]["magic_drc"]["format"], "gds")
+        ctx.params["approved_abstracts"].append("u_mem")
+        self.assertTrue(record_scope(ctx, summary, "top.def", "top.v", []))
+
+    def test_independent_profile_and_missing_reference(self):
+        from sipath import designfile, params
+        from sipath.verification_scope import record_scope
+        _, flow = designfile.load(os.path.join(os.path.dirname(__file__), "..", "examples", "gcd8_independent.yaml"))
+        row = flow[-1]["variants"][0]
+        self.assertTrue({"magic_drc", "lvs", "lvs_netgen", "xor", "setup", "hold", "annotation"} <= set(row["require"]))
+        self.assertEqual(row["approved_abstracts"], [])
+        self.assertTrue(params.reserved_signoff_name("verification_scope"))
+        ctx = types.SimpleNamespace(params={}, design=types.SimpleNamespace(top="top", pads=[], macros=[]),
+                                    pdk=types.SimpleNamespace(signoff={}))
+        summary = dict(checks=["lvs"], required=["lvs"], lvs={"match": False, "reason": "missing subckt"})
+        record_scope(ctx, summary, "chip.def", None, ["lvs: missing subckt"])
+        self.assertEqual(summary["verification_scope"]["lvs"]["outcome"], "inconclusive")
 
 
 class SignoffPdkDecks(unittest.TestCase):
@@ -6082,6 +6148,40 @@ class Verdict(unittest.TestCase):
         steps = {"synth": {"selected": "synth.0"}, "floorplan": {"selected": "floorplan.0", "parent": "synth.0"},
                  "signoff": {"selected": "signoff.0" if last_selected else None, "parent": "floorplan.0"}}
         return self.graph(td, a, steps)
+
+    def test_chip_drc_uses_the_final_stream_and_all_reports(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from sipath import verdict
+        from sipath.steps.finish import _chip_drc
+        with tempfile.TemporaryDirectory() as td:
+            chip, deck, a, b = [os.path.join(td, n) for n in ("chip.gds", "deck", "a", "b")]
+            for path in (chip, deck, a, b):
+                _write_json(path, {})
+            for count, mode, status, code in [
+                (0, {}, "passed", 0), (1, {}, "failed", 1), (25, {}, "failed", 1),
+                (1, {"drc_required": False}, "failed", 0), (0, {"drc": False}, "skipped", 0),
+                (None, {}, "inconclusive", 3), (False, {}, "inconclusive", 3), (-1, {}, "inconclusive", 3),
+            ]:
+                ctx = SimpleNamespace(outputs={}, params={"drc": True, **mode}, metrics={"chip_check_pass": True},
+                                      pdk=SimpleNamespace(signoff={"drc_deck": deck}))
+                with patch("sipath.signoff.drc", return_value=dict(count=count, reports=[a, b])) as run:
+                    _chip_drc(ctx, chip, "assembled")
+                    if ctx.params["drc"]:
+                        run.assert_called_once_with(ctx, chip, top="assembled")
+                    else:
+                        run.assert_not_called()
+                g = self.chain(td, {"result": "equivalent for 10 cycles from reset"}, self.signoff(td, "ok"))
+                for step, parent, outputs in [("integrate", "signoff.0", ctx.outputs), ("views", "integrate.0", {})]:
+                    g["attempts"].append(dict(id=step+".0", step=step, parent=parent, kind="tool", outputs=outputs))
+                    g["steps"][step] = dict(selected=step+".0", parent=parent)
+                v = verdict.verify(g)
+                self.assertEqual(v["checks"]["chip_drc"]["status"], status)
+                self.assertEqual(verdict.exit_code(v), code, v)
+                if status == "passed":
+                    os.unlink(b)
+                    self.assertEqual(verdict.exit_code(verdict.verify(g)), 3)
+                    _write_json(b, {})
 
     def test_synthesis_alias_cannot_hide_equivalence(self):
         from sipath import verdict
@@ -10477,6 +10577,97 @@ class DensityWithoutDeck(unittest.TestCase):
                     self.assertIn("signoff.density_deck", checks["density"]["detail"])
 
 
+class HierarchicalTimingViews(unittest.TestCase):
+    def setUp(self):
+        from pathlib import Path
+        from bench.qualify_hier_sta import fixture
+        from sipath import hier_sta
+        self.sta = hier_sta
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name) / "example"
+        self.plan = fixture(self.root, self.root)
+        self.corner = self.plan["corners"]["slow_max"]
+        for corner in self.plan["corners"].values():
+            Path(corner["libraries"][0]).write_text("library")
+        self.view = self.corner["views"]["block"]
+
+    def test_expand_once_per_master_and_reject_ambiguous_views(self):
+        script, meta, (reads, drivers, instances) = self.sta.prepare(self.plan, self.corner, self.root)
+        self.assertEqual(script.count("block.v"), 1)
+        self.assertEqual(script.count("read_spef -path"), 2)
+        self.assertEqual(drivers, {"d/X": "p", "u0/b0/X": "u0/m", "u1/b0/X": "u1/m"})
+        self.assertEqual(meta["views"], {"block": "netlist+spef"})
+        self.assertEqual([r[0] for r in reads], ["parent", "u0", "u1"])
+        self.assertEqual(instances, {"u0": "block", "u1": "block"})
+        self.view["liberty"] = "block.lib"
+        with self.assertRaisesRegex(ValueError, "mixed"):
+            self.sta.prepare(self.plan, self.corner, self.root)
+        self.corner["views"]["block"] = {"liberty": "block.lib"}
+        script, evidence, _ = self.sta.prepare(self.plan, self.corner, self.root)
+        self.assertNotIn("read_spef -path", script)
+        self.assertEqual(evidence["views"], {"block": "liberty"})
+        self.corner["views"] = {}
+        with self.assertRaisesRegex(ValueError, "master view"):
+            self.sta.prepare(self.plan, self.corner, self.root)
+
+    def test_required_coverage_cannot_move_from_parent_to_child(self):
+        header = " time 1ns\nSIPATH_CELL u block\nSIPATH_PIN d/X p\nSIPATH_PIN u/b/X u/m\n"
+        def snapshot(i, missing, partial=""):
+            return (f"SIPATH_BEGIN {i}\nFound {len(missing)} unannotated drivers.\n"
+                    + "".join(f" {p}\n" for p in missing)
+                    + f"Found {int(bool(partial))} partially unannotated drivers.\n{partial}SIPATH_END\n")
+        trace = header + snapshot(0, ["d/X", "u/b/X"]) + snapshot(1, ["u/b/X"])
+        tail = "Path Type: min\n0.2 slack (MET)\nPath Type: max\n1.03 slack (MET)\nSIPATH_DONE\n"
+        args = ([("parent", ["d/X"]), ("u", ["u/b/X"])], {"d/X": "p", "u/b/X": "u/m"}, {"u": "block"})
+        intact = trace + snapshot(2, []) + tail
+        self.assertFalse(self.sta.analyze(intact, *args)["failures"])
+        loss = self.sta.analyze(trace + snapshot(2, [], " d/X\n  u/a\n") + tail, *args)
+        self.assertTrue(loss["failures"])
+        self.assertEqual(loss["reads"][-1], {"read": "u", "before": ["p"], "after": ["u/m"], "lost": ["p"]})
+        for bad in (trace + tail, intact.replace(" 2 unannotated", " 1 unannotated"),
+                    intact.replace("u/m", "u/other"), intact.replace("SIPATH_DONE", ""), intact.replace("min", "max")):
+            with self.assertRaises(ValueError):
+                self.sta.analyze(bad, *args)
+
+    def test_duplicate_wrong_master_missing_and_invalid_units(self):
+        tmp = self.root / "duplicate.json"
+        tmp.write_text('{"views":{"block":1,"block":2}}')
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            self.sta.load(tmp)
+        spef = self.root / self.view["spef"]
+        original = spef.read_text()
+        for bad in (original.replace('"block"', '"another"'), original.replace("1 OHM", "0 OHM"),
+                    original.replace("1 PF", "1 NS")):
+            spef.write_text(bad)
+            with self.assertRaises(ValueError):
+                self.sta.prepare(self.plan, self.corner, self.root)
+        spef.unlink()
+        with self.assertRaises(FileNotFoundError):
+            self.sta.prepare(self.plan, self.corner, self.root)
+
+    def test_changed_parent_extraction_or_renamed_corner(self):
+        from sipath.fingerprint import file_hash
+        path = lambda name: str(self.root / name)
+        sdc = path("top.sdc")
+        spefs = {k: path(v["spef"]) for k, v in self.plan["corners"].items()}
+        timing = dict(expected_corners=list(spefs), sdc=dict(file=sdc, digest=file_hash(sdc)), spef_corners=spefs,
+                      spef_digests={k: file_hash(v) for k, v in spefs.items()})
+        outputs = dict(signoff=path("signoff.json"), verilog=path("top.v"))
+        _write_json(outputs["signoff"], dict(timing=timing))
+        attempt = dict(operation="signoff", status="selected", id="signoff.0", outputs=outputs,
+                       artifacts={v: file_hash(v) for v in outputs.values()})
+        graph = path("graph.json")
+        _write_json(graph, dict(head=attempt["id"], attempts=[attempt]))
+        self.assertEqual(self.sta.bind_graph(graph, self.plan, self.root)["attempt"], "signoff.0")
+        (self.root / self.corner["spef"]).write_text("changed")
+        with self.assertRaisesRegex(ValueError, "parent SPEF"):
+            self.sta.bind_graph(graph, self.plan, self.root)
+        self.plan["corners"].pop("fast_min")
+        with self.assertRaisesRegex(ValueError, "corner set"):
+            self.sta.bind_graph(graph, self.plan, self.root)
+
+
 class SignoffSpefCoverage(unittest.TestCase):
     def test_sta_checks_the_nearest_extraction_before_reading(self):
         from pathlib import Path
@@ -13329,6 +13520,7 @@ class McpProtocol(unittest.TestCase):
         self.assertFalse(err)
         self.assertEqual(set(out["designs"]), {"dp8", "dp8_hs", "mcu8", "ihp_add8", "gcd8", "gcd8_sv",
                                              "openframe_gcd8", "gcd8_pair", "sram2", "sram8", "gcd8_explore",
+                                         "gcd8_independent",
                                              "openframe_gcd8_route_search", "gcd8_macro_route_search",
                                              "uart_fifo", "openframe_uart", "clkmix"})
         self.assertTrue(c.call("run_step", run_id="nope", step="floorplan")[0])
@@ -13440,6 +13632,54 @@ class Limits(unittest.TestCase):
 
 class FullDeviceLvs(unittest.TestCase):
     """P0.4: schematics prepared for the PDK's full-device LVS deck."""
+
+    def test_required_schematic_hierarchy(self):
+        from sipath import lvs_full as lf
+        adc = (".subckt ADC a b\n Xlogic a b control\n.ends\n"
+               ".subckt control a b\n Xdecode a b / decoder3to8\n+ gain=2\n.ends\n.end\n")
+        decoder = ".subckt DECODER3TO8 a b\nXstage a b buffer\n.ends\n"
+        buffer = ".subckt buffer a b\nM1 b a 0 0 nfet_01v8 W=0.5 L=0.15\n.ends\n"
+        _, info = lf.prepare([adc], top="ADC")
+        self.assertEqual(lf.incomplete(info)["status"], "incomplete_reference")
+        self.assertIn("missing subcircuit decoder3to8 at ADC/Xlogic/Xdecode", lf.incomplete(info)["reason"])
+        _, info = lf.prepare([adc, ".subckt decoder3to8 a b\n* stub\n.ends\n"], top="ADC")
+        self.assertEqual(info["unresolved"][0]["problem"], "empty")
+        text, info = lf.prepare([adc], top="ADC", libs=[decoder, buffer], device_prefix="sky130_fd_pr__")
+        self.assertIsNone(lf.incomplete(info))
+        self.assertEqual(info["from_libs"], ["DECODER3TO8", "buffer"])
+        self.assertIn("sky130_fd_pr__nfet_01v8", text)
+        self.assertTrue(text.strip().endswith(".end"))
+        for bad, why in ((decoder.replace("Xstage a b buffer", "Xstage a b ADC"), "recursive"),
+                         (decoder.replace("a b buffer", "a buffer"), "port count differs")):
+            _, info = lf.prepare([adc], top="ADC", libs=[bad, buffer])
+            self.assertEqual(info["unresolved"][0]["problem"], why)
+        _, info = lf.prepare([buffer, adc], top="buffer")
+        self.assertFalse(info["unresolved"])
+
+    def test_devices_of_the_deck_are_not_missing_subcircuits(self):
+        from sipath import lvs_full as lf
+        for device in ("photodiode", "fuse_m2", "rf_ind_03_90", "esd_nfet_g5v0d10v5", "special_nfet_01v8",
+                       "rf_nfet_01v8_aM02W1p65L0p15", "res_high_po_0p35", "cap_mim_m3_1", "pnp_05v5_W3p40L3p40"):
+            text = f".subckt cell a b\nX1 a b sky130_fd_pr__{device} m=1\n.ends\n"
+            _, info = lf.prepare([text], top="cell", device_prefix="sky130_fd_pr__")
+            self.assertEqual(info["unresolved"], [], device)
+
+    def test_full_deck_dimensions_preserve_changed_device(self):
+        from sipath import lvs_full as lf
+        buf = (".subckt buf a b\nX0 b a 0 0 sky130_fd_pr__nfet_01v8 w=650000u l=150000u\n"
+               "X1 0 a b 0 sky130_fd_pr__nfet_01v8 w=650000u l=150000u\n.ends\n")
+        for width, expected in (("650000", "1.3u"), ("750000", "1.4u")):
+            ref, info = lf.prepare([buf.replace("650000", width, 1)], top="buf",
+                                   device_prefix="sky130_fd_pr__", suffix="u")
+            self.assertIsNone(lf.incomplete(info))
+            self.assertIn(f"W={expected} L=0.15u", ref)
+            self.assertEqual(info["parallel_merged"], 1)
+            again, _ = lf.prepare([ref], top="buf", device_prefix="sky130_fd_pr__", suffix="u", si_input=True)
+            self.assertEqual(again, ref)
+        _, info = lf.prepare([buf.replace("sky130_fd_pr__nfet_01v8", "decoder3to8")], top="buf",
+                             device_prefix="sky130_fd_pr__")
+        self.assertTrue(lf.incomplete(info))
+
 
     def test_prepare_aliases_prefix_and_library_cells(self):
         from sipath import lvs_full
@@ -13624,29 +13864,6 @@ class FrontEnd(unittest.TestCase):
         self.assertIn("synth -top top -flatten -noabc -booth", sc)
         self.assertIn("abc -dff -D 1", sc)
         self.assertNotIn("rename -wire", sc)
-
-    @unittest.skipUnless(SKY130A, "no open_pdks sky130A tree")
-    def test_abc_boundary_from_sdc_or_pdk(self):
-        from sipath import synth
-        p = load_pdk("sky130A", platforms="/p")
-        with tempfile.TemporaryDirectory() as td:
-            lib = os.path.join(td, "l.lib")
-            with open(lib, "w") as fh:
-                fh.write("library (l) {\n  capacitive_load_unit (1, pf);\n}\n")
-            sdc = os.path.join(td, "t.sdc")
-            with open(sdc, "w") as fh:
-                fh.write("set L 0.02\ncreate_clock -period 5 [get_ports clk]\n"
-                         "set_driving_cell -lib_cell sky130_fd_sc_hd__buf_4 -pin X [all_inputs]\n"
-                         "set_load -pin_load $L [all_outputs]\n")
-            d = Design("t", "top", None, sdc, "macro", rtl=["t.v"])
-            self.assertEqual(synth.abc_boundary(p, d, lib), ("sky130_fd_sc_hd__buf_4", 20.0))  # pF -> fF
-            with open(sdc, "w") as fh:
-                fh.write("create_clock -period 5 [get_ports clk]\n")
-            cell, load = synth.abc_boundary(p, d, lib)  # the PDK's macro defaults
-            self.assertEqual(cell, p.constraints["driving_cell"][0])
-            self.assertAlmostEqual(load, p.constraints["output_load"] * 1000, places=2)
-            die = Design("t", "top", None, sdc, "die", rtl=["t.v"])
-            self.assertIsNone(synth.abc_boundary(p, die, lib))  # a die's ports are pads
 
     def test_grouped_clock_period_reaches_abc_recipes(self):
         from pathlib import Path
@@ -14060,6 +14277,460 @@ class ThreadReproComparison(unittest.TestCase):
                      mock.patch.object(designfile, "run", return_value=flow):
                     self.assertEqual(thread_repro.run_one("design.yaml", "run", 2), verdict.exit_code(v))
                 flow.close.assert_called_once()
+
+
+class SynthesisConstraints(unittest.TestCase):
+    """#737: ABC gets the clock and the I/O conditions the SDC evaluates to, never a guess at its Tcl."""
+
+    CLK = "create_clock -name clk -period 10 [get_ports clk]\n"
+    # OpenSTA on a two-clock design with a virtual and a generated clock, and one output with its own load
+    OUTPUT = """SIPATH_SDC_BEGIN
+[WARNING STA-0363] pin 'gone/Q' not found.
+SIPATH_SDC_END
+SYNTHSTA 4.78 0.0
+[WARNING STA-9999] not about the SDC
+"""
+    EVALUATED = """CLOCKS clk 7.999999773744548e-9 0 0 2 0.0 3.999999886872274e-9 1 clk 1 clk_b 1.2499999257897798e-8 0 0 2 \
+2.4999999848063226e-9 7.499999732374363e-9 1 clk_b 1 v_io 4.999999703159119e-8 0 1 2 0.0 2.4999998515795596e-8 0 \
+div2 1.5999999547489097e-8 1 0 2 0.0 7.999999773744548e-9 1 div_reg/Q 0 lost 0.0 1 0 0 1 x_reg/Q 0
+INPUTS {a[0]} {a[1]} rst_n
+OUTPUTS div_o {y[0]} {y[1]}
+MASTER div2 clk
+MASTER lost {}
+""".replace("\\\n", "")
+    APPLIED = """create_clock -name clk -period 8.000000 [get_ports {clk}]
+create_clock -name v_io -period 50.000000
+create_generated_clock -name div2 -source [get_pins {div_reg/CLK}] -divide_by 2 [get_pins {div_reg/Q}]
+create_generated_clock -name lost -source [get_pins {x_reg/CLK}] -divide_by 4 [get_pins {x_reg/Q}]
+set_clock_groups -name group1 -asynchronous \\
+ -group [get_clocks {clk_b}]\\
+ -group [list [get_clocks {clk}]\\
+           [get_clocks {div2}]]
+set_false_path -from [get_clocks {clk}] -to [get_clocks {v_io}]
+set_false_path -from [get_ports {rst_n}]
+set_load -pin_load 0.050000 [get_ports {div_o}]
+set_load -pin_load 0.030000 [get_ports {y[1]}]
+set_load -pin_load 0.030000 [get_ports {y[0]}]
+set_driving_cell -lib_cell inv_2 -pin {Y} -input_transition_rise 0.0 -input_transition_fall 0.0 [get_ports {a[1]}]
+set_driving_cell -lib_cell inv_2 -pin {Y} -input_transition_rise 0.0 -input_transition_fall 0.0 [get_ports {a[0]}]
+"""
+
+    def evaluated(self):
+        from sipath import constraints
+        with tempfile.TemporaryDirectory() as td:
+            applied = os.path.join(td, "applied.sdc")
+            with open(applied, "w") as fh:
+                fh.write(self.APPLIED)
+            with open(os.path.join(td, "applied.evaluated"), "w") as fh:
+                fh.write(self.EVALUATED)
+            return constraints.parse(self.OUTPUT, applied, 1000.0)
+
+    def inputs(self, sdc, evaluate=None, mode="macro", **params):
+        from sipath import constraints
+
+        def never():
+            self.fail("OpenSTA evaluated an SDC that is literal")
+        pdk = types.SimpleNamespace(constraints={"driving_cell": ["inv_2", "Y"], "output_load": 0.033442})
+        with tempfile.TemporaryDirectory() as td:
+            path = os.path.join(td, "t.sdc")
+            with open(path, "w") as fh:
+                fh.write(sdc)
+            return constraints.abc_inputs(types.SimpleNamespace(sdc=path, mode=mode), pdk, params, 1000.0,
+                                          evaluate or never)
+
+    def test_literal_constraints_need_no_evaluation(self):
+        got = self.inputs(self.CLK, abc_target="period")
+        self.assertEqual((got["target_ps"], got["driving_cell"], got["load_ff"]), (10000.0, "inv_2", 33.442))
+        self.assertEqual((got["target_from"], got["boundary_from"], got["notes"]), ("SDC text", "PDK", []))
+        got = self.inputs("set L 0.02\n" + self.CLK + "set_driving_cell -lib_cell lib/buf_4 -pin X [all_inputs -no_clocks]\n"
+                          "set_load -pin_load $L [all_outputs]\n")
+        self.assertEqual((got["driving_cell"], got["load_ff"], got["boundary_from"]), ("buf_4", 20.0, "SDC text"))
+        self.assertIsNone(got["target_ps"])  # the default: no target
+        die = self.inputs(self.CLK, mode="die")  # a die's ports are pads: the PDK's defaults are not for them
+        self.assertEqual((die["driving_cell"], die["load_ff"], die["boundary_from"]), (None, None, "none"))
+
+    def test_the_text_is_read_only_when_it_is_literal(self):
+        from sipath.constraints import Computed, literal_boundary, literal_period_ps
+        drive = "set_driving_cell -lib_cell inv_2 [all_inputs]\n"
+        for sdc, why in (("set_load [expr 0.03 * 2] [all_outputs]", "load is computed"),  # was read as 0.03
+                         ("set c [expr 0.03 * 2]\nset_load $c [all_outputs]", "load is computed"),  # was nan
+                         ("set_load 0.01 [all_outputs]\nset_load 0.05 [all_outputs]", "several set_load"),
+                         ("set c 0.03\nif {$x} {set c 0.05}\nset_load $c [all_outputs]", "load is computed"),
+                         ("set c 0.03\nset c 0.05\nset_load $c [all_outputs]", "load is computed"),
+                         ("set_load 0.01 [get_ports a]", "not for all ports"),
+                         ("set_load -min 0.01 [all_outputs]", "uses -min"),
+                         ("foreach p [all_outputs] { set_load 0.05 $p }", "inside foreach"),
+                         ("source loads.tcl", "uses source"), ("proc f {} {}", "uses proc"),
+                         ("if {$q} {return}\nset_load 0.03 [all_outputs]", "can stop inside if"),
+                         ("set_load 0.03 [get_ports {a]", "incomplete")):
+            with self.subTest(sdc=sdc), self.assertRaisesRegex(Computed, why):
+                literal_boundary(self.CLK + drive + sdc + "\n")
+        self.assertEqual(literal_boundary("# set_load 9 [all_outputs]\n::set_load 0.07 [all_outputs]\n"), (None, 0.07))
+        for sdc, why in ((self.CLK + "create_clock -name clk -period 4 [get_ports clk]", "2 clock commands"),
+                         (self.CLK + "create_generated_clock -name g -source [get_ports clk] -divide_by 2 [get_pins r/Q]",
+                          "2 clock commands"),
+                         ("create_clock -name v -period 50", "virtual"), ("set_units -time ns", "no clock"),
+                         ("set f 125.0\ncreate_clock -period [expr 1000/$f] [get_ports clk]", "period is computed")):
+            with self.subTest(sdc=sdc), self.assertRaisesRegex(Computed, why):
+                literal_period_ps(sdc)
+        self.assertEqual(literal_period_ps("set p 10\ncreate_clock -period $p [get_ports clk]\n"
+                                           "set_input_delay [expr $p * 0.2] -clock clk [all_inputs]"), 10000.0)
+
+    def test_evaluated_clocks_masters_and_relations(self):
+        got = self.evaluated()
+        clocks = {c["name"]: c for c in got["clocks"]}
+        self.assertEqual({n: c["period_ns"] for n, c in clocks.items()},
+                         {"clk": 8.0, "clk_b": 12.5, "v_io": 50.0, "div2": 16.0, "lost": None})
+        self.assertEqual(clocks["clk_b"]["waveform_ns"], [2.5, 7.5])
+        self.assertEqual((clocks["v_io"]["virtual"], clocks["v_io"]["sources"]), (True, []))
+        self.assertEqual({k: clocks["div2"][k] for k in ("master", "source_pin", "by", "sources")},
+                         {"master": "clk", "source_pin": "div_reg/CLK", "by": {"divide_by": 2.0},
+                          "sources": [{"name": "div_reg/Q", "port": False}]})
+        self.assertEqual(got["relations"], [{"type": "asynchronous", "groups": [["clk_b"], ["clk", "div2"]]},
+                                            {"type": "false_path", "from": ["clk"], "to": ["v_io"]}])
+        self.assertEqual(got["boundary"], {"driving_cell": "inv_2", "inputs": 3, "inputs_other": 1, "load_ff": 30.0,
+                                           "outputs": 3, "outputs_other": 1, "load_range_ff": [30.0, 50.0]})
+        self.assertEqual(got["warnings"], ["[STA-0363] pin 'gone/Q' not found."])  # only those of the SDC
+        self.assertEqual(got["unresolved"], ["generated clock lost: no master clock reaches its source x_reg/CLK"])
+
+    def test_an_evaluation_that_did_not_finish_is_an_error(self):
+        from sipath import constraints
+        with tempfile.TemporaryDirectory() as td:
+            gone = os.path.join(td, "applied.sdc")
+            self.assertIn("no evaluation", constraints.parse(self.OUTPUT, gone, 1000.0)["error"])
+            open(gone, "w").close()
+            with open(os.path.join(td, "applied.evaluated"), "w") as fh:
+                fh.write("FAILED no such command\n")
+            self.assertEqual(constraints.parse(self.OUTPUT, gone, 1000.0)["error"], "no such command")
+
+    def test_the_evaluation_does_not_go_through_the_tools_output(self):
+        # a list of 700 port names is one line of 15 KiB, which OpenROAD garbles on stdout
+        from sipath import constraints
+        evaluate = constraints.evaluate_tcl("/w/applied.sdc")
+        self.assertNotIn("puts \"", evaluate)
+        self.assertIn("open /w/applied.evaluated w", evaluate)
+        self.assertIn("file delete /w/applied.sdc /w/applied.evaluated", evaluate)  # never an earlier run's
+
+    def test_one_target_for_several_clocks(self):
+        sdc = self.CLK + "create_clock -name clk_b -period 12.5 [get_ports clk_b]\nset_load [expr 0.03] [all_outputs]\n"
+        got = self.inputs(sdc, self.evaluated, abc_target="period")
+        self.assertEqual((got["target_ps"], got["clock"], got["target_from"], got["load_ff"]),
+                         (8000.0, "clk", "OpenSTA", 30.0))
+        self.assertTrue(any("ambiguous" in n and "abc_target_clock" in n for n in got["notes"]), got["notes"])
+        self.assertTrue(any("clk_b 12.5 ns, div2 16 ns, lost unresolved" in x for x in got["limits"]), got["limits"])
+        self.assertTrue(any("1 of 3 outputs have another (30 to 50 fF)" in x for x in got["limits"]), got["limits"])
+        got = self.inputs(sdc, self.evaluated, abc_target="period", abc_target_clock="div2")
+        self.assertEqual((got["target_ps"], got["clock"]), (16000.0, "div2"))
+        self.assertFalse(any("ambiguous" in n for n in got["notes"]))
+        for name, why in (("nope", r"not a clock with a source in the SDC: \['clk', 'clk_b', 'div2', 'lost'\]"),
+                          ("v_io", "not a clock with a source"), ("lost", "no period for the clock lost")):
+            with self.subTest(clock=name), self.assertRaisesRegex(ValueError, why):
+                self.inputs(sdc, self.evaluated, abc_target="period", abc_target_clock=name)
+        for params in ({}, {"abc_target": "2500"}, {"abc_target": "period", "abc_period_ps": 4000}):
+            with self.subTest(params=params), self.assertRaisesRegex(ValueError, "abc_target_clock"):
+                self.inputs(self.CLK, abc_target_clock="clk", **params)
+        got = self.inputs(sdc.split("set_load")[0], abc_target="period", abc_period_ps=4000)  # the user's own number
+        self.assertEqual((got["target_ps"], got["target_from"]), (4000, "abc_period_ps"))
+
+    def test_an_sdc_that_does_not_evaluate(self):
+        with tempfile.TemporaryDirectory() as td:
+            log = os.path.join(td, "sta.log")
+            with open(log, "w") as fh:
+                fh.write("[WARNING STA-0363] pin 'gone_reg/Q' not found.\n[ERROR STA-0374] empty ports/pins/nets "
+                         "argument.\nSTA-0374\n    while executing\n(file \"x.tcl\" line 16)\n")
+
+            def broken():
+                raise RuntimeError(f"openroad exited 1 (log {log}):\n(file \"x.tcl\" line 16)")
+            sdc = self.CLK * 2 + "set_load [expr 0.03] [all_outputs]\n"
+            with self.assertRaisesRegex(ValueError, "STA-0374.*gone_reg/Q.*set abc_period_ps"):
+                self.inputs(sdc, broken, abc_target="period")
+            got = self.inputs(sdc, broken)  # no target: only the boundary is missing, and ABC never gets a nan
+            self.assertEqual((got["driving_cell"], got["load_ff"], got["boundary_from"]), ("inv_2", 33.442, "PDK"))
+            self.assertIn("could not be evaluated", got["notes"][0])
+
+    def test_the_netlists_evaluation_has_to_agree(self):
+        from sipath.constraints import differences
+        used = {"target_from": "SDC text", "clock": None, "period_ps": 8000.0, "boundary_from": "SDC text",
+                "driving_cell": "inv_2", "load_ff": 30.0}
+        ev = self.evaluated()
+        self.assertEqual(differences(used, ev), [])
+        got = differences({**used, "period_ps": 10000.0, "driving_cell": "buf_4", "load_ff": 60.0}, ev)
+        self.assertEqual(len(got), 3)
+        self.assertIn("used 60 fF, evaluated 30 fF", got[2])
+
+    def test_failed_recipes_are_reported(self):
+        """Five of six recipes failed on a load ABC could not take, and the sweep said "least area among 1/1"."""
+        from unittest import mock
+        from sipath import synth
+        with tempfile.TemporaryDirectory() as td:
+            for name in ("t.v", "t.sdc"):
+                with open(os.path.join(td, name), "w") as fh:
+                    fh.write(self.CLK)
+            ctx = types.SimpleNamespace(
+                design=Design("t", "t", None, os.path.join(td, "t.sdc"), "macro", rtl=[os.path.join(td, "t.v")]),
+                pdk=types.SimpleNamespace(constraints={}), outputs={}, metrics={}, dir=td, threads=1,
+                params={"abc_sweep": "delay_map,area_map", "lint": False, "verilator": "off", "equiv": "off"},
+                path=lambda n: os.path.join(td, n))
+
+            def one(ctx, recipe, *a):
+                out = os.path.join(td, recipe + ".v")
+                for f in (out, out + ".stat"):
+                    open(f, "w").close()
+                return types.SimpleNamespace(params={"abc": recipe}, out=out, log=None, script=None, timing=None,
+                                             metrics={"synth_area_um2": 1.0, "synth_wns_ns": 1.0},
+                                             error="ToolFailed: ABC failed" if recipe == "delay_map" else None)
+            with mock.patch.object(synth, "_synth_one", one), mock.patch.object(synth, "frontend", lambda c: "yosys"), \
+                    mock.patch.object(synth, "_libs", lambda *a: ("", [])), \
+                    mock.patch.object(synth, "_liberty_load_unit_ff", lambda lib: 1000.0), \
+                    self.assertLogs("sipath", "WARNING") as logs:
+                synth.synth(ctx)
+            self.assertEqual(ctx.outputs["abc_sweep"]["why"], "least area among 1/1 meeting timing; 1 of 2 recipes failed")
+            self.assertEqual(ctx.metrics["synth_recipes_failed"], 1)
+            self.assertIn("delay_map: ToolFailed: ABC failed", logs.output[0])
+
+
+class ConstraintCoverage(unittest.TestCase):
+    """#738: what an SDC constrains at each stage, and what it drops without an error."""
+
+    SDC = """create_clock -name clk -period 10 [get_ports clk]
+set old [get_cells {u_old*}]
+set_input_delay 1 -clock clk [get_ports {a[*]}]
+set_multicycle_path 2 -setup -from [get_cells {s[*]_reg}] \\
+  -to [get_cells {y_reg}]
+set_false_path -from [get_pins {gone/Q}]
+foreach p {b0 nob} { set_output_delay 1 -clock clk [get_ports $p] }
+set_false_path -from [get_cells {y_reg lost_reg}]
+"""
+    # what the watched SDC leaves (tcl.SDC_WATCH) and prints
+    ENTRIES = [
+        "create_clock {create_clock -name clk -period 10 [get_ports clk]} {{} 1 clk}",
+        "set_input_delay {set_input_delay 1 -clock clk [get_ports {a[*]}]} {-add_delay 2 {{a[0]} {a[1]}}}",
+        "set_multicycle_path {set_multicycle_path 2 -setup -from [get_cells {s[*]_reg}] -to [get_cells {y_reg}]} "
+        "{-from 2 {{s[0]_reg} {s[1]_reg}}} {-to 1 y_reg}",
+        "set_false_path {set_false_path -from [get_pins {gone/Q}]} {-from 0 {}}",
+        "set_output_delay {set_output_delay 1 -clock clk [get_ports $p]} {{} 1 b0}",
+        "set_output_delay {set_output_delay 1 -clock clk [get_ports $p]} {{} 0 {}}",
+        "set_false_path {set_false_path -from [get_cells {y_reg lost_reg}]} {-from 1 y_reg}"]
+    READ = """SIPATH_SDC_ENTER 1
+SIPATH_SDC_LEAVE 1
+[WARNING STA-0349] instance 'u_old*' not found.
+SIPATH_SDC_ENTER 2
+SIPATH_SDC_LEAVE 2
+SIPATH_SDC_ENTER 3
+SIPATH_SDC_LEAVE 3
+[WARNING STA-0363] pin 'gone/Q' not found.
+SIPATH_SDC_ENTER 4
+[WARNING STA-0471] no valid objects specified for -from.
+SIPATH_SDC_LEAVE 4
+SIPATH_SDC_ENTER 5
+SIPATH_SDC_LEAVE 5
+[WARNING STA-0366] port 'nob' not found.
+SIPATH_SDC_ENTER 6
+SIPATH_SDC_LEAVE 6
+[WARNING STA-0349] instance 'lost_reg' not found.
+SIPATH_SDC_ENTER 7
+SIPATH_SDC_LEAVE 7
+"""
+    APPLIED = """create_clock -name clk -period 10.000000 [get_ports {clk}]
+set_input_delay 1.000000 -clock [get_clocks {clk}] -add_delay [get_ports {a[0]}]
+set_input_delay 2.000000 -clock [get_clocks {clk}] -min -add_delay [get_ports {a[1]}]
+set_input_delay 1.000000 -clock [get_clocks {clk}] -max -add_delay [get_ports {a[1]}]
+set_input_delay 1.000000 -clock [get_clocks {clk}] -max -add_delay [get_ports {a[2]}]
+set_output_delay 10.000000 -clock [get_clocks {clk}] -add_delay [get_ports {b0}]
+set_output_delay 1.000000 [get_ports {b1}]
+set_false_path\\
+    -from [get_ports {rst_n}]
+set_false_path\\
+    -from [get_ports {scan}]\\
+    -to [get_cells {y_reg}]
+set_case_analysis 0 [get_ports {mode}]
+"""
+    CHECK = """Warning: There are 4 input ports missing set_input_delay.
+  mode
+  rst_n
+  scan
+  spare
+Warning: There is 1 output port missing set_output_delay.
+  q
+Warning: There is 1 unclocked register/latch pin.
+  z\\[0\\]_reg/CLK
+Warning: There are 2 unconstrained endpoints.
+  q
+  z\\[0\\]_reg/D
+"""
+
+    def record(self, td, stage="synth", parasitics="placement", entries=None, read=None, applied=None, check=None,
+               sdc=None, clocks=None):
+        from sipath import coverage
+        base = os.path.join(td, stage)
+        files = {base + ".sdc": self.SDC if sdc is None else sdc, base + "_applied.sdc": applied or self.APPLIED,
+                 base + "_applied_check_setup.rpt": self.CHECK if check is None else check,
+                 base + "_applied.coverage": "".join(f"COMMAND {e}\n" for e in entries or self.ENTRIES) +
+                 f"PARASITICS {parasitics}\nSLACK 1.25 1e+30\nENDPOINTS 12\nREGISTERS 4\nCLOCKED clk 3\n"}
+        for path, text in files.items():
+            with open(path, "w") as fh:
+                fh.write(text)
+        evaluated = {"clocks": clocks or [{"name": "clk", "period_ns": 10.0, "waveform_ns": [0.0, 5.0], "virtual": False,
+                                           "generated": False, "sources": [{"name": "clk", "port": True}]}],
+                     "relations": [], "unresolved": [], "boundary": {"inputs": 7, "outputs": 3}}
+        return coverage.parse(self.READ if read is None else read, base + "_applied.sdc", base + ".sdc", evaluated)
+
+    def ctx(self, td, parent=None, **policy):
+        return types.SimpleNamespace(design=types.SimpleNamespace(constraint_coverage=policy), parent=parent, outputs={})
+
+    def test_every_command_says_what_it_matched(self):
+        with tempfile.TemporaryDirectory() as td:
+            rec = self.record(td)
+        got = [(c["command"], c["line"], c["status"], c["missing"]) for c in rec["commands"]]
+        self.assertEqual(got, [("create_clock", 1, "matched", []), ("set_input_delay", 3, "matched", []),
+                               ("set_multicycle_path", 4, "matched", []),
+                               ("set_false_path", 6, "unmatched", ["gone/Q"]),  # OpenSTA drops it
+                               ("set_output_delay", 7, "matched", []), ("set_output_delay", 7, "unmatched", ["nob"]),
+                               ("set_false_path", 8, "partial", ["lost_reg"])])
+        self.assertEqual(rec["commands"][1]["objects"], {"objects": {"count": 2, "names": ["a[0]", "a[1]"]}})
+        self.assertEqual(rec["commands"][2]["objects"]["-from"]["count"], 2)
+        self.assertEqual(rec["unmatched_objects"], ["u_old*"])  # looked up into a variable: no command's own
+
+    def test_ports_registers_and_endpoints(self):
+        from sipath import coverage
+        with tempfile.TemporaryDirectory() as td:
+            rec = self.record(td)
+        # a false path from the port alone, or a constant, is the SDC's own word on it; one to a cell is not
+        self.assertEqual((rec["inputs"]["missing"], rec["inputs"]["by_exception"]), (["scan", "spare"], ["mode", "rst_n"]))
+        self.assertEqual(rec["outputs"]["missing"], ["q"])
+        self.assertEqual((rec["registers"]["total"], rec["registers"]["unclocked"]), (4, ["z[0]_reg/CLK"]))
+        self.assertEqual(rec["endpoints"], {"total": 12, "unconstrained": ["z[0]_reg/D"]})  # q is under outputs
+        self.assertEqual(rec["clocks"][0]["registers"], 3)
+        self.assertEqual((rec["timing"]["setup_wns_ns"], rec["timing"]["hold_wns_ns"]), (1.25, None))
+        found = coverage.findings(rec)
+        self.assertEqual([i["name"] for i in found["clocks"]], ["z[0]_reg/CLK"])
+        text = {i["name"]: i["what"] for i in found["io_delays"]}
+        self.assertEqual(set(text), {"a[1]", "a[2]", "b0", "b1"})
+        self.assertIn("-min delay of 2 ns above its -max of 1 ns", text["a[1]"])
+        self.assertIn("hold is not checked", text["a[2]"])
+        self.assertIn("all of clk's period", text["b0"])
+        self.assertIn("names no clock", text["b1"])
+
+    def test_estimated_and_extracted_timing_are_told_apart(self):
+        with tempfile.TemporaryDirectory() as td:
+            for parasitics, kind in (("placement", "estimate"), ("global_routing", "estimate"), ("rcx", "extracted")):
+                self.assertEqual(self.record(td, parasitics=parasitics)["timing"]["kind"], kind)
+
+    def test_a_wildcard_that_lost_a_register_is_a_change(self):
+        # no OpenSTA warning: s[*]_reg still matches the other one
+        from sipath import coverage
+        after = [e.replace("-from 2 {{s[0]_reg} {s[1]_reg}}", "-from 1 {{s[0]_reg}}") for e in self.ENTRIES]
+        same = [e.replace("{s[1]_reg}", "bank_s1") for e in self.ENTRIES]
+        with tempfile.TemporaryDirectory() as td:
+            before, now = self.record(td), self.record(td, "cts", entries=after)
+            kept = self.record(td, "route", entries=same)
+            other = self.record(td, "signoff", entries=after, sdc=self.SDC + "# another file\n")
+        changes = coverage.compare(before, now)
+        self.assertEqual([c["name"] for c in changes], ["s[1]_reg"])
+        self.assertIn("matched 2 object(s), now 1, without s[1]_reg (line 4:", changes[0]["what"])
+        self.assertIn("s[1]_reg (renamed bank_s1)", coverage.compare(before, now, {"s[1]_reg": "bank_s1"})[0]["what"])
+        self.assertEqual(coverage.compare(before, kept, {"s[1]_reg": "bank_s1"}), [])  # renamed, and still covered
+        self.assertEqual([c["name"] for c in coverage.compare(before, kept)], ["s[1]_reg"])
+        self.assertEqual(coverage.compare(before, other), [])  # another SDC: its commands are its own
+
+    def test_changes_of_clocks_ports_and_endpoints(self):
+        from sipath import coverage
+        clock = {"name": "clk", "period_ns": 10.0, "waveform_ns": [0.0, 5.0], "virtual": False, "generated": False}
+        div = {"name": "div2", "period_ns": 20.0, "waveform_ns": [0.0, 10.0], "virtual": False, "generated": True,
+               "master": "clk"}
+        with tempfile.TemporaryDirectory() as td:
+            before = self.record(td, clocks=[clock, div])
+            self.assertEqual(coverage.compare(before, self.record(td, "same", clocks=[clock, div])), [])
+            now = self.record(td, "cts", clocks=[{**clock, "period_ns": 8.0}],
+                              applied=self.APPLIED.replace("set_input_delay 1.000000 -clock [get_clocks {clk}] -add_delay [get_ports {a[0]}]\n", "")
+                              .replace("set_output_delay 10.0", "set_output_delay 9.0"),
+                              check=self.CHECK.replace("  z\\[0\\]_reg/D\n", "  z\\[0\\]_reg/D\n  y_reg/D\n"))
+        what = " | ".join(c["what"] for c in coverage.compare(before, now))
+        for part in ("clock div2 is gone", "clock clk: period 10.0 is now 8.0", "a[0] lost its input delay",
+                     "b0 has another output delay", "y_reg/D is no longer constrained"):
+            self.assertIn(part, what)
+        self.assertNotIn("z[0]_reg", what)  # it never was
+        with tempfile.TemporaryDirectory() as td:  # a pin follows its renamed instance
+            before = self.record(td)
+            now = self.record(td, "cts", check=self.CHECK.replace("z\\[0\\]_reg", "bank"))
+        self.assertEqual(coverage.compare(before, now, {"z[0]_reg": "bank"}), [])
+        self.assertEqual([c["name"] for c in coverage.compare(before, now)], ["bank/CLK", "bank/D"])
+
+    def test_analog_ports_are_untimed_on_purpose(self):
+        from sipath import coverage
+        with tempfile.TemporaryDirectory() as td:
+            ctx = self.ctx(td, require=["inputs"])
+            ctx.design.analog_nets = ["spare", "scan[1]"]
+            with self.assertLogs("sipath", "WARNING"), self.assertRaisesRegex(coverage.CoverageError, "inputs: 1 .*scan has"):
+                rec = self.record(td)
+                coverage.finish(ctx, "synth", rec, os.path.join(td, "s.json"))
+        self.assertEqual(rec["inputs"]["not_digital"], ["spare"])
+
+    def test_the_policy_requires_and_excludes(self):
+        from sipath import coverage
+        from sipath.design import coverage_policy_problems
+        with tempfile.TemporaryDirectory() as td:
+            found = coverage.findings(self.record(td))
+        self.assertEqual(coverage.judge(found, {})["failures"], [])  # the default: recorded, never fatal
+        got = coverage.judge(found, {"require": ["clocks", "inputs"],
+                                     "exclude": {"clocks": ["z[0]_reg/*"], "inputs": ["s*", "nothing"]}})
+        self.assertEqual((got["failures"], got["unused_exclusions"]), ([], ["inputs: nothing"]))
+        self.assertEqual([i["name"] for i in got["excluded"]["clocks"]], ["z[0]_reg/CLK"])  # brackets are literal
+        got = coverage.judge(found, {"require": ["unmatched"], "exclude": {"unmatched": ["gone/*", "u_old[*]"]}})
+        self.assertRegex(got["failures"][0], r"unmatched: 3 .*nob not found \(line 7")
+        self.assertEqual(coverage_policy_problems({"require": ["clocks"], "exclude": {"inputs": ["a"]}}), [])
+        for bad, why in (({"require": ["clock"]}, "unknown categories"), ({"requires": []}, "unknown key"),
+                         ({"require": "clocks"}, "list of categories"), ({"exclude": {"inputs": "a"}}, "list of name")):
+            self.assertIn(why, " ".join(coverage_policy_problems(bad)))
+
+    def test_a_stage_is_compared_with_the_synthesized_netlist(self):
+        from sipath import coverage
+        after = [e.replace("-from 2 {{s[0]_reg} {s[1]_reg}}", "-from 1 {{s[0]_reg}}") for e in self.ENTRIES]
+        with tempfile.TemporaryDirectory() as td, self.assertLogs("sipath", "WARNING") as logs:
+            synth = self.ctx(td)
+            coverage.finish(synth, "synth", self.record(td), os.path.join(td, "s.json"))
+            place = types.SimpleNamespace(outputs={"name_map": {"s[1]_reg": "tmp"}}, parent=synth)
+            cts = self.ctx(td, types.SimpleNamespace(outputs={"name_map": {"tmp": "bank"}}, parent=place),
+                           require=["changes"])
+            with self.assertRaisesRegex(coverage.CoverageError, r"cts: constraint_coverage: changes: 1 .*renamed bank"):
+                coverage.finish(cts, "cts", self.record(td, "cts", entries=after), os.path.join(td, "c.json"))
+            out = cts.outputs["constraint_coverage"]  # the evidence stays
+            self.assertEqual((out["findings"]["changes"], len(out["failures"])), (1, 1))
+            with open(out["file"]) as fh, open(out["report"]) as text:
+                self.assertEqual(json.load(fh)["reference"], {"stage": "synth", "same_sdc": True})
+                self.assertIn("Timing: estimate (placement), worst setup +1.250 ns, worst hold none", text.read())
+        said = "\n".join(logs.output)
+        self.assertEqual(said.count("gone/Q not found"), 1)  # not again at every stage
+
+    def test_no_record_never_passes_a_policy(self):
+        from sipath import coverage
+        with tempfile.TemporaryDirectory() as td, self.assertLogs("sipath", "WARNING"):
+            path = os.path.join(td, "c.json")
+            broken = {"schema": 1, "sdc": {"file": "t.sdc"}, "error": "no such command"}
+            quiet = self.ctx(td)
+            coverage.finish(quiet, "cts", dict(broken), path)
+            self.assertEqual(quiet.outputs["constraint_coverage"]["error"], "no such command")
+            later = self.ctx(td, quiet)  # such a stage is no reference for the next one
+            self.assertIsNone(coverage.finish(later, "route", self.record(td), os.path.join(td, "r.json"))["reference"])
+            with self.assertRaisesRegex(coverage.CoverageError, "no coverage to judge: no such command"):
+                coverage.finish(self.ctx(td, require=["clocks"]), "cts", dict(broken), path)
+            with self.assertLogs("sipath", "WARNING") as logs:  # signoff with fail_on_violation: false
+                coverage.finish(self.ctx(td, require=["clocks"]), "signoff", dict(broken), path, fail=False)
+            self.assertIn("no coverage to judge", "\n".join(logs.output))
+            gone = types.SimpleNamespace(parent=None, outputs={"constraint_coverage": {
+                "stage": "synth", "file": os.path.join(td, "gone.json")}})
+            with self.assertRaisesRegex(coverage.CoverageError, "synth record cannot be read"):
+                coverage.finish(self.ctx(td, gone, require=["changes"]), "cts", self.record(td), path)
+            os.remove(os.path.join(td, "synth_applied.coverage"))
+            self.assertIn("error", coverage.parse("", os.path.join(td, "synth_applied.sdc"), os.path.join(td, "synth.sdc"),
+                                                  {"clocks": [], "boundary": {}}))
+
+    def test_an_sdc_is_read_the_same_without_the_helpers(self):
+        from sipath.tools.openroad import tcl
+        script = tcl.read_sdc("/d/t.sdc")
+        self.assertIn("read_sdc /d/t.sdc", script)
+        self.assertIn("catch {::flow_sdc_watch 1}", script)  # a script replayed outside a flow session
+        self.assertIn("proc ::flow_sdc_watch", tcl.HELPERS)
 
 
 class SynthesisWorkerBudget(unittest.TestCase):

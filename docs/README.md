@@ -13,6 +13,7 @@ or the [illustrated introduction](blog/introducing-sipath.md).
 | **Describe the design** | |
 | Write a design file | [Design files](design-files.md) · [Parameter reference](reference.md) |
 | Choose a synthesis strategy | [Synthesis and equivalence](synthesis.md) |
+| Check what an SDC really constrains | [Constraint coverage](constraint-coverage.md) |
 | Place or verify macro pins | [Pin placement and template checks](pin-placement.md) |
 | Set layer ranges, blockages and net rules | [Digital routing controls](digital-routing.md) |
 | Configure supply rails, stripes and rings | [Power-grid geometry](pdn-geometry.md) |

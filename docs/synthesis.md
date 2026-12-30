@@ -33,7 +33,8 @@ at the slow corner with the Liberty wire-load model).
    SDC's driving cell and output load (else the PDK's defaults for a macro),
    written as ABC's two-line constraint file in fF. ABC's reader knows only
    those two statements; an SDC handed to it as is loses the load
-   (`set_load -pin_load` reads as 0), so SiPath resolves the SDC itself.
+   (`set_load -pin_load` reads as 0), so SiPath resolves the SDC itself
+   ([clocks and I/O conditions](#clocks-and-io-conditions)).
 5. **Recipe sweep and selection.** `abc_sweep` maps with several recipes in
    the same attempt (default `auto`: synth_flow's five delay recipes plus
    `area_map`; `delay`, `area`, `balanced`, recipe names separated by commas, or
@@ -261,6 +262,54 @@ instance with it and OpenROAD links against it; paths through the macro are
 not timed, and the run's provenance lists each model and any pin whose
 direction had to be assumed. It is off by default: without it, synthesis
 fails and the message names the macros and the ways out.
+
+## Clocks and I/O conditions
+
+ABC takes one delay target, one driving cell and one output load. An SDC can
+hold several clocks, a load per port and any Tcl. SiPath finds ABC's values
+in two ways ([#737](https://github.com/shalan/sipath/issues/737)):
+
+- **As text**, when the SDC states them literally: one clock with a source,
+  one `set_driving_cell` for all inputs, one `set_load` for all outputs. No
+  tool runs for this.
+- **Evaluated by OpenSTA before mapping**, otherwise: Tcl arithmetic, a loop
+  or condition, a sourced file, several or generated clocks, loads per port.
+  The same front end maps the design once with a plain `map`, so registers
+  already have the names the SDC uses. On PicoRV32 this took 8 s.
+
+| ABC gets | From the evaluated SDC |
+|---|---|
+| Delay target (only with `abc_target: period`) | The period of `abc_target_clock`. Without it, the first clock the SDC creates that is not virtual, with a warning if another clock has another period |
+| Driving cell | The one most inputs have, clocks left out |
+| Output load | The one most outputs have (pin and wire load together) |
+
+`abc_period_ps` replaces the SDC's period. An SDC that OpenSTA cannot read
+fails synthesis with OpenSTA's message.
+
+After mapping, the timing estimate reads the SDC on the netlist, and SiPath
+compares that evaluation with what ABC was given. A difference is a warning.
+Three outputs of the attempt keep the evidence:
+
+- `abc_inputs`: the target, the cell and the load, where each came from
+  (`target_from`, `boundary_from`), why an evaluation was needed
+  (`evaluated_because`), what one value leaves out (`limits`) and the
+  warnings (`notes`).
+- `constraints`: the evaluation on the selected netlist (`schema: 1`).
+  `clocks` has each clock's name, period, waveform and sources, and for a
+  generated clock its master, source pin and divider or multiplier.
+  `relations` has the clock groups and the false paths between clocks.
+  `unresolved` lists generated clocks without a master, and `warnings` what
+  OpenSTA could not match while it read the SDC. `applied` is the SDC as
+  OpenSTA wrote it back.
+- `abc_sweep`: the recipes compared. `why` says when some of them failed.
+
+**Limits.** A single target cannot describe paths between clocks or a second
+period, and ABC does not see exceptions, I/O delays or uncertainty. The
+OpenSTA estimate after mapping uses all of them, and recipes are chosen by
+that estimate. With `timing: false` there is no evaluation after mapping.
+
+[Constraint coverage](constraint-coverage.md) records which clocks, ports,
+endpoints and exceptions the SDC reaches, here and at every later stage.
 
 ## Clock gating
 

@@ -505,16 +505,17 @@ def drc(ctx, gds: str, owners: dict | None = None, top: str | None = None) -> di
             "groups": [{"options": n, "count": p["count"]} for n, p in zip(names, parts)]}
 
 
-def density(ctx, gds: str) -> dict:
+def density(ctx, gds: str, *, top: str | None = None) -> dict:
     """The PDK's metal density deck (signoff.density_deck) on the GDS: its
     markers fail the check for a top-level layout (die, harness wrapper,
     is_core); for an embedded macro they are reported only (the rule is the
     chip's). The per-layer densities it logs are reported, with each layer's
     limits and areas where they are known (density_layers)."""
     so = _cfg(ctx)
+    top = top or ctx.design.top
     rpt = ctx.path("density.lyrdb")
     log = run_tool(ctx, ["klayout", "-b", "-r", so["density_deck"], "-rd", f"input={gds}",
-                         "-rd", f"top_cell={ctx.design.top}", "-rd", f"topcell={ctx.design.top}",
+                         "-rd", f"top_cell={top}", "-rd", f"topcell={top}",
                          "-rd", f"report={rpt}"], ctx.path("density.log"))
     if not os.path.isfile(rpt):
         raise SignoffError(f"density check wrote no report at {rpt}")
@@ -526,7 +527,7 @@ def density(ctx, gds: str) -> dict:
     dens.update({m.group(1): round(float(m.group(2)) / 100, 4)
                  for m in re.finditer(r"(\w+)\s+Density % =\s*(-?[\d.]+)%", text)})
     total, layers = density_layers(text, so.get("density_limits"))
-    return {**parse_lyrdb(rpt, None, ctx.design.top), "report": rpt, "metal_density": dens,
+    return {**parse_lyrdb(rpt, None, top), "report": rpt, "metal_density": dens,
             **({"total_area_um2": total} if total else {}), "layers": layers}
 
 
@@ -555,14 +556,32 @@ def magic_cell_problem(out: str, top: str, log: str):
         raise SignoffError(f"Magic has no cell {top}: the GDS was not read or does not contain it (log {log})")
 
 
-def magic_drc(ctx, gds: str) -> dict:
-    """Magic's DRC (style drc(full), euclidean) on the GDS: a second DRC
+def _magic_def(ctx, path):
+    """Use the same library geometry and label policy for both independent DEF reads."""
+    so, d = _cfg(ctx), ctx.design
+    layouts = list(so.get("cell_gds", [])) + (list(so.get("io_gds", [])) if d.pads else [])
+    layouts.extend(m.gds for m in d.macros if m.gds)
+    if any(not m.gds for m in d.macros):
+        raise SignoffError("Magic DEF needs a layout for every macro")
+    _runner(ctx).mount(*layouts)
+    reads = "\n".join(f"gds read {{{g}}}" for g in dict.fromkeys(layouts))
+    return f"""gds rescale false
+cif *hier write disable
+cif *array write disable
+lef read {{{ctx.pdk.tech_lef}}}
+{reads}
+def read {{{path}}}"""
+
+
+def magic_drc(ctx, gds: str, *, from_def=False) -> dict:
+    """Magic's DRC (style drc(full), euclidean) on GDS or DEF: a second DRC
     engine beside KLayout, as in the Efabless/ChipFoundry precheck."""
     rpt = ctx.path("magic_drc.rpt")
+    load = _magic_def(ctx, gds) if from_def else f"gds read {{{gds}}}"
     script = f"""crashbackups stop
 drc off
 gds readonly true
-gds read {{{gds}}}
+{load}
 puts "SIPATH_MAGIC_CELL [tech name] [cellname list exists {{{ctx.design.top}}}]"
 load {{{ctx.design.top}}} -dereference
 select top cell
@@ -600,20 +619,12 @@ def xor(ctx, def_path: str, klayout_gds: str) -> dict:
     readers must agree). Metal fill is not compared: Magic does not read DEF
     FILLS."""
     so, d = _cfg(ctx), ctx.design
-    lib_gds = list(so.get("cell_gds", [])) + (list(so.get("io_gds", [])) if d.pads else [])
-    lib_gds += [m.gds for m in d.macros if m.gds]
-    _runner(ctx).mount(XOR, *lib_gds)
+    _runner(ctx).mount(XOR)
     mgds = ctx.path(f"{d.top}.magic.gds")
-    reads = "\n".join(f"gds read {{{g}}}" for g in dict.fromkeys(lib_gds))
     script = f"""crashbackups stop
 drc off
 gds readonly true
-gds rescale false
-cif *hier write disable
-cif *array write disable
-lef read {{{ctx.pdk.tech_lef}}}
-{reads}
-def read {{{def_path}}}
+{_magic_def(ctx, def_path)}
 load {{{d.top}}} -dereference
 select top cell
 gds write {{{mgds}}}
@@ -636,7 +647,8 @@ quit -noprompt
     with open(res) as f:
         r = json.load(f)
     return {"count": len(r["differences"]), "layers_compared": r["layers_compared"],
-            "differences": r["differences"], "magic_gds": mgds, "report": res}
+            "differences": r["differences"], "magic_gds": mgds, "report": res,
+            "ignored_layers": list(so.get("xor_ignore", [])) + fill}
 
 
 # ----------------------------------------------------------------------- LVS
@@ -811,6 +823,9 @@ def lvs_prepare(ctx, gds: str) -> dict:
     with open(top_cdl) as fh:
         text, info = reference_cdl(fh.read(), texts, {**so.get("tie_shorts", {}), **abstract_shorts}, supplies(ctx),
                                    so.get("device_prefix", ""))
+    if so.get("compact_empty_fill") and getattr(d, "harness", None) == "openframe":
+        from .lvs_fill import compact
+        text, info["empty_fill_calls_removed"] = compact(text, so["compact_empty_fill"])
     cdl = ctx.path(f"{d.top}.cdl")
     with open(cdl, "w") as fh:
         fh.write(text)
@@ -874,7 +889,10 @@ def lvs_full(ctx, gds: str) -> dict:
         ref, ref_info = reference_cdl(fh.read(), libs, {}, supplies(ctx), so.get("device_prefix", ""))
     if ref_info["missing"]:
         return {"match": False, "reason": f"no subcircuit for {ref_info['missing']}", "errors": 0, "report": None}
-    text, info = lf.prepare([ref], so.get("lvs_full_aliases"), so.get("device_prefix", ""))
+    text, info = lf.prepare([ref], so.get("lvs_full_aliases"), so.get("device_prefix", ""), top=d.top,
+                            empty_cells=so.get("lvs_empty_physical_cells", ()), suffix=so.get("lvs_mos_suffix", ""))
+    if problem := lf.incomplete(info):
+        return problem
     sch = ctx.path(f"{d.top}.full.spice")
     with open(sch, "w") as fh:
         fh.write(text)
@@ -952,6 +970,7 @@ def _spef_digests(parent, spefs):
 def timing(ctx, verilog: str, spef_corners: dict | None) -> dict:
     """Independent STA: a fresh OpenROAD process with only the final netlist,
     Liberty, SDC and SPEF files."""
+    from . import coverage
     from .tools.openroad.session import OpenRoadSession
     from .steps import design_rule_counts
     d, pdk = ctx.design, ctx.pdk
@@ -987,8 +1006,8 @@ def timing(ctx, verilog: str, spef_corners: dict | None) -> dict:
     with OpenRoadSession(wd, r, timeout=timeout) as s:
         sdc = d.signoff_sdc or d.sdc
         library_slew = bool((ctx.params or {}).get("library_slew"))
-        s.run("\n".join([*out, tcl._timing_setup(pdk, d, every, sdc=sdc, library_slew=library_slew),
-                         "set_propagated_clock [all_clocks]"]))
+        s.sdc_output = s.run("\n".join([*out, tcl._timing_setup(pdk, d, every, sdc=sdc, library_slew=library_slew),
+                                        "set_propagated_clock [all_clocks]"])).output
         # the constraints as applied (PDK rules, then the SDC), kept for audit
         applied = os.path.join(wd, "applied.sdc")
         s.run(f"write_sdc -no_timestamp {q(applied)}")
@@ -1085,6 +1104,9 @@ def timing(ctx, verilog: str, spef_corners: dict | None) -> dict:
         else:
             with open(files["annotation"]) as fh:
                 res.update(_annotation(s, fh.read(), kinds))
+        if spefs:  # not for a clock probe
+            coverage.live(ctx, "signoff", s, sdc, os.path.join(wd, "signoff"), "rcx",
+                          fail=(ctx.params or {}).get("fail_on_violation", True))
     return res
 
 
@@ -1384,7 +1406,10 @@ def run(ctx) -> dict:
                          if c in checks]
         else:
             if "magic_drc" in checks:
-                jobs["magic_drc"] = lambda: magic_drc(ctx, summary["gds"]["file"])
+                if p.get("magic_drc_input") == "def":
+                    jobs["magic_drc"] = lambda: magic_drc(ctx, final_def, from_def=True)
+                else:
+                    jobs["magic_drc"] = lambda: magic_drc(ctx, summary["gds"]["file"])
             if "xor" in checks:
                 jobs["xor"] = lambda: xor(ctx, final_def, summary["gds"]["file"])
     lvs_prep = None
@@ -1460,8 +1485,11 @@ def run(ctx) -> dict:
     if "lvs_full" in results:
         summary["lvs_full"] = results["lvs_full"]
         if not summary["lvs_full"]["match"]:
-            failures.append(f"lvs_full: {summary['lvs_full'].get('reason') or 'netlists do not match'} "
-                            f"({summary['lvs_full']['errors']} mismatches, report {summary['lvs_full']['report']})")
+            result = summary["lvs_full"]
+            detail = result.get("reason") or "netlists do not match"
+            if result.get("report"):
+                detail += f" ({result['errors']} reported errors, report {result['report']})"
+            failures.append(f"lvs_full: {detail}")
     if "lvs_netgen" in results:
         summary["lvs_netgen"] = results["lvs_netgen"]
         if not summary["lvs_netgen"]["match"]:
@@ -1500,6 +1528,8 @@ def run(ctx) -> dict:
                 failures.append(f"harness: {summary['harness']['reason']}, e.g. {summary['harness']['missing'][:3]}")
         else:
             summary["harness"] = {"pass": True, "skipped": "no harness"}
+    from .verification_scope import record_scope
+    failures.extend(record_scope(ctx, summary, final_def, final_pwr_v, failures))
     # Built-in messages have fixed, colon-free rule names. Capture plugin IDs
     # directly, before rendering messages that may themselves contain colons.
     failure_ids = [message.partition(":")[0] for message in failures]
@@ -1556,7 +1586,7 @@ def run(ctx) -> dict:
     ctx.outputs.update(signoff=path, def_=final_def, verilog=final_v, verilog_pwr=final_pwr_v,
                        gds=summary.get("gds", {}).get("file"))
     rep = ctx.outputs.setdefault("reports", {})
-    for k in ("drc", "density", "lvs", "lvs_full", "magic_drc", "xor"):
+    for k in ("drc", "density", "lvs", "lvs_full", "lvs_netgen", "magic_drc", "xor"):
         if summary.get(k, {}).get("report"):
             rep[f"signoff_{k}"] = summary[k]["report"]
     for k, f in summary.get("timing", {}).get("reports", {}).items():

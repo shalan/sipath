@@ -33,6 +33,7 @@ YAML or JSON; relative paths are relative to the file. Keys not listed are error
 | `timing_loops` | str |  | combinational timing loops found by signoff's STA (check_setup -loops): fail (the default: the levelizer breaks a loop where it first meets it, so arrivals and slews in its domain are unreliable) or accept (intended loops, listed in the verdict) (one of: fail, accept) |
 | `timing_loop_cuts` | list[str] |  | instance pins (inst/pin) where intended combinational loops are cut for timing (#44): lifted from their nets, their pin capacitance kept as a load, in every timing report, timing and design repair and signoff STA, and connected again before anything else runs; set_disable_timing does not move where OpenSTA breaks a loop |
 | `signoff_sdc` | path |  | independent signoff constraints for the signoff / timing STA (independent STA compares evaluated port clocks with sdc's); unset: sdc |
+| `constraint_coverage` | object |  | what the SDC must cover at every stage (#738); unset: recorded, never fatal |
 | `floorplan_def` | path |  | macro mode: die, rows and pins (else die or core_utilization, pins placed by the flow) |
 | `die` | box |  | die area (um); die mode, or macro mode without floorplan_def |
 | `core_margins` | object |  | Independent die insets (um), replaces core_margin |
@@ -89,6 +90,13 @@ YAML or JSON; relative paths are relative to the file. Keys not listed are error
 | `pin_placement` | object |  | Macro pin placement or DEF interface checks |
 | `inputs` | object |  | generated inputs |
 | `flow` | list[object] |  | steps in order; default: the standard chain |
+
+### constraint_coverage
+
+| key | type | required | description |
+|---|---|---|---|
+| `require` | list[str] |  | categories that fail the stage when they find something: clocks, inputs, outputs, io_delays, endpoints, unmatched, changes |
+| `exclude` | dict |  | intended gaps: {category: [name patterns]}, * and ? only |
 
 ### core_margins
 
@@ -343,6 +351,12 @@ YAML or JSON; relative paths are relative to the file. Keys not listed are error
 
 Set per attempt in `variants` (design file `flow:` or MCP `run_step`), or as defaults in a design file's or PDK description's `step_defaults: {step: {param: value}}`. Resolution: variant, then design, then PDK, then the default below.
 
+### chip_signoff
+
+| parameter | type | default | allowed | description |
+|---|---|---|---|---|
+| `profile` | str | – |  | assembled-chip evidence profile (relative to design YAML, absolute in Python). See docs/chip-signoff.md |
+
 ### synth
 
 | parameter | type | default | allowed | description |
@@ -353,7 +367,8 @@ Set per attempt in `variants` (design file `flow:` or MCP `run_step`), or as def
 | `map_corner` | str | – |  | corner whose Liberty dfflibmap and ABC map with: a corner name, typical, or (default) the timing corner, the slow one (bench: 12/16 designs meet timing against 10 at typical) |
 | `synth_abc` | bool | false |  | keep Yosys's generic ABC pass in synth (default: synth -noabc, as synth_flow; measured mixed: better on aes, worse on gcd8) |
 | `abc_target` | str | none |  | ABC delay target ({D} in the recipe): none (measured best on most designs), period (the SDC clock), or a number of ps |
-| `abc_period_ps` | float | – | 1.. | the period abc_target: period stands for; default: the SDC's first create_clock, required if that period cannot be resolved [ps] |
+| `abc_target_clock` | str | – |  | the clock whose period abc_target: period stands for; default: the first the SDC creates that is not virtual, with a warning when others have another period |
+| `abc_period_ps` | float | – | 1.. | the period abc_target: period stands for, instead of the SDC's (read as text when it is literal and the only clock, else evaluated by OpenSTA before mapping) [ps] |
 | `abc_wire_load` | bool | false |  | ABC sizing (buffer, upsize, dnsize, stime) with the Liberty's wire-load model (-c; built into delay_map and delay_map_resyn) |
 | `abc_boundary` | bool | true |  | give ABC the driving cell and output load (the SDC's, else the PDK's boundary defaults for a macro) |
 | `synth_opts` | list[str] |  |  | front-end options: booth, adder=kogge-stone|han-carlson|sklansky, noshare, nofsm, noalumacc, opt_dff_sat, opt_full |
@@ -523,7 +538,9 @@ Set per attempt in `variants` (design file `flow:` or MCP `run_step`), or as def
 
 | parameter | type | default | allowed | description |
 |---|---|---|---|---|
+| `assembly_views` | bool | false |  | publish checked OpenFrame netlists, pad models and wrapper corner references for post-integration verification |
 | `drc` | bool | false |  | full-chip KLayout DRC of the assembled chip (slow; the frame's IO cells carry their own waivers) |
+| `drc_required` | bool | true |  | gate verification on post-seal DRC markers when enabled. Set false for an explicitly informational survey of frame rules |
 | `seal_ring` | bool | false |  | add the harness's seal ring (frame.seal_ring) as the frame's compositor does, centred on the die (its opening may be smaller than the die, so it can sit on the die's outer band); the chip check requires it placed once, centred, touching none of the frame's shapes on any layer, and reports its opening |
 
 ### precheck
@@ -569,6 +586,8 @@ Set per attempt in `variants` (design file `flow:` or MCP `run_step`), or as def
 | `checks` | list[str] | drc, density, lvs, antenna, setup, hold, drv, annotation, unconstrained, harness | drc, density, lvs, antenna, setup, hold, drv, annotation, unconstrained, harness, magic_drc, xor, lvs_full, lvs_netgen | checks to run (opt-in: magic_drc and xor need the Magic image; lvs_full runs the PDK's full-device LVS deck and needs lvs and no black boxes; lvs_netgen is a second LVS engine: Magic's extraction compared by Netgen, as LibreLane and ChipFoundry's precheck do) |
 | `require` | list[str] | drc, density, lvs, antenna, setup, hold, drv, annotation, harness, magic_drc, xor, lvs_full, lvs_netgen | drc, density, lvs, antenna, setup, hold, drv, annotation, unconstrained, harness, magic_drc, xor, lvs_full, lvs_netgen | checks whose failure fails signoff (of those run) |
 | `fail_on_violation` | bool | true |  | fail the attempt when a required check fails (signoff.json is written either way) |
+| `approved_abstracts` | list[str] | – |  | exact set of approved abstract DRC and black-box LVS instance names. An empty list requires complete views |
+| `magic_drc_input` | str | gds | gds, def | layout input to Magic DRC. A DEF read excludes metal fill |
 | `drc_split` | bool | true |  | run the PDK's DRC rule groups (signoff.drc_groups) as concurrent processes and merge their reports |
 | `drv_scope` | str | core | core, all | pins the drv check counts: core (standard cells, the PDK's limits; IO-ring cells, hard macros and top-level ports reported apart in drv_excluded) or all (every violator fails, macro and port pins against their Liberty and SDC limits) |
 | `library_slew` | bool | false |  | judge slew by the Liberty limits: the PDK's max_transition is not applied and a set_max_transition left in the SDC fails the check (give signoff a signoff_sdc without one) |

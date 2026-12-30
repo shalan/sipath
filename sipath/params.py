@@ -121,6 +121,7 @@ def signoff_jobs(checks):
 # identities must also remain unambiguous when reading reports without plugins.
 def reserved_signoff_name(name: str) -> bool:
     return (name in {"equivalence", "precheck", "signoff", "timing", "checks", "required", "pass",
+                     "verification_scope", "approved_abstracts",
                      "failures", "failure_ids", "seconds", "gds", "feol_fill", "corners_squared", "end_jogs_dropped"}
             or name.startswith(("precheck:", "signoff evidence")))
 
@@ -141,6 +142,9 @@ def _abc_sweep_error(v: str) -> str | None:
 
 
 STEP_PARAMS: dict[str, list[Param]] = {
+    "chip_signoff": [
+        Param("profile", "str", None, "assembled-chip evidence profile (relative to design YAML, absolute in Python). See docs/chip-signoff.md"),
+    ],
     "synth": [
         Param("abc", "str", None, "one ABC recipe instead of abc_sweep (sipath/synth_recipes: 18 measured in "
               "shalan/synth_flow, plus area_map and speed_sizing; aliases delay, area, speed)",
@@ -159,8 +163,11 @@ STEP_PARAMS: dict[str, list[Param]] = {
               "synth_flow; measured mixed: better on aes, worse on gcd8)"),
         Param("abc_target", "str", "none", "ABC delay target ({D} in the recipe): none (measured best on most "
               "designs), period (the SDC clock), or a number of ps"),
-        Param("abc_period_ps", "float", None, "the period abc_target: period stands for; default: the SDC's first "
-              "create_clock, required if that period cannot be resolved", unit="ps", min=1),
+        Param("abc_target_clock", "str", None, "the clock whose period abc_target: period stands for; default: the "
+              "first the SDC creates that is not virtual, with a warning when others have another period"),
+        Param("abc_period_ps", "float", None, "the period abc_target: period stands for, instead of the SDC's (read "
+              "as text when it is literal and the only clock, else evaluated by OpenSTA before mapping)",
+              unit="ps", min=1),
         Param("abc_wire_load", "bool", False, "ABC sizing (buffer, upsize, dnsize, stime) with the Liberty's "
               "wire-load model (-c; built into delay_map and delay_map_resyn)"),
         Param("abc_boundary", "bool", True, "give ABC the driving cell and output load (the SDC's, else the PDK's "
@@ -369,8 +376,12 @@ STEP_PARAMS: dict[str, list[Param]] = {
               "signoff.feol_fill_deck: signoff runs the deck on the streamed GDS, which has the cells' layouts"),
     ],
     "integrate": [
+        Param("assembly_views", "bool", False, "publish checked OpenFrame netlists, pad models and wrapper "
+              "corner references for post-integration verification"),
         Param("drc", "bool", False, "full-chip KLayout DRC of the assembled chip (slow; the frame's IO cells "
               "carry their own waivers)"),
+        Param("drc_required", "bool", True, "gate verification on post-seal DRC markers when enabled. "
+              "Set false for an explicitly informational survey of frame rules"),
         Param("seal_ring", "bool", False, "add the harness's seal ring (frame.seal_ring) as the frame's "
               "compositor does, centred on the die (its opening may be smaller than the die, so it can sit on "
               "the die's outer band); the chip check requires it placed once, centred, touching none of the "
@@ -414,6 +425,10 @@ STEP_PARAMS: dict[str, list[Param]] = {
               "(of those run)", choices=SIGNOFF_CHECKS + SIGNOFF_OPTIONAL),
         Param("fail_on_violation", "bool", True, "fail the attempt when a required check fails (signoff.json "
               "is written either way)"),
+        Param("approved_abstracts", "list[str]", None, "exact set of approved abstract DRC and black-box "
+              "LVS instance names. An empty list requires complete views"),
+        Param("magic_drc_input", "str", "gds", "layout input to Magic DRC. A DEF read excludes metal fill",
+              choices=("gds", "def")),
         Param("drc_split", "bool", True, "run the PDK's DRC rule groups (signoff.drc_groups) as concurrent "
               "processes and merge their reports"),
     ],
@@ -459,7 +474,7 @@ for _step in ("place", "cts", "route_digital", "route_repair"):
 # every OpenROAD step (not the tool steps synth and integrate) takes these
 COMMON = (Param("threads", "int", None, "OpenROAD threads for this step's attempts (set_thread_count; signoff: "
                 "also KLayout DRC); unset: the run's threads, shared among the attempts running at once", min=1),)
-TOOL_STEPS = ("synth", "integrate", "precheck")
+TOOL_STEPS = ("synth", "integrate", "precheck", "chip_signoff")
 for _step, _ps in STEP_PARAMS.items():
     if _step not in TOOL_STEPS:
         _ps.extend(p for p in COMMON if p.name not in {q.name for q in _ps})

@@ -72,6 +72,7 @@ keepouts: [[0, 0, 100, 100]]        # boxes the macro placer avoids
 macro_channel: 20                   # also macro_pin_clearance, analog_guard
 dont_use: ["*_16"]                  # extra cell patterns; allow_excluded waives PDK exclusions
 dont_touch: {instances: [u_dl_*], nets_driven_by: [u_dl_*]}   # frozen from physical on (also nets: [...])
+constraint_coverage: {require: [clocks, unmatched]}  # fail a stage where the SDC has these gaps
 timing_loops: accept                # intended combinational loops (default fail: signoff timing is unreliable)
 timing_loop_cuts: [u_ring_mux/A0]   # instance pins lifted while timing runs: the loop is cut there, not by OpenSTA
 extra_lefs: [ip/blackboxes.lef]

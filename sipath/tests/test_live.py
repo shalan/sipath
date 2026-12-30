@@ -177,6 +177,100 @@ class LiveRtl(unittest.TestCase):
             self.assertIn("after", evidence)
             self.assertIs(step.selected, first)
 
+    def test_synthesis_evaluates_computed_and_generated_clocks(self):
+        """#737: a computed period and load, two clocks and one generated on a register, before mapping and after."""
+        from sipath import designfile
+        wd = _workdir("synth_clocks")
+        if not KEEP:
+            self.addCleanup(_rmtree, wd)
+        with open(os.path.join(wd, "mclk.v"), "w") as fh:
+            # the list of the 700 wide ports is longer than a line OpenROAD prints intact
+            fh.write("module mclk(input clk, input clk_b, input rst_n, input [3:0] a, output reg [3:0] y,\n"
+                     "            output reg [3:0] z, output div_o, input [699:0] wide_i, output [699:0] wide_o);\n"
+                     "  reg div;\n  assign wide_o = ~wide_i;\n"
+                     "  always @(posedge clk or negedge rst_n) if (!rst_n) div <= 0; else div <= ~div;\n"
+                     "  always @(posedge div or negedge rst_n) if (!rst_n) y <= 0; else y <= y + a;\n"
+                     "  always @(posedge clk_b or negedge rst_n) if (!rst_n) z <= 0; else z <= z ^ a;\n"
+                     "  assign div_o = div;\nendmodule\n")
+        with open(os.path.join(wd, "mclk.sdc"), "w") as fh:
+            fh.write("set mhz 125.0\ncreate_clock -name clk -period [expr 1000.0 / $mhz] [get_ports clk]\n"
+                     "create_clock -name clk_b -period 12.5 [get_ports clk_b]\n"
+                     "create_generated_clock -name div2 -source [get_pins div_reg/CLK] -divide_by 2 [get_pins div_reg/Q]\n"
+                     "set_clock_groups -asynchronous -group {clk div2} -group {clk_b}\n"
+                     "set load [expr 0.01 * 3]\nset_load $load [all_outputs]\nset_load 0.05 [get_ports div_o]\n")
+        with open(os.path.join(wd, "mclk.yaml"), "w") as fh:
+            fh.write("name: mclk\ntop: mclk\nmode: macro\npdk: sky130A\nrtl: [mclk.v]\nsdc: mclk.sdc\n"
+                     "clock_ports: [clk, clk_b]\ncore_utilization: 0.35\nis_core: false\nflow:\n- step: synth\n")
+        d, spec = designfile.load(os.path.join(wd, "mclk.yaml"))
+        for name, target, want in (("first", None, 8000.0), ("named", "div2", 16000.0)):
+            with self.subTest(target=target):
+                spec[0]["variants"] = [{"abc_target": "period", "abc_target_clock": target, "equiv": "off",
+                                        "abc_sweep": "delay_map,area_map"}]
+                flow = designfile.run(d, os.path.join(wd, name), RUNNER, flow_steps=spec)
+                self.addCleanup(flow.close)
+                a = flow.steps["synth"].selected
+                given, found = a.outputs["abc_inputs"], a.outputs["constraints"]
+                self.assertEqual((a.metrics["abc_target_ps"], a.metrics["synth_period_ns"]), (want, want / 1000))
+                self.assertEqual((given["target_from"], given["load_ff"]), ("OpenSTA", 30.0))
+                self.assertEqual(any("ambiguous" in n for n in given["notes"]), target is None, given["notes"])
+                self.assertFalse(any("differ from" in n for n in given["notes"]), given["notes"])
+                self.assertEqual(a.metrics["synth_recipes_failed"], 0)
+                self.assertEqual({c["name"]: (c["period_ns"], c.get("master")) for c in found["clocks"]},
+                                 {"clk": (8.0, None), "clk_b": (12.5, None), "div2": (16.0, "clk")})
+                self.assertEqual(found["boundary"]["load_range_ff"], [30.0, 50.0])
+                self.assertEqual((found["boundary"]["outputs"], found["boundary"]["outputs_other"]), (709, 1))
+                self.assertEqual((found["warnings"], found["unresolved"]), ([], []))
+
+    def test_constraint_coverage_across_mapping_and_cts(self):
+        """#738: a register renamed after synthesis leaves a wildcard exception without an OpenSTA warning; a missing
+        generated clock and an inconsistent delay fail before the recipes run."""
+        from sipath import designfile, registry
+        from sipath.scheduler import StepFailed
+        wd = _workdir("coverage")
+        if not KEEP:
+            self.addCleanup(_rmtree, wd)
+
+        def rename(ctx):
+            ctx.session.run("[::flow_inst {s[3]_reg}] rename bank_s3")
+        registry.register_step("rename_738", rename, replace=True, requires=("power_grid",), provides=())
+        with open(os.path.join(wd, "t.v"), "w") as fh:
+            fh.write("module t(input clk, input rst_n, input [3:0] a, output reg [3:0] y);\n  reg div; reg [3:0] s;\n"
+                     "  always @(posedge clk or negedge rst_n) if (!rst_n) div <= 0; else div <= ~div;\n"
+                     "  always @(posedge clk or negedge rst_n) if (!rst_n) s <= 0; else s <= a;\n"
+                     "  always @(posedge div or negedge rst_n) if (!rst_n) y <= 0; else y <= y + s;\nendmodule\n")
+        clk = "create_clock -name clk -period 10 [get_ports clk]\nset_false_path -from [get_ports rst_n]\n"
+        div = "create_generated_clock -name div2 -source [get_ports clk] -divide_by 2 [get_pins div_reg/Q]\n"
+        delays = "set_input_delay 1 -clock clk [get_ports {a[*]}]\nset_output_delay 1 -clock clk [get_ports {y[*]}]\n"
+        false_path = "set_false_path -from [get_cells {s[*]_reg}] \\\n  -to [get_cells {y[0]_reg}]\n"
+        for name, sdc in (("good", clk + div + delays + false_path),
+                          ("bad", clk + delays + "set_input_delay -min 2 -clock clk [get_ports {a[0]}]\n")):
+            with open(os.path.join(wd, f"{name}.sdc"), "w") as fh:
+                fh.write(sdc)
+            with open(os.path.join(wd, f"{name}.yaml"), "w") as fh:
+                fh.write(f"name: t\ntop: t\nmode: macro\npdk: sky130A\nrtl: [t.v]\nsdc: {name}.sdc\nclock_ports: [clk]\n"
+                         "core_utilization: 0.3\ncore_margin: 6.0\nis_core: false\nconstraint_coverage:\n"
+                         "  require: [clocks, inputs, outputs, io_delays, endpoints, unmatched, changes]\nflow:\n"
+                         "- step: synth\n  variants: [{equiv: 'off', abc: delay_map}]\n- step: floorplan\n"
+                         "- step: physical\n- step: rename_738\n- step: place\n- step: cts\n")
+
+        def failed(name):
+            with self.assertLogs("sipath", "WARNING"), self.assertRaises(StepFailed):
+                designfile.run(os.path.join(wd, f"{name}.yaml"), os.path.join(wd, name), RUNNER)
+            return _read_json(os.path.join(wd, name, "graph.json"))["attempts"][-1]
+        bad = failed("bad")
+        self.assertEqual(bad["step"], "synth")
+        self.assertRegex(bad["error"], r"before mapping: constraint_coverage: clocks: 4 .*y\[0\]_reg/CLK has no clock")
+        self.assertIn("a[0] has a -min delay of 2 ns above its -max of 1 ns", bad["error"])
+        self.assertFalse(os.path.exists(os.path.join(bad["dir"], "t.synth.v")))  # no recipe ran
+        good = failed("good")  # clean on the synthesized netlist: only the rename is reported
+        self.assertEqual(good["step"], "cts")
+        self.assertRegex(good["error"], r"set_false_path -from matched 4 object\(s\), now 3, without s\[3\]_reg \(line 6:")
+        rec = _read_json(good["outputs"]["constraint_coverage"]["file"])
+        self.assertEqual({k: len(v) for k, v in rec["findings"].items() if v}, {"changes": 1})
+        self.assertEqual({c["name"]: (c["period_ns"], c["registers"]) for c in rec["clocks"]},
+                         {"clk": (10.0, 5), "div2": (20.0, 4)})
+        self.assertEqual(rec["timing"]["kind"], "estimate")
+
     def test_gcd8_rtl_to_signoff(self):
         from sipath import designfile
         wd = _workdir("gcd8")
@@ -229,6 +323,13 @@ class LiveRtl(unittest.TestCase):
         s = _read_json(f.steps["signoff"].selected.outputs["signoff"])
         self.assertTrue(s["pass"], s["failures"])
         self.assertEqual((s["drc"]["count"], s["lvs"]["match"], s["antenna"]["violations"]), (0, True, 0))
+        # #738: every stage's coverage against the synthesized netlist's, estimates apart from extracted timing
+        for step, stage, kind in (("synth", "synth", "estimate"), ("cts", "cts", "estimate"),
+                                  ("route_digital", "route", "extracted"), ("extract", "extract", "extracted"),
+                                  ("signoff", "signoff", "extracted")):
+            covered = f.steps[step].selected.outputs["constraint_coverage"]
+            self.assertEqual((covered["stage"], covered["timing"]["kind"], covered["findings"]), (stage, kind, {}))
+        self.assertEqual(_read_json(covered["file"])["reference"], {"stage": "synth", "same_sdc": True})
         # the PDK description's limits are under the names the deck logs, for every layer it logs (#548)
         self.assertEqual({k: {"max": x.get("max")} for k, x in s["density"]["layers"].items()},
                          f.pdk.signoff["density_limits"])
@@ -1149,6 +1250,9 @@ endmodule
                     self.assertEqual(result["sdc"]["clock_ports"],
                                      {"implementation": ["clk"], "signoff": ["clk"]})
                     self.assertTrue(os.path.isfile(os.path.join(wd, "sta", "implementation", "applied.sdc")))
+                    if commands.startswith("source"):  # a generated clock has its period, not 0 (#737)
+                        self.assertEqual({c["name"]: c["period_ns"] for c in result["sdc"]["clocks"]},
+                                         {"sign_clock": 12.0, "virtual_clock": 20.0, "internal_clock": 24.0})
                 else:
                     with self.assertRaisesRegex(ValueError, "signoff_sdc clocks the ports"):
                         signoff.timing(ctx, v, None)
@@ -2605,6 +2709,40 @@ def _magic_image():
 class LiveMagic(unittest.TestCase):
     """Magic DRC judges a cell it really loaded: a top cell the GDS lacks is an error, not 0 violations."""
 
+    def test_gcd8_engines_and_faults(self):
+        if not _magic_image() or not _precheck_image():
+            self.skipTest("requires the Magic and Netgen tool images")
+        from pathlib import Path
+        from sipath import designfile, signoff
+        root = Path(_workdir("gcd8_independent"))
+        if not KEEP:
+            self.addCleanup(_rmtree, str(root))
+        flow = designfile.run(str(Path(__file__).parents[1] / "examples/gcd8_independent.yaml"), str(root), RUNNER)
+        self.addCleanup(flow.close)
+        self.assertEqual(flow.verification()["verification"], "passed", flow.verification())
+        outputs = flow.steps["signoff"].selected.outputs
+        report = _read_json(outputs["signoff"])
+        for name in ("lvs_netgen", "lvs"):
+            self.assertEqual(report["verification_scope"][name]["outcome"], "match")
+        for name in ("magic_drc", "drc", "xor"):
+            self.assertEqual(report["verification_scope"][name]["outcome"], "clean")
+        self.assertGreater(len(report["timing"]["expected_corners"]), 1)
+        src = Path(outputs["verilog_pwr"]).read_text()
+        pdk = load_pdk("sky130A")
+        for case, signal in (("short", "VSS"), ("open", "floating_input")):
+            folder = root / case
+            folder.mkdir()
+            ref = folder / "damaged.v"
+            # Keep the layout fixed and disconnect one previously driven sink in the reference.
+            net, count = re.subn(r"\.A\(\\state\[2\]\s*\)", f".A({signal})", src, count=1)
+            self.assertEqual(count, 1, "update the GCD8 fault target after a mapping change")
+            ref.write_text(net.replace(" wire _000_;", " wire floating_input;\n wire _000_;"))
+            ctx = types.SimpleNamespace(config=flow.config, dir=str(folder), runner=RUNNER, design=flow.design,
+                                        pdk=pdk, params={}, threads=1, path=lambda name: str(folder / name))
+            result = signoff.lvs_netgen(ctx, outputs["gds"], str(ref))
+            self.assertFalse(result["match"])
+            self.assertIn("do not match", result["reason"])
+
     def test_magic_drc_refuses_a_cell_it_did_not_load(self):
         import types
         from unittest import mock
@@ -2686,8 +2824,10 @@ class LiveOpenFrame(unittest.TestCase):
         self.assertEqual(v["checks"]["precheck:lvs"]["status"], "passed")
         magic = v["checks"]["precheck:magic_drc"]
         self.assertEqual((magic["status"], magic["required"]), ("skipped", False))
-        self.assertIn((v["verification"], v["omitted"]),
-                      [("passed", []), ("omitted", ["lvs (not among the signoff checks)"])])
+        self.assertEqual(v["verification"], "omitted")
+        self.assertIn("chip_signoff (assembly only, final chip not verified)", v["omitted"])
+        self.assertLessEqual(set(v["omitted"]), {"lvs (not among the signoff checks)",
+                                               "chip_signoff (assembly only, final chip not verified)"})
         if evidence:
             self.assertNotIn("precheck_exit", f.steps["precheck"].selected.outputs)
             _write_json(evidence, {"image": image, "pass": pc["pass"], "passed": pc["passed"],

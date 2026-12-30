@@ -337,14 +337,37 @@ def _wrapper_source(parent, *, powered=False):
     return source
 
 
+def _chip_drc(ctx, chip, top):
+    """An assembly geometry pass says nothing about markers in the final stream."""
+    from .. import signoff
+    checks = ctx.outputs.setdefault("checks", {})
+    if not ctx.params.get("drc"):
+        checks["chip_drc"] = dict(status="skipped", required=False, detail="integrate.drc disabled")
+        return
+    result = signoff.drc(ctx, chip, top=top)
+    required = ctx.params.get("drc_required", True)
+    deck = ctx.pdk.signoff["drc_deck"]
+    result = dict(result, deck=deck, top=top)
+    count = result.get("count")
+    reports = result.get("reports", [result.get("report")])
+    if type(count) is not int or count < 0 or not isinstance(reports, list) or not reports or not all(
+            isinstance(r, str) and os.path.isfile(r) and os.path.getsize(r) for r in reports):
+        ctx.outputs["chip_drc"] = result
+        checks["chip_drc"] = dict(status="inconclusive", required=required, detail="invalid chip DRC count or reports")
+        return
+    checks["chip_drc"] = dict(status="failed" if count else "passed", required=required,
+                              detail=f"{top}: {count} full-chip DRC markers", evidence=[chip, deck, *reports])
+    return result
+
+
 def integrate(ctx):
     """The hardened wrapper in its frame (H2): Magic puts the signed-off
     wrapper GDS (copied unchanged) into the harness's frame layout and writes
     the chip GDS, as the frame's own build does; KLayout then checks it (one
     top cell, the frame's die, the wrapper placed once at its origin and
     identical to the signed-off GDS). params: drc (full-chip KLayout DRC,
-    default off: the frame's IO cells carry their own waivers). The seal ring
-    is not added (the frame's build leaves it to tape-out)."""
+    default off), drc_required (default true when enabled), seal_ring
+    (insert before checking, default off)."""
     import json as _json
     from .. import harness, signoff
     d = ctx.design
@@ -354,7 +377,8 @@ def integrate(ctx):
     f = h.spec.get("frame") or {}
     if not f.get("magic"):
         raise ValueError(f"harness {d.harness} gives no frame layout to integrate into (frame.magic)")
-    wrapper_gds = _wrapper_source(ctx.parent).outputs["gds"]
+    source = _wrapper_source(ctx.parent, powered=bool(ctx.params.get("assembly_views")))
+    wrapper_gds = source.outputs["gds"]
     work = ctx.path("frame_work")
     os.makedirs(work, exist_ok=True)
     ctx.outputs["frame_files"] = h.prepare_frame(work)
@@ -400,10 +424,13 @@ def integrate(ctx):
     ctx.metrics["chip_check_pass"] = check["pass"]
     if not check["pass"]:
         raise RuntimeError(f"assembled chip fails its checks: {check}")
-    if ctx.params.get("drc"):
-        r = signoff.drc(ctx, chip, top=top)
+    r = _chip_drc(ctx, chip, top)
+    if r is not None:
         ctx.outputs["chip_drc"] = r
         ctx.metrics["chip_drc"] = r["count"]
+    if ctx.params.get("assembly_views"):
+        from ..assembly import publish
+        publish(ctx, h, source)
 
 
 integrate.tool = True  # Magic and KLayout only: no OpenROAD process
@@ -446,6 +473,16 @@ def precheck(ctx):
         ctx.outputs["precheck_returncode"] = e.returncode
         ctx.outputs["precheck_exit"] = str(e).splitlines()[0]
     res = pc.results(project, **options)
+    # cf-precheck 1.3.7 reports OEB, not a separate ERC result. Keep the
+    # subtool diagnostic visible even when the wrapper summary is green.
+    diagnostic = os.path.join(out, "logs", "precheck.log")
+    if os.path.isfile(diagnostic):
+        with open(diagnostic, errors="replace") as fh:
+            status = re.findall(r"ERC check failed \(stat=(-?\d+)\)", fh.read())
+        if status:
+            ctx.outputs.setdefault("checks", {})["wrapper_erc_diagnostic"] = dict(
+                status="failed", required=False, evidence=diagnostic,
+                detail=f"cf-precheck ERC reported stat={','.join(status)}. Inspect OEB_check.log.")
     res["options"] = options
     ctx.outputs["precheck"] = res
     if res.get("file"):
