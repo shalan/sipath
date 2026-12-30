@@ -37,6 +37,7 @@ import re
 import shutil
 import subprocess
 
+from . import power_domains
 from .lef import lef_macro
 from .tools import yosys
 from .tools.yosys import filename as ys_path
@@ -135,7 +136,7 @@ def _read_rtl(d, autowire: bool, frontend: str = "yosys") -> list[str]:
                                           *map(ys_path, d.rtl_verilog)) if x))
     if frontend.startswith("slang"):
         flags = " ".join(x for x in (f"--top {d.top}", "--empty-blackboxes",
-                                     "--keep-hierarchy" if d.rtl_keep_hierarchy else "",
+                                     "--keep-hierarchy" if d.rtl_keep_hierarchy or power_domains.paths(d) else "",
                                      "--extern-modules" if first else "", defs, incs,
                                      *(f"-G{k}={v}" for k, v in params)) if x)
         return first + (["plugin -i slang"] if frontend == "slang-plugin" else []) + [f"read_slang {flags} {yosys.slang_sources(d.rtl)}"]
@@ -378,13 +379,16 @@ def synth_script(pdk, d, out: str, abc_script: str | None, port_buffers: bool = 
     and the boundary model ``constr``, on the Liberty of ``corner`` (None: the
     typical one). ``clock_gating``: the fewest flops that get a clock gate
     (``clock_gating_lines``, after generic synthesis and before the flops are
-    mapped); None: none."""
+    mapped); None: none. The blocks of a power domain (``power_domains``) are
+    optimized and mapped apart, each with its own tie cells, and flattened
+    at the end under the block's name."""
     std, others = _corner_libs(pdk, d, corner) if corner is not None else _libs(pdk, d)
     du = " ".join(f"-dont_use {p}" for p in dont_use(pdk, d))
     flags, post = front_end_options(opts)
     lines = [f"read_liberty -lib -overwrite -setattr liberty_cell {ys_path(f)}" for f in [std, *others]]
     lines += _read_rtl(d, autowire=True, frontend=fe)
-    lines += [f"hierarchy -check -top {d.top}", *_keep_macros(macro_cells(d, others)),
+    lines += [f"hierarchy -check -top {d.top}", *power_domains.boundary_lines(d),
+              *_keep_macros(macro_cells(d, others)),
               " ".join([f"synth -top {d.top} -flatten" + ("" if synth_abc else " -noabc"), *flags]),
               *post,
               *(["abc -dff -D 1"] if retime else []),  # retiming (what synth -retime ran); async-reset flops stay
@@ -406,6 +410,7 @@ def synth_script(pdk, d, out: str, abc_script: str | None, port_buffers: bool = 
         ties.append(f"-locell {pdk.tie_lo[0]} {pdk.tie_lo[1]}")
     if ties:
         lines.append(f"hilomap -singleton {' '.join(ties)}")
+    lines += power_domains.flatten_lines(d)
     if pdk.synth_buffer and port_buffers:
         lines.append(f"insbuf -buf {' '.join(pdk.synth_buffer)}")
     stat_libs = " ".join(f"-liberty {ys_path(path)}" for path in dict.fromkeys([std, *others]))
@@ -1831,6 +1836,9 @@ def synth(ctx):
         _sh.copyfile(win.out + ".stat", out + ".stat")
     ctx.metrics.update(win.metrics)
     ctx.outputs.update(checkpoint=out, netlist=out, synth_log=win.log, synth_script=win.script)
+    if intent := power_domains.resolve(d, pdk):
+        cells = power_domains.check_members(intent, [i.name for i in read_verilog(out, d.top).instances])
+        power_domains.write_record(ctx, intent, "synth", cells=cells)
     if getattr(ctx.design, "pin_placement", None):
         ctx.design.check_pin_names(out, ctx.pdk)
     if win.timing:

@@ -15,6 +15,11 @@ def die_box(s) -> tuple[int, int, int, int]:
                                             "list [$b xMin] [$b yMin] [$b xMax] [$b yMax]"))))
 
 
+def instance_names(s) -> list[str]:
+    """Every instance, by its netlist name (a bus index plain)."""
+    return tcl_words(s.value("lmap i [[ord::get_db_block] getInsts] { string map {{\\[} {[} {\\]} {]}} [$i getName] }"))
+
+
 def row_count(s) -> int:
     return int(s.value("llength [[ord::get_db_block] getRows]"))
 

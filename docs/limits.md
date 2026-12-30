@@ -15,10 +15,11 @@ Part of the [SiPath documentation](README.md).
 - [Full-device LVS](device-lvs.md) still disagrees on DP8's tie and diode
   cells. The ChipFoundry ADC lacks a decoder schematic and is reported
   as incomplete before comparison. Standard-cell LVS remains the usual gate.
-- No second voltage domain: 3.3 V analog supplies reach macro pins from
-  supply pads in the default flow. The separate [HD/HVL reference island](voltage-island.md)
+- Standard cells run at one voltage. [Power domains](power-domains.md) can
+  have separate supplies, and macros and pads other voltages, but signals
+  between domains are not checked. The separate [HD/HVL reference island](voltage-island.md)
   implements two voltages, pin-fed rails and both crossing directions on one
-  fixed template. General domain assignment and mixed-site placement are open.
+  fixed template. Mixed-site placement is open.
 - PDKs: Sky130 and IHP SG13G2, each with its PDK's signoff decks; no gf180mcu
   yet. IHP top-level density is sensitive to core placement. For the
   utilization-sized GCD8 control use an 8 µm margin and recheck all rules.

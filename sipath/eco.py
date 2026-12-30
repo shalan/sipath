@@ -16,8 +16,10 @@ import os
 
 from . import analog, equiv, liberty, steps, wires
 from .netlist import read_verilog
+from .power_domains import region_names, resolve
 from .tools.openroad.ops import db as db_ops
 from .tools.openroad.ops import eco as eco_ops
+from .tools.openroad.ops import floorplan as fp_ops
 from .tools.openroad.ops import place as place_ops
 from .tools.openroad.ops import route as route_ops
 from .tools.openroad.session import TclError
@@ -101,9 +103,11 @@ def run_eco(ctx):
     for op in ops:
         touched |= apply_op(s, op)
     ctx.outputs["reabut"] = steps.reabut_all(ctx)  # a resized datapath cell re-abuts its row
+    if intent := resolve(d, ctx.pdk):  # a new cell named in a power domain's block goes into its rows
+        fp_ops.region_members(s, intent)
     place_ops.detailed_placement(s)
-    fences = [g.name for g in d.groups if g.kind == "fence"]
-    ctx.outputs["fence_evicted"] = steps.enforce_fences(s, fences)
+    fences = steps.exclusive_regions(d)
+    ctx.outputs["fence_evicted"] = steps.enforce_fences(s, fences, supplied=region_names(d))
     steps.check_placement(ctx)
     bad = steps.fence_violations(s, fences)
     if bad:
@@ -433,8 +437,8 @@ def post_route_repair(ctx, max_iter: int = 2, max_patch: int | None = None, drv_
                 raise
         steps.reabut_all(ctx)
         place_ops.detailed_placement(s)
-        fences = [g.name for g in d.groups if g.kind == "fence"]
-        steps.enforce_fences(s, fences)
+        fences = steps.exclusive_regions(d)
+        steps.enforce_fences(s, fences, supplied=region_names(d))
         steps.check_placement(ctx)
         bad = steps.fence_violations(s, fences)
         if bad:

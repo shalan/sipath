@@ -5,8 +5,8 @@ import re
 
 from ...design import Design, Group, pin_settings
 from ...pdk import Pdk
-
-
+from ...power_domains import resolve as resolve_power
+from . import power_domains as domain_tcl
 from .tclquote import q, qe, qlist, tcl_parse, tcl_words  # noqa: F401 (re-exported)
 
 
@@ -568,6 +568,8 @@ def floorplan_die(pdk: Pdk, d: Design) -> str:
         space = qlist(insets) if d.core_margins else f"{d.core_margin:g}"
         bounds = (f"-utilization {d.core_utilization * 100:g} -aspect_ratio {d.aspect_ratio:g} "
                   f"-core_space {space}")
+    if intent := resolve_power(d, pdk):  # a region's rows are cut while the floorplan is made
+        out.append(domain_tcl.region_tcl(intent))
     init = f"initialize_floorplan {bounds} -site {q(pdk.site)}"
     for key in ("additional_sites", "flip_sites"):
         if rules.get(key):
@@ -621,6 +623,10 @@ def endcaps_and_taps(pdk: Pdk) -> str:
 
 
 def global_connect(d: Design, pdk: Pdk) -> str:
+    """Every supply pin on its net: the PDK's rules for all cells and each macro's own, or, with power domains, by
+    the domain of each cell."""
+    if intent := resolve_power(d, pdk):
+        return domain_tcl.connect_tcl(intent)
     out = []
     for gp in pdk.power_pins:
         kind = {"power": " -power", "ground": " -ground"}.get(gp.get("kind", ""), "")
@@ -636,9 +642,10 @@ def global_connect(d: Design, pdk: Pdk) -> str:
     return "\n".join(out)
 
 
-def pdn(d: Design, pdk: Pdk, straps: list | None = None) -> str:
+def pdn(d: Design, pdk: Pdk, straps: list | None = None, regions: str = "") -> str:
     """The power grid. ``straps``: the core straps to use instead of the
-    design's (e.g. PDK defaults scaled to a small core)."""
+    design's (e.g. PDK defaults scaled to a small core); ``regions``: the
+    grids of the power domains with rows of their own."""
     p = d.pdn
     p.check_grid(d, pdk)
 
@@ -704,6 +711,8 @@ def pdn(d: Design, pdk: Pdk, straps: list | None = None) -> str:
                    f"-instances [list [::flow_inst_pattern {q(m.inst)}]] -halo {halo} -grid_over_boundary{start}")
         for a, b in connects:
             out.append(f"add_pdn_connect -grid {g} -layers {{{a} {b}}}")
+    if regions:
+        out.append(regions)
     generate = "pdngen" + (" -skip_trim" if p.skip_trim else "")
     if p.obstructions:
         out.extend(["set __pdn_obs {}", "try {"])

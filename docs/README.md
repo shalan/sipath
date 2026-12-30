@@ -17,6 +17,7 @@ or the [illustrated introduction](blog/introducing-sipath.md).
 | Place or verify macro pins | [Pin placement and template checks](pin-placement.md) |
 | Set layer ranges, blockages and net rules | [Digital routing controls](digital-routing.md) |
 | Configure supply rails, stripes and rings | [Power-grid geometry](pdn-geometry.md) |
+| Split a design over several supplies | [Power domains](power-domains.md) |
 | **Judge the result** | |
 | Understand the steps and metrics | [Flow](flow.md) |
 | Interpret the verdict | [Signoff](signoff.md) · [Known limits](limits.md) |

@@ -42,6 +42,7 @@ from .structure import (  # noqa: F401
     _snap_box,
     fence_violations,
     enforce_fences,
+    exclusive_regions,
     compact_cluster,
     cluster_spread,
     _dp_tap,

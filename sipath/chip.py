@@ -71,11 +71,14 @@ def pad_ring(ctx) -> dict:
     from . import padplan
     plan = padplan.check(d.pads, ctx.pdk.io_roles, d.pad_kinds, d.pad_rules) if ctx.pdk.io_roles else {}
     # IO-cell supply pins onto their nets before abutment (pad ring bus = core supply)
-    for pat, net in d.pad_supplies.items():
+    for pat, net in () if d.power_domains else d.pad_supplies.items():
         net = d.net(net)
         kind = "-ground" if net.upper().startswith(("VSS", "GND")) else "-power"
         s.run(f"add_global_connection -net {net} -inst_pattern {{.*}} -pin_pattern {q(pat)} {kind}")
-    if d.pad_supplies:
+    if d.power_domains:  # each pin by the domain of its cell, not one rule for the whole chip
+        from .tools.openroad.ops import power as power_ops
+        power_ops.global_connect(s, d, ctx.pdk)
+    elif d.pad_supplies:
         s.run("global_connect")
     # IO geometry from the library itself (overridable in pad_masters):
     # corner site = corner cell size, S/N rows as deep as the corner is tall,

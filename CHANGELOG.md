@@ -11,6 +11,12 @@ changes are not summarized here. For those, see `git log` and the
 The following changes are recorded by commit until a tagged release
 includes them.
 
+- **[Power domains](docs/power-domains.md)** — A design file can declare
+  several supplies and which blocks, macros and pads each one feeds. Synthesis
+  keeps the blocks apart, the layout gives a block rows and straps of its own,
+  and signoff compares every supply pin with the declaration. Unknown nets and
+  cells, macros or pads without one clear owner are refused. Designs without
+  `power_domains` run as before.
 - **[SiPath Power](plugins/power/README.md)** — The optional `sipath-power`
   plugin estimates average and per-cycle power on extracted SKY130A layouts
   from a gate-level simulation. It maps activity through buffers and inverters

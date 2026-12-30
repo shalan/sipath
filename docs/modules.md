@@ -71,6 +71,7 @@ on any import that crosses these rules.
 | `design.py`, `pdk.py`, `pdks/` | design spec (unset fields from the PDK); PDK descriptions and their loader (`read_file`: YAML or JSON) |
 | `fields.py` | Field declarations and structural checks shared by the Python design API and file schema |
 | `netlist.py`, `lef.py`, `sdc.py`, `decks.py` | Verilog netlist model; LEF macros, pins and touching pins; an SDC's clock ports and the files it sources; the files a KLayout rule deck includes |
+| `power_domains.py` | the power intent of `power_domains`: resolved and checked, its synthesis boundaries and strap geometry, and signoff's check of the powered netlist ([guide](power-domains.md)) |
 | `density.py` | a density deck's log read into each layer's density, limits, area and headroom |
 | `heatmap.py` | heatmap CSVs (`gui::dump_heatmap`): read, summarised (peak, p95, hot share, hot regions), queried by box, drawn as SVG |
 
@@ -80,6 +81,7 @@ on any import that crosses these rules.
 |---|---|
 | `openroad/session.py` | `OpenRoadSession`: one process per attempt; Tcl in over stdin, result/errorInfo back through files; a Tcl error raises `TclError`. Docker and native runners. `FakeSession` for graph tests |
 | `openroad/tcl.py`, `openroad/tclquote.py` | Tcl generators and helpers; quoting (no substitution possible) and Tcl-list parsing |
+| `openroad/power_domains.py` | Tcl for the power domains: regions, members, grids and supply connections by owner |
 | `openroad/checkpoint.py` | the checkpoint store: process setup (threads, helpers), loading a parent, the metrics every attempt records, `write_db` |
 | `openroad/ops/wires.py` | wire encoding (dbWireEncoder) of a net's paths, used by the minimum-area patches, the analog freeze and the wire restore |
 | `openroad/ops/` | the operations the steps call, one module per area: `db` (database queries, metrics), `floorplan`, `place` (placement, repair, pin channels, blockages, CTS), `structure` (fences, clusters), `route`, `analog` (NDRs, supply parking, row blockages), `power` (grid checks, IR drop), `finish` (fill, views, parasitics), `report` (reports to files, PPA values), and for the libraries `eco` (ECO and post-route repair), `macros` (macro placement), `minarea` |

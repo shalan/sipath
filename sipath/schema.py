@@ -118,6 +118,20 @@ DATAPATH = {
     "stage_gap": F("int", "sites between stage columns (slices)"),
     "rows_per_slice": F("int", "rows per slice (slices)"),
 }
+POWER_DOMAIN = {
+    "name": F("str", "domain name", required=True),
+    "supply": F("str", "its supply net (before supply_names)", required=True),
+    "ground": F("str", "its return net; domains may share one", required=True),
+    "voltage": F("number", "supply voltage (V), in whole millivolts", required=True),
+    "always_on": F("bool", "stays powered when other domains are off"),
+    "instances": F("list[str]", "standard cells: hierarchical paths (u_aon, u_sys.u_wake), each with everything "
+                                "below it; the domain on VDD/VSS owns the cells no path names"),
+    "region": F("box", "the box (um) for the rows and rails of its standard cells; required with instances, "
+                       "except in the domain on VDD/VSS"),
+    "macros": F("list[str]", "hard macros by instance name, * and ? only; every macro needs one domain"),
+    "pads": F("list[str]", "pads by instance name, * and ? only; every pad needs one domain"),
+    "pins": F("dict", "further supply pins of its standard cells: pin regex -> net of a declared domain"),
+}
 CONFIG = {
     "strict_reproducibility": F("bool", "serialize attempts and include execution resources in resume fingerprints; "
                                "does not guarantee tool determinism"),
@@ -220,6 +234,8 @@ DESIGN = {
         "require": F("list[str]", "categories that fail the stage when they find something: clocks, inputs, outputs, "
                                   "io_delays, endpoints, unmatched, changes"),
         "exclude": F("dict", "intended gaps: {category: [name patterns]}, * and ? only")}),
+    "power_domains": F("list[object]", "supplies, returns, voltages and what each supplies (#739); unset: one domain, "
+                                       "VDD and VSS", fields=POWER_DOMAIN),
     "floorplan_def": F("path", "macro mode: die, rows and pins (else die or core_utilization, pins placed "
                                 "by the flow)"),
     "die": F("box", "die area (um); die mode, or macro mode without floorplan_def"),

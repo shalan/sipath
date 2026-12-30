@@ -439,6 +439,7 @@ class Design:
     core_area: tuple | None = field(default=None, kw_only=True)
     row_rules: dict = field(default_factory=dict, kw_only=True)
     constraint_coverage: dict = field(default_factory=dict, kw_only=True)  # {require, exclude}: sipath.coverage
+    power_domains: list = field(default_factory=list, kw_only=True)  # rails and what is on each: sipath.power_domains
 
     def __post_init__(self):
         self.pin_placement = pin_settings(self.pin_placement)
@@ -586,7 +587,8 @@ class Design:
 
     def signal_pin_names(self, names, pdk):
         """Use the same supply aliases for netlist and linked signal coverage."""
-        supplies = {self.net("VDD"), self.net("VSS"), *self.analog_supplies, *self.supply_names.values()}
+        supplies = {self.net("VDD"), self.net("VSS"), *self.analog_supplies, *self.supply_names.values(),
+                    *(self.net(x[k]) for x in self.power_domains for k in ("supply", "ground"))}
         patterns = []
         for entry in getattr(pdk, "power_pins", ()):
             supplies.add(self.net(entry["net"]))
@@ -719,7 +721,11 @@ class Design:
 
     def is_ground(self, net: str) -> bool:
         """``net`` (a name in this design) is a ground: the design's VSS, or a net whose logical name (the
-        supply_names key that maps to it, else its own) is a ground's (VSS*, GND*, VGND*)."""
+        supply_names key that maps to it, else its own) is a ground's (VSS*, GND*, VGND*). A declared power domain
+        says it itself."""
+        for x in self.power_domains:
+            if net in (self.net(x["supply"]), self.net(x["ground"])):
+                return net == self.net(x["ground"])
         logical = [k for k, v in self.supply_names.items() if v == net] or [net]
         return net == self.net("VSS") or any(n.upper().startswith(("VSS", "GND", "VGND")) for n in logical)
 
@@ -790,6 +796,9 @@ class Design:
                                                  for c in cuts):
             problems.append(f"timing_loop_cuts takes instance pins, inst/pin (no patterns): {cuts}")
         problems += coverage_policy_problems(self.constraint_coverage or {})
+        if self.power_domains:
+            from . import power_domains
+            problems += power_domains.problems(self, pdk)
         return problems
 
     def validate(self, pdk=None, check_pdk_files: bool = True, runner_prefixes: tuple[str, ...] = ()):

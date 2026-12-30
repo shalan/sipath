@@ -4,14 +4,15 @@ from __future__ import annotations
 import logging
 import re
 
-from .. import params as params_mod
+from .. import params as params_mod, power_domains
 from ..harness import CHANNEL_ROW
 from ..tools.openroad import heatmap as heatmaps
-from ..tools.openroad.ops import db, place as place_ops
+from ..tools.openroad.ops import db, floorplan as fp_ops, place as place_ops
 from ..tools.openroad.session import SessionDied, TclError
 from ..tools.openroad.tcl import tcl_words
 from .common import check_placement, clock_nets, reconnect_supplies, reports, routability_check, tie_max_fanout
-from .structure import cluster_spread, compact_cluster, datapath_check, enforce_fences, fence_violations, reabut_all
+from .structure import (cluster_spread, compact_cluster, datapath_check, enforce_fences, exclusive_regions,
+                        fence_violations, reabut_all)
 
 log = logging.getLogger("sipath")
 
@@ -154,10 +155,12 @@ def place(ctx):
     if p.get("remove_buffers"):
         place_ops.remove_buffers(s)
     ctx.metrics["tie_max_fanout"] = tie_max_fanout(ctx)
+    if intent := power_domains.resolve(d, ctx.pdk):  # the tie cells just added in a domain's block too
+        ctx.outputs["power_domain_cells"] = fp_ops.region_members(s, intent)
     blockages = placement_blockages(s, p.get("blockages"))
     if blockages:  # partial placement blockages: regions gpl and legalization fill to at most max_density
         ctx.metrics["placement_blockages"] = blockages
-    fence_groups = [g for g in d.groups if g.kind == "fence"]
+    fences = exclusive_regions(d)
     # with fences, this gpl build diverges inside the region after its first
     # timing-driven iteration unless the virtual resizes are discarded
     # (repair_design / repair_timing still run right after placement)
@@ -170,7 +173,7 @@ def place(ctx):
         ctx.metrics["pin_channel_rows_blocked"] = place_ops.block_pin_channels(s, CHANNEL_ROW)
     try:
         out = place_ops.global_place(s, p.get("density", 0.55), p.get("seed"), p.get("timing_driven", True),
-                                     not fence_groups, p.get("routability_driven", False))
+                                     not fences, p.get("routability_driven", False))
     except TclError as e:
         m = re.search(r"RSZ-3006\]? Failed to insert buffer before loads for net (\S+)", str(e))
         if not (m and d.dont_touch):
@@ -185,9 +188,8 @@ def place(ctx):
     for g in clusters:
         # spread right after gpl (cells still overlap) vs after packing + legalization
         ctx.outputs.setdefault("clusters", {})[g.name] = {"spread_gpl_um": cluster_spread(s, g)}
-        fences = [tuple(ctx.parent_outputs("physical")["groups"][f.name]["box_dbu"]) for f in d.groups
-                  if f.kind == "fence"]
-        ctx.outputs["clusters"][g.name].update(compact_cluster(s, g, fences))
+        boxes = [tuple(ctx.parent_outputs("physical")["groups"][name]["box_dbu"]) for name in fences]
+        ctx.outputs["clusters"][g.name].update(compact_cluster(s, g, boxes))
     place_ops.repair_after_place(s, p.get("max_util"), ctx.pdk)
     ctx.outputs["reabut"] = reabut_all(ctx)  # sizing may have grown FIRM datapath cells
     if blockages:
@@ -197,14 +199,13 @@ def place(ctx):
         ctx.outputs["pin_repeaters"] = space_pin_repeaters(ctx)
         ctx.outputs["port_nets"] = repair_port_nets(ctx)
         ctx.metrics["repair_legalized_rounds"] = repair_legalized(ctx)
-    if p.get("improve_placement", True) and not fence_groups:
+    if p.get("improve_placement", True) and not fences:
         # ORFS's placement cleanup: shorter wires, less congestion for the router
         place_ops.improve_placement(s)
-    ctx.outputs["fence_evicted"] = enforce_fences(s, [g.name for g in d.groups if g.kind == "fence"])
+    ctx.outputs["fence_evicted"] = enforce_fences(s, fences, supplied=power_domains.region_names(d))
     check_placement(ctx)
     for g in clusters:
         ctx.outputs["clusters"][g.name]["spread_legal_um"] = cluster_spread(s, g)
-    fences = [g.name for g in d.groups if g.kind == "fence"]
     bad = fence_violations(s, fences)
     if bad:
         raise RuntimeError("fence violations:\n" + "\n".join(bad[:20]))
@@ -320,9 +321,10 @@ def cts(ctx):
                            "(joined to the root after it)") from e
     ctx.outputs["reabut"] = reabut_all(ctx)
     place_ops.detailed_placement(s)
-    ctx.outputs["fence_evicted"] = enforce_fences(s, [g.name for g in ctx.design.groups if g.kind == "fence"])
+    fences = exclusive_regions(ctx.design)
+    ctx.outputs["fence_evicted"] = enforce_fences(s, fences, supplied=power_domains.region_names(ctx.design))
     check_placement(ctx)
-    bad = fence_violations(s, [g.name for g in ctx.design.groups if g.kind == "fence"])
+    bad = fence_violations(s, fences)
     if bad:
         raise RuntimeError("fence violations after CTS:\n" + "\n".join(bad[:20]))
     datapath_check(ctx, "after CTS")

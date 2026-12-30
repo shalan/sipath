@@ -540,7 +540,8 @@ def resolve(step: str, given: dict, pdk=None, design=None) -> dict:
                 break
         else:
             out[name] = list(p.default) if isinstance(p.default, tuple) else p.default
-    if step == "extract" and getattr(design, "pdn", None) and design.pdn.requires_connectivity():
+    if step == "extract" and (getattr(design, "pdn", None) and design.pdn.requires_connectivity()
+                              or any(x.get("region") for x in getattr(design, "power_domains", None) or [])):
         out["require_grid_connected"] = True
     out.update({k: v for k, v in given.items() if k not in decl})
     if pdk is not None and "analysis_corners" in decl and out["analysis_corners"] is not None:
