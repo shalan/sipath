@@ -1939,7 +1939,8 @@ class Layers(unittest.TestCase):
     ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     CORE = {"corner_policy", "scheduler", "params", "scores", "registry", "config", "report", "recipes", "toolchain", "fingerprint",
             "verdict", "convergence", "precheck_inventory"}
-    MODEL = {"design", "fields", "pdk", "netlist", "lef", "heatmap", "sdc", "decks", "density", "power_domains"}
+    MODEL = {"design", "fields", "pdk", "netlist", "lef", "heatmap", "sdc", "decks", "density", "power_domains",
+             "libpower", "crossings"}
     FLOWS = {"designfile", "tune", "tune_space", "tune_goals", "tune_stages", "tune_trial", "tune_workers", "mcp_server", "__main__", "",
              "experiments", "tradeoffs", "refine"}  # "": the package's __init__ (its public API)
     ALIASES = {"session", "tcl", "tclquote", "nativetools"}  # = sipath.tools.openroad.*, sipath.tools.native

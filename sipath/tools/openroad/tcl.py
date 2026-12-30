@@ -387,6 +387,11 @@ def design_lefs(pdk: Pdk, d: Design) -> list[str]:
     return list(dict.fromkeys([pdk.tech_lef, *pdk.cell_lefs, *d.extra_lefs, *(m.lef for m in d.macros)]))
 
 
+def described(pdk: Pdk, d: Design) -> tuple[list[str], list[str]]:
+    """(Liberty files of the typical corner, LEF files) that describe the design's cells, macros and pads."""
+    return corner_libs(pdk, d, pdk.typical().name), design_lefs(pdk, d)
+
+
 def corner_libs(pdk: Pdk, d: Design, corner: str) -> list[str]:
     cs = [c for c in pdk.signoff_corners() if c.name == corner]
     libs = [c.liberty for c in cs] + list(d.extra_libs)

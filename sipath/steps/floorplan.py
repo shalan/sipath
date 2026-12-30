@@ -2,9 +2,10 @@
 (power grid, taps, endcaps, supply straps)."""
 from __future__ import annotations
 
-from .. import datapath, power_domains
+from .. import crossings, datapath, power_domains
 from ..tools.openroad.ops import db, floorplan as fp_ops, place as place_ops
 from ..tools.openroad.power_domains import grid_tcl
+from ..tools.openroad.tcl import described
 from .common import _via_array, apply_dont_touch, connect_supplies, grid_nets, macro_supply_pins
 from .structure import _dp_tap, _snap_box, datapath_check, reabut_all
 
@@ -16,6 +17,7 @@ def floorplan(ctx):
     if intent := power_domains.resolve(d, ctx.pdk):  # the netlist about to be laid out against the intent
         power_domains.write_record(ctx, intent, "floorplan",
                                    cells=power_domains.check_members(intent, db.instance_names(s)))
+        crossings.before_layout(ctx, "floorplan", power_domains.source_netlist(ctx), described(ctx.pdk, d))
     if d.mode == "macro" and d.floorplan_def:
         fp = d.floorplan_def
         if d.harness:  # rows to the used pins far from the core region (netlist linked, no DEF read yet)

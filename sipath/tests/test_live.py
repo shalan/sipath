@@ -3640,7 +3640,7 @@ class LiveTwoRail(unittest.TestCase):
 
     def test_macro_signoff_views_and_eco(self):
         import yaml
-        from sipath import designfile, power_domains, steps
+        from sipath import crossings, designfile, libpower, power_domains, steps
         d, flow_steps = designfile.load(self.PATH)
         f = designfile.run(d, self.workdir("two_rail"), RUNNER, flow_steps=[*flow_steps, {"step": "views"}])
         self.addCleanup(f.close)
@@ -3662,8 +3662,14 @@ class LiveTwoRail(unittest.TestCase):
                          {"VDD": "POWER", "VDD_AON": "POWER", "VSS": "GROUND"})
         with open(views["macro_yaml"]) as fh:
             self.assertEqual(sorted(yaml.safe_load(fh)["macros"][0]["supplies"].values()), ["VDD", "VDD_AON", "VSS"])
-        # a wrongly tied always-on cell in the real powered netlist is found
+        # nothing on the core's supply drives the timer (#740), its clock and reset buffers included
         head = f.result("signoff")
+        self.assertEqual(f.verification()["checks"]["crossings"]["status"], "passed", f.verification())
+        self.assertEqual([(x["from"], x["to"], x["status"]) for x in head.outputs["crossings"]["interfaces"]],
+                         [("aon", "main", "qualified")])
+        self.assertGreater(f.result("place").outputs["fence_evicted"]["rehomed"], 0)
+        self.assertGreater(f.result("cts").outputs["fence_evicted"]["rehomed"], 0)
+        # a wrongly tied always-on cell in the real powered netlist is found
         with open(head.outputs["checks"]["power_domains"]["evidence"][1]) as fh:
             powered = fh.read()
         tied, n = re.subn(r"(\\u_aon\.\S+ +\([^;]*?\.VPWR\()VDD_AON", r"\1VDD", powered, count=1)
@@ -3677,16 +3683,85 @@ class LiveTwoRail(unittest.TestCase):
                                   {i.name for i in read_verilog(f.result("synth").outputs["netlist"], "two_rail").instances})
         self.assertEqual(len(res["findings"]), 1, res["findings"])
         self.assertIn("in aon, but VPWR on VDD", res["findings"][0])
-        # an ECO inside the domain: the new buffer is on the domain's rail, in its rows, and signoff passes again
+        # a clock buffer of the timer on the core's supply: every supply pin fits its cell, the crossings do not
+        files = tcl.described(f.pdk, f.design)
+        clock = next(i for i in read_verilog(head.outputs["checks"]["crossings"]["evidence"][1], "two_rail").instances
+                     if "clkbuf" in i.cell and i.conns["VPWR"] == "VDD_AON")
+        tied, n = re.subn(rf"(\s{re.escape(clock.name)} +\([^;]*?\.VPB\()VDD_AON(.*?\.VPWR\()VDD_AON", r"\1VDD\2VDD", powered,
+                          count=1, flags=re.S)
+        self.assertEqual(n, 1)
+        with open(path, "w") as fh:
+            fh.write(tied)
+        module = read_verilog(path, "two_rail")
+        res = crossings.check(intent, module, libpower.cells({i.cell for i in module.instances}, *files), powered=True)
+        self.assertEqual(set(res["problems"]), {"missing_isolation"})
+        self.assertTrue(all(x["driver"]["pin"].startswith(clock.name + "/") for x in res["findings"]), res["findings"])
+        # an ECO inside the domain: the new buffer is on the domain's rail, in its rows, and signoff passes again. One
+        # on an input of the timer goes there too, whatever its name
         flop = next(i for i in read_verilog(path, "two_rail").instances if i.name.startswith("u_aon.count[0]"))
         eco = f.eco("eco_aon", f.head, [{"op": "buffer", "net": flop.conns["Q"], "master": "sky130_fd_sc_hd__buf_2",
-                                         "name": "u_aon.eco_buf"}], max_slack_loss=0.2)
+                                         "name": "u_aon.eco_buf"},
+                                        {"op": "buffer", "net": "load", "master": "sky130_fd_sc_hd__buf_2",
+                                         "name": "eco_load"}], max_slack_loss=0.2)
         self.assertEqual(eco.selected.metrics["drc"], 0)
         f.step("fill_eco", steps.fill, parent=f.head)
         f.step("extract_eco", steps.extract, parent=f.head)
         again = f.step("signoff_eco", steps.signoff, parent=f.head).selected
         self.assertEqual(again.outputs["checks"]["power_domains"]["status"], "passed", again.outputs["checks"])
+        self.assertEqual(again.outputs["checks"]["crossings"]["status"], "passed", again.outputs["checks"])
         self.assertEqual(again.outputs["power_domains"]["cells"]["aon"], seen[2]["cells"]["aon"] + 1)
+        with open(again.outputs["checks"]["crossings"]["evidence"][1]) as fh:
+            self.assertRegex(fh.read(), r"\seco_load\d* +\([^;]*?\.VPWR\(VDD_AON\)")
+
+    def test_isolated_block_that_can_be_off(self):
+        """The other way round (#740): the core stays on, and each output of a block that can be off goes through an
+        isolation cell in the core. Without one of them synthesis stops; with all of them signoff passes, the tools'
+        buffers in front of them standing in the block."""
+        import yaml
+        from sipath import designfile
+        wd = self.workdir("two_rail_isolated")
+        source = """module accumulator(input clk, input rst_n, input en, input [7:0] a, input [7:0] b, output reg [15:0] sum);
+  always @(posedge clk or negedge rst_n) if (!rst_n) sum <= 0; else if (en) sum <= sum + (a ^ b);
+endmodule
+module two_rail(input clk, input rst_n, input sleep, input [7:0] a, input [7:0] b, output reg [15:0] sum, output reg hit);
+  wire [15:0] raw, safe;
+  reg en;
+  accumulator u_acc(.clk(clk), .rst_n(rst_n), .en(en), .a(a), .b(b), .sum(raw));
+  genvar i;
+  generate for (i = 0; i < 16; i = i + 1) begin : g
+    if (i < ISOLATED) sky130_fd_sc_hd__lpflow_inputiso0p_1 u_iso(.A(raw[i]), .SLEEP(sleep), .X(safe[i]));
+    else assign safe[i] = raw[i];
+  end endgenerate
+  always @(posedge clk or negedge rst_n)
+    if (!rst_n) begin en <= 0; sum <= 0; hit <= 0; end
+    else begin en <= ~sleep; sum <= safe; hit <= (safe == {a, b}); end
+endmodule
+"""
+        with open(self.PATH) as fh:
+            data = yaml.safe_load(fh)
+        data.update(sdc=os.path.join(os.path.dirname(self.PATH), data["sdc"]),
+                    allow_excluded=["sky130_fd_sc_hd__lpflow_inputiso0p_1"])
+        data["power_domains"][0]["always_on"] = True
+        data["power_domains"][1] = {"name": "acc", "supply": "VDD_SW", "ground": "VSS", "voltage": 1.8, "instances": ["u_acc"],
+                                    "region": data["power_domains"][1]["region"]}
+        for isolated in (15, 16):
+            with open(os.path.join(wd, f"iso{isolated}.v"), "w") as fh:
+                fh.write(source.replace("ISOLATED", str(isolated)))
+            path = os.path.join(wd, f"iso{isolated}.yaml")
+            with open(path, "w") as fh:
+                yaml.safe_dump({**data, "rtl": [f"iso{isolated}.v"]}, fh)
+        with self.assertRaisesRegex(StepFailed, r"(?s)missing_isolation: u_acc\.sum\[15\]_reg/Q .*\(acc, VDD_SW, 1800 mV\) drives "):
+            designfile.run(os.path.join(wd, "iso15.yaml"), os.path.join(wd, "run15"), RUNNER)
+        f = designfile.run(path, os.path.join(wd, "run"), RUNNER)
+        self.addCleanup(f.close)
+        self.assertEqual(f.verification()["verification"], "passed", f.verification())
+        with open(f.result("signoff").outputs["crossings"]["file"]) as fh:
+            rec = json.load(fh)
+        self.assertEqual([(c["cell"], c["status"]) for c in rec["crossing_cells"]],
+                         [(c["cell"], "qualified") for c in rec["crossing_cells"]])
+        self.assertEqual(len(rec["crossing_cells"]), 16)
+        out = [x for x in rec["crossings"] if x["driver"]["domain"] == "acc"]
+        self.assertEqual((len(out), {x["by"]["isolation"] == x["receiver"]["pin"].rpartition("/")[0] for x in out}), (16, {True}))
 
     def test_nested_and_bracketed_blocks(self):
         """Blocks of generate loops, one inside the other and back on the core rail, through synthesis (equivalence
@@ -3718,7 +3793,8 @@ endmodule
         data.update(name="nest", top="nest", rtl=["nest.v"], sdc=os.path.join(os.path.dirname(self.PATH), data["sdc"]),
                     flow=[{"step": "synth"}, {"step": "floorplan"}])
         data["power_domains"][0]["instances"] = ["g[1].u.b[0].u_sub"]
-        data["power_domains"][1]["instances"] = ["g[1].u"]
+        data["power_domains"][1].update(instances=["g[1].u"], always_on=False)  # both on together: no isolation (#740)
+        del data["power_domains"][1]["signals"]
         path = os.path.join(wd, "nest.yaml")
         with open(path, "w") as fh:
             yaml.safe_dump(data, fh)

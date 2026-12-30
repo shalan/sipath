@@ -20,10 +20,13 @@ import os
 import re
 from dataclasses import dataclass, field
 
+from . import libpower
+
 SCHEMA = 1
 CORE = ("VDD", "VSS")  # the pair the PDK's standard-cell rules name
 REGION_MARGIN_ROWS = 6  # row heights OpenROAD keeps free around a region with rows of its own
 SEP = "."  # hierarchy in a flat netlist's instance names
+CROSSING_CELLS = ("level_shifter", "isolation")  # what direct_crossings can do without
 
 
 class PowerIntentError(ValueError):
@@ -42,6 +45,7 @@ class Domain:
     pads: list = field(default_factory=list)
     region: tuple | None = None
     pins: dict = field(default_factory=dict)  # more supply pins of its standard cells: regex -> net
+    signals: list = field(default_factory=list)  # ports and macro or pad pins at this domain's level: patterns
 
 
 @dataclass
@@ -98,8 +102,17 @@ class Intent:
             return 0.0
         return next((d.millivolts / 1000 for d in self.domains.values() if d.supply == net), None)
 
+    def signal_patterns(self) -> list[tuple[str, str]]:
+        """(domain, pattern) of every ``signals`` entry."""
+        return [(d.name, p) for d in self.domains.values() for p in d.signals]
+
+    def signal_domains(self, name: str) -> list[tuple[str, str]]:
+        """The ``signals`` entries that name port or pin ``name``."""
+        return [(d, p) for d, p in self.signal_patterns() if match_name(name, p)]
+
     def record(self) -> dict:
-        """The resolved intent, as every stage writes it (schema 1)."""
+        """The resolved intent, as every stage writes it (schema 1). ``signals`` is not in it: it is for the crossing
+        checks and changes nothing a layout is built from."""
         rec = {"schema": SCHEMA, "core": self.core,
                "domains": {d.name: {"supply": d.supply, "ground": d.ground, "millivolts": d.millivolts,
                                     "always_on": d.always_on, "instances": sorted(d.instances),
@@ -114,7 +127,7 @@ class Intent:
 
 
 # ------------------------------------------------------------------- resolve
-def _match(name: str, pattern: str) -> bool:
+def match_name(name: str, pattern: str) -> bool:
     """``*`` and ``?`` only: the brackets of a bus index are literal."""
     return fnmatch.fnmatchcase(name, pattern.replace("[", "[[]"))
 
@@ -154,8 +167,33 @@ def _domains(d, errors: list) -> dict:
         out[name] = Domain(name, d.net(nets[0]), d.net(nets[1]), mv, bool(spec.get("always_on")),
                            list(spec.get("instances") or []), list(spec.get("macros") or []),
                            list(spec.get("pads") or []), tuple(region) if region else None,
-                           {p: d.net(n) for p, n in (spec.get("pins") or {}).items()})
+                           {p: d.net(n) for p, n in (spec.get("pins") or {}).items()},
+                           list(spec.get("signals") or []))
     return out
+
+
+def _signal_problems(d, domains: dict, errors: list) -> None:
+    """``signals`` and ``direct_crossings``: what the description alone shows to be wrong with them."""
+    owner, insts = {}, [m.inst for m in d.macros] + [p.inst for p in d.pads]
+    for x in domains.values():
+        for p in x.signals:
+            if not isinstance(p, str) or not p:
+                errors.append(f"{x.name}: signals {p!r} is not a port or a macro or pad pin (u_adc/D[*])")
+            elif p in owner:
+                errors.append(f"signals {p}: in both {owner[p]} and {x.name}")
+            elif "/" in p and not any(match_name(i, p.rpartition("/")[0]) for i in insts):
+                errors.append(f"{x.name}: signals {p!r} is a pin of no macro or pad")
+            owner.setdefault(p, x.name)
+    for k, x in enumerate(d.direct_crossings):
+        at = f"direct_crossings[{k}]"
+        if bad := [x.get(e) for e in ("from", "to") if x.get(e) not in domains]:
+            errors.append(f"{at}: no domain {bad[0]!r}")
+        elif x["from"] == x["to"]:
+            errors.append(f"{at}: from and to are both {x['to']}")
+        if not x.get("without") or set(x["without"]) - set(CROSSING_CELLS):
+            errors.append(f"{at}: without must name what the crossing does without: {' or '.join(CROSSING_CELLS)}")
+        if not str(x.get("reason") or "").strip():
+            errors.append(f"{at}: needs a reason")
 
 
 def _rail_problems(d, domains: dict, errors: list) -> str | None:
@@ -182,7 +220,7 @@ def _expand(kind: str, names: list, domains: dict, errors: list) -> None:
     for x in domains.values():
         got = []
         for pattern in getattr(x, kind):
-            hit = [n for n in names if isinstance(pattern, str) and _match(n, pattern)]
+            hit = [n for n in names if isinstance(pattern, str) and match_name(n, pattern)]
             if not hit:
                 errors.append(f"{x.name}: {kind} {pattern!r} matches nothing")
             got += hit
@@ -276,7 +314,7 @@ def _pdk_rules(d, pdk, x: Domain, rails: set, errors: list) -> list:
 def analyze(d, pdk=None) -> tuple[Intent | None, list[str]]:
     """(the resolved intent or None, everything wrong with it). Reads the description only, no netlist."""
     if not d.power_domains:
-        return None, []
+        return None, ["direct_crossings needs power_domains"] if getattr(d, "direct_crossings", None) else []
     errors: list[str] = []
     if d.layout:
         errors.append("a layout from another flow keeps its own supply connections")
@@ -285,6 +323,7 @@ def analyze(d, pdk=None) -> tuple[Intent | None, list[str]]:
     _expand("macros", [m.inst for m in d.macros], domains, errors)
     _expand("pads", [p.inst for p in d.pads], domains, errors)
     _block_problems(d, pdk, domains, core, errors)
+    _signal_problems(d, domains, errors)
     rails = {n for x in domains.values() for n in (x.supply, x.ground)}
     named = {d.net(n) for n in CORE}
     logical = {n for spec in d.power_domains for n in (spec.get("supply"), spec.get("ground")) if isinstance(n, str)}
@@ -487,19 +526,23 @@ def audit(intent: Intent, module, masters: dict, original=None) -> dict:
 
 def lef_supplies(paths) -> dict:
     """{master: (its CLASS, {supply pin: POWER|GROUND})} of the LEF files."""
-    out = {}
-    for path in dict.fromkeys(paths):
-        with open(path, errors="replace") as f:
-            text = f.read()
-        for m in re.finditer(r"^MACRO\s+(\S+)(.*?)^END\s+\1\s*$", text, re.S | re.M):
-            pins = {}
-            for p in re.finditer(r"^\s*PIN\s+(\S+)(.*?)^\s*END\s+\1\s*$", m[2], re.S | re.M):
-                use = re.search(r"\bUSE\s+(POWER|GROUND)\b", p[2])
-                if use:
-                    pins[p[1]] = use[1]
-            kind = re.search(r"^\s*CLASS\s+([^;]+?)\s*;", m[2], re.M)
-            out.setdefault(m[1], (kind[1].upper() if kind else "", pins))
-    return out
+    return {name: (kind, {p: use for p, (_, use) in pins.items() if use in ("POWER", "GROUND")})
+            for name, (kind, pins) in libpower.lef(paths).items()}
+
+
+def source_netlist(ctx) -> str | None:
+    """The netlist the layout is built from: synthesis' or the design's own."""
+    try:
+        return ctx.ancestor_output("netlist") or ctx.design.netlist
+    except KeyError:
+        return ctx.design.netlist
+
+
+def netlist_names(ctx) -> set | None:
+    """The instance names of the netlist the layout was built from; None when there is no such file."""
+    from .netlist import read_verilog
+    source = source_netlist(ctx)
+    return {i.name for i in read_verilog(source, ctx.design.top).instances} if source and os.path.isfile(source) else None
 
 
 def verify(ctx, powered: str, lefs) -> str | None:
@@ -510,13 +553,8 @@ def verify(ctx, powered: str, lefs) -> str | None:
     if intent is None:
         return None
     from .netlist import read_verilog
-    source = d.netlist
-    try:
-        source = ctx.ancestor_output("netlist") or source
-    except KeyError:
-        pass
-    original = {i.name for i in read_verilog(source, d.top).instances} if source and os.path.isfile(source) else None
-    res = audit(intent, read_verilog(powered, d.top), lef_supplies(f for f in lefs if os.path.isfile(f)), original)
+    res = audit(intent, read_verilog(powered, d.top), lef_supplies(f for f in lefs if os.path.isfile(f)),
+                netlist_names(ctx))
     try:
         before = (ctx.ancestor_output("power_domains") or {}).get("digest")
     except KeyError:

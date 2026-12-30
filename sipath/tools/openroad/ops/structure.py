@@ -30,12 +30,39 @@ join $bad \\n
     return [line for line in out.splitlines() if line.strip()]
 
 
-def enforce_fences_round(s, rnd: int, names, supplied=()) -> list[str]:
+def added_members(s, names) -> dict[str, str]:
+    """{cell: region} of the cells the tools added to the regions ``names``."""
+    v = tcl_words(s.value(f"""
+set out {{}}
+foreach rn {qlist(names)} {{
+  foreach inst [[[ord::get_db_block] findRegion $rn] getRegionInsts] {{
+    if {{[$inst getSourceType] ne "NONE"}} {{ lappend out [string map {{{{\\[}} {{[}} {{\\]}} {{]}}}} [$inst getName]] $rn }}
+  }}
+}}
+set out"""))
+    return dict(zip(v[::2], v[1::2]))
+
+
+def join_regions(s, moves: dict) -> int:
+    """Each cell of ``moves`` {cell: region} made a member of its region, for the next legalization to place there."""
+    return int(s.value(f"""
+set moves [dict create {' '.join(f'{q(k)} {q(v)}' for k, v in moves.items())}]
+set block [ord::get_db_block]; set n 0
+foreach inst [$block getInsts] {{
+  set name [string map {{{{\\[}} {{[}} {{\\]}} {{]}}}} [$inst getName]]
+  if {{![dict exists $moves $name]}} continue
+  set r [$block findRegion [dict get $moves $name]]
+  $r addInst $inst; [lindex [$r getGroups] 0] addInst $inst; incr n
+}}
+set n"""))
+
+
+def enforce_fences_round(s, rnd: int, names, supplied=(), keep_out=()) -> list[str]:
     """One round of keeping fences exclusive: [adopted, moved]. ``supplied``: the names that are power domains,
-    which take in cells the tools added but none of the netlist's own."""
+    which take in cells the tools added but none of the netlist's own, nor those of ``keep_out``."""
     return s.value(f"""
 set round {rnd}
-set adopted 0; set moved 0; set supplied {qlist(supplied)}
+set adopted 0; set moved 0; set supplied {qlist(supplied)}; set keep_out {qlist(keep_out)}
 set block [ord::get_db_block]
 set core [$block getCoreArea]
 foreach rn {qlist(names)} {{
@@ -52,7 +79,8 @@ foreach rn {qlist(names)} {{
         set net [$it getNet]; if {{$net eq "NULL"}} continue
         foreach ld [$net getITerms] {{ if {{[[$ld getInst] getRegion] eq $r}} {{ set serves 1 }} }}
       }}
-      if {{$serves && [lsearch -exact $supplied $rn] >= 0 && [$inst getSourceType] eq "NONE"}} {{ set serves 0 }}
+      if {{$serves && [lsearch -exact $supplied $rn] >= 0 && ([$inst getSourceType] eq "NONE"
+          || [lsearch -exact $keep_out [string map {{{{\\[}} {{[}} {{\\]}} {{]}}}} [$inst getName]]] >= 0)}} {{ set serves 0 }}
       if {{$serves}} {{
         $r addInst $inst; if {{$grp ne ""}} {{ $grp addInst $inst }}; incr adopted; continue
       }}

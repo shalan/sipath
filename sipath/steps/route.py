@@ -5,12 +5,11 @@ from __future__ import annotations
 import re
 
 from .. import analog
-from ..power_domains import region_names
 from ..scheduler import LayoutRejected
 from ..tools.openroad import heatmap as heatmaps
 from ..tools.openroad.ops import place as place_ops, route as route_ops
 from .common import _check_unrouted, _drt_numbers, _global_route, _timing_gate, antenna_loop, antenna_release, check_antennas, check_placement, insert_fillers, min_area_repair, ppa_summary, reconnect_supplies, reports, run_rcx
-from .structure import datapath_check, enforce_fences, exclusive_regions, fence_violations, reabut_all
+from .structure import datapath_check, exclusive_regions, fence_violations, keep_regions, reabut_all
 
 
 def route_digital(ctx):
@@ -45,7 +44,7 @@ def route_digital(ctx):
         ctx.outputs["reabut_grt"] = reabut_all(ctx)
         place_ops.detailed_placement(s)
         fences = exclusive_regions(d)
-        ctx.outputs["fence_evicted_grt"] = enforce_fences(s, fences, supplied=region_names(d))
+        ctx.outputs["fence_evicted_grt"] = keep_regions(ctx, fences)
         check_placement(ctx)
         bad = fence_violations(s, fences)
         if bad:

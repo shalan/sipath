@@ -69,6 +69,7 @@ pdn: {straps: [{layer: met4, width: 1.6, pitch: 54.28, offset: 27.14}], rings: f
 datapaths: [{name: add, kind: slices, cells: [[u.ra_0, u.fa_0], [u.ra_1, u.fa_1]], origin: [30, 30]}]
 groups: [{name: io, prefix: u_out., kind: fence, box: [10, 10, 60, 40]}]
 power_domains: []                   # more than one supply for cells, macros and pads (docs/power-domains.md)
+direct_crossings: []                # signals between them approved without a level shifter or isolation cell
 keepouts: [[0, 0, 100, 100]]        # boxes the macro placer avoids
 macro_channel: 20                   # also macro_pin_clearance, analog_guard
 dont_use: ["*_16"]                  # extra cell patterns; allow_excluded waives PDK exclusions

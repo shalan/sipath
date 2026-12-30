@@ -35,6 +35,7 @@ YAML or JSON; relative paths are relative to the file. Keys not listed are error
 | `signoff_sdc` | path |  | independent signoff constraints for the signoff / timing STA (independent STA compares evaluated port clocks with sdc's); unset: sdc |
 | `constraint_coverage` | object |  | what the SDC must cover at every stage (#738); unset: recorded, never fatal |
 | `power_domains` | list[object] |  | supplies, returns, voltages and what each supplies (#739); unset: one domain, VDD and VSS |
+| `direct_crossings` | list[object] |  | signals between two power domains approved without a level shifter or an isolation cell (#740) |
 | `floorplan_def` | path |  | macro mode: die, rows and pins (else die or core_utilization, pins placed by the flow) |
 | `die` | box |  | die area (um); die mode, or macro mode without floorplan_def |
 | `core_margins` | object |  | Independent die insets (um), replaces core_margin |
@@ -113,6 +114,17 @@ YAML or JSON; relative paths are relative to the file. Keys not listed are error
 | `macros` | list[str] |  | hard macros by instance name, * and ? only; every macro needs one domain |
 | `pads` | list[str] |  | pads by instance name, * and ? only; every pad needs one domain |
 | `pins` | dict |  | further supply pins of its standard cells: pin regex -> net of a declared domain |
+| `signals` | list[str] |  | ports, and macro or pad pins (u_adc/D[*]), at this domain's level, * and ? only; a port no domain names is at the level of the domain on VDD/VSS, a pin where its library says |
+
+### direct_crossings
+
+| key | type | required | description |
+|---|---|---|---|
+| `from` | str | yes | the driver's domain |
+| `to` | str | yes | the receiver's domain |
+| `without` | list[str] | yes | what the crossing does without: level_shifter, isolation |
+| `nets` | list[str] |  | only these nets, * and ? only; unset: every net from one to the other |
+| `reason` | str | yes | why it is safe, for the reader of the report |
 
 ### core_margins
 

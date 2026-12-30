@@ -37,10 +37,11 @@ import re
 import shutil
 import subprocess
 
-from . import power_domains
+from . import crossings, power_domains
 from .lef import lef_macro
 from .tools import yosys
 from .tools.yosys import filename as ys_path
+from .tools.openroad.tcl import described
 from .tools.openroad.tclquote import q
 from .tools.run import run_tool
 from .tools.run import runner as _runner
@@ -1839,6 +1840,7 @@ def synth(ctx):
     if intent := power_domains.resolve(d, pdk):
         cells = power_domains.check_members(intent, [i.name for i in read_verilog(out, d.top).instances])
         power_domains.write_record(ctx, intent, "synth", cells=cells)
+        crossings.before_layout(ctx, "synth", out, described(ctx.pdk, d))
     if getattr(ctx.design, "pin_placement", None):
         ctx.design.check_pin_names(out, ctx.pdk)
     if win.timing:
