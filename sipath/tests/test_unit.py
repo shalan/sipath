@@ -10747,6 +10747,62 @@ class HierarchicalTimingViews(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "literal object name"):
             self.sta.prepare(dict(self.plan, top="top[0]"), self.corner, self.root)
 
+    @unittest.skipUnless(shutil.which("tclsh"), "needs tclsh")
+    def test_generated_tcl_rejects_lookalikes_missing_pins_and_ambiguous_nets(self):
+        import subprocess
+        from bench.qualify_hier_sta import indexed_fixture
+        plan = indexed_fixture(self.root, self.plan)
+        corner = plan["corners"]["slow_max"]
+        # Run the generated Tcl unchanged. Stub only the STA commands, so we can
+        # return a single wrong object or an impossible net collection on demand.
+        stub = """
+foreach cmd {read_liberty get_lib_cells read_verilog link_design read_sdc report_units
+             get_cells read_spef report_parasitic_annotation report_checks} {
+    proc $cmd args {}
+}
+lassign $argv driver nets
+proc get_full_name {obj} {return $obj}
+proc get_ports {args} {return [lindex $args end]}
+proc get_pins {args} {
+    set pin [lindex $args end]
+    if {$pin eq {d[3]/X}} {return $::driver}
+    if {$pin eq {u[3]/b[7]/X}} {return {}}
+    return $pin
+}
+proc get_nets {args} {return $::nets}
+"""
+        tcl = self.root / "check.tcl"
+        pin, net, through = "d[3]/X", "count[3]", "u[3]/b[3]/X"
+        missing = "u[3]/b[7]/X"
+        for actual, nets, via, error in (
+                (pin, net, through, None),
+                ("d3/X", net, through, f"missing or ambiguous timing object: {pin}"),
+                (pin, "", through, f"expected one net at {pin}"),
+                (pin, "count[3] count[4]", through, f"expected one net at {pin}"),
+                (pin, net, missing, f"missing or ambiguous timing object: {missing}")):
+            with self.subTest(actual=actual, nets=nets, via=via):
+                corner["path"]["through"] = [via]
+                script, _, _ = self.sta.prepare(plan, corner, self.root)
+                tcl.write_text(stub + script)
+                run = subprocess.run(["tclsh", str(tcl), actual, nets], text=True, capture_output=True, timeout=10)
+                if error:
+                    self.assertNotEqual(run.returncode, 0, run.stdout)
+                    self.assertIn(error, run.stderr)
+                    self.assertNotIn("SIPATH_DONE", run.stdout)
+                else:
+                    self.assertEqual(run.returncode, 0, run.stderr)
+                    self.assertIn(f"SIPATH_PIN {pin} {net}", run.stdout)
+                    self.assertIn("SIPATH_DONE", run.stdout)
+
+    def test_duplicate_annotation_rows_despite_correct_unique_count(self):
+        # The declared count matches the set of names even after adding the duplicate.
+        full = "Found 1 unannotated drivers.\n d[3]/X\n"
+        partial = "Found 1 partially unannotated drivers.\n u[3]/b/X\n  load/A\n"
+        self.assertEqual(self.sta._missing(full + partial), {"d[3]/X", "u[3]/b/X"})
+        for report in (full + " d[3]/X\n" + partial, full + partial + " u\\[3\\]/b/X\n"):
+            with self.subTest(report=report), self.assertRaisesRegex(ValueError, "incomplete driver list"):
+                self.sta._missing(report)
+
     def test_escaped_report_bits_preserve_partial_and_lost_coverage(self):
         trace = r""" time 1ns
 SIPATH_CELL u[3] block

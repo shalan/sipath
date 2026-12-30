@@ -19,6 +19,7 @@ The fixture has two instances of the same module in series. It uses two distinct
 | Liberty | The two cells have timing arcs at their external pins. Only `p` is monitored. |
 | Indexed paths | `indexed.json` selects `a[3]` through `u[3]/b[3]/X` to `y[3]`. Both corners retain `count[3]` and add the two child nets `u[3]/m[3]` and `u[4]/m[3]`. |
 | Wrong bit or port | Binding `d[3]/X` to `count[4]` fails. A missing port (`a[7]`) and an entire bus (`a`) fail the boundary path check. |
+| Missing through pin | `bad-through.json` requests `u[3]/b[7]/X` at both corners. Each log must identify that pin in the lookup error. A generic missing-path error fails the regression. |
 | Missing child extraction | The affected slow corner fails. The fast corner still runs. |
 | Lost parent annotation | After two intact child reads, deliberately replace the parent annotation with an incomplete connection to a hierarchical port. Both child nets remain covered. The partial parent net fails even when both slacks are positive. |
 
