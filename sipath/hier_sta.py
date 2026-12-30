@@ -29,10 +29,20 @@ def load(path):
     return json.loads(Path(path).read_text(), object_pairs_hook=_unique)
 
 
-def _name(value):
-    require(isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_][\w./$-]*", value)
-            and ".." not in value, f"unsupported literal object name {value!r}")
+def _name(value, *, indexed=True):
+    """Only decimal bit selects are literal. Never accept ranges or patterns."""
+    require(isinstance(value, str) and re.match(r"[A-Za-z0-9_]", value) and ".." not in value
+            and (indexed or "[" not in value)
+            and all(re.fullmatch(r"[\w.$-](?:[\w.$-]|\[[0-9]+\])*", part) for part in value.split("/")),
+            f"unsupported literal object name {value!r}")
     return value
+
+
+def _lookup(kind, name):
+    # Tcl braces prevent substitution. OpenSTA selectors can still expand
+    # a bus base or interpret a name as a pattern.
+    word = q(_name(name))
+    return f"[sipath_one [get_{kind} -quiet {word}] {word}]"
 
 
 def _spef(path, top):
@@ -83,8 +93,12 @@ def _missing(text):
     require(matches, "missing or malformed annotation summary")
     result = set()
     for count, body in ((1, 2), (3, 4)):
-        pins = set(re.findall(r"^ (\S+)$", matches[body], re.M))
-        require(len(pins) == int(matches[count]) and not pins.intersection(result), "incomplete driver list")
+        rows = re.findall(r"^ (\S+)$", matches[body], re.M)
+        # Annotation reports escape brackets in Verilog instance names.
+        # get_full_name reports the literal spelling, e.g. u[3]/d[0]/X.
+        pins = {re.sub(r"\\\[([0-9]+)\\\]", r"[\1]", p) for p in rows}
+        require(len(rows) == len(pins) == int(matches[count]) and not pins.intersection(result),
+                "incomplete driver list")
         require(all(re.fullmatch(r" +\S+.*", line) for line in matches[body].splitlines()), "unexpected annotation row")
         result.update(pins)
     return result
@@ -127,10 +141,10 @@ def analyze(log, reads, drivers, instances):
 def prepare(plan, corner, root):
     """Build one isolated STA job. Bind each master exactly once and expand its views per instance."""
     files, units, drivers, reads = {}, {}, {}, []
-    top = _name(plan["top"])
+    top = _name(plan["top"], indexed=False)
     instances = plan["instances"]
     require(isinstance(instances, dict) and instances, "no instances")
-    masters = {_name(k): _name(v["master"]) for k, v in instances.items()}
+    masters = {_name(k): _name(v["master"], indexed=False) for k, v in instances.items()}
     for name, row in instances.items():
         require(row["orient"] in ("R0", "R90", "R180", "R270", "MX", "MY", "MXR90", "MYR90")
                 and isinstance(row["location"], list) and len(row["location"]) == 2
@@ -192,9 +206,14 @@ def prepare(plan, corner, root):
             spef = layer(inst, inst + "/", views[master], master)
             commands.append(f"read_spef -path {q(inst)} {q(spef)}")
     require(len(set(drivers.values())) == len(drivers), "duplicate monitored net")
+    code += ["proc sipath_one {objects expected} {",
+             "  if {[llength $objects] != 1 || [get_full_name [lindex $objects 0]] ne $expected} {",
+             '    error "missing or ambiguous timing object: $expected"', "  }",
+             "  return [lindex $objects 0]", "}"]
     for pin in drivers:
-        code += [f"set pin [get_pins -quiet {q(pin)}]",
+        code += [f"set pin {_lookup('pins', pin)}",
                  "set net [get_nets -quiet -of_objects $pin]",
+                 'if {[llength $net] != 1} {error "expected one net at [get_full_name $pin]"}',
                  'puts "SIPATH_PIN [get_full_name $pin] [get_full_name $net]"']
     for index, cmd in enumerate([""] + commands):
         code += [cmd, f"puts {{SIPATH_BEGIN {index}}}", "report_parasitic_annotation -report_unannotated",
@@ -203,9 +222,9 @@ def prepare(plan, corner, root):
     require(isinstance(path["through"], list) and path["through"], "missing boundary pin")
     pins = [_name(pin) for pin in path["through"]]
     require(all(any(p.startswith(i + "/") for i in instances) for p in pins), "path misses macro instance")
-    through = " ".join(f"-through [get_pins {q(p)}]" for p in pins)
-    code += [f"report_checks -from [get_ports {q(_name(path['from']))}] {through} "
-             f"-to [get_ports {q(_name(path['to']))}] -path_delay min_max -digits 6",
+    through = " ".join(f"-through {_lookup('pins', p)}" for p in pins)
+    code += [f"report_checks -from {_lookup('ports', path['from'])} {through} "
+             f"-to {_lookup('ports', path['to'])} -path_delay min_max -digits 6",
              "puts SIPATH_DONE", "exit"]
     evidence = {"files": files, "units": units, "views": selected, "path": path}
     return "\n".join(code) + "\n", evidence, (reads, drivers, masters)

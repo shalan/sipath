@@ -106,6 +106,37 @@ set_output_delay -clock virtual 0.5 [get_ports y]
     return plan
 
 
+def indexed_fixture(root, original):
+    """Parallel lanes with adjacent bits and a scalar lookalike."""
+    plan = deepcopy(original)
+    plan.update(netlist="indexed.v", drivers={"d[3]/X": "count[3]"})
+    plan["instances"] = dict(zip(("u[3]", "u[4]"), plan["instances"].values()))
+    (root / "indexed.v").write_text(r"""module top(input [4:3] a, input a3, output [4:3] y, output y3);
+ wire [4:3] count;
+ sky130_fd_sc_hd__buf_1 \d[3] (.A(a[3]), .X(count[3]));
+ sky130_fd_sc_hd__buf_1 \d[4] (.A(a[4]), .X(count[4]));
+ sky130_fd_sc_hd__buf_1 d3 (.A(a3), .X(y3));
+ block \u[3] (.a(count[3]), .y(y[3]));
+ block \u[4] (.a(count[4]), .y(y[4]));
+endmodule
+""")
+    (root / "lane.v").write_text(r"""module block(input a, output y);
+ wire [3:3] m;
+ sky130_fd_sc_hd__buf_1 \b[3] (.A(a), .X(m[3]));
+ sky130_fd_sc_hd__buf_1 sink (.A(m[3]), .X(y));
+endmodule
+""")
+    for name, corner in plan["corners"].items():
+        r = 20 if name == "slow_max" else 8
+        corner["path"] = {"from": "a[3]", "through": ["u[3]/b[3]/X"], "to": "y[3]"}
+        corner["spef"] = f"{name}.indexed.spef"
+        view = corner["views"]["block"]
+        view.update(netlist="lane.v", spef=f"{name}.lane.spef", drivers={"b[3]/X": "m[3]"})
+        (root / corner["spef"]).write_text(spef("top", "d[3]:X", "u[3]/b[3]:A", "count[3]", r))
+        (root / view["spef"]).write_text(spef("block", "b[3]:X", "sink:A", "m[3]", r))
+    return plan
+
+
 def lose_parent(root, plan, name, corner):
     # Fault injection only. Both child reads stay intact. Replace the parent extraction with
     # an incomplete one, so a previously covered leaf becomes partially annotated.
@@ -150,6 +181,29 @@ def main():
     if not result["pass"]:
         print("Liberty control failed")
         return 1
+    indexed = indexed_fixture(root, plan)
+    (root / "indexed.json").write_text(json.dumps(indexed, indent=2) + "\n")
+    result = qualify(root / "indexed.json", root / "indexed")
+    for name, row in result["corners"].items():
+        if not row["pass"] or row["reads"][-1]["after"] != ["count[3]", "u[3]/m[3]", "u[4]/m[3]"]:
+            print(f"{name}: indexed coverage failed", row["failures"])
+            return 1
+    invalid = deepcopy(indexed)
+    invalid["corners"]["slow_max"]["path"]["from"] = "a[7]"
+    invalid["corners"]["fast_min"]["path"]["from"] = "a"
+    (root / "bad-ports.json").write_text(json.dumps(invalid, indent=2) + "\n")
+    rejected = qualify(root / "bad-ports.json", root / "bad-ports")
+    for name, row in rejected["corners"].items():
+        port = invalid["corners"][name]["path"]["from"]
+        if row["pass"] or f"missing or ambiguous timing object: {port}" not in Path(row["log"]).read_text():
+            print(f"{name}: failed to reject missing or ambiguous port {port}")
+            return 1
+    indexed["drivers"]["d[3]/X"] = "count[4]"
+    (root / "wrong-bit.json").write_text(json.dumps(indexed, indent=2) + "\n")
+    wrong = qualify(root / "wrong-bit.json", root / "wrong-bit")
+    if any("driver-to-net bindings differ" not in row["failures"] for row in wrong["corners"].values()):
+        print("failed to detect wrong monitored bit")
+        return 1
     plan["corners"]["slow_max"]["views"]["block"]["spef"] = "missing.spef"
     (root / "missing.json").write_text(json.dumps(plan, indent=2) + "\n")
     missing = qualify(root / "missing.json", root / "missing")
@@ -157,7 +211,8 @@ def main():
     if missing["pass"] or not missing["corners"]["fast_min"]["pass"] or "missing.spef" not in str(slow["failures"]):
         print("wrong behavior with missing child data")
         return 1
-    print("both view modes passed at both corners, lost parent coverage and missing child data rejected")
+    print("both view modes and indexed paths passed at both corners, "
+          "wrong bit, missing or ambiguous ports, lost coverage and missing data rejected")
     return 0
 
 
