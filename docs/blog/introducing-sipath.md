@@ -570,9 +570,10 @@ and the [parameter reference](../reference.md) cover the rest.
   or voltage-aware check.
 - **Caravel.** Only experimental wrapper checks. OpenFrame is the
   supported harness.
-- **Simulation.** The base flow has no general-purpose gate-level simulation
-  step. [SiFT](#can-the-tester-reach-the-logic) replays manufacturing test
-  patterns on the routed netlist.
+- **Simulation.** The optional [gate replay](../gate-replay.md) runs a functional
+  testbench or a limited set of SDF module path delays. Icarus cannot check
+  SDF timing violations on this path. [SiFT](#can-the-tester-reach-the-logic)
+  replays manufacturing test patterns on the routed netlist.
 - **Releases.** SiPath is at 0.1.0 with no tagged release yet. Install it
   from a clone. The [release notes](../../CHANGELOG.md) list changes by
   commit.

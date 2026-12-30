@@ -9,6 +9,7 @@ and ``structure`` helpers. Every name stays importable from ``sipath.steps``."""
 from __future__ import annotations
 
 from .. import params, registry
+from ..gls import gls
 from ..synth import synth  # tool step: Yosys, no OpenROAD process
 from .common import (  # noqa: F401
     _drt_numbers,
@@ -86,6 +87,7 @@ from .finish import (  # noqa: F401
 
 STEPS = registry.STEPS  # the registry's table: plugins add to the same dict
 STEPS.update({
+    "gls": gls,
     "synth": synth, "floorplan": floorplan, "macros": macros, "physical": physical, "place": place, "cts": cts,
     "route_analog": route_analog, "route_digital": route_digital, "route_repair": route_repair, "fill": fill, "extract": extract, "views": views, "integrate": integrate, "ppa": ppa,
     "precheck": precheck,
@@ -108,6 +110,7 @@ def _signoff_needs(checks):
 
 # what each built-in step needs from its parent chain and what it adds (sipath.scheduler.CAPABILITIES)
 CAPS = {
+    "gls": (("netlist",), ()),
     "synth": ((), ("netlist",)),
     "floorplan": (("netlist",), ("floorplan",)),
     "macros": (("floorplan",), ("macros_placed",)),

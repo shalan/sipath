@@ -244,6 +244,21 @@ STEP_PARAMS: dict[str, list[Param]] = {
               min=0.01, max=1.0),
     ],
     "physical": [],
+    "gls": [
+        Param("testbench", "str", None, "SystemVerilog testbench relative to the implementation SDC"),
+        Param("models", "list[str]", [], "ordered cell and macro HDL models relative to that SDC"),
+        Param("stimulus", "list[str]", [], "data files staged by basename in the simulation directory"),
+        Param("sim_top", "str", "tb", "simulation top module"),
+        Param("dut", "str", "dut", "direct instance name of the delivered design in sim_top"),
+        Param("seed", "int", 1, "testbench +SIPATH_SEED value", min=0, max=2147483647),
+        Param("waveform", "bool", True, "retain DUT VCD (always enabled for SDF)"),
+        Param("timeout_s", "int", 300, "time limit for each simulator process", min=1),
+        Param("sdf", "str", None, "optional delay-only SDF for the selected signoff netlist"),
+        Param("corner", "str", None, "named corner of the supplied SDF"),
+        Param("delay", "str", "typ", "delay triplet selection", choices=("min", "typ", "max")),
+        Param("netlist_sha256", "str", None, "expected SHA-256 of the netlist used to generate SDF"),
+        Param("sdf_sha256", "str", None, "expected SHA-256 of the selected SDF"),
+    ],
     "place": [
         Param("density", "float", 0.55, "global placement target density", min=0.05, max=1.0),
         Param("blockages", "list[dict]", None, "partial placement blockages: [{box: [x0, y0, x1, y1] (um), "

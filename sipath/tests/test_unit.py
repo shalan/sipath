@@ -1226,6 +1226,94 @@ class DocExamples(unittest.TestCase):
             self.assertTrue(os.path.exists(os.path.join(root, path)), path)
 
 
+class GateSimulation(unittest.TestCase):
+    def setUp(self):
+        from pathlib import Path
+        from sipath import gls, params
+        from sipath.tools.openroad.session import NativeRunner
+        from sipath.fingerprint import file_hash
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = root = Path(tmp.name).resolve()
+        gate = str(root / "block.v")
+        self.gls = gls
+        (root / "block.v").write_text("module block(input a,output z); buf_x1 u0(a,z); endmodule\n")
+        (root / "cells.v").write_text(self.cells())
+        self.tb = root / "tb.v"
+        self.tb.write_text(self.bench())
+        self.sdf = root / "delays.sdf"
+        self.sdf.write_text('(DELAYFILE (SDFVERSION "3.0") (DESIGN "block") (TIMESCALE 1ns)\n'
+                            '(CELL (CELLTYPE "buf_x1") (INSTANCE u0)\n'
+                            '(DELAY (ABSOLUTE (IOPATH A Y (1:2:3) (1:2:3))))))\n')
+        p = {k: v.default for k, v in params.DECLARED["gls"].items()}
+        p.update(models=["cells.v"], testbench="tb.v")
+        parent = types.SimpleNamespace(id="signoff.0", operation="signoff", artifacts={gate: file_hash(gate)},
+                                       outputs={"verilog": gate}, checkpoint=gate)
+        self.ctx = types.SimpleNamespace(parent=parent, params=p, outputs={}, metrics={}, dir=str(root),
+                                         design=types.SimpleNamespace(top="block", sdc=str(root / "top.sdc")),
+                                         runner=NativeRunner("openroad"))
+
+    def cells(self):
+        return ("`timescale 1ns/1ps\nmodule buf_x1(input A, output Y);\n"
+                "buf(Y,A); specify (A => Y) = (0,0); endspecify\nendmodule\n")
+
+    def bench(self, check=""):
+        return ("`timescale 1ns/1ps\nmodule tb; reg a; wire z; block dut(a,z); integer seed;\n"
+                "initial begin if (!$value$plusargs(\"SIPATH_SEED=%d\", seed)) $fatal;\n"
+                "a=0; #5 a=1; #1 " + check + "\n#2 if(z!==1) $fatal(1,\"corrupt\");"
+                "#1 $display(\"SIPATH_GLS_PASS\"); $finish; end endmodule\n")
+
+    def test_stale_binding_and_unsupported_annotations(self):
+        from sipath.gls_sdf import validate
+        text = self.sdf.read_text()
+        for bad in (text.replace("u0", "u1"), text.replace("1ns", "1ps"),
+                    text.replace("(DELAY ", "(TIMINGCHECK) (DELAY "), text.replace("IOPATH", "INTERCONNECT"),
+                    text.replace("1:2:3", "1::3"), text.replace("ABSOLUTE", "INCREMENT")):
+            with self.assertRaises(ValueError):
+                validate(bad, "block", {"u0": "buf_x1"}, {"u0": (-9, -12)}, "typ")
+        self.ctx.params.update(sdf="delays.sdf", corner="slow")
+        self.gls.gls(self.ctx)
+        self.assertFalse(_read_json(self.ctx.outputs["gls"])["pass"])
+        (self.root / "block.v").write_text("changed")
+        with self.assertRaisesRegex(ValueError, "changed"):
+            self.gls.gate_source(self.ctx)
+
+    @unittest.skipUnless(shutil.which("iverilog") and shutil.which("vvp"), "requires Icarus")
+    def test_gate_and_known_delay(self):
+        self.gls.gls(self.ctx)
+        self.assertEqual(_read_json(self.ctx.outputs["gls"])["activity"], "functional")
+        self.tb.write_text(self.bench('if(z!==0) $fatal(1, "too early");'))
+        self.ctx.params.update(sdf="delays.sdf", corner="slow", sdf_sha256=self.gls.sha256(self.sdf),
+                               netlist_sha256=self.gls.sha256(self.root / "block.v"))
+        self.gls.gls(self.ctx)
+        row = _read_json(self.ctx.outputs["gls"])
+        self.assertTrue(row["pass"])
+        self.assertEqual(row["sdf"]["iopath_count"], 1)
+        self.assertEqual(row["waveform"]["tick"], "1ps")
+        self.assertIn("#7000\n", (self.root / self.ctx.outputs["gls_vcd"]).read_text())
+        self.tb.write_text(self.bench('if(z!==1) $display("SIPATH_GLS_TIMING_ERROR deadline");'))
+        self.gls.gls(self.ctx)
+        self.assertFalse(_read_json(self.ctx.outputs["gls"])["pass"])
+        self.assertTrue(_read_json(self.ctx.outputs["gls"])["violations"])
+
+    @unittest.skipUnless(shutil.which("iverilog") and shutil.which("vvp"), "requires Icarus")
+    def test_missing_model_fault_timeout(self):
+        self.ctx.params["models"] = []
+        self.gls.gls(self.ctx)
+        self.assertFalse(_read_json(self.ctx.outputs["gls"])["pass"])
+        self.ctx.params.update(models=["cells.v"], timeout_s=1, waveform=False)
+        self.tb.write_text(self.bench().replace("dut(a,z)", "dut(1'b0,z)"))
+        self.gls.gls(self.ctx)
+        self.assertFalse(_read_json(self.ctx.outputs["gls"])["pass"])
+        self.assertTrue(_read_json(self.ctx.outputs["gls"])["violations"])
+        self.tb.write_text(self.bench("forever #1 a=~a;"))
+        self.gls.gls(self.ctx)
+        self.assertFalse(_read_json(self.ctx.outputs["gls"])["pass"])
+        self.assertTrue(_read_json(self.ctx.outputs["gls"])["timeout"])
+        from sipath.scores import auto
+        self.assertLess(auto(self.ctx.metrics), auto({"gls_pass": True}))
+
+
 class StepsPackage(unittest.TestCase):
     """P2.3: steps split by stage, signoff checks as steps, steps by import path."""
 

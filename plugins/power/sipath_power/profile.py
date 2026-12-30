@@ -95,6 +95,7 @@ def power_profile(ctx):
               "sim_top": cfg.sim_top, "vcd_scope": cfg.vcd_scope, "period_ns": cfg.period_ns,
               "tool_versions": versions, "image_digest": cfg.image,
               "extraction": extraction, "window": info, "peak_budget_w": cfg.peak_budget_w,
+              "activity_source": manifest.get("gls") or {"mode": "functional"},
               "peak": {}, "cycles": [], "glitch": {}, "warnings": warnings}
     with (directory / "power_raw.rpt").open("w") as raw:
         average, count = measure(ctx, cfg, saif, "average", info["duration_ticks"], raw)
