@@ -13869,6 +13869,20 @@ class FullDeviceLvs(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "duplicate device"):
             lf.prepare([leaf.replace(".ends", "MXN0 a b 0 0 other\n.ends")], top="leaf", x_devices=cards)
 
+    def test_converted_device_names_are_case_insensitive_and_local(self):
+        from sipath import lvs_full as lf
+        cards = {"dantenna": "D"}
+        top = ".subckt top a b\nXa a b dantenna\nXu a b leaf\n.ends\n"
+        leaf = ".subckt leaf a b\nXa a b dantenna\nXb b a dantenna\n.ends\n"
+        # Both scopes can use Xa. Within leaf, the second device needs a distinct name.
+        text, info = lf.prepare([top, leaf], top="top", x_devices=cards)
+        self.assertFalse(info["unresolved"])
+        self.assertEqual(info["x_devices"], 3)
+        self.assertEqual(text.count("\nDXa a b dantenna"), 2)
+        self.assertIn("\nDXb b a dantenna", text)
+        with self.assertRaisesRegex(ValueError, "duplicate device name DXA at top/Xu/XA"):
+            lf.prepare([top, leaf.replace("Xb ", "XA ")], top="top", x_devices=cards)
+
     def test_physical_filler_still_requires_its_library_interface(self):
         from sipath import lvs_full as lf
         top = ".subckt top p g\nXf p g sg13g2_fill_1\n.ends\n"
