@@ -21,7 +21,7 @@ Inspect `graph.json` for the selected attempts and combined verification verdict
 
 The individual entries in `signoff/0/signoff.json` retain the original diagnostics. `verification_scope` adds the effective inputs, file fingerprints, reports, exclusions and engine outcomes. The fingerprints use SiPath's standard short SHA-256 format. The `failed` flag includes policy failures, including unapproved exclusions, even when the engine itself reported a match. A missing reference is inconclusive. Tool exceptions fail the attempt.
 
-The profile sets `approved_abstracts: []`. For a hierarchical design, supply the exact union of instance names represented by DRC abstracts or LVS black boxes. Extra approvals, duplicate names and unapproved instances fail the corresponding checks. Omitting the option preserves the previous policy. `magic_drc_input: gds` is the default. Selecting `def` requires layouts for all macro masters and excludes fill. It does not affect Magic device extraction.
+The profile sets `approved_abstracts: []`. For a hierarchical design, supply the exact union of instance names represented by DRC abstracts or LVS black boxes. Extra approvals, duplicate names and unapproved instances fail the corresponding checks. Omitting the option preserves the previous policy. `magic_drc_input: gds` is the default. Selecting `def` requires layouts for all macro masters and excludes fill. Magic builds the DEF's vias itself, so it can report markers the GDS does not have: 9 via overlaps on DP8, whose GDS is clean. Judge the layout by its GDS. The option does not affect Magic device extraction.
 
 ## Qualification boundaries
 
