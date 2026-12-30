@@ -2790,8 +2790,10 @@ class LiveOpenFrame(unittest.TestCase):
         self.assertEqual(v["checks"]["precheck:lvs"]["status"], "passed")
         magic = v["checks"]["precheck:magic_drc"]
         self.assertEqual((magic["status"], magic["required"]), ("skipped", False))
-        self.assertIn((v["verification"], v["omitted"]),
-                      [("passed", []), ("omitted", ["lvs (not among the signoff checks)"])])
+        self.assertEqual(v["verification"], "omitted")
+        self.assertIn("chip_signoff (assembly only, final chip not verified)", v["omitted"])
+        self.assertLessEqual(set(v["omitted"]), {"lvs (not among the signoff checks)",
+                                               "chip_signoff (assembly only, final chip not verified)"})
         if evidence:
             self.assertNotIn("precheck_exit", f.steps["precheck"].selected.outputs)
             _write_json(evidence, {"image": image, "pass": pc["pass"], "passed": pc["passed"],

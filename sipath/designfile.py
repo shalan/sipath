@@ -360,7 +360,13 @@ def load(path: str, generate: bool = True) -> tuple[Design, list[dict]]:
     d = design_from_dict(data, base)
     if not d.pdk:
         raise ValueError(f"{path}: no 'pdk' given")
-    return d, list(data.get("flow") or default_flow(d))
+    flow = list(data.get("flow") or default_flow(d))
+    for item in flow:
+        if isinstance(item, dict) and item.get("step") == "chip_signoff":
+            for variant in item.get("variants") or []:
+                if isinstance(variant, dict) and isinstance(variant.get("profile"), str) and variant["profile"]:
+                    variant["profile"] = _path(base, variant["profile"])
+    return d, flow
 
 
 def build(d: Design, workdir: str, runner, config=None, resume: bool = False, explore: bool = False):

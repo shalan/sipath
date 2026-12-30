@@ -73,6 +73,7 @@ from .route import (  # noqa: F401
     route_repair,
 )
 from .adapt import adapt_place
+from ..chip_signoff import chip_signoff
 from .finish import (  # noqa: F401
     check_step,
     precheck,
@@ -88,7 +89,7 @@ STEPS = registry.STEPS  # the registry's table: plugins add to the same dict
 STEPS.update({
     "synth": synth, "floorplan": floorplan, "macros": macros, "physical": physical, "place": place, "cts": cts,
     "route_analog": route_analog, "route_digital": route_digital, "route_repair": route_repair, "fill": fill, "extract": extract, "views": views, "integrate": integrate, "ppa": ppa,
-    "precheck": precheck,
+    "precheck": precheck, "chip_signoff": chip_signoff,
     "signoff": signoff,
 })
 
@@ -96,7 +97,7 @@ STEPS.update({name: check_step(name) for name in params.CHECK_STEPS})  # `- step
 
 
 # A flow can give any operation any display name. Mark the implementation.
-for _name in ("signoff", "views", "precheck", "ppa", "integrate", *params.CHECK_STEPS):
+for _name in ("signoff", "views", "precheck", "ppa", "integrate", "chip_signoff", *params.CHECK_STEPS):
     STEPS[_name].layout_read_only = True
 
 
@@ -122,6 +123,7 @@ CAPS = {
     "signoff": (_signoff_needs(params.SIGNOFF_CHECKS), ("signoff", "powered_netlist")),
     "views": (("signoff", "gds", "parasitics"), ("views",)),
     "integrate": (("gds",), ("chip_gds",)),
+    "chip_signoff": (("chip_gds",), ()),
     "precheck": (("gds", "powered_netlist"), ()),
     "ppa": (("placed",), ()),
 }

@@ -528,6 +528,24 @@ def _modifies(a: dict) -> bool:
     return a.get("kind") != "tool" and step not in NON_MODIFYING | set(CHECK_STEPS)
 
 
+def waiver_expired(outputs):
+    """Expired exceptions invalidate both offline review and cached release checks."""
+    from datetime import date, datetime, timezone
+    value = (outputs or {}).get("waiver_expiry")
+    if value is None or "chip_signoff" not in outputs:
+        return False
+    try:
+        return date.fromisoformat(value) < datetime.now(timezone.utc).date()
+    except (ValueError, TypeError):
+        return True
+
+
+def release_unsettled(outputs):
+    """The release checks without a verdict: evidence was missing or unusable, and may be there on the next try."""
+    checks = (outputs or {}).get("checks") if "chip_signoff" in (outputs or {}) else None
+    return sorted(n for n, c in (checks or {}).items() if isinstance(c, dict) and c.get("status") == "inconclusive")
+
+
 def verify(g: dict, *, require_digests=False) -> dict:
     """Recheck recorded artifacts on the result chain. Reports also flag legacy gaps."""
     from .fingerprint import file_hash
@@ -708,6 +726,21 @@ def _verify_chain(chain, execution, notes, step_checks=None):
         while key in checks:  # keep any identically named plugin result
             key = "ancestry: " + key
         checks[key] = dict(status="inconclusive", required=True, attempt=child, detail=detail)
+    # A wrapper verification is not a verdict on the most recent assembly.
+    assembly = next((a for a in reversed(chain) if (a.get("outputs") or {}).get("chip_gds")), None)
+    if assembly:
+        release = next((a for a in reversed(chain) if (a.get("operation") or a["step"]) == "chip_signoff"
+                        and a.get("parent") == assembly["id"]), None)
+        if not release:
+            omitted.append("chip_signoff (assembly only, final chip not verified)")
+        else:
+            result = release.get("outputs") or {}
+            required = {"release_" + n for n in ("xor", "drc", "density", "antenna", "lvs", "timing", "erc")}
+            recorded = result.get("checks") or {}
+            if (not result.get("chip_signoff") or result.get("assembly") != assembly["id"]
+                    or waiver_expired(result) or not required.issubset(recorded)):
+                checks["chip release evidence"] = dict(status="inconclusive", required=True, attempt=release["id"],
+                                                       detail="expired waiver or incomplete release checks")
     statuses = [(c["status"], c["required"]) for c in checks.values()]
     if not checks:
         verification = "completed"

@@ -505,16 +505,17 @@ def drc(ctx, gds: str, owners: dict | None = None, top: str | None = None) -> di
             "groups": [{"options": n, "count": p["count"]} for n, p in zip(names, parts)]}
 
 
-def density(ctx, gds: str) -> dict:
+def density(ctx, gds: str, *, top: str | None = None) -> dict:
     """The PDK's metal density deck (signoff.density_deck) on the GDS: its
     markers fail the check for a top-level layout (die, harness wrapper,
     is_core); for an embedded macro they are reported only (the rule is the
     chip's). The per-layer densities it logs are reported, with each layer's
     limits and areas where they are known (density_layers)."""
     so = _cfg(ctx)
+    top = top or ctx.design.top
     rpt = ctx.path("density.lyrdb")
     log = run_tool(ctx, ["klayout", "-b", "-r", so["density_deck"], "-rd", f"input={gds}",
-                         "-rd", f"top_cell={ctx.design.top}", "-rd", f"topcell={ctx.design.top}",
+                         "-rd", f"top_cell={top}", "-rd", f"topcell={top}",
                          "-rd", f"report={rpt}"], ctx.path("density.log"))
     if not os.path.isfile(rpt):
         raise SignoffError(f"density check wrote no report at {rpt}")
@@ -526,7 +527,7 @@ def density(ctx, gds: str) -> dict:
     dens.update({m.group(1): round(float(m.group(2)) / 100, 4)
                  for m in re.finditer(r"(\w+)\s+Density % =\s*(-?[\d.]+)%", text)})
     total, layers = density_layers(text, so.get("density_limits"))
-    return {**parse_lyrdb(rpt, None, ctx.design.top), "report": rpt, "metal_density": dens,
+    return {**parse_lyrdb(rpt, None, top), "report": rpt, "metal_density": dens,
             **({"total_area_um2": total} if total else {}), "layers": layers}
 
 

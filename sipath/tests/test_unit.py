@@ -6,6 +6,9 @@ from .common import *  # noqa: F401,F403  (helpers, fixtures and the modules the
 from .common import _big_def, _check_limits, _check_outputs, _lib, _pins, _read_json, _rmtree, _workdir, _write_json  # noqa: F401
 
 
+from .test_chip_signoff import ChipSignoff  # noqa: F401
+
+
 class QualificationIsolation(unittest.TestCase):
     def test_candidate_owns_lint_even_if_host_has_verilator(self):
         from sipath import synth

@@ -2,6 +2,10 @@
 
 Part of the [SiPath documentation](README.md).
 
+For a design inside a frame, wrapper signoff and assembly alone leave
+[final-chip verification](chip-signoff.md) omitted. Run `chip_signoff`
+after `integrate` with independent evidence for the complete assembly.
+
 The `signoff` step (`sipath/signoff.py`) checks the final database. Each
 check can also run as a step of its own. The deck names and nine timing
 corners below describe SKY130A. [IHP SG13G2](pdks-and-runtimes.md#pdks)

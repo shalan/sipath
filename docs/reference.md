@@ -351,6 +351,12 @@ YAML or JSON; relative paths are relative to the file. Keys not listed are error
 
 Set per attempt in `variants` (design file `flow:` or MCP `run_step`), or as defaults in a design file's or PDK description's `step_defaults: {step: {param: value}}`. Resolution: variant, then design, then PDK, then the default below.
 
+### chip_signoff
+
+| parameter | type | default | allowed | description |
+|---|---|---|---|---|
+| `profile` | str | – |  | assembled-chip evidence profile (relative to design YAML, absolute in Python). See docs/chip-signoff.md |
+
 ### synth
 
 | parameter | type | default | allowed | description |
