@@ -1896,6 +1896,12 @@ class PdkFiles(unittest.TestCase):
 
 
 class VerificationScope(unittest.TestCase):
+    def test_plugin_only_needs_no_physical_context(self):
+        from sipath.verification_scope import record_scope
+        summary = {"checks": ["custom_grid"], "required": ["custom_grid"]}
+        self.assertEqual(record_scope(types.SimpleNamespace(pdk=None), summary, None, None, []), [])
+        self.assertNotIn("verification_scope", summary)
+
     def test_independent_engines_disagree(self):
         from sipath.verification_scope import record_scope
         ctx = types.SimpleNamespace(params={"magic_drc_input": "def", "approved_abstracts": []},

@@ -7,8 +7,11 @@ def record_scope(ctx, summary, final_def, powered, findings):
     from .fingerprint import file_hash
 
     checks = set(summary["checks"])
+    if not checks.intersection(("drc", "density", "magic_drc", "lvs", "lvs_full", "lvs_netgen", "xor")) \
+            and "timing" not in summary:
+        return []  # standalone plugin checks can run without a PDK
     scope, failures = {}, []
-    so = ctx.pdk.signoff or {}
+    so = getattr(ctx.pdk, "signoff", None) or {}
     full = summary.get("gds", {}).get("file")
     views = {"drc": sorted(summary.get("drc", {}).get("abstract_macros", [])),
              "lvs": sorted(summary.get("lvs", {}).get("blackboxed", {}))}
@@ -47,13 +50,14 @@ def record_scope(ctx, summary, final_def, powered, findings):
     use_def = ctx.params.get("magic_drc_input") == "def"
     record("magic_drc", "Magic", final_def if use_def else full, so.get("magic_rc"),
            format="def" if use_def else "gds", def_fill_excluded=use_def, style="drc(full)")
-    lvs = summary.get("lvs", {})
-    record("lvs", "KLayout", lvs.get("gds"), so.get("lvs_deck") or so.get("lvs_full_deck"),
-           format="gds", reference=lvs.get("cdl"), blackboxes=lvs.get("blackboxed", {}),
-           reference_sources=list(so.get("cell_cdl", [])) + (list(so.get("io_cdl", [])) if ctx.design.pads else [])
-           + [m.cdl for m in ctx.design.macros if m.cdl and m.inst not in views["lvs"]],
-           label_policy="deck", flatten_policy="deck",
-           mode="standard_cell" if so.get("lvs_deck") else "full_device")
+    if "lvs" in checks:
+        lvs = summary.get("lvs", {})
+        record("lvs", "KLayout", lvs.get("gds"), so.get("lvs_deck") or so.get("lvs_full_deck"),
+               format="gds", reference=lvs.get("cdl"), blackboxes=lvs.get("blackboxed", {}),
+               reference_sources=list(so.get("cell_cdl", [])) + (list(so.get("io_cdl", [])) if ctx.design.pads else [])
+               + [m.cdl for m in ctx.design.macros if m.cdl and m.inst not in views["lvs"]],
+               label_policy="deck", flatten_policy="deck",
+               mode="standard_cell" if so.get("lvs_deck") else "full_device")
     record("lvs_full", "KLayout", full, so.get("lvs_full_deck"), format="gds",
            label_policy="deck", flatten_policy="deck", mode="full_device", reference=summary.get("lvs_full", {}).get("schematic"))
     record("lvs_netgen", "Magic + Netgen", full, so.get("netgen_setup"), format="gds",
