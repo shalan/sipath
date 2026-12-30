@@ -486,8 +486,6 @@ class ClassicVersionThree(unittest.TestCase):
             t.out.unlink()
 
     def test_file_defines_survive_relocation(self):
-        import shutil
-        import subprocess
         from types import SimpleNamespace
         from sipath import synth
         from sipath.tools import yosys
@@ -530,12 +528,110 @@ endmodule
         self.assertIn('-DRAW=.sipath-data-', commands[0])
         self.assertIn('-DN=3 -DFLAG -DTAG="top"', commands[0])
         self.assertEqual(len(list(work.glob(".sipath-data-*"))), 1)
+        rom.write_text("a5\n35\n")
+        self.check_rom_bits(work, commands)
+
+    def check_rom_bits(self, work, commands):
+        import shutil
+        import subprocess
         if shutil.which("yosys"):
-            rom.write_text("a5\n35\n")
             (work/"check.ys").write_text("\n".join(commands + ["proc", "memory", "opt", "write_json out.json"]))
             subprocess.run(["yosys", "-q", "-s", "check.ys"], cwd=work, check=True)
             bits = json.loads((work/"out.json").read_text())["modules"]["d"]["ports"]["q"]["bits"]
             self.assertEqual(bits, list("10100101"))
+
+    def test_directory_defines_survive_relocation(self):
+        from types import SimpleNamespace
+        from sipath import fingerprint, synth
+        from sipath.tools import yosys
+        t = self.t
+        (t.src/"rom/bank").mkdir(parents=True)
+        (t.src/"rom/bank/boot.hex").write_text("5a\n35\n")
+        (t.src/"d.v").write_text("""module d(input clk, output reg [7:0] q);
+reg [7:0] mem[0:1];
+initial $readmemh({`ROOT, "/bank/boot.hex"}, mem);
+always @(posedge clk) q <= mem[0];
+endmodule
+""")
+        r = t.inspect(VERILOG_DEFINES=['ROOT="{DESIGN_DIR}/rom"', 'RAW={DESIGN_DIR}/rom',
+                                        'PREFIX="{DESIGN_DIR}/rom/"'])
+        self.assertEqual(r["errors"], [])
+        self.assertEqual(r["design"]["rtl_defines"], {
+            "ROOT": {"directory": "input/rom", "quoted": True},
+            "RAW": {"directory": "input/rom", "quoted": False},
+            "PREFIX": {"directory": "input/rom/", "quoted": True}})
+        self.assertEqual(t.cli("--strict", "--output", t.out), 0)
+        self.assertNotIn(str(t.src), t.out.read_text())
+        moved = t.root/"another checkout"
+        moved.mkdir()
+        t.src.rename(moved/"input")
+        t.out.rename(moved/t.out.name)
+        d, _ = designfile.load(str(moved/t.out.name))
+        root = moved/"input/rom"
+        boot = root/"bank/boot.hex"
+        self.assertEqual(d.rtl_defines, {"ROOT": f'"{root}"', "RAW": str(root), "PREFIX": f'"{root}/"'})
+        self.assertEqual(d.rtl_data_dirs, [str(root)])
+        self.assertEqual((d.rtl_data, d.rtl_includes), ([], []))
+        self.assertEqual(d.input_files().count(str(boot)), 1)
+        work = t.root/"work"
+        work.mkdir()
+        yosys._prepare_inputs(SimpleNamespace(design=d, dir=str(work)))
+        link, = work.glob(".sipath-data-*")
+        self.assertTrue(link.samefile(root))
+        commands = synth._read_rtl(d, True)
+        self.assertIn(f'-DROOT="{link.name}" -DRAW={link.name} -DPREFIX="{link.name}/"', commands[0])
+        pdk = SimpleNamespace(files=lambda: [])
+        before = fingerprint.inputs(d, pdk)
+        self.assertIn(d.rtl[0], before["unverified_rtl"])
+        self.assertIn(str(boot), before["files"])
+        (moved/"unrelated.txt").touch()
+        self.assertEqual(fingerprint.inputs(d, pdk)["digest"], before["digest"])
+        boot.write_text("a5\n35\n")
+        after = fingerprint.inputs(d, pdk)
+        self.assertNotEqual(after["digest"], before["digest"])
+        extra = root/"bank/other.hex"
+        extra.touch()
+        self.assertNotEqual(fingerprint.inputs(d, pdk)["digest"], after["digest"])
+        extra.unlink()
+        self.assertEqual(fingerprint.inputs(d, pdk)["digest"], after["digest"])
+        self.check_rom_bits(work, commands)
+
+    def test_directory_define_guards(self):
+        from sipath import schema
+        t = self.t
+        root = t.src/"rom"
+        root.mkdir()
+        for spec in ({"directory": "rom"}, {"directory": 2, "quoted": True},
+                     {"directory": "/rom", "quoted": False}, {"directory": "", "quoted": True},
+                     {"directory": "rom", "quoted": True, "file": "d.v"}):
+            with self.subTest(spec=spec), self.assertRaisesRegex(ValueError, "rtl_defines.ROOT"):
+                schema.validate({"rtl_defines": {"ROOT": spec}}, required=False)
+        (t.root/"outside").mkdir()
+        for name in ("../outside", "rom/..", "d.v/"):
+            with self.subTest(name=name):
+                self.assertTrue(t.inspect(VERILOG_DEFINES=["ROOT={DESIGN_DIR}/" + name])["errors"])
+        result = t.inspect(VERILOG_DEFINES=["ROOT={DESIGN_DIR}/rom"])
+        self.assertIn("cannot contain", str(Importer(t.path, root/"design.yaml").run()["errors"]))
+        # A separate export directory needs a relative path back to the project.
+        t.out = t.root/"export/design.yaml"
+        t.out.parent.mkdir()
+        self.assertEqual(t.cli("--strict", "--output", t.out), 0)
+        self.assertIn("../input/rom", t.out.read_text())
+        self.assertEqual(designfile.load(str(t.out))[0].rtl_data_dirs, [str(root)])
+        d = designfile.design_from_dict(result["design"], str(t.root))
+        with self.assertRaisesRegex(ValueError, "cannot contain"):
+            designfile.build(d, str(root/"runs"), None)
+        self.assertFalse((root/"runs").exists())
+        (root/"cycle").symlink_to(root, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "symlink"):
+            d.input_files()
+        (root/"cycle").unlink()
+        root.rmdir()
+        with self.assertRaisesRegex(ValueError, "RTL data directory"):
+            d.input_files()
+        root.touch()
+        with self.assertRaisesRegex(ValueError, "RTL data directory"):
+            designfile.design_from_dict(result["design"], str(t.root))
 
     def test_file_define_guards(self):
         from sipath import schema

@@ -11,6 +11,34 @@ from __future__ import annotations
 import os
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
+
+
+def check_data_directory(path, *outside):
+    """Require a dedicated input tree, separate from project and run roots."""
+    root = Path(path)
+    if root.is_symlink() or not root.is_dir():
+        raise ValueError(f"expected an existing, non-symlink RTL data directory: {root}")
+    for other in outside:
+        if Path(other).resolve().is_relative_to(root.resolve()):
+            raise ValueError(f"RTL data directory {root} cannot contain {other}")
+
+
+def rtl_directory_files(path):
+    """Re-scan on every fingerprint, including file additions and removals."""
+    check_data_directory(path)
+    pending, files = [Path(path)], []
+    while pending:
+        for entry in pending.pop().iterdir():
+            if entry.is_symlink():
+                raise ValueError(f"symlink in RTL data directory: {entry}")
+            if entry.is_dir():
+                pending.append(entry)
+            elif entry.is_file():
+                files.append(str(entry))
+            else:
+                raise ValueError(f"expected regular file in RTL data directory: {entry}")
+    return sorted(files)
 
 
 def digital_name(name):
@@ -378,6 +406,7 @@ class Design:
     generator_inputs: list[str] = field(default_factory=list)
     generator_tool: dict = field(default_factory=dict)  # resolved tool identity used in this run
     rtl_data: list = field(default_factory=list)  # memory initialization and other RTL data files
+    rtl_data_dirs: list[str] = field(default_factory=list, kw_only=True)  # resolved directory defines
 
     core_margins: dict | None = field(default=None, kw_only=True)
     core_area: tuple | None = field(default=None, kw_only=True)
@@ -561,6 +590,8 @@ class Design:
     def input_files(self) -> list[str]:
         files = [self.sdc, *self.extra_lefs, *self.extra_libs, *self.rtl, *self.rtl_verilog, *self.rtl_blackboxes,
                  *self.generator_inputs, *self.rtl_data]
+        for root in self.rtl_data_dirs:
+            files.extend(rtl_directory_files(root))
         if self.layout:
             files.append(self.layout)
         if self.signoff_sdc:
