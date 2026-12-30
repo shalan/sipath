@@ -13576,6 +13576,48 @@ class FullDeviceLvs(unittest.TestCase):
             _, info = lf.prepare([text], top="cell", device_prefix="sky130_fd_pr__")
             self.assertEqual(info["unresolved"], [], device)
 
+    def test_x_device_cards_are_exact_and_pdk_specific(self):
+        from sipath import lvs_full as lf
+        cards = {"sg13_lv_nmos": "M", "dantenna": "D"}
+        top = ".subckt top a b\nXu a b leaf\n.ends\n.end\n"
+        leaf = (".subckt leaf a b\n  xN0 a b 0 0 SG13_LV_NMOS\n+ w=740n l=130n ng=1\n"
+                "XD1 0 a dantenna l=780n w=780n\n.ends\n")
+        text, info = lf.prepare([top], top="top", x_devices=cards, libs=[leaf])
+        self.assertFalse(info["unresolved"])
+        self.assertEqual(info["x_devices"], 2)
+        self.assertIn("  MxN0 a b 0 0 SG13_LV_NMOS w=740n l=130n ng=1", text)
+        self.assertIn("DXD1 0 a dantenna l=780n w=780n", text)
+        self.assertIn("Xu a b leaf", text)
+        self.assertEqual(lf.prepare([text], top="top", x_devices=cards)[0], text)
+        marked = leaf.replace("dantenna", "/ dantenna params:")
+        self.assertEqual(lf.prepare([top], top="top", x_devices=cards, libs=[marked])[0], text)
+        with self.assertRaisesRegex(ValueError, "duplicate device name"):
+            lf.prepare([leaf.replace("XD1", "DXD1 0 a dantenna\nXD1")], top="leaf", x_devices=cards)
+        for device, names, reason in ((leaf, {}, "missing"),
+                                      (leaf.replace("NMOS", "NMOS_extra"), cards, "missing"),
+                                      (leaf.replace("a b 0 0", "a b 0"), cards, "port count differs")):
+            _, info = lf.prepare([top], top="top", x_devices=names, libs=[device])
+            self.assertEqual(info["unresolved"][0]["problem"], reason)
+            self.assertIn("top/Xu/xN0", {r["instance"] for r in info["unresolved"]})
+        with self.assertRaisesRegex(ValueError, "duplicate device"):
+            lf.prepare([leaf.replace(".ends", "MXN0 a b 0 0 other\n.ends")], top="leaf", x_devices=cards)
+
+    def test_x_device_does_not_shadow_a_real_subcircuit(self):
+        from sipath import lvs_full as lf
+        top = ".subckt top a b\nXgate a b dantenna\n.ends\n"
+        cards = {"dantenna": "D"}
+        sub = ".subckt dantenna a b\nR0 a b 42\n.ends\n"
+        for texts, libs in (([top, sub], []), ([top], [sub])):
+            text, info = lf.prepare(texts, top="top", x_devices=cards, libs=libs)
+            self.assertEqual(info["x_devices"], 0)
+            self.assertIn("\nXgate a b dantenna", text)
+            self.assertIn("R0 a b 42", text)
+        for body, reason in (("", "empty"), ("Xloop a b top", "recursive")):
+            _, info = lf.prepare([top, sub.replace("R0 a b 42", body)], top="top", x_devices=cards)
+            self.assertEqual(info["unresolved"][0]["problem"], reason)
+        _, info = lf.prepare([top], top="dantenna", x_devices=cards)
+        self.assertEqual(info["unresolved"][0]["problem"], "missing")
+
     def test_full_deck_dimensions_preserve_changed_device(self):
         from sipath import lvs_full as lf
         buf = (".subckt buf a b\nX0 b a 0 0 sky130_fd_pr__nfet_01v8 w=650000u l=150000u\n"

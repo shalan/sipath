@@ -18,6 +18,25 @@ declaration must keep its pin order. Use expanded SPICE subcircuits with
 beforehand. The public tests use a reduced hierarchy. An intact vendor
 schematic is still required to qualify the ADC.
 
+## IHP SG13G2 device SPICE
+
+The SG13G2 standard-cell SPICE library uses X calls for transistors and
+antenna diodes. Both the standalone command and the full-device signoff
+step use the PDK's `signoff.lvs_full_x_devices` map to convert these calls
+to native MOS (`M`, four terminals) or diode (`D`, two terminals) cards
+for KLayout. The conversion preserves pin order, models and parameters.
+The report counts converted calls in `x_devices`.
+
+The map matches complete model names, ignoring case. An explicit
+`.subckt` in the reference or a `--lib` file takes precedence. Unknown
+models and incorrect terminal counts still fail reference checks.
+Existing CDL device cards need no conversion.
+
+With the locked IHP PDK and live tools available, run
+`python3 -m unittest sipath.tests.test_live.LiveIhpDeviceSpice` to compare
+the inverter and antenna cell against their layouts and check that a
+changed transistor width and a rewired diode both cause mismatches.
+
 ## DP8
 
 Run the public design with `lvs_full` as its last step in place of

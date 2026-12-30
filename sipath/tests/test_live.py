@@ -2015,6 +2015,38 @@ class LiveIhp(unittest.TestCase):
 
 @LIVE
 @unittest.skipUnless(IHP, "no IHP-Open-PDK ihp-sg13g2 tree ($PDK_ROOT or ~/.ciel)")
+class LiveIhpDeviceSpice(unittest.TestCase):
+    def test_x_devices_against_layout(self):
+        import contextlib
+        import io
+        from pathlib import Path
+        from sipath import lvs_full as lf
+        wd = Path(_workdir("ihp_spice"))
+        if not KEEP:
+            self.addCleanup(_rmtree, str(wd))
+        so = load_pdk("ihp-sg13g2", RUNNER).signoff
+        source = Path(so["lvs_full_cell_spice"][0]).read_text()
+        for top, old, new in (("sg13g2_inv_1", "w=740.00n", "w=1.48u"),
+                              ("sg13g2_antennanp", "XD0 A VDD", "XD0 VSS VDD")):
+            cell = next(m[0] for m in lf.SUBCKT.finditer(source) if m[1] == top)
+            self.assertIn(old, cell)
+            for label, text, expected in (("good", cell, "match"), ("bad", cell.replace(old, new), "mismatch")):
+                with self.subTest(top=top, case=label):
+                    name = top + "-" + label
+                    path = wd / (name + ".spice")
+                    path.write_text(text)
+                    stream = io.StringIO()
+                    with contextlib.redirect_stdout(stream):
+                        rc = lf.main([so["cell_gds"][0], top, str(path), "--pdk", "ihp-sg13g2",
+                                      "--out", str(wd / name)])
+                    result = json.loads(stream.getvalue())
+                    self.assertEqual(result["status"], expected, result)
+                    self.assertEqual(result["x_devices"], 2)
+                    self.assertEqual(rc, int(label == "bad"))
+
+
+@LIVE
+@unittest.skipUnless(IHP, "no IHP-Open-PDK ihp-sg13g2 tree ($PDK_ROOT or ~/.ciel)")
 class LiveIhpSignoff(unittest.TestCase):
     """gcd8 from RTL on IHP-Open-PDK through signoff, judged by the PDK's own decks: its KLayout DRC
     (main table), its density deck (an embedded macro: reported), its full-device KLayout LVS against the

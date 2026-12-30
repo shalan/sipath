@@ -82,9 +82,9 @@ def combine_parallel(body: str, *, suffix: str = "", si_input: bool = False) -> 
     return "\n".join(out), merged
 
 
-def _calls(body):
-    """Instance, called master, actual port count. Ignore trailing SPICE parameters."""
-    for line in body.splitlines():
+def _calls(lines):
+    """Line, instance, called master, actual port count. Ignore trailing SPICE parameters."""
+    for index, line in enumerate(lines):
         tokens = re.split(r"\s+(?:\$|;|//)", line.strip(), maxsplit=1)[0].split()
         if not tokens or tokens[0][:1].lower() != "x":
             continue
@@ -93,7 +93,7 @@ def _calls(body):
             end -= 1
         if end < 2:
             raise ValueError(f"missing master for {tokens[0]}")
-        yield tokens[0], tokens[end - 1], end - 2 - ("/" in tokens[:end])
+        yield index, tokens[0], tokens[end - 1], end - 2 - ("/" in tokens[:end])
 
 
 def _ports(definition):
@@ -102,7 +102,7 @@ def _ports(definition):
             if "=" in p or p.casefold() == "params:"), len(pins))]]
 
 
-def _resolve(text, libraries, top, prefix, empty_cells):
+def _resolve(text, libraries, top, prefix, empty_cells, x_devices):
     """Resolve reachable definitions only, including transitive --lib dependencies."""
     def empty(m):
         return not any(s.strip() and not s.lstrip().startswith(("*", ".")) for s in m[2].splitlines())
@@ -120,6 +120,14 @@ def _resolve(text, libraries, top, prefix, empty_cells):
                 libs[key] = m
             elif not empty(m) and m[0].strip() != libs[key][0].strip():
                 ambiguous.add(key)
+    # The native deck may require a device card instead of an X instance.
+    # Never substitute an actual definition or hide an empty library view.
+    cards = {name.casefold(): card for name, card in (x_devices or {}).items()
+             if name.casefold() not in defs and name.casefold() not in libs}
+    terminals = {"M": 4, "D": 2}
+    if not set(cards.values()) <= terminals.keys():
+        raise ValueError("lvs_full_x_devices expects MOS (M) or diode (D) cards")
+    converted = 0
     allowed = {name.casefold() for name in empty_cells}
     added, replacements, problems, seen = [], [], [], set()
     # A typed PDK device written as X is a primitive, not a missing hierarchical view.
@@ -154,19 +162,42 @@ def _resolve(text, libraries, top, prefix, empty_cells):
         if key in seen:
             continue
         seen.add(key)
+        lines = body[0].splitlines(keepends=True)
+        changed = False
+        names = {n.casefold() for n in re.findall(r"^[ \t]*([MD]\S+)", body[2], re.M | re.I)} if cards else set()
+        for index, instance, master, pins in _calls(lines):
+            card = cards.get(master.casefold())
+            child = path + "/" + instance
+            if not card:
+                stack.append((master, child, pins, ancestors + (key,)))
+                continue
+            if pins != terminals[card]:
+                if len(problems) < 32:
+                    problems.append({"instance": child, "master": master, "problem": "port count differs"})
+                continue
+            # Prefix the whole instance name. Preserve nodes, parameters and units.
+            native = (card + instance).casefold()
+            if native in names:
+                raise ValueError(f"duplicate device name {card + instance} at {child}")
+            names.add(native)
+            line = lines[index].replace(instance, card + instance, 1)
+            # The CDL master separator and SPICE parameter marker belong to X calls.
+            line = re.sub(rf"(?<=\s)/\s+(?={re.escape(master)}(?:\s|$))", "", line, count=1)
+            lines[index] = re.sub(r"(?i)(?<=\s)params:(?:[ \t]+|(?=\n|$))", "", line, count=1)
+            changed = True
+            converted += 1
         if use_lib:
             added.append(body[1])
+        if use_lib or changed:
             start, stop = defined.span() if defined else (len(text), len(text))
-            replacements.append((start, stop, body[0]))
-        for instance, master, pins in _calls(body[2]):
-            stack.append((master, path + "/" + instance, pins, ancestors + (key,)))
+            replacements.append((start, stop, "".join(lines)))
     for start, stop, block in sorted(replacements, reverse=True):
         if start == stop:
             end = re.search(r"(?im)^[ \t]*\.end[ \t]*$", text)
             if end:
                 start = stop = end.start()
         text = text[:start] + "\n" + block.rstrip() + "\n" + text[stop:]
-    return text, {"from_libs": added, "unresolved": problems, "reachable": len(seen),
+    return text, {"from_libs": added, "unresolved": problems, "reachable": len(seen), "x_devices": converted,
                   "empty_physical_cells": sorted(seen & allowed)}
 
 
@@ -181,20 +212,21 @@ def incomplete(info):
 
 def prepare(texts: list[str], aliases: dict | None = None, device_prefix: str = "",
             libs: list[str] | None = None, combine: bool = True, *, top: str | None = None,
-            empty_cells=(), suffix: str = "", si_input: bool = False) -> tuple[str, dict]:
+            empty_cells=(), suffix: str = "", si_input: bool = False, x_devices=None) -> tuple[str, dict]:
     """One schematic from ``texts``: aliases applied, bare MOS models prefixed,
     empty subcircuits replaced by the ``libs`` definitions of the same name
     (only those the schematic uses), parallel MOS merged (``combine``, as the
-    deck merges them in the layout's netlist). Returns (text, info)."""
+    deck merges them in the layout's netlist). The PDK may specify exact
+    X model names and their native device cards in x_devices. Returns (text, info)."""
     text = "\n".join(_joined(t) for t in texts)
     info = {"aliased": 0, "prefixed": 0, "from_libs": []}
     if top:
-        text, details = _resolve(text, libs or [], top, device_prefix, empty_cells)
+        text, details = _resolve(text, libs or [], top, device_prefix, empty_cells, x_devices)
         info.update(details)
     elif libs:
         # Existing normalization-only callers do not select a top.
         for match in list(SUBCKT.finditer(text)):
-            text, details = _resolve(text, libs, match[1], device_prefix, empty_cells)
+            text, details = _resolve(text, libs, match[1], device_prefix, empty_cells, x_devices)
             info["from_libs"].extend(details["from_libs"])
     for a, b in (aliases or {}).items():
         text, n = re.subn(rf"(?<![\w]){re.escape(a)}(?![\w])", b, text)
@@ -305,7 +337,7 @@ def main(argv) -> int:
     libs = [Path(f).read_text(errors="replace") for f in opts.get("--lib", [])]
     text, info = prepare(texts, so.get("lvs_full_aliases"), so.get("device_prefix", ""), libs, top=top,
                          empty_cells=so.get("lvs_empty_physical_cells", ()), suffix=so.get("lvs_mos_suffix", ""),
-                         si_input=bool(opts.get("--si-input")))
+                         si_input=bool(opts.get("--si-input")), x_devices=so.get("lvs_full_x_devices"))
     problem = incomplete(info)
     if problem:
         print(json.dumps(problem, indent=1))
