@@ -39,3 +39,32 @@ Run `python3 -m unittest sipath.tests.test_unit.GateSimulation` with Icarus inst
 With the power plugin installed, keep the normal power configuration and select the replay explicitly.
 
 Use `- step: power_activity` with `variants: [{from_gls: true}]` immediately after `gls`, followed by `- step: power_profile`. Set `extensions.power.vcd_scope` to the actual DUT path, such as `tb.dut`. Use the same simulation top, testbench and SDF corner. The plugin verifies the selected evidence before copying the waveform. It preserves the measured trace interval and the exact analysis window. Delayed switching comes from simulated transitions. The power and glitch energy remain estimates. A normal power run continues to use its own functional simulation and never picks a delayed VCD from the cache.
+
+### Full-cycle GCD8 example
+
+Install the [power plugin and its Docker image](../plugins/power/README.md#run-the-examples)
+and generate `plugins/power/examples/power-image.id` as described there.
+Insert this block before writing the YAML in the example above. Use a fresh
+run directory for the extended flow.
+
+```python
+d["plugins"] = ["sipath_power"]
+d["extensions"] = {"power": {
+    "testbench": "gcd8_gls.sv", "sim_top": "tb", "vcd_scope": "tb.dut",
+    "clock": "clk", "corner": "tt_nom", "cycle_origin": "time_zero",
+    "image_file": str(pathlib.Path("plugins/power/examples/power-image.id").resolve()),
+    "modes": ["average"], "allow_partial": False,
+}}
+d["flow"].extend([
+    {"step": "power_activity", "variants": [{"from_gls": True}]},
+    {"step": "power_profile"},
+])
+```
+
+This bench stops on a falling edge. Starting the window on the first
+rising edge would leave a partial cycle at the end. With seed 1 the
+functional replay from time zero spans 14 complete 10 ns cycles. On the
+locked ARM64 run, `power_result.json` reported `functional` as the source,
+721 of 721 mapped pins annotated and 311.07 µW estimated average power.
+That estimate applies to this stimulus and corner. No SDF was applied to
+the GCD8 example.
