@@ -81,7 +81,10 @@ only AES changed the order of the recipes.
 Would repair settle it? At 70% density, after setup repair and legalization,
 SiPath reached −1.261 ns using 93,198 µm² of cell area. AREA 3 reached
 −1.388 ns using 132,590 µm². Both still missed setup and both had slew
-and fanout violations. Given [those results](../benchmarks.md#from-mapping-to-repair),
+and fanout violations. The order after repair also depends on the
+floorplan. Over [five of them](../../bench/synth/repair.md), SiPath had
+more slack on two and AREA 3 on three, while SiPath used about 30% less
+cell area on all five. Given [those results](../benchmarks.md#from-mapping-to-repair),
 we would keep the smaller netlist and check whether its area advantage
 survives routing and electrical repair.
 
@@ -178,10 +181,11 @@ it left out. See [the run's verdict](../signoff.md#the-runs-verdict).
 ## Three flows under one judge
 
 The [routed benchmark](../benchmarks.md#three-flows-one-judge) used a
-separate set of runs and tool versions. Each flow started from the same
-RTL, SDC, utilization and routing limits for a given workload. The SDC
-included the PDK's reference slew and fanout limits. We re-extracted
-every routed database and ran the same layout checks on each one.
+separate set of runs and tool versions. Each flow ran with its default
+settings from the same RTL, SDC, utilization and routing limits for a given
+workload. The SDC included the PDK's reference slew and fanout limits. We
+re-extracted every routed database and ran the same layout checks on each
+one.
 
 | Workload | Flow | Common judge | Worst setup | Slew violations | Cell area | Wall time |
 |---|---|---|---:|---:|---:|---:|

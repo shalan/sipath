@@ -410,12 +410,13 @@ Only AES changed recipe order across the [140 placements](../bench/results/synth
 With a 452 µm square core, AREA 3 led SiPath by 44 ps at 70% density.
 At 80%, SiPath led by 133 ps. Neither met 3.6 ns.
 
-The [separate post-repair checks](https://github.com/shalan/sipath/blob/e5a411f98a9a4bafab03eed58467400fe4c11b0d/bench/synth/repair.md)
-also found that the AES lead changed with the floorplan. On the reference
-floorplan, SiPath used about 30% less cell area than AREA 3 but still had
-24 slew and 6 fanout violations, versus 11 and 3 for AREA 3. These counts
-come from a separate electrical check. The repair table measures slack
-and area without certifying electrical closure.
+The [separate post-repair checks](../bench/synth/repair.md) also found
+that the AES lead changed with the floorplan. SiPath had more slack on two
+of the five and AREA 3 on three. On the reference floorplan, SiPath used
+about 30% less cell area than AREA 3 but still had 24 slew and 6 fanout
+violations, versus 11 and 3 for AREA 3. These counts come from a separate
+electrical check. The repair table measures slack and area without
+certifying electrical closure.
 
 ### Reproduce the comparison
 
@@ -427,16 +428,15 @@ python bench/synthesis_matrix.py runs/matrix
 python bench/synthesis_floorplans.py runs/matrix runs/floorplans --jobs 4
 ```
 
-For the independent repair measurement, use the
-[repair study revision](https://github.com/shalan/sipath/tree/e5a411f98a9a4bafab03eed58467400fe4c11b0d)
-from [#713](https://github.com/shalan/sipath/pull/713) and a fresh directory.
+For the independent [repair measurement](../bench/synth/repair.md), use a
+fresh directory.
 
 ```bash
 python bench/synthesis_matrix.py runs/repaired --repair
 ```
 
 Compare [the original measurements](../bench/results/synthesis-3.1.json)
-with [the repair records](https://github.com/shalan/sipath/blob/e5a411f98a9a4bafab03eed58467400fe4c11b0d/bench/results/synthesis-repair-3.1.json)
+with [the repair records](../bench/results/synthesis-repair-3.1.json)
 by design, recipe and netlist hash. These are single pre-CTS observations
 with ideal clocks. They cover no hold repair, routing, extraction,
 equivalence proof or signoff. The [routed comparison](#three-flows-one-judge)
