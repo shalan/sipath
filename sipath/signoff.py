@@ -811,6 +811,9 @@ def lvs_prepare(ctx, gds: str) -> dict:
     with open(top_cdl) as fh:
         text, info = reference_cdl(fh.read(), texts, {**so.get("tie_shorts", {}), **abstract_shorts}, supplies(ctx),
                                    so.get("device_prefix", ""))
+    if so.get("compact_empty_fill") and getattr(d, "harness", None) == "openframe":
+        from .lvs_fill import compact
+        text, info["empty_fill_calls_removed"] = compact(text, so["compact_empty_fill"])
     cdl = ctx.path(f"{d.top}.cdl")
     with open(cdl, "w") as fh:
         fh.write(text)

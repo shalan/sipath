@@ -394,6 +394,20 @@ class Netlist(unittest.TestCase):
             self.assertEqual(sum(d[f"prod[{i}]"] << i for i in range(8)), x * y)
 
 
+class EmptyFillCdl(unittest.TestCase):
+    def test_keep_physical_or_unrecognized_content(self):
+        from sipath.lvs_fill import compact
+        cell = "sky130_fd_sc_hd__fill_2"
+        definition = f".SUBCKT {cell} VGND VNB VPB VPWR\n* no devices\n.ENDS {cell}\n"
+        call = f"XFILLER_1 gnd gnd vdd vdd {cell}\n"
+        self.assertEqual(compact(definition + call + ".ENDS\n", [cell]), (definition + ".ENDS\n", 1))
+        for data in (definition.replace("* no devices", "C1 VGND VPWR 1p") + call,
+                     definition + definition + call, definition.replace("VNB", "SIGNAL") + call,
+                     definition + call.replace("gnd gnd", "gnd sub"), definition + call + "+ params",
+                     definition + call.replace("XFILLER_", "Xother"), call):
+            self.assertEqual(compact(data, [cell])[1], 0)
+
+
 class BusNetlist(unittest.TestCase):
     def test_bus_pins_written_as_concatenation_and_parsed_back(self):
         from sipath.netlist import Module
