@@ -332,6 +332,45 @@ nothing. `sipath/examples/openframe_gcd8.yaml` is a gcd on the east-edge pads;
 its own flow integrates without the seal ring and has no `precheck`: add
 those as above (its live test does).
 
+### Optional assembly views for OpenFrame
+
+For a downstream pad simulation, end the flow with
+
+```yaml
+flow:
+# ... earlier steps through signoff and precheck ...
+- step: integrate
+  variants: [{seal_ring: true, assembly_views: true}]
+```
+
+This requires passing the configured wrapper checks, extraction and the SKY130
+OpenFrame harness. The step adds a required `assembly_views` check and
+publishes `chip_assembly.json`. A plugin after integration can call
+`sipath.assembly.current(ctx)` to verify and load the manifest. It binds
+the checked chip and wrapper GDS, chipcheck report, signoff, powered and
+logical wrapper netlists, pinned frame top and IO, GPIO bus mapping,
+digital models, wrapper SDC and each corner's wrapper Liberty and SPEF.
+Each record contains an absolute local path and content digest. Keep the
+run and its dependencies together. A later edit, missing evidence or
+different integration invalidates the handoff.
+
+A passing `assembly_views` check establishes that the functional views
+are available. Read `wrapper_qualification` in the v2 manifest for the
+scope of wrapper signoff. Its `status` is `qualified` only when the pinned
+report includes passing, required results for every standard wrapper
+check. Otherwise the handoff is `functional_only` and lists
+`omitted_checks`, `informational_checks` and `failed_checks`. For example,
+a wrapper run that omitted DRC and LVS can support functional replay
+with `omitted_checks: [drc, lvs]`. A failed required check blocks publication.
+Regenerate older manifests with `integrate`.
+
+The chip netlist consists of the frame reference and the powered
+wrapper. The GDS check verifies geometry and placement. Frame connectivity
+still depends on the reference netlist. The digital POR assumes good
+supplies for 100 ns. Full-chip LVS, analog reset behavior and pad timing
+remain separate checks. Chip timing needs matching IO libraries, external
+constraints and parasitics for the entire assembly.
+
 ## 9. Hardened macros in a parent design
 
 Harden a signed-off design into views (abstract LEF, Liberty per corner, GDS,

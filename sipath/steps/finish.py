@@ -377,7 +377,8 @@ def integrate(ctx):
     f = h.spec.get("frame") or {}
     if not f.get("magic"):
         raise ValueError(f"harness {d.harness} gives no frame layout to integrate into (frame.magic)")
-    wrapper_gds = _wrapper_source(ctx.parent).outputs["gds"]
+    source = _wrapper_source(ctx.parent, powered=bool(ctx.params.get("assembly_views")))
+    wrapper_gds = source.outputs["gds"]
     work = ctx.path("frame_work")
     os.makedirs(work, exist_ok=True)
     ctx.outputs["frame_files"] = h.prepare_frame(work)
@@ -427,6 +428,9 @@ def integrate(ctx):
     if r is not None:
         ctx.outputs["chip_drc"] = r
         ctx.metrics["chip_drc"] = r["count"]
+    if ctx.params.get("assembly_views"):
+        from ..assembly import publish
+        publish(ctx, h, source)
 
 
 integrate.tool = True  # Magic and KLayout only: no OpenROAD process

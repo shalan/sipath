@@ -357,6 +357,8 @@ STEP_PARAMS: dict[str, list[Param]] = {
               "signoff.feol_fill_deck: signoff runs the deck on the streamed GDS, which has the cells' layouts"),
     ],
     "integrate": [
+        Param("assembly_views", "bool", False, "publish checked OpenFrame netlists, pad models and wrapper "
+              "corner references for post-integration verification"),
         Param("drc", "bool", False, "full-chip KLayout DRC of the assembled chip (slow; the frame's IO cells "
               "carry their own waivers)"),
         Param("drc_required", "bool", True, "gate verification on post-seal DRC markers when enabled. "
