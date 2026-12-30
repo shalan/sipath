@@ -19,9 +19,11 @@ Part of the [SiPath documentation](README.md).
   supply pads, but there is no 3.3 V cell region, level shifting or
   voltage-aware check, and 3.3 V supplies from wrapper pins are not routed.
 - PDKs: Sky130 and IHP SG13G2, each with its PDK's signoff decks; no gf180mcu
-  yet. A top-level IHP die meets the density minimums only with free area
-  around its core: gcd8 passes with a 40 µm core margin, but with 6 µm its
-  Activ (32%) and Metal2 (34.9%) fall short. No gate-level simulation.
+  yet. IHP top-level density is sensitive to core placement. For the
+  utilization-sized GCD8 control use an 8 µm margin and recheck all rules.
+  At 6 µm Activ and Metal2 both miss 35%. The
+  [IHP margin sweep](pdks-and-runtimes.md#ihp-gcd8-margin-sweep) also shows
+  failures at some larger margins. The regression covers static signoff.
 - Seven sky130 HD cells are kept out of synthesis and sizing: the KLayout LVS
   deck has pairing failures with the reduced CDL. In [per-cell tests](lvs-qualification.md)
   the PDK's finger-level SPICE topology resolves them. Routed qualification is pending.

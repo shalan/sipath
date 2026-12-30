@@ -1850,6 +1850,27 @@ class Layers(unittest.TestCase):
         self.assertEqual(self.layer("tcl"), "alias")
 
 
+class IhpMarginControls(unittest.TestCase):
+    def test_missing_geometry_missing_corner_and_changed_deck_result(self):
+        from bench.ihp_margin import check, CORNERS
+        d = {"scope": "top level", "by_rule": {"AFil.g": 1, "M2.j": 1}, "count": 2, "total_area_um2": 9805.95,
+             "layers": {"Activ": dict(area_um2=3296.89, density=0.336213, min=0.35),
+                        "Metal2": dict(area_um2=3420.69, density=0.348838, min=0.35)}}
+        t = dict(drv_clean=True, corners={k: dict(wns=0.1, whs=0.05) for k in CORNERS})
+        report = dict(density=d, timing=t, drc=dict(count=0), lvs=dict(match=True), antenna=dict(violations=0),
+                      failure_ids=["density"], feol_fill={"shapes": {"1/22": 29}})
+        report["pass"] = False
+        self.assertEqual(check(report, 6)["Activ_pct"], "33.6213")
+        with self.assertRaises(ValueError):
+            check(report, 8)
+        d["total_area_um2"] *= 100
+        with self.assertRaisesRegex(ValueError, "units"):
+            check(report, 6)
+        t["corners"].pop("ss_nom")
+        with self.assertRaisesRegex(ValueError, "corner"):
+            check(report, 6)
+
+
 class PdkFiles(unittest.TestCase):
     """PDK descriptions are data (sipath/pdks); the library code names no PDK layer or cell."""
 
