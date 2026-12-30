@@ -30,9 +30,9 @@ def _data_links(design):
     from ..fingerprint import digest
     defines = getattr(design, "rtl_defines", {}) or {}
     values = {v for v in defines.values() if isinstance(v, str)}
-    for path in getattr(design, "rtl_data", ()):
+    for path in (*getattr(design, "rtl_data", ()), *getattr(design, "rtl_data_dirs", ())):
         path = os.fspath(path)
-        if (path in values or f'"{path}"' in values) and filename(path) != path:
+        if values.intersection((path, f'"{path}"', path + "/", f'"{path}/"')) and filename(path) != path:
             yield path, ".sipath-data-" + digest(os.path.abspath(path))
 
 
@@ -41,6 +41,8 @@ def defines(design):
     for path, alias in _data_links(design):
         aliases[path] = alias
         aliases[f'"{path}"'] = f'"{alias}"'
+        aliases[path + "/"] = alias + "/"
+        aliases[f'"{path}/"'] = f'"{alias}/"'
     return " ".join(f"-D{k}" + (f"={aliases.get(str(v), v)}" if v not in ("", None) else "")
                     for k, v in design.rtl_defines.items())
 

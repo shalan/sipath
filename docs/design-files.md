@@ -313,6 +313,22 @@ adapter makes a local link when the file path needs a single argument
 without spaces. Keep the file in the same relative location when moving
 the design. Ordinary scalar defines stay literal.
 
+When RTL appends a filename, as in ``$readmemh({`ROOT, "/boot.hex"}, mem)``,
+use a directory define.
+
+```yaml
+rtl_defines:
+  ROOT: {directory: rom, quoted: true}
+```
+
+SiPath mounts the directory and fingerprints all regular files below it
+on every run. Adding, removing or editing a file changes the fingerprint.
+The Verilog include search path stays unchanged. Use a dedicated data
+directory without symlinks or special files. Keep the design YAML and run
+outputs outside it. A trailing slash in `directory: rom/` is preserved.
+SiPath still disables reuse and forking for computed filenames because
+it cannot verify which file the RTL opens.
+
 List additional inputs such as ROM images in `rtl_data: [rom/boot.hex]`.
 Paths are relative to the design file and are validated, mounted and hashed.
 This declaration does not rewrite filenames inside Verilog. SiPath also

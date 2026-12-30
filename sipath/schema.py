@@ -18,6 +18,10 @@ DEFINE_FILE = {
     "file": F("path", "file relative to the design, included in RTL data", required=True),
     "quoted": F("bool", "wrap the path in Verilog double quotes", required=True),
 }
+DEFINE_DIRECTORY = {
+    "directory": F("path", "relative directory of RTL data files, tracked recursively", required=True),
+    "quoted": DEFINE_FILE["quoted"],
+}
 
 STRAP = {
     "layer": F("str", "routing layer", required=True),
@@ -187,7 +191,7 @@ DESIGN = {
     "netlist": F("path", "flattened gate-level Verilog (or give rtl)"),
     "layout": F("path", "a routed OpenROAD database from another flow (ORFS, LibreLane): the run starts from it instead of the netlist (default flow: extract, signoff), so SiPath's checks judge that layout; netlist: its final netlist"),
     "rtl": F("list[path]", "RTL (Verilog/SystemVerilog) files; the synth step writes the netlist"),
-    "rtl_defines": F("dict", 'RTL defines map names to literals ("" for bare) or {file: relative/path, quoted: true}'),
+    "rtl_defines": F("dict", 'RTL defines map names to literals ("" for bare), {file: rom/boot.hex, quoted: true} or {directory: rom, quoted: true}'),
     "rtl_data": F("list[path]", "additional RTL inputs such as ROM initialization files (mounted and fingerprinted)"),
     "rtl_includes": F("list[path]", "RTL include directories"),
     "rtl_parameters": F("dict", "top-level parameters: name -> numeric literal (e.g. 1, 32'h2000_0000), for synthesis and lint"),
@@ -298,7 +302,8 @@ DESIGN = {
 
 # design-file key -> dataclass field, where they differ (no difference today)
 FILE_ONLY = {"description", "config", "inputs", "flow", "views", "allow_failed_signoff"}  # not Design fields (views: read into a Macro)
-INTERNAL = {"view_digests", "straps_from_pdk", "connects_from_pdk", "rtl_generator", "generator_inputs", "generator_tool"}  # resolved by the flow
+INTERNAL = {"view_digests", "straps_from_pdk", "connects_from_pdk", "rtl_generator", "generator_inputs",
+            "generator_tool", "rtl_data_dirs"}  # resolved by the flow
 
 
 def validate(data: dict, required: bool = True) -> None:
@@ -310,14 +315,15 @@ def validate(data: dict, required: bool = True) -> None:
     if isinstance(data.get("rtl_defines"), dict):
         for name, value in data["rtl_defines"].items():
             if isinstance(value, list):
-                errors.append(f"rtl_defines.{name}: expected a scalar or file definition")
+                errors.append(f"rtl_defines.{name}: expected a scalar, file or directory definition")
             if isinstance(value, dict):
                 key = f"rtl_defines.{name}"
-                check_object(key, DEFINE_FILE, value, errors)
-                path = value.get("file")
+                kind = "directory" if "directory" in value else "file"
+                check_object(key, DEFINE_DIRECTORY if kind == "directory" else DEFINE_FILE, value, errors)
+                path = value.get(kind)
                 if isinstance(path, str) and (not path or os.path.isabs(path) or
                                               any(c in path for c in '"\r\n\x00')):
-                    errors.append(f"{key}.file: expected a relative file path")
+                    errors.append(f"{key}.{kind}: expected a relative {kind} path")
     if data.get("pin_placement") is not None:
         from .design import check_pin_placement
         die = None if any(e.startswith("die:") for e in errors) else data.get("die")
@@ -409,7 +415,7 @@ def json_schema() -> dict:
                 "required": [k for k, f in spec.items() if f.required]}
     design = obj(DESIGN)
     design["properties"]["rtl_defines"]["additionalProperties"] = {
-        "oneOf": [{"type": ["string", "number", "boolean", "null"]}, obj(DEFINE_FILE)]}
+        "oneOf": [{"type": ["string", "number", "boolean", "null"]}, obj(DEFINE_FILE), obj(DEFINE_DIRECTORY)]}
     return {"$schema": "https://json-schema.org/draft/2020-12/schema", "title": "flow design file", **design}
 
 

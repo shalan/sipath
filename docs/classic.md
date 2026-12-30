@@ -170,22 +170,30 @@ Attribute access, indexing, format conversions, unknown references and
 references to unresolved file lists require manual review. The importer
 limits total expanded text to 4 MiB and each grid to 65,536 placements.
 
-A version 3 Verilog define can name an existing file in the project.
-For example, with the source and exported design in the same directory,
-`VERILOG_DEFINES: ['ROM="{DESIGN_DIR}/rom/boot.hex"']` exports as
+A version 3 Verilog define can name an existing file or a dedicated
+data directory in the project. This example defines both.
+
+```yaml
+VERILOG_DEFINES: ['ROM="{DESIGN_DIR}/rom/boot.hex"', 'ROOT="{DESIGN_DIR}/rom"']
+```
+
+Exporting to the same directory produces the following YAML.
 
 ```yaml
 rtl_defines:
   ROM: {file: rom/boot.hex, quoted: true}
+  ROOT: {directory: rom, quoted: true}
 ```
 
-The importer rebases the path relative to the output YAML and preserves
-the original quoting. An unquoted path sets `quoted: false`. Move the
+Use `ROOT` when the RTL builds a filename, as in
+``$readmemh({`ROOT, "/boot.hex"}, mem)``. The importer rebases each path
+relative to the output YAML and preserves the original quoting and any
+trailing directory slash. An unquoted path sets `quoted: false`. Move the
 data files with the design, preserving the relative layout. The
-[design loader](design-files.md#rtl-data-files) resolves each file on the
-new machine. Missing files, indirect paths, globs and embedded expressions
-need review. Ordinary literal defines, including hand-written absolute
-paths, keep their original values.
+[design loader](design-files.md#rtl-data-files) resolves the paths on the
+new machine. Missing paths, the whole project directory, indirect paths,
+globs and embedded expressions need review. Ordinary literal defines,
+including hand-written absolute paths, keep their original values.
 
 Under a macro's `instances`, a key such as `bank_{X}_{Y}` can have
 `array: {offset: [10, 10], step: [60, 80], dimensions: [2, 3]}` and

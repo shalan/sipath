@@ -21,7 +21,7 @@ YAML or JSON; relative paths are relative to the file. Keys not listed are error
 | `netlist` | path |  | flattened gate-level Verilog (or give rtl) |
 | `layout` | path |  | a routed OpenROAD database from another flow (ORFS, LibreLane): the run starts from it instead of the netlist (default flow: extract, signoff), so SiPath's checks judge that layout; netlist: its final netlist |
 | `rtl` | list[path] |  | RTL (Verilog/SystemVerilog) files; the synth step writes the netlist |
-| `rtl_defines` | dict |  | RTL defines map names to literals ("" for bare) or {file: relative/path, quoted: true} |
+| `rtl_defines` | dict |  | RTL defines map names to literals ("" for bare), {file: rom/boot.hex, quoted: true} or {directory: rom, quoted: true} |
 | `rtl_data` | list[path] |  | additional RTL inputs such as ROM initialization files (mounted and fingerprinted) |
 | `rtl_includes` | list[path] |  | RTL include directories |
 | `rtl_parameters` | dict |  | top-level parameters: name -> numeric literal (e.g. 1, 32'h2000_0000), for synthesis and lint |

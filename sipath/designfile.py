@@ -22,7 +22,7 @@ import logging
 import os
 
 from . import steps as steps_mod
-from .design import Datapath, Design, Group, Macro, Pad, PdnSpec, Strap
+from .design import Datapath, Design, Group, Macro, Pad, PdnSpec, Strap, check_data_directory
 from .padplan import PadRules
 from .pdk import load as load_pdk, read_file
 from .scheduler import BudgetExceeded, StepCancelled, StepFailed, chain_problems
@@ -152,16 +152,23 @@ def design_from_dict(data: dict, base: str) -> Design:
     kw["rtl_verilog"] = [_path(base, p) for p in data.get("rtl_verilog", [])]
     kw["rtl_blackboxes"] = [_path(base, p) for p in data.get("rtl_blackboxes", [])]
     kw["rtl_data"] = [_path(base, p) for p in data.get("rtl_data", [])]
+    kw["rtl_data_dirs"] = []
     if data.get("rtl_defines"):
         # Keep the source dictionary portable. Only the runtime Design holds
-        # absolute values. rtl_data handles mounting and fingerprinting.
+        # absolute values. A data directory never changes the include path.
         kw["rtl_defines"] = dict(data["rtl_defines"])
         for name, spec in data["rtl_defines"].items():
-            if isinstance(spec, dict):
-                path = _path(os.path.abspath(base), spec["file"])
-                if path not in kw["rtl_data"]:
-                    kw["rtl_data"].append(path)
-                kw["rtl_defines"][name] = f'"{path}"' if spec["quoted"] else path
+            if not isinstance(spec, dict):
+                continue
+            kind, inputs = ("directory", kw["rtl_data_dirs"]) if "directory" in spec else ("file", kw["rtl_data"])
+            path = _path(os.path.abspath(base), spec[kind])
+            if kind == "directory":
+                check_data_directory(path, base)
+            if path not in inputs:
+                inputs.append(path)
+            if kind == "directory" and spec[kind].endswith("/"):
+                path += "/"
+            kw["rtl_defines"][name] = f'"{path}"' if spec["quoted"] else path
     kw["rtl_includes"] = [_path(base, p) for p in data.get("rtl_includes", [])]
     kw.setdefault("netlist", None)
     kw["pads"] = [Pad(**p) for p in data.get("pads", [])]
@@ -363,6 +370,8 @@ def build(d: Design, workdir: str, runner, config=None, resume: bool = False, ex
     from .config import Config
     from .scheduler import Flow
     from .tools.openroad.session import OpenRoadSession
+    for root in d.rtl_data_dirs:
+        check_data_directory(root, workdir)
     cfg = config or Config.load()
     pdk = load_pdk(d.pdk, runner)
     if explore and pdk.corners:
@@ -376,7 +385,7 @@ def build(d: Design, workdir: str, runner, config=None, resume: bool = False, ex
     from . import blackbox
     models = blackbox.generate(d, pdk, os.path.join(os.path.abspath(workdir), "models"))  # opt-in only
     os.makedirs(workdir, exist_ok=True)  # a runner mounts only what exists: a new runs/x/y would be left out
-    runner.mount(workdir, *d.input_files(), *d.rtl_includes, *pdk.trees(), *pdk.files())
+    runner.mount(workdir, *d.rtl_data_dirs, *d.input_files(), *d.rtl_includes, *pdk.trees(), *pdk.files())
     prov = runner.provenance() if hasattr(runner, "provenance") else {}
     prov = dict(prov, sipath=sipath_identity())  # recorded; not part of the input fingerprint
     if notes := d.floorplan_notes():
@@ -882,6 +891,8 @@ def plan(path_or_design, workdir: str | None = None, config=None, flow_steps=Non
     else:
         d, spec = load(path_or_design)
         fcfg = file_config(path_or_design)
+    for root in d.rtl_data_dirs:  # as build() does
+        check_data_directory(root, *([workdir] if workdir else []))
     cfg = config or Config.load(**fcfg)
     pdk = None
     try:

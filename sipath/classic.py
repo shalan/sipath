@@ -20,6 +20,7 @@ import sys
 import yaml
 
 from . import classic_v3, params, schema
+from .design import check_data_directory, rtl_directory_files
 from .synth import clock_period_ps
 
 ALIASES = {"FP_PDN_MULTILAYER": "PDN_MULTILAYER", "ROUTING_CORES": "DRT_THREADS",
@@ -299,28 +300,35 @@ class Importer:
             raise ValueError("expected exactly one input file")
         return paths[0] if single else paths
 
-    def file_define(self, raw, literal):
-        """Recognize a whole project-file token. Never rebase ordinary define text."""
+    def path_define(self, raw, literal):
+        """Recognize a whole project path. Never rebase ordinary define text."""
         token = "{DESIGN_DIR}"
         if token not in raw:
             if "{" in raw and str(self.base) + "/" in literal:
-                raise ValueError("use a direct {DESIGN_DIR}/file reference for a project define")
+                raise ValueError("use a direct {DESIGN_DIR}/path reference for a project define")
             return literal
         value = raw.partition("=")[2]
         quoted = value.startswith('"') and value.endswith('"')
         if quoted:
             value, literal = value[1:-1], literal[1:-1]
         if raw.count(token) != 1 or not value.startswith(token + "/"):
-            raise ValueError("expected a complete {DESIGN_DIR}/file define, optionally double quoted")
+            raise ValueError("expected a complete {DESIGN_DIR}/path define, optionally double quoted")
         root = str(self.base) + "/"
         tail = literal.removeprefix(root)
         if (not literal.startswith(root) or not tail or tail.startswith("/") or
                 any(c in tail for c in ('"', "'", "$", "*", "?", "\\", "\n", "\r", "\x00"))):
-            raise ValueError("review ambiguous project file define")
+            raise ValueError("review ambiguous project path define")
         path = self.base / tail
-        if not path.is_file():
-            raise ValueError(f"define input missing or not a file: {tail}")
-        return {"file": os.path.relpath(path, self.dest), "quoted": quoted}
+        relative = os.path.relpath(path, self.dest)
+        if path.is_dir():
+            if ".." in Path(tail).parts or not path.resolve().is_relative_to(self.base.resolve()):
+                raise ValueError(f"expected a data directory inside the project: {tail}")
+            check_data_directory(path, self.base, self.dest)
+            rtl_directory_files(path)  # what the first run would refuse: a symlink or a special file
+            return {"directory": relative + ("/" if tail.endswith("/") else ""), "quoted": quoted}
+        if not path.is_file() or tail.endswith("/"):
+            raise ValueError(f"expected an existing file or data directory for define: {tail}")
+        return {"file": relative, "quoted": quoted}
 
     def macros(self, definitions):
         if not isinstance(definitions, dict):
@@ -392,7 +400,7 @@ class Importer:
                 if field == "rtl_parameters" and not re.fullmatch(r"(?:\d+'[bdhoBDHO][a-fA-F0-9_]+|[+-]?\d+)", literal):
                     raise ValueError("non-numeric parameter")
                 if key == "VERILOG_DEFINES" and self.v3:
-                    literal = self.file_define(self.raw[self.keys[key]][index], literal)
+                    literal = self.path_define(self.raw[self.keys[key]][index], literal)
                 pairs[name] = literal
             d[field] = pairs
             return field
