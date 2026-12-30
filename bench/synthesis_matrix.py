@@ -61,6 +61,24 @@ set_wire_rc -clock -layer met3
 estimate_parasitics -placement
 measure PLACED
 """
+# Append only after the second observation. The original judge and its
+# digest remain identical for the default two-stage experiment.
+REPAIR = """
+# The same resizing and buffering exclusions apply to every producer.
+foreach pattern $::env(MATRIX_DONT_USE) {
+    foreach cell [get_lib_cells -quiet */$pattern] { set_dont_use $cell }
+}
+foreach cell [get_lib_cells */*] {
+    if {[[ord::get_db] findMaster [get_name $cell]] eq "NULL"} { set_dont_use $cell }
+}
+repair_design
+estimate_parasitics -placement
+repair_timing -setup -repair_tns 100
+detailed_placement
+check_placement -verbose
+estimate_parasitics -placement
+measure REPAIRED
+"""
 
 
 def workload(name, out):
@@ -149,12 +167,51 @@ def comparison_table(rows):
     return "\n".join(lines)
 
 
+def repair_table(rows):
+    """Show the cost as well as the timing effect of repair."""
+    lines = ["| Design | Recipe | Setup (ns) | TNS (ns) | Cells | Cell area (µm²) |",
+             "|---|---|---:|---:|---:|---:|"]
+    for row in rows:
+        label = f"| {row['design']} | {row['recipe']} |"
+        if row["status"] != "measured":
+            lines.append(f"{label} failed | — | — | — |")
+            continue
+        values = [f"{row['placed'][k]:{fmt}} → {row['repaired'][k]:{fmt}}" for k, fmt in
+                  (("setup_slack_ns", "+.3f"), ("tns_ns", ".2f"), ("cells", ",d"), ("area_um2", ",.0f"))]
+        lines.append(f"{label} " + " | ".join(values) + " |")
+    return "\n".join(lines)
+
+
+def judge(row, folder, env, period, repair):
+    """Record completed stages in order, including on a later OpenROAD failure."""
+    (folder/"judge.tcl").write_text(JUDGE + (REPAIR if repair else ""))
+    failure = None
+    try:
+        run([str(Path(sys.executable).parent/"openroad"), "-no_init", "-no_splash", "-threads", "2",
+             "-exit", "judge.tcl"], folder, "judge", env)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+        failure = exc
+    log = (folder/"judge.log").read_text(errors="replace")
+    try:
+        row.update(measurement(log, period))
+        row["placed"] = measurement(log, period, "PLACED")
+        if repair:
+            row["repaired"] = measurement(log, period, "REPAIRED")
+    except ValueError:
+        if failure is None:
+            raise
+    if failure is not None:
+        raise failure
+
+
 def main():
     from sipath.toolchain import lock, pdk_release
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
     parser.add_argument("--designs", nargs="+", choices=DESIGNS, default=DESIGNS)
     parser.add_argument("--recipes", nargs="+", choices=RECIPES, default=list(RECIPES))
+    parser.add_argument("--repair", action="store_true",
+                        help="also measure after electrical repair, setup repair and legalization")
     args = parser.parse_args()
     tools = {name: version(name) for name in TOOLS}
     if tools != TOOLS:
@@ -166,6 +223,13 @@ def main():
     if rev != lock()["pdks"]["sky130"]["version"]:
         parser.error("install the locked SKY130 release")
     lib = pdk/"sky130A/libs.ref"/SCL
+    policy = {}
+    script = JUDGE
+    if args.repair:
+        from sipath.pdk import load
+        profile = load("sky130A", pdk_root=str(pdk))
+        policy["repair_dont_use"] = sorted(set(profile.dont_use) | set(profile.exclude))
+        script += REPAIR
     out = args.out.resolve()
     if out.exists():
         parser.error("choose a new results directory")
@@ -188,31 +252,23 @@ def main():
                 row["netlist"] = flows.sha256(net)
                 if not row["netlist"]:
                     raise ValueError("missing mapped netlist")
-                (folder/"judge.tcl").write_text(JUDGE)
                 env = dict(os.environ, MATRIX_LIB=str(lib), MATRIX_TOP=w["top"], MATRIX_NETLIST=str(net),
                            MATRIX_SDC=w["sdc"], MATRIX_CLOCK=w["clock_port"],
                            MATRIX_SIDE=str(row["floorplan"]["core_side_um"]),
                            MATRIX_DENSITY=str(row["floorplan"]["density"]))
-                try:
-                    run([str(Path(sys.executable).parent/"openroad"), "-no_init", "-no_splash", "-threads", "2",
-                         "-exit", "judge.tcl"], folder, "judge", env)
-                except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
-                    # Preserve the mapped observation if placement failed later.
-                    log = (folder/"judge.log").read_text()
-                    if any(line.startswith("MATRIX ") for line in log.splitlines()):
-                        row.update(measurement(log, w["clock_period_ns"]))
-                    raise
-                log = (folder/"judge.log").read_text()
-                row.update(measurement(log, w["clock_period_ns"]))
-                row["placed"] = measurement(log, w["clock_period_ns"], "PLACED")
+                if args.repair:
+                    env["MATRIX_DONT_USE"] = " ".join(policy["repair_dont_use"])
+                judge(row, folder, env, w["clock_period_ns"], args.repair)
                 row["status"] = "measured"
             except Exception as exc:
                 row["error"] = str(exc)
             print(name, recipe, row["status"], row.get("error", row.get("setup_slack_ns")), flush=True)
-            report = dict(tools=tools, pdk=rev, corner="ss_100C_1v60", judge_sha256=hashlib.sha256(JUDGE.encode()).hexdigest(),
-                          results=rows)
+            report = dict(tools=tools, pdk=rev, corner="ss_100C_1v60", judge_sha256=hashlib.sha256(script.encode()).hexdigest(),
+                          results=rows, **policy)
             (out/"matrix.json").write_text(json.dumps(report, indent=2)+"\n")
     (out/"matrix.md").write_text(comparison_table(rows)+"\n")
+    if args.repair:
+        (out/"repair.md").write_text(repair_table(rows)+"\n")
     return int(any(row["status"] != "measured" for row in rows))
 
 

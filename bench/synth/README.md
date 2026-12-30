@@ -118,3 +118,9 @@ For a short run, add `--designs gcd8 --recipes classic-current sipath`.
 Use a new directory for each invocation. Inspect `matrix.json`, the
 `matrix.md` table and each case's logs. Failed cases remain visible and the command exits nonzero.
 A measured negative slack counts as a completed measurement.
+
+## After electrical and setup repair
+
+Use `--repair` to extend the same experiment through setup repair and
+legalization. See the [paired results and reproduction steps](repair.md)
+for the timing improvement and the area cost of each recipe.
