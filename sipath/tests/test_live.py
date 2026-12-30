@@ -177,6 +177,47 @@ class LiveRtl(unittest.TestCase):
             self.assertIn("after", evidence)
             self.assertIs(step.selected, first)
 
+    def test_synthesis_evaluates_computed_and_generated_clocks(self):
+        """#737: a computed period and load, two clocks and one generated on a register, before mapping and after."""
+        from sipath import designfile
+        wd = _workdir("synth_clocks")
+        if not KEEP:
+            self.addCleanup(_rmtree, wd)
+        with open(os.path.join(wd, "mclk.v"), "w") as fh:
+            fh.write("module mclk(input clk, input clk_b, input rst_n, input [3:0] a, output reg [3:0] y,\n"
+                     "            output reg [3:0] z, output div_o);\n  reg div;\n"
+                     "  always @(posedge clk or negedge rst_n) if (!rst_n) div <= 0; else div <= ~div;\n"
+                     "  always @(posedge div or negedge rst_n) if (!rst_n) y <= 0; else y <= y + a;\n"
+                     "  always @(posedge clk_b or negedge rst_n) if (!rst_n) z <= 0; else z <= z ^ a;\n"
+                     "  assign div_o = div;\nendmodule\n")
+        with open(os.path.join(wd, "mclk.sdc"), "w") as fh:
+            fh.write("set mhz 125.0\ncreate_clock -name clk -period [expr 1000.0 / $mhz] [get_ports clk]\n"
+                     "create_clock -name clk_b -period 12.5 [get_ports clk_b]\n"
+                     "create_generated_clock -name div2 -source [get_pins div_reg/CLK] -divide_by 2 [get_pins div_reg/Q]\n"
+                     "set_clock_groups -asynchronous -group {clk div2} -group {clk_b}\n"
+                     "set load [expr 0.01 * 3]\nset_load $load [all_outputs]\nset_load 0.05 [get_ports div_o]\n")
+        with open(os.path.join(wd, "mclk.yaml"), "w") as fh:
+            fh.write("name: mclk\ntop: mclk\nmode: macro\npdk: sky130A\nrtl: [mclk.v]\nsdc: mclk.sdc\n"
+                     "clock_ports: [clk, clk_b]\ncore_utilization: 0.35\nis_core: false\nflow:\n- step: synth\n")
+        d, spec = designfile.load(os.path.join(wd, "mclk.yaml"))
+        for name, target, want in (("first", None, 8000.0), ("named", "div2", 16000.0)):
+            with self.subTest(target=target):
+                spec[0]["variants"] = [{"abc_target": "period", "abc_target_clock": target, "equiv": "off",
+                                        "abc_sweep": "delay_map,area_map"}]
+                flow = designfile.run(d, os.path.join(wd, name), RUNNER, flow_steps=spec)
+                self.addCleanup(flow.close)
+                a = flow.steps["synth"].selected
+                given, found = a.outputs["abc_inputs"], a.outputs["constraints"]
+                self.assertEqual((a.metrics["abc_target_ps"], a.metrics["synth_period_ns"]), (want, want / 1000))
+                self.assertEqual((given["target_from"], given["load_ff"]), ("OpenSTA", 30.0))
+                self.assertEqual(any("ambiguous" in n for n in given["notes"]), target is None, given["notes"])
+                self.assertFalse(any("differ from" in n for n in given["notes"]), given["notes"])
+                self.assertEqual(a.metrics["synth_recipes_failed"], 0)
+                self.assertEqual({c["name"]: (c["period_ns"], c.get("master")) for c in found["clocks"]},
+                                 {"clk": (8.0, None), "clk_b": (12.5, None), "div2": (16.0, "clk")})
+                self.assertEqual(found["boundary"]["load_range_ff"], [30.0, 50.0])
+                self.assertEqual((found["warnings"], found["unresolved"]), ([], []))
+
     def test_gcd8_rtl_to_signoff(self):
         from sipath import designfile
         wd = _workdir("gcd8")
@@ -1149,6 +1190,9 @@ endmodule
                     self.assertEqual(result["sdc"]["clock_ports"],
                                      {"implementation": ["clk"], "signoff": ["clk"]})
                     self.assertTrue(os.path.isfile(os.path.join(wd, "sta", "implementation", "applied.sdc")))
+                    if commands.startswith("source"):  # a generated clock has its period, not 0 (#737)
+                        self.assertEqual({c["name"]: c["period_ns"] for c in result["sdc"]["clocks"]},
+                                         {"sign_clock": 12.0, "virtual_clock": 20.0, "internal_clock": 24.0})
                 else:
                     with self.assertRaisesRegex(ValueError, "signoff_sdc clocks the ports"):
                         signoff.timing(ctx, v, None)
