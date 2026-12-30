@@ -233,6 +233,9 @@ signoff:
   # second DRC engine and the stream-out XOR (opt-in checks magic_drc, xor): Magic with the PDK's rc
   magic_rc: ${pdk_root}/${variant}/libs.tech/magic/${variant}.magicrc
   lvs_deck: ${here}/sky130/sky130_stdcell.lvs
+  # Avoid quadratic work on the OpenFrame strip's hundreds of thousands of
+  # empty fill calls. Same device scope as this deck's schematic.simplify.
+  compact_empty_fill: [sky130_fd_sc_hd__fill_1, sky130_fd_sc_hd__fill_2]
   # full-device LVS (signoff check lvs_full, `sipath lvs`): open_pdks' KLayout deck,
   # every device class (hv MOS, MIM caps, poly/diffusion resistors, diodes)
   lvs_full_deck: ${pdk_root}/${variant}/libs.tech/klayout/lvs/sky130.lvs
