@@ -344,7 +344,9 @@ flow:
 ```
 
 This requires passing the configured wrapper checks, extraction and the SKY130
-OpenFrame harness. The step adds a required `assembly_views` check and
+OpenFrame harness. SiPath checks the wrapper verdict and the extracted SPEF
+for every signoff corner before staging the frame or running Magic. It
+checks them again before publication. The step adds a required `assembly_views` check and
 publishes `chip_assembly.json`. A plugin after integration can call
 `sipath.assembly.current(ctx)` to verify and load the manifest. It binds
 the checked chip and wrapper GDS, chipcheck report, signoff, powered and
