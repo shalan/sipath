@@ -1,6 +1,6 @@
 # Signoff
 
-Part of the [SiPath documentation](README.md).
+Part of the [SiPath documentation](README.md). See the [independent SKY130 profile](independent-signoff.md) for a runnable comparison of DRC, LVS and stream-out engines.
 
 The `signoff` step (`sipath/signoff.py`) checks the final database. Each
 check can also run as a step of its own. The deck names and nine timing
