@@ -10389,6 +10389,97 @@ class DensityWithoutDeck(unittest.TestCase):
                     self.assertIn("signoff.density_deck", checks["density"]["detail"])
 
 
+class HierarchicalTimingViews(unittest.TestCase):
+    def setUp(self):
+        from pathlib import Path
+        from bench.qualify_hier_sta import fixture
+        from sipath import hier_sta
+        self.sta = hier_sta
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name) / "example"
+        self.plan = fixture(self.root, self.root)
+        self.corner = self.plan["corners"]["slow_max"]
+        for corner in self.plan["corners"].values():
+            Path(corner["libraries"][0]).write_text("library")
+        self.view = self.corner["views"]["block"]
+
+    def test_expand_once_per_master_and_reject_ambiguous_views(self):
+        script, meta, (reads, drivers, instances) = self.sta.prepare(self.plan, self.corner, self.root)
+        self.assertEqual(script.count("block.v"), 1)
+        self.assertEqual(script.count("read_spef -path"), 2)
+        self.assertEqual(drivers, {"d/X": "p", "u0/b0/X": "u0/m", "u1/b0/X": "u1/m"})
+        self.assertEqual(meta["views"], {"block": "netlist+spef"})
+        self.assertEqual([r[0] for r in reads], ["parent", "u0", "u1"])
+        self.assertEqual(instances, {"u0": "block", "u1": "block"})
+        self.view["liberty"] = "block.lib"
+        with self.assertRaisesRegex(ValueError, "mixed"):
+            self.sta.prepare(self.plan, self.corner, self.root)
+        self.corner["views"]["block"] = {"liberty": "block.lib"}
+        script, evidence, _ = self.sta.prepare(self.plan, self.corner, self.root)
+        self.assertNotIn("read_spef -path", script)
+        self.assertEqual(evidence["views"], {"block": "liberty"})
+        self.corner["views"] = {}
+        with self.assertRaisesRegex(ValueError, "master view"):
+            self.sta.prepare(self.plan, self.corner, self.root)
+
+    def test_required_coverage_cannot_move_from_parent_to_child(self):
+        header = " time 1ns\nSIPATH_CELL u block\nSIPATH_PIN d/X p\nSIPATH_PIN u/b/X u/m\n"
+        def snapshot(i, missing, partial=""):
+            return (f"SIPATH_BEGIN {i}\nFound {len(missing)} unannotated drivers.\n"
+                    + "".join(f" {p}\n" for p in missing)
+                    + f"Found {int(bool(partial))} partially unannotated drivers.\n{partial}SIPATH_END\n")
+        trace = header + snapshot(0, ["d/X", "u/b/X"]) + snapshot(1, ["u/b/X"])
+        tail = "Path Type: min\n0.2 slack (MET)\nPath Type: max\n1.03 slack (MET)\nSIPATH_DONE\n"
+        args = ([("parent", ["d/X"]), ("u", ["u/b/X"])], {"d/X": "p", "u/b/X": "u/m"}, {"u": "block"})
+        intact = trace + snapshot(2, []) + tail
+        self.assertFalse(self.sta.analyze(intact, *args)["failures"])
+        loss = self.sta.analyze(trace + snapshot(2, [], " d/X\n  u/a\n") + tail, *args)
+        self.assertTrue(loss["failures"])
+        self.assertEqual(loss["reads"][-1], {"read": "u", "before": ["p"], "after": ["u/m"], "lost": ["p"]})
+        for bad in (trace + tail, intact.replace(" 2 unannotated", " 1 unannotated"),
+                    intact.replace("u/m", "u/other"), intact.replace("SIPATH_DONE", ""), intact.replace("min", "max")):
+            with self.assertRaises(ValueError):
+                self.sta.analyze(bad, *args)
+
+    def test_duplicate_wrong_master_missing_and_invalid_units(self):
+        tmp = self.root / "duplicate.json"
+        tmp.write_text('{"views":{"block":1,"block":2}}')
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            self.sta.load(tmp)
+        spef = self.root / self.view["spef"]
+        original = spef.read_text()
+        for bad in (original.replace('"block"', '"another"'), original.replace("1 OHM", "0 OHM"),
+                    original.replace("1 PF", "1 NS")):
+            spef.write_text(bad)
+            with self.assertRaises(ValueError):
+                self.sta.prepare(self.plan, self.corner, self.root)
+        spef.unlink()
+        with self.assertRaises(FileNotFoundError):
+            self.sta.prepare(self.plan, self.corner, self.root)
+
+    def test_changed_parent_extraction_or_renamed_corner(self):
+        from sipath.fingerprint import file_hash
+        path = lambda name: str(self.root / name)
+        sdc = path("top.sdc")
+        spefs = {k: path(v["spef"]) for k, v in self.plan["corners"].items()}
+        timing = dict(expected_corners=list(spefs), sdc=dict(file=sdc, digest=file_hash(sdc)), spef_corners=spefs,
+                      spef_digests={k: file_hash(v) for k, v in spefs.items()})
+        outputs = dict(signoff=path("signoff.json"), verilog=path("top.v"))
+        _write_json(outputs["signoff"], dict(timing=timing))
+        attempt = dict(operation="signoff", status="selected", id="signoff.0", outputs=outputs,
+                       artifacts={v: file_hash(v) for v in outputs.values()})
+        graph = path("graph.json")
+        _write_json(graph, dict(head=attempt["id"], attempts=[attempt]))
+        self.assertEqual(self.sta.bind_graph(graph, self.plan, self.root)["attempt"], "signoff.0")
+        (self.root / self.corner["spef"]).write_text("changed")
+        with self.assertRaisesRegex(ValueError, "parent SPEF"):
+            self.sta.bind_graph(graph, self.plan, self.root)
+        self.plan["corners"].pop("fast_min")
+        with self.assertRaisesRegex(ValueError, "corner set"):
+            self.sta.bind_graph(graph, self.plan, self.root)
+
+
 class SignoffSpefCoverage(unittest.TestCase):
     def test_sta_checks_the_nearest_extraction_before_reading(self):
         from pathlib import Path
