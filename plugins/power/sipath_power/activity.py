@@ -257,7 +257,7 @@ def reuse_vcd(directory, inputs):
         src = path.parent / "activity.vcd"
         try:
             old = json.loads(path.read_text())
-            if (old.get("simulation") == inputs and src.is_file()
+            if (not old.get("gls") and old.get("simulation") == inputs and src.is_file()
                     and old.get("vcd_sha256") == digest(src)):
                 shutil.copyfile(src, directory / "activity.vcd")
                 return str(src)
@@ -285,6 +285,31 @@ yosys -Q -p 'read_liberty -ignore_miss_func -ignore_miss_dir /tmp/cells.lib; wri
             for tool in ("verilator", "openroad", "yosys", "trace2power")}
 
 
+def gls_activity(ctx, cfg, dest):
+    """Copy a selected replay only after rechecking its inputs, scope and waveform."""
+    a = ctx.parent
+    if not a or a.operation != "gls" or not a.outputs.get("gls_vcd"):
+        raise ValueError("from_gls requires gls with a waveform as the immediate parent")
+    manifest, wave = a.outputs["gls"], a.outputs["gls_vcd"]
+    for path in (manifest, wave):
+        if not a.artifacts.get(path) or file_hash(path) != a.artifacts[path]:
+            raise ValueError(f"GLS evidence changed since {a.id}")
+    row = json.loads(Path(manifest).read_text())
+    if (row["pass"] is not True or row["scope"] != cfg.vcd_scope or row["top"] != cfg.top
+            or row["scope"].split(".")[0] != cfg.sim_top or Path(row["testbench"]) != Path(cfg.testbench).resolve()
+            or row["waveform"]["sha256"] != digest(wave) or row["waveform"]["file"] != wave
+            or row["netlist"] not in row["inputs"] or any(digest(f) != h for f, h in row["inputs"].items())
+            or any(str(Path(src).resolve()) not in row["inputs"] for src in cfg.sources)):
+        raise ValueError("GLS inputs, testbench, scope or waveform differ")
+    if row.get("sdf") and row["sdf"]["corner"] != cfg.corner:
+        raise ValueError("SDF and power corner differ")
+    shutil.copyfile(wave, dest)
+    if digest(dest) != row["waveform"]["sha256"]:
+        raise ValueError("waveform changed while copying")
+    return row["netlist"], wave, {"attempt": a.id, "manifest": manifest, "manifest_sha256": digest(manifest),
+                                  "mode": row["activity"], "sdf": row.get("sdf"), "seed": row["seed"]}
+
+
 def power_activity(ctx):
     cfg = resolve(ctx.design, ctx.pdk)
     if runner(ctx).kind != "docker":
@@ -294,20 +319,27 @@ def power_activity(ctx):
     if ctx.parent is None or not ctx.parent.checkpoint:
         raise ValueError("place power_activity after extract to pass through a layout checkpoint")
     directory = Path(ctx.dir)
-    gate = netlist(ctx)
+    source = None
+    if (getattr(ctx, "params", None) or {}).get("from_gls"):
+        gate, reused, source = gls_activity(ctx, cfg, directory / "activity.vcd")
+    else:
+        gate = netlist(ctx)
     inputs = simulation_inputs(cfg, gate)
-    reused = reuse_vcd(directory, inputs)
+    if not source:
+        reused = reuse_vcd(directory, inputs)
     versions = simulate(ctx, cfg, gate, reused)
     vcd = directory / "activity.vcd"
     info = window(vcd, cfg)
     trace = directory / info["file"]
     avg, = convert(ctx, cfg, trace, "average")
+    if source and (digest(source["manifest"]) != source["manifest_sha256"] or digest(vcd) != digest(reused)):
+        raise ValueError("selected replay changed during activity conversion")
     if inputs != simulation_inputs(cfg, gate) or cfg != resolve(ctx.design, ctx.pdk):
         raise ValueError("simulation inputs changed during power_activity, rerun the step")
     manifest = directory / "power_activity.json"
     implementation = {p.name: digest(p) for p in sorted(Path(__file__).parent.glob("*.py"))}
     write_json(manifest, {"schema_version": 1, "config": asdict(cfg), "simulation": inputs,
-                          "pdk": ctx.pdk.name, "verilator_argv": verilator(cfg, gate, min(4, ctx.threads or 1)),
+                          "gls": source, "pdk": ctx.pdk.name, "verilator_argv": None if source else verilator(cfg, gate, min(4, ctx.threads or 1)),
                           "trace2power_argv": trace_command(cfg, trace, avg, "average"),
                           "netlist": gate, "implementation": implementation,
                           "tool_versions": versions, "image_digest": cfg.image,

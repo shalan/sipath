@@ -55,6 +55,46 @@ $enddefinitions $end
 """
 
 
+class ReplayActivity(unittest.TestCase):
+    def test_reuse_selected_sdf_and_reject_wrong_scope_corner_or_changed_trace(self):
+        import json
+        from sipath.fingerprint import file_hash
+        from sipath_power.activity import digest, gls_activity
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            tb, gate, trace, report = [str(root / f) for f in ("tb.v", "gates.v", "trace.vcd", "gls.json")]
+            for path in (tb, gate):
+                Path(path).write_text(path)
+            Path(trace).write_text(VCD)
+            cfg = SimpleNamespace(top="block", sim_top="tb", vcd_scope="tb.dut", testbench=tb, sources=(),
+                                  corner="slow", clock="clk", scopes=(), period_ns=10, cycle_origin="time_zero",
+                                  max_cycles=100, allow_partial=False)
+            row = {"activity": "sdf_iopath", "sdf": {"corner": "slow"}, "seed": 7, "pass": True,
+                   "scope": "tb.dut", "top": "block", "testbench": tb, "netlist": gate,
+                   "inputs": {p: digest(p) for p in (gate, tb)}, "waveform": {"sha256": digest(trace), "file": trace}}
+            Path(report).write_text(json.dumps(row))
+            parent = SimpleNamespace(operation="gls", id="gls.0", outputs={"gls": report, "gls_vcd": trace},
+                                     artifacts={p: file_hash(p) for p in (report, trace)})
+            ctx = SimpleNamespace(parent=parent)
+            dest = root / "activity.vcd"
+            self.assertEqual(gls_activity(ctx, cfg, dest)[2]["mode"], "sdf_iopath")
+            self.assertEqual(digest(dest), digest(trace))
+            self.assertEqual(window(dest, cfg)["cycles"], 4)
+            cfg.cycle_origin = "rising_edge"
+            with self.assertRaisesRegex(ValueError, "incomplete last clock period"):
+                window(dest, cfg)
+            cfg.corner = "fast"
+            with self.assertRaisesRegex(ValueError, "corner"):
+                gls_activity(ctx, cfg, dest)
+            cfg.corner, cfg.vcd_scope = "slow", "tb.other"
+            with self.assertRaisesRegex(ValueError, "scope"):
+                gls_activity(ctx, cfg, dest)
+            cfg.vcd_scope = "tb.dut"
+            Path(trace).write_text("changed")
+            with self.assertRaisesRegex(ValueError, "evidence"):
+                gls_activity(ctx, cfg, dest)
+
+
 class TraceTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

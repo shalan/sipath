@@ -541,8 +541,10 @@ def waiver_expired(outputs):
 
 
 def release_unsettled(outputs):
-    """The release checks without a verdict: evidence was missing or unusable, and may be there on the next try."""
-    checks = (outputs or {}).get("checks") if "chip_signoff" in (outputs or {}) else None
+    """The release or gate-replay checks without a verdict: a report, a model or time was missing, and may be
+    there on the next try."""
+    o = outputs or {}
+    checks = o.get("checks") if "chip_signoff" in o or "gls" in o else None
     return sorted(n for n, c in (checks or {}).items() if isinstance(c, dict) and c.get("status") == "inconclusive")
 
 

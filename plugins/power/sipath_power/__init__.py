@@ -25,6 +25,7 @@ def register():
     registry.register_extension("power", FIELDS)
     registry.score(power_analysis_done)
     registry.step("power_activity", tool=True, requires={"netlist"}, provides={"power_activity"},
+                  params=[Param("from_gls", "bool", False, "use the immediately preceding verified GLS waveform")],
                   score="power_analysis_done")(power_activity)
     power_profile.layout_read_only = True
     mode = Param("mode", "str", None, "Override the analysis mode without rebuilding stimulus", choices=MODES)

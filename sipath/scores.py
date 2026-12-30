@@ -105,6 +105,8 @@ def min_power(m):
 def auto(m):
     """Setup slack when the design is constrained, else wirelength. Works for
     designs without clocks (where slack is undefined)."""
+    if m.get("gls_pass") is not None:  # retain failed replay evidence on the selected chain
+        return (int(m["gls_pass"]), 0)
     if m.get("wns") is not None:
         return (1, m["wns"], -(m.get("hpwl_um") or 0.0))
     if m.get("hpwl_um") is not None:

@@ -423,6 +423,25 @@ Set per attempt in `variants` (design file `flow:` or MCP `run_step`), or as def
 |---|---|---|---|---|
 | `threads` | int | – | 1.. | OpenROAD threads for this step's attempts (set_thread_count; signoff: also KLayout DRC); unset: the run's threads, shared among the attempts running at once |
 
+### gls
+
+| parameter | type | default | allowed | description |
+|---|---|---|---|---|
+| `testbench` | str | – |  | SystemVerilog testbench relative to the implementation SDC |
+| `models` | list[str] | [] |  | ordered cell and macro HDL models relative to that SDC |
+| `stimulus` | list[str] | [] |  | data files staged by basename in the simulation directory |
+| `sim_top` | str | tb |  | simulation top module |
+| `dut` | str | dut |  | direct instance name of the delivered design in sim_top |
+| `seed` | int | 1 | 0..2147483647 | testbench +SIPATH_SEED value |
+| `waveform` | bool | true |  | retain DUT VCD (always enabled for SDF) |
+| `timeout_s` | int | 300 | 1.. | time limit for each simulator process |
+| `sdf` | str | – |  | optional delay-only SDF for the selected signoff netlist |
+| `corner` | str | – |  | named corner of the supplied SDF |
+| `delay` | str | typ | min, typ, max | delay triplet selection |
+| `netlist_sha256` | str | – |  | expected SHA-256 of the netlist used to generate SDF |
+| `sdf_sha256` | str | – |  | expected SHA-256 of the selected SDF |
+| `threads` | int | – | 1.. | OpenROAD threads for this step's attempts (set_thread_count; signoff: also KLayout DRC); unset: the run's threads, shared among the attempts running at once |
+
 ### place
 
 | parameter | type | default | allowed | description |

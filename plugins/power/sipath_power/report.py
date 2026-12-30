@@ -68,10 +68,15 @@ def markdown(r, files, root):
                   f"![Power per cycle]({link('Plot')})"]
         if r["peak_budget_w"] is not None:
             lines.append(f"Peak budget {r['peak_budget_w']*1e6:.5g} µW.")
+    delayed = r.get("activity_source", {}).get("mode") == "sdf_iopath"
+    if delayed:
+        lines.append("Activity comes from Icarus replay with SDF module path delays. "
+                     "Interconnect delays and simulator timing checks are outside this profile.")
     if g := r["glitch"]:
         ratio = "undefined" if g["ratio"] is None else f"{g['ratio']:.2%}"
         lines.append(f"Mean glitch estimate {g['mean_w']*1e6:.5g} µW ({ratio} of mean cycle power). "
-                     "Repeated transitions in a zero-delay simulation are a proxy for glitch activity.")
+                     + ("Repeated transitions use the delayed waveform. Power remains an estimate." if delayed else
+                        "Repeated transitions in a zero-delay simulation are a proxy for glitch activity."))
     lines += [f"- **Warning** {msg}" for msg in r["warnings"]]
     lines += ["", " · ".join(f"[{k}]({link(k)})" for k in files if k != "Plot")]
     return "\n".join(lines)

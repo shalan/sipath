@@ -215,3 +215,11 @@ tests. Nightly and manually dispatched physical jobs run the live cases.
 Apache-2.0. The empty-activity subtraction method is adapted from Antmicro's
 `peak_power_example` (Copyright 2025 Antmicro). The plugin uses SAIF, verifies
 a repeated baseline and retains both raw and derived measurements.
+
+## Reusing a gate replay
+
+Set `from_gls: true` on the `power_activity` variant directly after a
+successful `gls` step to use the verified VCD. The power manifest records
+the selected replay, timing mode, seed, SDF corner when present and the
+analysis interval. The [gate replay guide](../../docs/gate-replay.md)
+describes the supported delay subset and required evidence.
