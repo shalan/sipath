@@ -2,8 +2,9 @@
 (power grid, taps, endcaps, supply straps)."""
 from __future__ import annotations
 
-from .. import datapath
-from ..tools.openroad.ops import db, floorplan as fp_ops
+from .. import datapath, power_domains
+from ..tools.openroad.ops import db, floorplan as fp_ops, place as place_ops
+from ..tools.openroad.power_domains import grid_tcl
 from .common import _via_array, apply_dont_touch, connect_supplies, grid_nets, macro_supply_pins
 from .structure import _dp_tap, _snap_box, datapath_check, reabut_all
 
@@ -12,6 +13,9 @@ from .structure import _dp_tap, _snap_box, datapath_check, reabut_all
 def floorplan(ctx):
     """Soft macro: floorplan from the given DEF. Die: die box + pad ring."""
     d, s = ctx.design, ctx.session
+    if intent := power_domains.resolve(d, ctx.pdk):  # the netlist about to be laid out against the intent
+        power_domains.write_record(ctx, intent, "floorplan",
+                                   cells=power_domains.check_members(intent, db.instance_names(s)))
     if d.mode == "macro" and d.floorplan_def:
         fp = d.floorplan_def
         if d.harness:  # rows to the used pins far from the core region (netlist linked, no DEF read yet)
@@ -40,13 +44,16 @@ def floorplan(ctx):
         from .. import chip
         fp_ops.floorplan_die(s, ctx.pdk, d)
         ctx.outputs["pad_ring"] = chip.pad_ring(ctx)
-    if d.row_rules and (d.row_rules.get("obstructions") or d.row_rules.get("min_width")):
+    rules = d.row_rules or {}
+    if rules.get("obstructions") or rules.get("min_width") or (intent and intent.regions):  # rows cut by a box
         from ..macroplace import row_min_width
-        width = max(row_min_width(s, ctx.pdk), d.row_rules.get("min_width", 0))
+        width = max(row_min_width(s, ctx.pdk), rules.get("min_width", 0))
         ctx.outputs["row_prune_min_um"] = width
         ctx.metrics["rows_pruned"] = fp_ops.prune_rows(s, round(width * db.dbu(s)))
         if not db.row_count(s):
             raise ValueError("row_rules removed all rows")
+    if intent and intent.regions:
+        check_row_levels(ctx, intent)
     if d.core_margins or d.core_area or d.row_rules:
         ctx.outputs["core_geometry"] = dict(core_dbu=list(map(int, fp_ops.core_box(s))),
                                             dbu_per_um=db.dbu(s), row_rules=d.row_rules)
@@ -117,6 +124,45 @@ def rows_without_tap(ctx) -> list[str]:
         return []
     return fp_ops.rows_without_tap(ctx.session, tap)
 
+def check_row_levels(ctx, intent) -> None:
+    """A region with no row beside it at some level leaves that level empty, and OpenROAD's check_placement then
+    miscounts the rows above it: legal cells fail as outside their region, or it dies with "vector"."""
+    s = ctx.session
+    dbu = db.dbu(s)
+    ys = sorted({(r[2], r[4]) for r in place_ops.row_boxes(s)})
+    empty = [(top, y) for (_, top), (y, _) in zip(ys, ys[1:]) if y > top]
+    if empty:
+        from ..macroplace import row_min_width
+        height = min(t - y for y, t in ys) / dbu
+        need = power_domains.REGION_MARGIN_ROWS * height + row_min_width(s, ctx.pdk)
+        raise power_domains.PowerIntentError(
+            f"power_domains: no core row from y = {empty[0][0] / dbu:g} to {empty[0][1] / dbu:g} um, beside region "
+            f"{intent.regions[0].name}; leave about {need:.0f} um between the region and the core's edge on one side "
+            "(OpenROAD keeps six rows free around a region, and a shorter row holds no well tap)")
+
+def region_grids(ctx, intent, straps) -> str:
+    """The grids of the power domains with rows of their own (Tcl)."""
+    s = ctx.session
+    dbu = db.dbu(s)
+    core = [int(v) / dbu for v in fp_ops.core_box(s)]
+    return grid_tcl(intent, ctx.design, ctx.pdk, straps, core, lambda ly: db.layer_is_vertical(s, ly))
+
+def join_region_grounds(ctx, intent, straps) -> None:
+    """The ground straps of each region joined to the core's in line with them. pdngen draws each domain's grid
+    alone, with the free rows between them, so a shared return would be in pieces."""
+    from .. import powerconnect
+    s = ctx.session
+    dbu, drawn = db.dbu(s), []
+    for x in intent.regions:
+        box = [round(v * dbu) for v in x.region]
+        for layer in dict.fromkeys(st.layer for st in straps):
+            boxes = power_domains.ground_bridges(powerconnect.special_shapes(s, [layer]), box, x.ground, layer,
+                                                 db.layer_is_vertical(s, layer))
+            if boxes:
+                fp_ops.draw_straps(s, x.ground, layer, boxes)
+                drawn += [{"domain": x.name, "net": x.ground, "layer": layer, "box_dbu": b} for b in boxes]
+    ctx.outputs["power_domain_bridges"] = drawn
+
 def physical(ctx):
     """Datapath structures, hierarchy groups, endcaps + taps, PDN."""
     d, s = ctx.design, ctx.session
@@ -136,6 +182,16 @@ def physical(ctx):
             ctx.outputs.setdefault("groups", {})[g.name] = {"kind": "cluster", "insts": int(n)}
         else:
             raise ValueError(f"unknown group kind {g.kind}")
+    intent = power_domains.resolve(d, ctx.pdk)
+    if intent and intent.regions:
+        check_row_levels(ctx, intent)  # macros have cut rows since the floorplan
+        dbu = db.dbu(s)
+        for name, n in fp_ops.region_members(s, intent).items():
+            box = [round(v * dbu) for v in intent.domains[name].region]
+            if hit := fp_ops.macros_in_box(s, max((m.halo for m in d.macros), default=0), box).strip():
+                raise ValueError(f"power domain {name}: its region overlaps macro(s) {hit} (with halo); place them "
+                                 "elsewhere (location, or keepouts for the autoplacer)")
+            ctx.outputs.setdefault("groups", {})[name] = {"kind": "power_domain", "insts": n, "box_dbu": box}
     fp_ops.endcaps_and_taps(s, ctx.pdk)
     if d.datapaths:  # a tap in each structure's tap slots; grid taps under a structure moved past it
         ctx.outputs["datapath_taps"] = reabut_all(ctx)
@@ -150,7 +206,9 @@ def physical(ctx):
                                    connects=d.pdn.effective_connects(ctx.pdk),
                                    starts_with=d.pdn.starts_with, pin_layers=d.pdn.pin_layers,
                                    from_pdk=d.pdn.straps_from_pdk)
-    fp_ops.pdn(s, d, ctx.pdk, straps)
+    fp_ops.pdn(s, d, ctx.pdk, straps, region_grids(ctx, intent, straps) if intent else "")
+    if intent and intent.regions:
+        join_region_grounds(ctx, intent, straps)
     connect_supplies(ctx)
     apply_dont_touch(ctx)  # after the supply hookup, which skips frozen instances
     if d.harness:  # the frame's user-supply pins to the grid

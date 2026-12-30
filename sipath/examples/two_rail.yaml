@@ -1,0 +1,32 @@
+# two_rail: two supplies in one macro on Sky130 HD (docs/power-domains.md).
+#   python3 -m sipath run sipath/examples/two_rail.yaml [workdir]
+# The timer u_aon stays powered from VDD_AON while the core on VDD may be off. Its cells keep their block's name
+# through synthesis and get rows, rails and straps of their own; both supplies return through VSS.
+name: two_rail
+top: two_rail
+mode: macro
+pdk: sky130A
+rtl: [rtl/two_rail.v]
+sdc: rtl/two_rail.sdc
+die: [0, 0, 130, 110]
+core_margin: 6.0
+is_core: false
+power_domains:
+- {name: main, supply: VDD, ground: VSS, voltage: 1.8}
+- {name: aon, supply: VDD_AON, ground: VSS, voltage: 1.8, always_on: true, instances: [u_aon],
+   region: [6, 50, 60, 104]}  # its own rows; OpenROAD keeps six rows free around the box
+pdn:
+  straps:  # the PDK's default pitch is wider than this macro
+  - {layer: met4, width: 1.6, pitch: 27.14, offset: 13.57}
+flow:
+- step: synth
+- step: floorplan
+- step: physical
+- step: place
+- step: cts
+- step: route_analog
+- step: route_digital
+- step: route_repair
+- step: fill                 # metal fill (PDK fill rules); signoff checks density
+- step: extract
+- step: signoff

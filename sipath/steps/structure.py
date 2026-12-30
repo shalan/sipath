@@ -2,7 +2,7 @@
 every sizing step runs."""
 from __future__ import annotations
 
-from .. import datapath
+from .. import datapath, power_domains
 from ..tools.openroad.ops import place as place_ops, structure as structure_ops
 
 
@@ -25,18 +25,24 @@ def _snap_box(session, box_um):
 def fence_violations(session, names) -> list[str]:
     return structure_ops.fence_violations(session, names)
 
-def enforce_fences(session, names, rounds: int = 4) -> dict:
+def exclusive_regions(d) -> list[str]:
+    """The names of the regions no other cell may stand in: fences, and power domains with rows of their own."""
+    return [g.name for g in d.groups if g.kind == "fence"] + power_domains.region_names(d)
+
+def enforce_fences(session, names, rounds: int = 4, supplied=()) -> dict:
     """Keep fence regions (dbRegion EXCLUSIVE) exclusive.
 
     OpenROAD keeps members inside a fence but does not keep later-inserted
     cells (repair buffers, clock buffers) out. A non-member found inside a
     fence joins it when it drives a member (it serves the fence); otherwise
-    it is moved just outside and the design is re-legalized."""
+    it is moved just outside and the design is re-legalized. A power domain
+    (``supplied``) takes in only cells the tools added: a cell of the
+    netlist keeps the supply the design gives it."""
     stats = {"adopted": 0, "evicted": 0}
     if not names:
         return stats
     for rnd in range(rounds):
-        res = structure_ops.enforce_fences_round(session, rnd, names)
+        res = structure_ops.enforce_fences_round(session, rnd, names, supplied)
         stats["adopted"] += int(res[0])
         stats["evicted"] += int(res[1])
         if res == ["0", "0"]:

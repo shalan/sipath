@@ -34,6 +34,7 @@ YAML or JSON; relative paths are relative to the file. Keys not listed are error
 | `timing_loop_cuts` | list[str] |  | instance pins (inst/pin) where intended combinational loops are cut for timing (#44): lifted from their nets, their pin capacitance kept as a load, in every timing report, timing and design repair and signoff STA, and connected again before anything else runs; set_disable_timing does not move where OpenSTA breaks a loop |
 | `signoff_sdc` | path |  | independent signoff constraints for the signoff / timing STA (independent STA compares evaluated port clocks with sdc's); unset: sdc |
 | `constraint_coverage` | object |  | what the SDC must cover at every stage (#738); unset: recorded, never fatal |
+| `power_domains` | list[object] |  | supplies, returns, voltages and what each supplies (#739); unset: one domain, VDD and VSS |
 | `floorplan_def` | path |  | macro mode: die, rows and pins (else die or core_utilization, pins placed by the flow) |
 | `die` | box |  | die area (um); die mode, or macro mode without floorplan_def |
 | `core_margins` | object |  | Independent die insets (um), replaces core_margin |
@@ -97,6 +98,21 @@ YAML or JSON; relative paths are relative to the file. Keys not listed are error
 |---|---|---|---|
 | `require` | list[str] |  | categories that fail the stage when they find something: clocks, inputs, outputs, io_delays, endpoints, unmatched, changes |
 | `exclude` | dict |  | intended gaps: {category: [name patterns]}, * and ? only |
+
+### power_domains
+
+| key | type | required | description |
+|---|---|---|---|
+| `name` | str | yes | domain name |
+| `supply` | str | yes | its supply net (before supply_names) |
+| `ground` | str | yes | its return net; domains may share one |
+| `voltage` | number | yes | supply voltage (V), in whole millivolts |
+| `always_on` | bool |  | stays powered when other domains are off |
+| `instances` | list[str] |  | standard cells: hierarchical paths (u_aon, u_sys.u_wake), each with everything below it; the domain on VDD/VSS owns the cells no path names |
+| `region` | box |  | the box (um) for the rows and rails of its standard cells; required with instances, except in the domain on VDD/VSS |
+| `macros` | list[str] |  | hard macros by instance name, * and ? only; every macro needs one domain |
+| `pads` | list[str] |  | pads by instance name, * and ? only; every pad needs one domain |
+| `pins` | dict |  | further supply pins of its standard cells: pin regex -> net of a declared domain |
 
 ### core_margins
 

@@ -70,6 +70,7 @@ def run_tool(ctx, args: list[str], log: str, timeout: float | None = None, image
 def supplies(ctx) -> list[str]:
     d, pdk = ctx.design, ctx.pdk
     nets = [d.net(gp["net"]) for gp in pdk.power_pins] + list(d.analog_supplies)
+    nets += [d.net(x["supply"]) for x in d.power_domains if x.get("region")]  # its own rails, so its own port
     return list(dict.fromkeys(nets))
 
 
@@ -1339,6 +1340,8 @@ def run(ctx) -> dict:
     final_def, final_v = ctx.path(f"{d.top}.def"), ctx.path(f"{d.top}.v")
     final_pwr_v = ctx.path(f"{d.top}.pwr.v")  # with supply pins: a precheck's LVS (sipath.precheck) reads it
     s.run(f"write_def {q(final_def)}\nwrite_verilog {q(final_v)}\nwrite_verilog -include_pwr_gnd {q(final_pwr_v)}")
+    from . import power_domains  # a check of its own: signoff.json keeps its form
+    power_failure = power_domains.verify(ctx, final_pwr_v, tcl.design_lefs(ctx.pdk, d))
     corners = fix_zero_ext_corners(final_def)  # the outputs (DEF, GDS) get square corners
     ctx.metrics["corners_squared"] = len(corners)
     jogs = fix_short_end_jogs(final_def, _route_widths(ctx))  # and square ends where a pin jog was
@@ -1595,6 +1598,8 @@ def run(ctx) -> dict:
             rep[f"signoff_{k}"] = summary[k]["report"]
     for k, f in summary.get("timing", {}).get("reports", {}).items():
         rep[f"signoff_sta_{k}"] = f
+    if power_failure:
+        failed_required = [*failed_required, power_failure]
     if failed_required and p.get("fail_on_violation", True):
         raise SignoffError("signoff failed (" + path + "):\n  " + "\n  ".join(failed_required))
     return summary

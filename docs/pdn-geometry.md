@@ -59,7 +59,8 @@ and basic spacing, including the gap to the next stripe pair. Width-dependent,
 end-of-line and other detailed geometry rules still require signoff DRC.
 A warning identifies unavailable local LEF geometry and skipped minimum checks.
 
-SiPath generates a single CORE domain. Rename its two distinct nets with
-`supply_names` and map macro supplies with their pin patterns. Independent
-voltage domains and bypassing automatic global connections remain outside
-this interface. Do not collapse multiple domains into the primary supply pair.
+By default SiPath generates a single CORE domain. Rename its two distinct nets
+with `supply_names` and map macro supplies with their pin patterns. Do not
+collapse several supplies into the primary pair. Declare them as
+[power domains](power-domains.md) instead: a domain with a region gets rails
+and straps of its own, with the widths, layers and pitch given here.

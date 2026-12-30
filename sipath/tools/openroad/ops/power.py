@@ -14,5 +14,11 @@ def ir_drop(s, net: str, voltage: float, has_terminals: bool):
                  check=False)
 
 
-def global_connect(s, design, pdk):
-    s.run(tcl.global_connect(design, pdk))
+def global_connect(s, design, pdk) -> dict[str, int]:
+    """Every supply pin on its net. With power domains: {domain: standard cells}, else nothing."""
+    script = tcl.global_connect(design, pdk)
+    if not design.power_domains:
+        s.run(script)
+        return {}
+    v = tcl.tcl_words(s.value(script))
+    return {name: int(n) for name, n in zip(v[::2], v[1::2])}

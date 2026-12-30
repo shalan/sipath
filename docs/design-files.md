@@ -68,6 +68,7 @@ analog_supplies: [VDDA, VSSA]
 pdn: {straps: [{layer: met4, width: 1.6, pitch: 54.28, offset: 27.14}], rings: false}
 datapaths: [{name: add, kind: slices, cells: [[u.ra_0, u.fa_0], [u.ra_1, u.fa_1]], origin: [30, 30]}]
 groups: [{name: io, prefix: u_out., kind: fence, box: [10, 10, 60, 40]}]
+power_domains: []                   # more than one supply for cells, macros and pads (docs/power-domains.md)
 keepouts: [[0, 0, 100, 100]]        # boxes the macro placer avoids
 macro_channel: 20                   # also macro_pin_clearance, analog_guard
 dont_use: ["*_16"]                  # extra cell patterns; allow_excluded waives PDK exclusions
@@ -199,6 +200,7 @@ writes generated inputs under `examples/inputs/` (`examples/designs.py`,
 | `dp8.yaml` | soft macro from a floorplan DEF: bit-slice adder, array multiplier, a cluster, two analog feed-throughs (`ana_in[0]` shielded) |
 | `dp8_hs.yaml` | dp8 on the sky130 high-speed library |
 | `mcu8.yaml` | a 1.5 × 1.5 mm die: 39 `sky130_ef_io` pads, ChipFoundry SRAM/ADC/DAC macros, analog nets shielded, 3.3 V supplies |
+| [`two_rail.yaml`](power-domains.md) | two power domains: an always-on block with its own supply, rows and straps |
 | `clkmix.yaml` | a hand-instantiated netlist with a frequency multiplier's clocking: a ring oscillator closed through a mux (cut for timing at the mux's feedback pin with `timing_loop_cuts`, frozen with `dont_touch`), an integrated clock gate, a latched AND clock gate |
 | [`sram2.yaml`](examples.md#compare-two-banks-after-detailed-routing) | two 4 KiB ChipFoundry SRAMs on a shared data bus, routed through signoff |
 | `sram8.yaml` | eight sky130 1 KB SRAMs (`sram:`), random search against the CD-LNS placer |

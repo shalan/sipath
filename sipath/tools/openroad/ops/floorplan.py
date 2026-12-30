@@ -1,7 +1,7 @@
 """Floorplan and power grid: die, rows, pins, fences and clusters, taps and endcaps, the PDN."""
 from __future__ import annotations
 
-from .. import tcl
+from .. import power_domains, tcl
 from ..tcl import qe, tcl_words
 
 
@@ -130,8 +130,22 @@ def endcaps_and_taps(s, pdk):
     s.run(tcl.endcaps_and_taps(pdk))
 
 
-def pdn(s, design, pdk, straps):
-    s.run(tcl.pdn(design, pdk, straps))
+def pdn(s, design, pdk, straps, regions: str = ""):
+    s.run(tcl.pdn(design, pdk, straps, regions))
+
+
+def region_members(s, intent) -> dict[str, int]:
+    """The cells of each domain's blocks put into its region: {domain: cells}."""
+    v = tcl_words(s.value(power_domains.members_tcl(intent)))
+    return {name: int(n) for name, n in zip(v[::2], v[1::2])}
+
+
+def draw_straps(s, net: str, layer: str, boxes) -> None:
+    """Supply shapes of ``net`` on ``layer`` (DBU boxes)."""
+    s.run("\n".join([f"set __sw [odb::dbSWire_create [::flow_net {tcl.q(net)}] ROUTED]",
+                     f"set __ly [[ord::get_db_tech] findLayer {tcl.q(layer)}]",
+                     *(f'if {{[odb::dbSBox_create $__sw $__ly {a} {b} {c} {d} STRIPE] eq "NULL"}} '
+                       '{ error "dbSBox_create refused a shape" }' for a, b, c, d in boxes)]))
 
 
 def master_count(s, master: str) -> int:

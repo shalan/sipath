@@ -110,6 +110,15 @@ it is correct on every build). The `views` step
   (`rounds: 0`); its outputs say why (`skipped_because`, the attempt's
   `retry_reason`) and signoff judges the timing.
 
+- `check_placement` miscounts rows when some height of the core has no row at
+  all and the design has a region with cells. Legal cells above that height are
+  reported outside their region (DPL-0008, DPL-0033), or the command stops
+  with "vector". The legalizer itself places them correctly. A region with
+  rows of its own keeps six row heights free around it, so one that spans the
+  core leaves such a gap. The floorplan refuses it and says how much room to
+  leave (`check_row_levels`, [power domains](power-domains.md#limits)). Seen
+  on 26Q4-2853.
+
 ### Dangling signal nets during global-route repair
 
 The digital routing selection includes single-terminal signal nets. They do

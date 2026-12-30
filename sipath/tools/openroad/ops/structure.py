@@ -30,11 +30,12 @@ join $bad \\n
     return [line for line in out.splitlines() if line.strip()]
 
 
-def enforce_fences_round(s, rnd: int, names) -> list[str]:
-    """One round of keeping fences exclusive: [adopted, moved]."""
+def enforce_fences_round(s, rnd: int, names, supplied=()) -> list[str]:
+    """One round of keeping fences exclusive: [adopted, moved]. ``supplied``: the names that are power domains,
+    which take in cells the tools added but none of the netlist's own."""
     return s.value(f"""
 set round {rnd}
-set adopted 0; set moved 0
+set adopted 0; set moved 0; set supplied {qlist(supplied)}
 set block [ord::get_db_block]
 set core [$block getCoreArea]
 foreach rn {qlist(names)} {{
@@ -51,6 +52,7 @@ foreach rn {qlist(names)} {{
         set net [$it getNet]; if {{$net eq "NULL"}} continue
         foreach ld [$net getITerms] {{ if {{[[$ld getInst] getRegion] eq $r}} {{ set serves 1 }} }}
       }}
+      if {{$serves && [lsearch -exact $supplied $rn] >= 0 && [$inst getSourceType] eq "NONE"}} {{ set serves 0 }}
       if {{$serves}} {{
         $r addInst $inst; if {{$grp ne ""}} {{ $grp addInst $inst }}; incr adopted; continue
       }}

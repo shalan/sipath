@@ -1939,7 +1939,7 @@ class Layers(unittest.TestCase):
     ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     CORE = {"corner_policy", "scheduler", "params", "scores", "registry", "config", "report", "recipes", "toolchain", "fingerprint",
             "verdict", "convergence", "precheck_inventory"}
-    MODEL = {"design", "fields", "pdk", "netlist", "lef", "heatmap", "sdc", "decks", "density"}
+    MODEL = {"design", "fields", "pdk", "netlist", "lef", "heatmap", "sdc", "decks", "density", "power_domains"}
     FLOWS = {"designfile", "tune", "tune_space", "tune_goals", "tune_stages", "tune_trial", "tune_workers", "mcp_server", "__main__", "",
              "experiments", "tradeoffs", "refine"}  # "": the package's __init__ (its public API)
     ALIASES = {"session", "tcl", "tclquote", "nativetools"}  # = sipath.tools.openroad.*, sipath.tools.native
@@ -13637,7 +13637,7 @@ class McpProtocol(unittest.TestCase):
                                              "openframe_gcd8", "gcd8_pair", "sram2", "sram8", "gcd8_explore",
                                          "gcd8_independent",
                                              "openframe_gcd8_route_search", "gcd8_macro_route_search",
-                                             "uart_fifo", "openframe_uart", "clkmix"})
+                                             "uart_fifo", "openframe_uart", "clkmix", "two_rail"})
         self.assertTrue(c.call("run_step", run_id="nope", step="floorplan")[0])
         self.assertTrue(c.call("no_such_tool")[0])
         self.assertEqual(c.rpc("no/such/method")["error"]["code"], -32601)

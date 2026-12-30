@@ -3576,3 +3576,118 @@ class LiveCrashBundle(unittest.TestCase):
             self.assertGreater(int(s.value('llength [[ord::get_db_block] getInsts]')), 0)
             self.assertTrue(s.value('set ::sipath_replay_dir').startswith(str(root)))
         self.assertEqual(hashes, {p.name: p.read_bytes() for p in root.iterdir() if p.is_file()})
+
+
+@LIVE
+class LiveTwoRail(unittest.TestCase):
+    """Two power domains in one macro (#739): the shipped example, an ECO on it and the refusals that need tools."""
+
+    PATH = os.path.join(os.path.dirname(__file__), "..", "examples", "two_rail.yaml")
+
+    def workdir(self, name):
+        wd = _workdir(name)
+        if not KEEP:
+            self.addCleanup(_rmtree, wd)
+        return wd
+
+    def test_macro_signoff_views_and_eco(self):
+        import yaml
+        from sipath import designfile, power_domains, steps
+        d, flow_steps = designfile.load(self.PATH)
+        f = designfile.run(d, self.workdir("two_rail"), RUNNER, flow_steps=[*flow_steps, {"step": "views"}])
+        self.addCleanup(f.close)
+        self.assertEqual(f.verification()["verification"], "passed", f.verification())
+        self.assertEqual(f.verification()["checks"]["power_domains"]["status"], "passed", f.verification())
+        self.assertTrue(f.result("signoff").metrics["lvs_match"])
+        # one intent from synthesis to signoff, and both domains have cells
+        seen = [f.result(x).outputs["power_domains"] for x in ("synth", "floorplan", "signoff")]
+        self.assertEqual(len({x["digest"] for x in seen}), 1)
+        self.assertTrue(all(n > 0 for x in seen for n in x["cells"].values()), seen)
+        self.assertEqual(seen[0]["cells"], seen[2]["cells"])
+        self.assertTrue(all(n > 0 for n in seen[2]["added"].values()), seen[2])
+        # every rail reaches every cell, the ground pieces of both domains included
+        grid = f.result("extract").outputs["power_grid"]
+        self.assertEqual({n: x["connected"] for n, x in grid.items()}, dict.fromkeys(("VDD", "VSS", "VDD_AON"), True))
+        # the hardened macro has both supplies
+        views = f.result("views").outputs["views"]
+        self.assertEqual(power_domains.lef_supplies([views["lef"]])["two_rail"][1],
+                         {"VDD": "POWER", "VDD_AON": "POWER", "VSS": "GROUND"})
+        with open(views["macro_yaml"]) as fh:
+            self.assertEqual(sorted(yaml.safe_load(fh)["macros"][0]["supplies"].values()), ["VDD", "VDD_AON", "VSS"])
+        # a wrongly tied always-on cell in the real powered netlist is found
+        head = f.result("signoff")
+        with open(head.outputs["checks"]["power_domains"]["evidence"][1]) as fh:
+            powered = fh.read()
+        tied, n = re.subn(r"(\\u_aon\.\S+ +\([^;]*?\.VPWR\()VDD_AON", r"\1VDD", powered, count=1)
+        self.assertEqual(n, 1)
+        path = os.path.join(f.workdir, "tied.v")
+        with open(path, "w") as fh:
+            fh.write(tied)
+        intent = power_domains.resolve(f.design, f.pdk)
+        res = power_domains.audit(intent, read_verilog(path, "two_rail"),
+                                  power_domains.lef_supplies(tcl.design_lefs(f.pdk, f.design)),
+                                  {i.name for i in read_verilog(f.result("synth").outputs["netlist"], "two_rail").instances})
+        self.assertEqual(len(res["findings"]), 1, res["findings"])
+        self.assertIn("in aon, but VPWR on VDD", res["findings"][0])
+        # an ECO inside the domain: the new buffer is on the domain's rail, in its rows, and signoff passes again
+        flop = next(i for i in read_verilog(path, "two_rail").instances if i.name.startswith("u_aon.count[0]"))
+        eco = f.eco("eco_aon", f.head, [{"op": "buffer", "net": flop.conns["Q"], "master": "sky130_fd_sc_hd__buf_2",
+                                         "name": "u_aon.eco_buf"}], max_slack_loss=0.2)
+        self.assertEqual(eco.selected.metrics["drc"], 0)
+        f.step("fill_eco", steps.fill, parent=f.head)
+        f.step("extract_eco", steps.extract, parent=f.head)
+        again = f.step("signoff_eco", steps.signoff, parent=f.head).selected
+        self.assertEqual(again.outputs["checks"]["power_domains"]["status"], "passed", again.outputs["checks"])
+        self.assertEqual(again.outputs["power_domains"]["cells"]["aon"], seen[2]["cells"]["aon"] + 1)
+
+    def test_nested_and_bracketed_blocks(self):
+        """Blocks of generate loops, one inside the other and back on the core rail, through synthesis (equivalence
+        included) and the floorplan's connections."""
+        import yaml
+        from sipath import designfile
+        wd = self.workdir("two_rail_nested")
+        with open(os.path.join(wd, "nest.v"), "w") as fh:
+            fh.write("""module tick(input clk, input rst_n, input en, output reg [3:0] q);
+  always @(posedge clk or negedge rst_n) if (!rst_n) q <= 0; else if (en) q <= q + 1;
+endmodule
+module lane(input clk, input rst_n, input [3:0] d, output [3:0] q);
+  wire [7:0] r;
+  genvar k;
+  generate for (k = 0; k < 2; k = k + 1) begin : b
+    tick u_sub(.clk(clk), .rst_n(rst_n), .en(d[k]), .q(r[4*k+:4]));
+  end endgenerate
+  assign q = r[7:4] ^ r[3:0];
+endmodule
+module nest(input clk, input rst_n, input [3:0] d, output [7:0] q);
+  genvar i;
+  generate for (i = 0; i < 2; i = i + 1) begin : g
+    lane u(.clk(clk), .rst_n(rst_n), .d(d), .q(q[4*i+:4]));
+  end endgenerate
+endmodule
+""")
+        with open(self.PATH) as fh:
+            data = yaml.safe_load(fh)
+        data.update(name="nest", top="nest", rtl=["nest.v"], sdc=os.path.join(os.path.dirname(self.PATH), data["sdc"]),
+                    flow=[{"step": "synth"}, {"step": "floorplan"}])
+        data["power_domains"][0]["instances"] = ["g[1].u.b[0].u_sub"]
+        data["power_domains"][1]["instances"] = ["g[1].u"]
+        path = os.path.join(wd, "nest.yaml")
+        with open(path, "w") as fh:
+            yaml.safe_dump(data, fh)
+        f = designfile.run(path, os.path.join(wd, "run"), RUNNER)
+        self.addCleanup(f.close)
+        cells = [i for i in read_verilog(f.result("synth").outputs["netlist"], "nest").instances]
+        inner = sum(i.name.startswith("g[1].u.b[0].u_sub.") for i in cells)
+        aon = sum(i.name.startswith("g[1].u.") for i in cells) - inner
+        self.assertGreaterEqual(min(inner, aon), 5)
+        self.assertEqual(f.result("floorplan").outputs["power_domains"]["cells"], {"main": len(cells) - aon, "aon": aon})
+        self.assertFalse([i.name for i in cells if "__buf_" in i.cell])  # none on the blocks' port names (the clock's)
+
+    def test_a_row_level_without_rows_is_refused(self):
+        """A region as wide as the die leaves no core row beside the free rows around it: legal placement cannot be
+        checked there, so the floorplan says so."""
+        from sipath import designfile
+        d, _ = designfile.load(self.PATH)
+        d.die, d.power_domains[1]["region"] = (0, 0, 110, 160), [6, 66, 104, 120]
+        with self.assertRaisesRegex(StepFailed, "no core row from y = .* beside region aon"):
+            designfile.run(d, self.workdir("two_rail_rows"), RUNNER, flow_steps=[{"step": "synth"}, {"step": "floorplan"}])

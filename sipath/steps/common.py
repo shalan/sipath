@@ -59,7 +59,8 @@ def macro_supply_pins(session, inst) -> dict:
     return {k: sorted(v) for k, v in out.items()}
 
 def grid_nets(d) -> set[str]:
-    return {d.net("VDD"), d.net("VSS")}  # the voltage domain pdn() builds
+    """The nets pdn() builds a grid for: the core's, and the supply of each power domain with its own rows."""
+    return {d.net("VDD"), d.net("VSS"), *(d.net(x["supply"]) for x in d.power_domains if x.get("region"))}
 
 def _via_array(ctx) -> dict:
     """Via array pitch and inset (DBU) for drawn supply straps, from the PDK."""
@@ -179,6 +180,8 @@ def power_checks(ctx) -> dict:
     terminals and IR uses the top straps as sources."""
     s, out = ctx.session, {}
     from ..tools.openroad.heatmap import _power_net
+    from .. import power_domains
+    intent = power_domains.resolve(ctx.design, ctx.pdk)
     nets = sorted(grid_nets(ctx.design)) + list(ctx.design.analog_supplies)
     # the core power net last: the IR-drop heatmap shows its solution, and OpenROAD 26Q4 keeps only the last
     # analysis (analyzing another net clears it; WEB-0099 "not populated")
@@ -191,7 +194,10 @@ def power_checks(ctx) -> dict:
         out[net] = {"connected": r.rc == 0, "unconnected_instances": sorted(set(i.split("/")[0] for i in unconnected_inst)),
                     "unconnected_shapes": len(re.findall(r"PSM-0038", r.output))}
         v = ctx.pdk.voltages
-        volt = 0.0 if ctx.design.is_ground(net) else (v["analog"] if net in ctx.design.analog_supplies else v["core"])
+        volt = intent.voltage(net) if intent else None
+        if volt is None:
+            volt = 0.0 if ctx.design.is_ground(net) else \
+                (v["analog"] if net in ctx.design.analog_supplies else v["core"])
         r = power_ops.ir_drop(s, net, volt, has_terms)
         worst = re.findall(r"Worstcase IR drop: ([0-9.eE+-]+) V", r.output)
         avg = re.findall(r"Average IR drop  : ([0-9.eE+-]+) V", r.output)
