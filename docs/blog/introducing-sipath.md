@@ -192,7 +192,7 @@ one output load. The Yosys flows in
 [ORFS](https://github.com/The-OpenROAD-Project/OpenROAD-flow-scripts/blob/e6d1da77a540ea5a06ab35155dd2dccda34c57bf/flow/scripts/synth_preamble.tcl#L273-L277)
 and [LibreLane](https://github.com/librelane/librelane/blob/cacba4a2c0b0c5a4319753752f88ea6276c0a79f/librelane/scripts/pyosys/synthesize.py#L322-L329)
 take those values from configuration variables.
-[SiPath](../../sipath/synth.py#L301-L331) can read simple
+[SiPath](https://github.com/shalan/sipath/blob/f55536162684cedd0650ef660e41124551a9ec16/sipath/synth.py#L301-L331) can read simple
 `set_driving_cell` and `set_load` declarations from the implementation
 SDC and convert the load to femtofarads. This gives ABC a single
 representative load even if the ports differ. Our GCD8 SDC specifies
@@ -229,8 +229,10 @@ Run the design in a fresh directory and compare the two files under
 SiPath evaluates the files in separate processes. A difference in the
 clock source ports fails timing signoff. Check the periods and exceptions
 yourself, since matching ports alone cannot establish the same timing
-intent. With `library_slew` enabled, a transition override in the signoff
-SDC fails the check. Capacitance and fanout checks still apply.
+intent. `library_slew` is what makes the Liberty limits judge slew. Without
+it, signoff applied the PDK's 0.75 ns limit to this block. With it, a
+transition override in the signoff SDC fails the check. Capacitance and
+fanout checks still apply.
 
 The [signoff report](../signoff.md) records the evaluated clocks under
 `timing.sdc` in `signoff.json`. On resume, SiPath tracks changes through
@@ -262,11 +264,12 @@ The report links each check to the attempt that produced it and lists what
 it left out. See [the run's verdict](../signoff.md#the-runs-verdict).
 
 The two ends of an equivalence check matter. SiPath checks RTL against
-the selected synthesis netlist. LibreLane Classic offers an optional
-[RTL comparison with EQY](https://github.com/librelane/librelane/blob/cacba4a2c0b0c5a4319753752f88ea6276c0a79f/librelane/steps/yosys.py#L242-L266).
+the selected synthesis netlist. LibreLane Classic offers an optional,
+experimental [RTL comparison with EQY](https://github.com/librelane/librelane/blob/cacba4a2c0b0c5a4319753752f88ea6276c0a79f/librelane/steps/yosys.py#L242-L266).
 With Kepler Formal installed, [ORFS can check sequential equivalence](https://github.com/The-OpenROAD-Project/OpenROAD-flow-scripts/blob/e6d1da77a540ea5a06ab35155dd2dccda34c57bf/flow/scripts/variables.yaml#L2030-L2052)
 between the initial synthesis netlist and the final one. That catches
-changes introduced later in physical implementation.
+changes introduced later in physical implementation. SiPath's base flow
+does not compare those two netlists.
 
 ## Can the tester reach the logic?
 

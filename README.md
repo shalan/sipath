@@ -383,8 +383,10 @@ by default.
 Use a tighter slew target during implementation and the Liberty limits at
 signoff. With separate `sdc` and `signoff_sdc` files, SiPath evaluates each
 in its own process, saves both applied constraint sets and fails timing
-signoff if the clock source ports differ. With `library_slew: true`, a
-transition override left in the signoff SDC also fails the check.
+signoff if the clock source ports differ. Set `library_slew: true` to judge
+slew by the Liberty limits, since [signoff](docs/signoff.md) otherwise applies
+the PDK's own transition limit. A transition override left in the signoff
+SDC then fails the check.
 [Try the two-file example](docs/blog/introducing-sipath.md#which-constraints-did-signoff-use).
 
 ### Design for test with SiFT
