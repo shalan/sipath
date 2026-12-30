@@ -13602,6 +13602,21 @@ class FullDeviceLvs(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "duplicate device"):
             lf.prepare([leaf.replace(".ends", "MXN0 a b 0 0 other\n.ends")], top="leaf", x_devices=cards)
 
+    def test_physical_filler_still_requires_its_library_interface(self):
+        from sipath import lvs_full as lf
+        top = ".subckt top p g\nXf p g sg13g2_fill_1\n.ends\n"
+        fill = ".subckt sg13g2_fill_1 VDD VSS\n.ends\n"
+        allowed = ["sg13g2_fill_1"]
+        text, info = lf.prepare([top], top="top", libs=[fill], empty_cells=allowed)
+        self.assertFalse(info["unresolved"])
+        self.assertIn(fill, text)
+        self.assertEqual(info["empty_physical_cells"], allowed)
+        for libs, cells in (([], allowed), ([fill.replace(" VSS", "")], allowed), ([fill], [])):
+            _, info = lf.prepare([top], top="top", libs=libs, empty_cells=cells)
+            self.assertEqual(info["unresolved"][0]["instance"], "top/Xf")
+        _, info = lf.prepare([fill], top=allowed[0], empty_cells=allowed)
+        self.assertEqual(info["unresolved"][0]["problem"], "empty")
+
     def test_x_device_does_not_shadow_a_real_subcircuit(self):
         from sipath import lvs_full as lf
         top = ".subckt top a b\nXgate a b dantenna\n.ends\n"

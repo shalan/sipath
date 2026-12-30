@@ -156,6 +156,8 @@ signoff:
   # the PDK's KLayout LVS deck: every device class
   lvs_full_deck: ${pdk_root}/${variant}/libs.tech/klayout/tech/lvs/sg13g2.lvs
   lvs_full_cell_spice: ["${pdk_root}/${variant}/libs.ref/${scl}/spice/sg13g2_stdcell.spice"]
+  # Only the two fillers are empty in both CDL and SPICE. Decaps contain MOS devices.
+  lvs_empty_physical_cells: [sg13g2_fill_1, sg13g2_fill_2]
   # X calls in device SPICE need native KLayout cards (rule_decks/globals.lvs).
   lvs_full_x_devices:
     sg13_lv_nmos: M

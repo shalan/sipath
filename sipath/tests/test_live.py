@@ -2173,6 +2173,22 @@ class LiveIhpSignoff(unittest.TestCase):
         counted = self._klayout("frame", "-r", script, "-rd", "task=count", "-rd", f"gds={out}")
         self.assertIn(f"shapes {fixed} {fixed}\n", counted)
 
+    def test_routed_spice_matches_with_physical_fillers(self):
+        from sipath import signoff
+        f = self.flow
+        a = f.steps["signoff"].selected
+        # Run the optional SPICE path on the same layout as the default CDL comparison.
+        wd = os.path.join(self.wd, "spice_lvs")
+        os.makedirs(wd, exist_ok=True)
+        ctx = types.SimpleNamespace(dir=wd, runner=f.runner, design=f.design, pdk=f.pdk,
+                                    path=lambda n: os.path.join(wd, n))
+        shutil.copyfile(os.path.join(a.dir, "gcd8.top.cdl"), ctx.path("gcd8.top.cdl"))
+        result = signoff.lvs_full(ctx, os.path.join(a.dir, "gcd8.gds"))
+        self.assertTrue(result["match"], result)
+        self.assertGreater(result["x_devices"], 0)
+        self.assertTrue(result["empty_physical_cells"])
+        self.assertLessEqual(set(result["empty_physical_cells"]), {"sg13g2_fill_1", "sg13g2_fill_2"})
+
     def test_the_pdk_s_lvs_finds_one_gate_rewired(self):
         from sipath import lvs_full
         a = self.flow.steps["signoff"].selected

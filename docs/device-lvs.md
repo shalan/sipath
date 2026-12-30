@@ -32,10 +32,26 @@ The map matches complete model names, ignoring case. An explicit
 models and incorrect terminal counts still fail reference checks.
 Existing CDL device cards need no conversion.
 
+Only `sg13g2_fill_1` and `sg13g2_fill_2` may have empty definitions on
+this platform. They still require matching port counts and a definition
+in the schematic or a supplied library. Decoupling cells contain
+transistors and undergo device comparison.
+
 With the locked IHP PDK and live tools available, run
 `python3 -m unittest sipath.tests.test_live.LiveIhpDeviceSpice` to compare
 the inverter and antenna cell against their layouts and check that a
 changed transistor width and a rewired diode both cause mismatches.
+`LiveIhpSignoff` also checks the routed GCD8 layout against the SPICE
+views of the cells used in the design.
+
+To repeat the comparison from a GCD8 signoff directory, point `PDK_ROOT`
+at the directory containing `ihp-sg13g2` and run
+
+```sh
+python3 -m sipath lvs gcd8.gds gcd8 gcd8.top.cdl --pdk ihp-sg13g2 \
+  --lib "$PDK_ROOT/ihp-sg13g2/libs.ref/sg13g2_stdcell/spice/sg13g2_stdcell.spice" \
+  --out runs/gcd8-device-lvs
+```
 
 ## DP8
 

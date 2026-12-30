@@ -140,7 +140,10 @@ def _resolve(text, libraries, top, prefix, empty_cells, x_devices):
         defined = defs.get(key)
         if not defined and prefix and primitive.fullmatch(name) and count is not None:
             continue
-        use_lib = (not defined or empty(defined)) and key in libs and not empty(libs[key])
+        # A library can supply a declared device-free filler. Still require
+        # the definition and check its interface, even for an empty cell.
+        use_lib = (not defined or empty(defined)) and key in libs and (
+            not empty(libs[key]) or (not defined and key in allowed))
         body = libs[key] if use_lib else defined
         problem = None
         if key in ancestors:
