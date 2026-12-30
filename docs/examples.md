@@ -711,6 +711,12 @@ separately. Inspect the precheck results as well as the summary. Integration
 checks the assembled chip and seal ring; full-chip DRC is not enabled by
 this recipe (the frame's IO cells have their own waivers).
 
+To check the final stream, set `variants: [{seal_ring: true, drc: true}]`
+on `integrate`. A marker fails verification even if assembly geometry and
+wrapper signoff passed. Use `drc_required: false` with `drc: true` only for
+an informational run. The `chip_drc` result retains the raw count and all
+split reports. With DRC disabled the check is listed as skipped.
+
 ```bash
 python3 -m sipath run sipath/examples/openframe_gcd8_route_search.yaml runs/openframe-search --plan
 python3 -m sipath run sipath/examples/openframe_gcd8_route_search.yaml runs/openframe-search

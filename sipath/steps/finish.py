@@ -343,8 +343,8 @@ def integrate(ctx):
     the chip GDS, as the frame's own build does; KLayout then checks it (one
     top cell, the frame's die, the wrapper placed once at its origin and
     identical to the signed-off GDS). params: drc (full-chip KLayout DRC,
-    default off: the frame's IO cells carry their own waivers). The seal ring
-    is not added (the frame's build leaves it to tape-out)."""
+    default off), drc_required (default true when enabled), seal_ring
+    (insert before checking, default off)."""
     import json as _json
     from .. import harness, signoff
     d = ctx.design
@@ -400,10 +400,29 @@ def integrate(ctx):
     ctx.metrics["chip_check_pass"] = check["pass"]
     if not check["pass"]:
         raise RuntimeError(f"assembled chip fails its checks: {check}")
-    if ctx.params.get("drc"):
-        r = signoff.drc(ctx, chip, top=top)
-        ctx.outputs["chip_drc"] = r
-        ctx.metrics["chip_drc"] = r["count"]
+    _chip_drc(ctx, chip, top)
+
+
+def _chip_drc(ctx, chip, top):
+    """An assembly geometry pass says nothing about markers in the final stream."""
+    from .. import signoff
+    checks = ctx.outputs.setdefault("checks", {})
+    if not ctx.params.get("drc"):
+        checks["chip_drc"] = dict(status="skipped", required=False, detail="integrate.drc disabled")
+        return
+    result = signoff.drc(ctx, chip, top=top)
+    required = ctx.params.get("drc_required", True)
+    deck = ctx.pdk.signoff["drc_deck"]
+    ctx.outputs["chip_drc"] = dict(result, deck=deck, top=top)
+    count = result.get("count")
+    reports = result.get("reports", [result.get("report")])
+    if type(count) is not int or count < 0 or not isinstance(reports, list) or not reports or not all(
+            isinstance(r, str) and os.path.isfile(r) and os.path.getsize(r) for r in reports):
+        checks["chip_drc"] = dict(status="inconclusive", required=required, detail="invalid chip DRC count or reports")
+        return
+    ctx.metrics["chip_drc"] = count
+    checks["chip_drc"] = dict(status="failed" if count else "passed", required=required,
+                              detail=f"{top}: {count} full-chip DRC markers", evidence=[chip, deck, *reports])
 
 
 integrate.tool = True  # Magic and KLayout only: no OpenROAD process
