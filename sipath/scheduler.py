@@ -352,6 +352,9 @@ def artifact_digests(a: "Attempt") -> dict:
 def artifacts_changed(a: "Attempt") -> str | None:
     """Why ``a``'s files are not the ones it wrote (missing, truncated, replaced), or None. An attempt that finished
     without the record (a graph from before it) cannot show its files are intact: it runs again."""
+    from .verdict import waiver_expired
+    if waiver_expired(a.outputs):
+        return f"{a.id}: chip waiver expired"
     if a.artifacts is None:
         return f"{a.id}: no record of the files it wrote (an older graph)"
     from .fingerprint import file_hash
@@ -427,7 +430,8 @@ def same_result(old: "Attempt | None", new: "Attempt | None") -> bool:
 
 def _ran_checks(a: "Attempt") -> bool:
     """``a`` judged a layout with the PDK's rule decks: a signoff report (signoff and its check aliases)."""
-    return "signoff" in (a.outputs or {}) or "signoff_pass" in (a.metrics or {})
+    return ("signoff" in (a.outputs or {}) or "signoff_pass" in (a.metrics or {})
+            or "chip_signoff" in (a.outputs or {}) or "chip_drc" in (a.outputs or {}))
 
 
 @dataclass

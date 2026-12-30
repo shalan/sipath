@@ -446,6 +446,16 @@ def precheck(ctx):
         ctx.outputs["precheck_returncode"] = e.returncode
         ctx.outputs["precheck_exit"] = str(e).splitlines()[0]
     res = pc.results(project, **options)
+    # cf-precheck 1.3.7 reports OEB, not a separate ERC result. Keep the
+    # subtool diagnostic visible even when the wrapper summary is green.
+    diagnostic = os.path.join(out, "logs", "precheck.log")
+    if os.path.isfile(diagnostic):
+        with open(diagnostic, errors="replace") as fh:
+            status = re.findall(r"ERC check failed \(stat=(-?\d+)\)", fh.read())
+        if status:
+            ctx.outputs.setdefault("checks", {})["wrapper_erc_diagnostic"] = dict(
+                status="failed", required=False, evidence=diagnostic,
+                detail=f"cf-precheck ERC reported stat={','.join(status)}. Inspect OEB_check.log.")
     res["options"] = options
     ctx.outputs["precheck"] = res
     if res.get("file"):

@@ -13,6 +13,8 @@ for key in ("a", "b"):
     ly = pya.Layout()
     ly.read(cfg[key])
     top = ly.cell(cfg["top"])
+    if cfg.get("single_top") and [c.name for c in ly.top_cells()] != [cfg["top"]]:
+        raise RuntimeError(f"expected only top cell {cfg['top']} in {cfg[key]}")
     if top is None:
         raise RuntimeError(f"top cell {cfg['top']} not in {cfg[key]}")
     lay[key] = (ly, top)

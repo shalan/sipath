@@ -141,6 +141,9 @@ def _abc_sweep_error(v: str) -> str | None:
 
 
 STEP_PARAMS: dict[str, list[Param]] = {
+    "chip_signoff": [
+        Param("profile", "str", None, "assembled-chip evidence profile (relative to design YAML, absolute in Python). See docs/chip-signoff.md"),
+    ],
     "synth": [
         Param("abc", "str", None, "one ABC recipe instead of abc_sweep (sipath/synth_recipes: 18 measured in "
               "shalan/synth_flow, plus area_map and speed_sizing; aliases delay, area, speed)",
@@ -444,7 +447,7 @@ for _step in ("place", "cts", "route_digital", "route_repair"):
 # every OpenROAD step (not the tool steps synth and integrate) takes these
 COMMON = (Param("threads", "int", None, "OpenROAD threads for this step's attempts (set_thread_count; signoff: "
                 "also KLayout DRC); unset: the run's threads, shared among the attempts running at once", min=1),)
-TOOL_STEPS = ("synth", "integrate", "precheck")
+TOOL_STEPS = ("synth", "integrate", "precheck", "chip_signoff")
 for _step, _ps in STEP_PARAMS.items():
     if _step not in TOOL_STEPS:
         _ps.extend(p for p in COMMON if p.name not in {q.name for q in _ps})
