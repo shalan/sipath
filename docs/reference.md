@@ -353,7 +353,8 @@ Set per attempt in `variants` (design file `flow:` or MCP `run_step`), or as def
 | `map_corner` | str | – |  | corner whose Liberty dfflibmap and ABC map with: a corner name, typical, or (default) the timing corner, the slow one (bench: 12/16 designs meet timing against 10 at typical) |
 | `synth_abc` | bool | false |  | keep Yosys's generic ABC pass in synth (default: synth -noabc, as synth_flow; measured mixed: better on aes, worse on gcd8) |
 | `abc_target` | str | none |  | ABC delay target ({D} in the recipe): none (measured best on most designs), period (the SDC clock), or a number of ps |
-| `abc_period_ps` | float | – | 1.. | the period abc_target: period stands for; default: the SDC's first create_clock, required if that period cannot be resolved [ps] |
+| `abc_target_clock` | str | – |  | the clock whose period abc_target: period stands for; default: the first the SDC creates that is not virtual, with a warning when others have another period |
+| `abc_period_ps` | float | – | 1.. | the period abc_target: period stands for, instead of the SDC's (read as text when it is literal and the only clock, else evaluated by OpenSTA before mapping) [ps] |
 | `abc_wire_load` | bool | false |  | ABC sizing (buffer, upsize, dnsize, stime) with the Liberty's wire-load model (-c; built into delay_map and delay_map_resyn) |
 | `abc_boundary` | bool | true |  | give ABC the driving cell and output load (the SDC's, else the PDK's boundary defaults for a macro) |
 | `synth_opts` | list[str] |  |  | front-end options: booth, adder=kogge-stone|han-carlson|sklansky, noshare, nofsm, noalumacc, opt_dff_sat, opt_full |

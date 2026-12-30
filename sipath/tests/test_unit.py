@@ -13537,29 +13537,6 @@ class FrontEnd(unittest.TestCase):
         self.assertIn("abc -dff -D 1", sc)
         self.assertNotIn("rename -wire", sc)
 
-    @unittest.skipUnless(SKY130A, "no open_pdks sky130A tree")
-    def test_abc_boundary_from_sdc_or_pdk(self):
-        from sipath import synth
-        p = load_pdk("sky130A", platforms="/p")
-        with tempfile.TemporaryDirectory() as td:
-            lib = os.path.join(td, "l.lib")
-            with open(lib, "w") as fh:
-                fh.write("library (l) {\n  capacitive_load_unit (1, pf);\n}\n")
-            sdc = os.path.join(td, "t.sdc")
-            with open(sdc, "w") as fh:
-                fh.write("set L 0.02\ncreate_clock -period 5 [get_ports clk]\n"
-                         "set_driving_cell -lib_cell sky130_fd_sc_hd__buf_4 -pin X [all_inputs]\n"
-                         "set_load -pin_load $L [all_outputs]\n")
-            d = Design("t", "top", None, sdc, "macro", rtl=["t.v"])
-            self.assertEqual(synth.abc_boundary(p, d, lib), ("sky130_fd_sc_hd__buf_4", 20.0))  # pF -> fF
-            with open(sdc, "w") as fh:
-                fh.write("create_clock -period 5 [get_ports clk]\n")
-            cell, load = synth.abc_boundary(p, d, lib)  # the PDK's macro defaults
-            self.assertEqual(cell, p.constraints["driving_cell"][0])
-            self.assertAlmostEqual(load, p.constraints["output_load"] * 1000, places=2)
-            die = Design("t", "top", None, sdc, "die", rtl=["t.v"])
-            self.assertIsNone(synth.abc_boundary(p, die, lib))  # a die's ports are pads
-
     def test_grouped_clock_period_reaches_abc_recipes(self):
         from pathlib import Path
         from sipath import recipes, synth
@@ -13972,6 +13949,216 @@ class ThreadReproComparison(unittest.TestCase):
                      mock.patch.object(designfile, "run", return_value=flow):
                     self.assertEqual(thread_repro.run_one("design.yaml", "run", 2), verdict.exit_code(v))
                 flow.close.assert_called_once()
+
+
+class SynthesisConstraints(unittest.TestCase):
+    """#737: ABC gets the clock and the I/O conditions the SDC evaluates to, never a guess at its Tcl."""
+
+    CLK = "create_clock -name clk -period 10 [get_ports clk]\n"
+    # OpenSTA on a two-clock design with a virtual and a generated clock, and one output with its own load
+    OUTPUT = """SIPATH_SDC_BEGIN
+[WARNING STA-0363] pin 'gone/Q' not found.
+SIPATH_SDC_END
+SYNTHSTA 4.78 0.0
+[WARNING STA-9999] not about the SDC
+"""
+    EVALUATED = """CLOCKS clk 7.999999773744548e-9 0 0 2 0.0 3.999999886872274e-9 1 clk 1 clk_b 1.2499999257897798e-8 0 0 2 \
+2.4999999848063226e-9 7.499999732374363e-9 1 clk_b 1 v_io 4.999999703159119e-8 0 1 2 0.0 2.4999998515795596e-8 0 \
+div2 1.5999999547489097e-8 1 0 2 0.0 7.999999773744548e-9 1 div_reg/Q 0 lost 0.0 1 0 0 1 x_reg/Q 0
+INPUTS {a[0]} {a[1]} rst_n
+OUTPUTS div_o {y[0]} {y[1]}
+MASTER div2 clk
+MASTER lost {}
+""".replace("\\\n", "")
+    APPLIED = """create_clock -name clk -period 8.000000 [get_ports {clk}]
+create_clock -name v_io -period 50.000000
+create_generated_clock -name div2 -source [get_pins {div_reg/CLK}] -divide_by 2 [get_pins {div_reg/Q}]
+create_generated_clock -name lost -source [get_pins {x_reg/CLK}] -divide_by 4 [get_pins {x_reg/Q}]
+set_clock_groups -name group1 -asynchronous \\
+ -group [get_clocks {clk_b}]\\
+ -group [list [get_clocks {clk}]\\
+           [get_clocks {div2}]]
+set_false_path -from [get_clocks {clk}] -to [get_clocks {v_io}]
+set_false_path -from [get_ports {rst_n}]
+set_load -pin_load 0.050000 [get_ports {div_o}]
+set_load -pin_load 0.030000 [get_ports {y[1]}]
+set_load -pin_load 0.030000 [get_ports {y[0]}]
+set_driving_cell -lib_cell inv_2 -pin {Y} -input_transition_rise 0.0 -input_transition_fall 0.0 [get_ports {a[1]}]
+set_driving_cell -lib_cell inv_2 -pin {Y} -input_transition_rise 0.0 -input_transition_fall 0.0 [get_ports {a[0]}]
+"""
+
+    def evaluated(self):
+        from sipath import constraints
+        with tempfile.TemporaryDirectory() as td:
+            applied = os.path.join(td, "applied.sdc")
+            with open(applied, "w") as fh:
+                fh.write(self.APPLIED)
+            with open(os.path.join(td, "applied.evaluated"), "w") as fh:
+                fh.write(self.EVALUATED)
+            return constraints.parse(self.OUTPUT, applied, 1000.0)
+
+    def inputs(self, sdc, evaluate=None, mode="macro", **params):
+        from sipath import constraints
+
+        def never():
+            self.fail("OpenSTA evaluated an SDC that is literal")
+        pdk = types.SimpleNamespace(constraints={"driving_cell": ["inv_2", "Y"], "output_load": 0.033442})
+        with tempfile.TemporaryDirectory() as td:
+            path = os.path.join(td, "t.sdc")
+            with open(path, "w") as fh:
+                fh.write(sdc)
+            return constraints.abc_inputs(types.SimpleNamespace(sdc=path, mode=mode), pdk, params, 1000.0,
+                                          evaluate or never)
+
+    def test_literal_constraints_need_no_evaluation(self):
+        got = self.inputs(self.CLK, abc_target="period")
+        self.assertEqual((got["target_ps"], got["driving_cell"], got["load_ff"]), (10000.0, "inv_2", 33.442))
+        self.assertEqual((got["target_from"], got["boundary_from"], got["notes"]), ("SDC text", "PDK", []))
+        got = self.inputs("set L 0.02\n" + self.CLK + "set_driving_cell -lib_cell lib/buf_4 -pin X [all_inputs -no_clocks]\n"
+                          "set_load -pin_load $L [all_outputs]\n")
+        self.assertEqual((got["driving_cell"], got["load_ff"], got["boundary_from"]), ("buf_4", 20.0, "SDC text"))
+        self.assertIsNone(got["target_ps"])  # the default: no target
+        die = self.inputs(self.CLK, mode="die")  # a die's ports are pads: the PDK's defaults are not for them
+        self.assertEqual((die["driving_cell"], die["load_ff"], die["boundary_from"]), (None, None, "none"))
+
+    def test_the_text_is_read_only_when_it_is_literal(self):
+        from sipath.constraints import Computed, literal_boundary, literal_period_ps
+        drive = "set_driving_cell -lib_cell inv_2 [all_inputs]\n"
+        for sdc, why in (("set_load [expr 0.03 * 2] [all_outputs]", "load is computed"),  # was read as 0.03
+                         ("set c [expr 0.03 * 2]\nset_load $c [all_outputs]", "load is computed"),  # was nan
+                         ("set_load 0.01 [all_outputs]\nset_load 0.05 [all_outputs]", "several set_load"),
+                         ("set c 0.03\nif {$x} {set c 0.05}\nset_load $c [all_outputs]", "load is computed"),
+                         ("set c 0.03\nset c 0.05\nset_load $c [all_outputs]", "load is computed"),
+                         ("set_load 0.01 [get_ports a]", "not for all ports"),
+                         ("set_load -min 0.01 [all_outputs]", "uses -min"),
+                         ("foreach p [all_outputs] { set_load 0.05 $p }", "inside foreach"),
+                         ("source loads.tcl", "uses source"), ("proc f {} {}", "uses proc"),
+                         ("if {$q} {return}\nset_load 0.03 [all_outputs]", "can stop inside if"),
+                         ("set_load 0.03 [get_ports {a]", "incomplete")):
+            with self.subTest(sdc=sdc), self.assertRaisesRegex(Computed, why):
+                literal_boundary(self.CLK + drive + sdc + "\n")
+        self.assertEqual(literal_boundary("# set_load 9 [all_outputs]\n::set_load 0.07 [all_outputs]\n"), (None, 0.07))
+        for sdc, why in ((self.CLK + "create_clock -name clk -period 4 [get_ports clk]", "2 clock commands"),
+                         (self.CLK + "create_generated_clock -name g -source [get_ports clk] -divide_by 2 [get_pins r/Q]",
+                          "2 clock commands"),
+                         ("create_clock -name v -period 50", "virtual"), ("set_units -time ns", "no clock"),
+                         ("set f 125.0\ncreate_clock -period [expr 1000/$f] [get_ports clk]", "period is computed")):
+            with self.subTest(sdc=sdc), self.assertRaisesRegex(Computed, why):
+                literal_period_ps(sdc)
+        self.assertEqual(literal_period_ps("set p 10\ncreate_clock -period $p [get_ports clk]\n"
+                                           "set_input_delay [expr $p * 0.2] -clock clk [all_inputs]"), 10000.0)
+
+    def test_evaluated_clocks_masters_and_relations(self):
+        got = self.evaluated()
+        clocks = {c["name"]: c for c in got["clocks"]}
+        self.assertEqual({n: c["period_ns"] for n, c in clocks.items()},
+                         {"clk": 8.0, "clk_b": 12.5, "v_io": 50.0, "div2": 16.0, "lost": None})
+        self.assertEqual(clocks["clk_b"]["waveform_ns"], [2.5, 7.5])
+        self.assertEqual((clocks["v_io"]["virtual"], clocks["v_io"]["sources"]), (True, []))
+        self.assertEqual({k: clocks["div2"][k] for k in ("master", "source_pin", "by", "sources")},
+                         {"master": "clk", "source_pin": "div_reg/CLK", "by": {"divide_by": 2.0},
+                          "sources": [{"name": "div_reg/Q", "port": False}]})
+        self.assertEqual(got["relations"], [{"type": "asynchronous", "groups": [["clk_b"], ["clk", "div2"]]},
+                                            {"type": "false_path", "from": ["clk"], "to": ["v_io"]}])
+        self.assertEqual(got["boundary"], {"driving_cell": "inv_2", "inputs": 3, "inputs_other": 1, "load_ff": 30.0,
+                                           "outputs": 3, "outputs_other": 1, "load_range_ff": [30.0, 50.0]})
+        self.assertEqual(got["warnings"], ["[STA-0363] pin 'gone/Q' not found."])  # only those of the SDC
+        self.assertEqual(got["unresolved"], ["generated clock lost: no master clock reaches its source x_reg/CLK"])
+
+    def test_an_evaluation_that_did_not_finish_is_an_error(self):
+        from sipath import constraints
+        with tempfile.TemporaryDirectory() as td:
+            gone = os.path.join(td, "applied.sdc")
+            self.assertIn("no evaluation", constraints.parse(self.OUTPUT, gone, 1000.0)["error"])
+            open(gone, "w").close()
+            with open(os.path.join(td, "applied.evaluated"), "w") as fh:
+                fh.write("FAILED no such command\n")
+            self.assertEqual(constraints.parse(self.OUTPUT, gone, 1000.0)["error"], "no such command")
+
+    def test_the_evaluation_does_not_go_through_the_tools_output(self):
+        # a list of 700 port names is one line of 15 KiB, which OpenROAD garbles on stdout
+        from sipath import constraints
+        read, evaluate = constraints.read_tcl("/d/t.sdc", "/w/applied.sdc")
+        self.assertNotIn("puts \"", evaluate)
+        self.assertIn("open /w/applied.evaluated w", evaluate)
+        self.assertIn("file delete /w/applied.sdc /w/applied.evaluated", read)  # never an earlier run's
+
+    def test_one_target_for_several_clocks(self):
+        sdc = self.CLK + "create_clock -name clk_b -period 12.5 [get_ports clk_b]\nset_load [expr 0.03] [all_outputs]\n"
+        got = self.inputs(sdc, self.evaluated, abc_target="period")
+        self.assertEqual((got["target_ps"], got["clock"], got["target_from"], got["load_ff"]),
+                         (8000.0, "clk", "OpenSTA", 30.0))
+        self.assertTrue(any("ambiguous" in n and "abc_target_clock" in n for n in got["notes"]), got["notes"])
+        self.assertTrue(any("clk_b 12.5 ns, div2 16 ns, lost unresolved" in x for x in got["limits"]), got["limits"])
+        self.assertTrue(any("1 of 3 outputs have another (30 to 50 fF)" in x for x in got["limits"]), got["limits"])
+        got = self.inputs(sdc, self.evaluated, abc_target="period", abc_target_clock="div2")
+        self.assertEqual((got["target_ps"], got["clock"]), (16000.0, "div2"))
+        self.assertFalse(any("ambiguous" in n for n in got["notes"]))
+        for name, why in (("nope", r"not a clock with a source in the SDC: \['clk', 'clk_b', 'div2', 'lost'\]"),
+                          ("v_io", "not a clock with a source"), ("lost", "no period for the clock lost")):
+            with self.subTest(clock=name), self.assertRaisesRegex(ValueError, why):
+                self.inputs(sdc, self.evaluated, abc_target="period", abc_target_clock=name)
+        for params in ({}, {"abc_target": "2500"}, {"abc_target": "period", "abc_period_ps": 4000}):
+            with self.subTest(params=params), self.assertRaisesRegex(ValueError, "abc_target_clock"):
+                self.inputs(self.CLK, abc_target_clock="clk", **params)
+        got = self.inputs(sdc.split("set_load")[0], abc_target="period", abc_period_ps=4000)  # the user's own number
+        self.assertEqual((got["target_ps"], got["target_from"]), (4000, "abc_period_ps"))
+
+    def test_an_sdc_that_does_not_evaluate(self):
+        with tempfile.TemporaryDirectory() as td:
+            log = os.path.join(td, "sta.log")
+            with open(log, "w") as fh:
+                fh.write("[WARNING STA-0363] pin 'gone_reg/Q' not found.\n[ERROR STA-0374] empty ports/pins/nets "
+                         "argument.\nSTA-0374\n    while executing\n(file \"x.tcl\" line 16)\n")
+
+            def broken():
+                raise RuntimeError(f"openroad exited 1 (log {log}):\n(file \"x.tcl\" line 16)")
+            sdc = self.CLK * 2 + "set_load [expr 0.03] [all_outputs]\n"
+            with self.assertRaisesRegex(ValueError, "STA-0374.*gone_reg/Q.*set abc_period_ps"):
+                self.inputs(sdc, broken, abc_target="period")
+            got = self.inputs(sdc, broken)  # no target: only the boundary is missing, and ABC never gets a nan
+            self.assertEqual((got["driving_cell"], got["load_ff"], got["boundary_from"]), ("inv_2", 33.442, "PDK"))
+            self.assertIn("could not be evaluated", got["notes"][0])
+
+    def test_the_netlists_evaluation_has_to_agree(self):
+        from sipath.constraints import differences
+        used = {"target_from": "SDC text", "clock": None, "period_ps": 8000.0, "boundary_from": "SDC text",
+                "driving_cell": "inv_2", "load_ff": 30.0}
+        ev = self.evaluated()
+        self.assertEqual(differences(used, ev), [])
+        got = differences({**used, "period_ps": 10000.0, "driving_cell": "buf_4", "load_ff": 60.0}, ev)
+        self.assertEqual(len(got), 3)
+        self.assertIn("used 60 fF, evaluated 30 fF", got[2])
+
+    def test_failed_recipes_are_reported(self):
+        """Five of six recipes failed on a load ABC could not take, and the sweep said "least area among 1/1"."""
+        from unittest import mock
+        from sipath import synth
+        with tempfile.TemporaryDirectory() as td:
+            for name in ("t.v", "t.sdc"):
+                with open(os.path.join(td, name), "w") as fh:
+                    fh.write(self.CLK)
+            ctx = types.SimpleNamespace(
+                design=Design("t", "t", None, os.path.join(td, "t.sdc"), "macro", rtl=[os.path.join(td, "t.v")]),
+                pdk=types.SimpleNamespace(constraints={}), outputs={}, metrics={}, dir=td, threads=1,
+                params={"abc_sweep": "delay_map,area_map", "lint": False, "verilator": "off", "equiv": "off"},
+                path=lambda n: os.path.join(td, n))
+
+            def one(ctx, recipe, *a):
+                out = os.path.join(td, recipe + ".v")
+                for f in (out, out + ".stat"):
+                    open(f, "w").close()
+                return types.SimpleNamespace(params={"abc": recipe}, out=out, log=None, script=None, timing=None,
+                                             metrics={"synth_area_um2": 1.0, "synth_wns_ns": 1.0},
+                                             error="ToolFailed: ABC failed" if recipe == "delay_map" else None)
+            with mock.patch.object(synth, "_synth_one", one), mock.patch.object(synth, "frontend", lambda c: "yosys"), \
+                    mock.patch.object(synth, "_libs", lambda *a: ("", [])), \
+                    mock.patch.object(synth, "_liberty_load_unit_ff", lambda lib: 1000.0), \
+                    self.assertLogs("sipath", "WARNING") as logs:
+                synth.synth(ctx)
+            self.assertEqual(ctx.outputs["abc_sweep"]["why"], "least area among 1/1 meeting timing; 1 of 2 recipes failed")
+            self.assertEqual(ctx.metrics["synth_recipes_failed"], 1)
+            self.assertIn("delay_map: ToolFailed: ABC failed", logs.output[0])
 
 
 class SynthesisWorkerBudget(unittest.TestCase):

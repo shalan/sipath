@@ -159,8 +159,11 @@ STEP_PARAMS: dict[str, list[Param]] = {
               "synth_flow; measured mixed: better on aes, worse on gcd8)"),
         Param("abc_target", "str", "none", "ABC delay target ({D} in the recipe): none (measured best on most "
               "designs), period (the SDC clock), or a number of ps"),
-        Param("abc_period_ps", "float", None, "the period abc_target: period stands for; default: the SDC's first "
-              "create_clock, required if that period cannot be resolved", unit="ps", min=1),
+        Param("abc_target_clock", "str", None, "the clock whose period abc_target: period stands for; default: the "
+              "first the SDC creates that is not virtual, with a warning when others have another period"),
+        Param("abc_period_ps", "float", None, "the period abc_target: period stands for, instead of the SDC's (read "
+              "as text when it is literal and the only clock, else evaluated by OpenSTA before mapping)",
+              unit="ps", min=1),
         Param("abc_wire_load", "bool", False, "ABC sizing (buffer, upsize, dnsize, stime) with the Liberty's "
               "wire-load model (-c; built into delay_map and delay_map_resyn)"),
         Param("abc_boundary", "bool", True, "give ABC the driving cell and output load (the SDC's, else the PDK's "
