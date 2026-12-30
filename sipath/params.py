@@ -354,8 +354,9 @@ STEP_PARAMS: dict[str, list[Param]] = {
               "signoff.feol_fill_deck: signoff runs the deck on the streamed GDS, which has the cells' layouts"),
     ],
     "integrate": [
-        Param("drc", "bool", False, "run KLayout DRC on the assembled chip after any seal insertion"),
-        Param("drc_required", "bool", True, "when drc is enabled, count its markers against verification. "
+        Param("drc", "bool", False, "full-chip KLayout DRC of the assembled chip (slow; the frame's IO cells "
+              "carry their own waivers)"),
+        Param("drc_required", "bool", True, "gate verification on post-seal DRC markers when enabled. "
               "Set false for an explicitly informational survey of frame rules"),
         Param("seal_ring", "bool", False, "add the harness's seal ring (frame.seal_ring) as the frame's "
               "compositor does, centred on the die (its opening may be smaller than the die, so it can sit on "

@@ -337,6 +337,29 @@ def _wrapper_source(parent, *, powered=False):
     return source
 
 
+def _chip_drc(ctx, chip, top):
+    """An assembly geometry pass says nothing about markers in the final stream."""
+    from .. import signoff
+    checks = ctx.outputs.setdefault("checks", {})
+    if not ctx.params.get("drc"):
+        checks["chip_drc"] = dict(status="skipped", required=False, detail="integrate.drc disabled")
+        return
+    result = signoff.drc(ctx, chip, top=top)
+    required = ctx.params.get("drc_required", True)
+    deck = ctx.pdk.signoff["drc_deck"]
+    result = dict(result, deck=deck, top=top)
+    count = result.get("count")
+    reports = result.get("reports", [result.get("report")])
+    if type(count) is not int or count < 0 or not isinstance(reports, list) or not reports or not all(
+            isinstance(r, str) and os.path.isfile(r) and os.path.getsize(r) for r in reports):
+        ctx.outputs["chip_drc"] = result
+        checks["chip_drc"] = dict(status="inconclusive", required=required, detail="invalid chip DRC count or reports")
+        return
+    checks["chip_drc"] = dict(status="failed" if count else "passed", required=required,
+                              detail=f"{top}: {count} full-chip DRC markers", evidence=[chip, deck, *reports])
+    return result
+
+
 def integrate(ctx):
     """The hardened wrapper in its frame (H2): Magic puts the signed-off
     wrapper GDS (copied unchanged) into the harness's frame layout and writes
@@ -400,29 +423,10 @@ def integrate(ctx):
     ctx.metrics["chip_check_pass"] = check["pass"]
     if not check["pass"]:
         raise RuntimeError(f"assembled chip fails its checks: {check}")
-    _chip_drc(ctx, chip, top)
-
-
-def _chip_drc(ctx, chip, top):
-    """An assembly geometry pass says nothing about markers in the final stream."""
-    from .. import signoff
-    checks = ctx.outputs.setdefault("checks", {})
-    if not ctx.params.get("drc"):
-        checks["chip_drc"] = dict(status="skipped", required=False, detail="integrate.drc disabled")
-        return
-    result = signoff.drc(ctx, chip, top=top)
-    required = ctx.params.get("drc_required", True)
-    deck = ctx.pdk.signoff["drc_deck"]
-    ctx.outputs["chip_drc"] = dict(result, deck=deck, top=top)
-    count = result.get("count")
-    reports = result.get("reports", [result.get("report")])
-    if type(count) is not int or count < 0 or not isinstance(reports, list) or not reports or not all(
-            isinstance(r, str) and os.path.isfile(r) and os.path.getsize(r) for r in reports):
-        checks["chip_drc"] = dict(status="inconclusive", required=required, detail="invalid chip DRC count or reports")
-        return
-    ctx.metrics["chip_drc"] = count
-    checks["chip_drc"] = dict(status="failed" if count else "passed", required=required,
-                              detail=f"{top}: {count} full-chip DRC markers", evidence=[chip, deck, *reports])
+    r = _chip_drc(ctx, chip, top)
+    if r is not None:
+        ctx.outputs["chip_drc"] = r
+        ctx.metrics["chip_drc"] = r["count"]
 
 
 integrate.tool = True  # Magic and KLayout only: no OpenROAD process
