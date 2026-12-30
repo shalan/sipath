@@ -11,6 +11,7 @@ Nine cases still have electrical violations. All seven AES recipes have
 slew violations. For SiPath and `classic-best`, the counts reproduce the
 separate AES check from [the original review](https://github.com/shalan/sipath/pull/713#pullrequestreview-6549294010).
 The `classic-baseline` CPU and MAC also have slew and capacitance violations.
+Fixing them could change the slack and area of these nine cases.
 
 For SiPath the ZX16 CPU improves from −0.369 to −0.008 ns and the MAC
 from −2.239 to −0.311 ns. Both still miss setup. On AES the slack improves
