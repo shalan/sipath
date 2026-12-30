@@ -13376,6 +13376,14 @@ class FullDeviceLvs(unittest.TestCase):
         _, info = lf.prepare([buffer, adc], top="buffer")
         self.assertFalse(info["unresolved"])
 
+    def test_devices_of_the_deck_are_not_missing_subcircuits(self):
+        from sipath import lvs_full as lf
+        for device in ("photodiode", "fuse_m2", "rf_ind_03_90", "esd_nfet_g5v0d10v5", "special_nfet_01v8",
+                       "rf_nfet_01v8_aM02W1p65L0p15", "res_high_po_0p35", "cap_mim_m3_1", "pnp_05v5_W3p40L3p40"):
+            text = f".subckt cell a b\nX1 a b sky130_fd_pr__{device} m=1\n.ends\n"
+            _, info = lf.prepare([text], top="cell", device_prefix="sky130_fd_pr__")
+            self.assertEqual(info["unresolved"], [], device)
+
     def test_full_deck_dimensions_preserve_changed_device(self):
         from sipath import lvs_full as lf
         buf = (".subckt buf a b\nX0 b a 0 0 sky130_fd_pr__nfet_01v8 w=650000u l=150000u\n"

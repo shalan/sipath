@@ -123,7 +123,8 @@ def _resolve(text, libraries, top, prefix, empty_cells):
     allowed = {name.casefold() for name in empty_cells}
     added, replacements, problems, seen = [], [], [], set()
     # A typed PDK device written as X is a primitive, not a missing hierarchical view.
-    primitive = re.compile(re.escape(prefix) + r"(?:special_)?(?:[np]fet|res|cap|model__cap|diode|npn|pnp|ind|varactor)(?:_\w+)?", re.I)
+    primitive = re.compile(re.escape(prefix) + r"(?:special_|esd_|rf_)?"
+                           r"(?:[np]fet|res|cap|model__cap|diode|photodiode|fuse|npn|pnp|ind|varactor)(?:_\w+)?", re.I)
     stack = [(top, top, None, ())]
     while stack:
         name, path, count, ancestors = stack.pop()
