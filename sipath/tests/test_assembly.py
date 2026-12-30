@@ -6,6 +6,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from sipath import assembly
+from sipath.params import SIGNOFF_REQUIRED
+from sipath.verdict import TIMING
 
 
 class Assembly(unittest.TestCase):
@@ -19,6 +21,12 @@ class Assembly(unittest.TestCase):
             path = self.root / key
             path.write_text(key)
             self.files[key] = str(path)
+        self.signoff = Path(self.files["signoff"])
+        self.report = {"pass": True, "checks": list(SIGNOFF_REQUIRED), "required": list(SIGNOFF_REQUIRED),
+                       "failures": []}
+        for check in SIGNOFF_REQUIRED:
+            self.report["timing" if check in TIMING else check] = {"pass": True}
+        self.signoff.write_text(json.dumps(self.report))
         self.check = Path(self.files["chipcheck"])
         self.check.write_text(json.dumps({"pass": True, "tops": ["chip"]}))
         self.corner = {k: self.root / k for k in ("liberty", "spef")}
@@ -32,6 +40,42 @@ class Assembly(unittest.TestCase):
 
     def read(self):
         return assembly.load(self.path, self.files["chip_gds"], self.files["wrapper_gds"])
+
+    def test_partial_wrapper_signoff(self):
+        full = self.write()
+        self.assertEqual(full["wrapper_qualification"]["status"], "qualified")
+        self.assertEqual(full["wrapper_qualification"]["omitted_checks"], [])
+        for check in ("drc", "lvs"):
+            self.report["checks"].remove(check)
+            self.report["required"].remove(check)
+            del self.report[check]
+        self.signoff.write_text(json.dumps(self.report))
+        partial = self.write()
+        self.assertEqual(self.read(), partial)
+        self.assertEqual(partial["wrapper_qualification"]["status"], "functional_only")
+        self.assertEqual(partial["wrapper_qualification"]["omitted_checks"], ["drc", "lvs"])
+        partial["wrapper_qualification"] = full["wrapper_qualification"]
+        partial["identity"] = assembly._identity(partial)
+        self.path.write_text(json.dumps(partial))
+        with self.assertRaisesRegex(ValueError, "qualification"):
+            self.read()
+
+    def test_unproven_wrapper_checks(self):
+        self.report["density"] = {"skipped": "parent layout"}
+        self.report["required"].remove("drc")
+        self.report["failures"] = ["drc: violation"]
+        del self.report["lvs"]
+        self.signoff.write_text(json.dumps(self.report))
+        qualification = self.write()["wrapper_qualification"]
+        self.assertEqual(qualification["status"], "functional_only")
+        self.assertEqual(qualification["omitted_checks"], ["density", "lvs"])
+        self.assertEqual(qualification["informational_checks"], ["drc"])
+        self.assertEqual(qualification["failed_checks"], ["drc"])
+        self.report["required"].append("drc")
+        self.report["pass"] = False
+        self.signoff.write_text(json.dumps(self.report))
+        with self.assertRaisesRegex(ValueError, "wrapper signoff failed"):
+            self.write()
 
     def test_integrity(self):
         manifest = self.write()

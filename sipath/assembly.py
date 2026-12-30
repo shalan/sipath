@@ -10,7 +10,7 @@ from pathlib import Path
 
 from .fingerprint import digest, file_hash
 
-SCHEMA = "sipath.openframe.v1"
+SCHEMA = "sipath.openframe.v2"
 
 
 def _record(path):
@@ -24,12 +24,34 @@ def _identity(data):
     return digest({k: v for k, v in data.items() if k != "identity"})
 
 
+def _qualification(path):
+    """Limit the claim to standard wrapper checks evidenced by the pinned signoff report."""
+    from .params import SIGNOFF_REQUIRED
+    from .verdict import TIMING, signoff_evidence, signoff_failures
+
+    report = signoff_evidence({"signoff": path}, {})
+    if not report["pass"]:
+        raise ValueError("wrapper signoff failed")
+    omitted, informational = [], []
+    for name in SIGNOFF_REQUIRED:
+        result = report.get("timing" if name in TIMING else name)
+        if (name not in report["checks"] or not isinstance(result, dict) or not result
+                or result.get("skipped") or result.get("applicable") is False):
+            omitted.append(name)
+        elif name not in report["required"]:
+            informational.append(name)
+    failed = sorted(set(signoff_failures(report)) & set(SIGNOFF_REQUIRED))
+    return {"status": "functional_only" if omitted or informational or failed else "qualified",
+            "omitted_checks": omitted, "informational_checks": informational, "failed_checks": failed}
+
+
 def write(path, *, signoff_id, top, wrapper, files, corners, pads):
     """Write the source inventory. Per-corner views in this inventory describe the wrapper only."""
     if not corners or not pads:
         raise ValueError("assembly needs wrapper corners and a pad map")
     data = {"schema": SCHEMA, "top": top, "wrapper": wrapper, "signoff_id": signoff_id,
-            "scope": "frame reference netlist and signed-off powered wrapper",
+            "scope": "functional assembly of frame reference netlist and powered wrapper",
+            "wrapper_qualification": _qualification(files["signoff"]),
             "assumptions": ["digital power-on reset", "no extracted frame delays"],
             "files": {key: _record(value) for key, value in files.items()},
             "wrapper_corners": {name: {k: _record(v) for k, v in views.items()}
@@ -59,6 +81,8 @@ def load(path, chip_gds, wrapper_gds):
         for key, item in views.items():
             if _record(item["path"]) != item:
                 raise ValueError(f"changed assembly input: {name}/{key}")
+    if data.get("wrapper_qualification") != _qualification(files["signoff"]["path"]):
+        raise ValueError("assembly wrapper qualification differs from signoff")
     check = json.loads(Path(files["chipcheck"]["path"]).read_text())
     if check.get("pass") is not True or check.get("tops") != [data["top"]]:
         raise ValueError("assembly chipcheck does not match the integrated top")
@@ -84,7 +108,8 @@ def current(ctx):
     source = _wrapper_source(node.parent, powered=True)
     data = load(path, node.outputs["chip_gds"], source.outputs["gds"])
     if (data["signoff_id"] != source.id or data["files"]["powered_wrapper"] != _record(source.outputs["verilog_pwr"])
-            or data["files"]["wrapper"] != _record(source.outputs["verilog"])):
+            or data["files"]["wrapper"] != _record(source.outputs["verilog"])
+            or data["files"]["signoff"] != _record(source.outputs["signoff"])):
         raise ValueError("assembly wrapper revision differs from signoff")
     return data
 
@@ -128,7 +153,11 @@ def publish(ctx, harness, source):
     data = write(path, signoff_id=source.id, top=top, wrapper=ctx.design.top, files=files, corners=corners, pads=pads)
     evidence = [path] + [f["path"] for f in data["files"].values()]
     evidence.extend(f["path"] for views in data["wrapper_corners"].values() for f in views.values())
+    qualification = data["wrapper_qualification"]
+    detail = f"Functional assembly views, wrapper {qualification['status']}"
+    if qualification["omitted_checks"]:
+        detail += ", omitted " + ", ".join(qualification["omitted_checks"])
     ctx.outputs.setdefault("checks", {})["assembly_views"] = {
-        "status": "passed", "required": True, "detail": "Pinned frame and wrapper views for functional replay",
+        "status": "passed", "required": True, "detail": detail,
         "evidence": sorted(set(evidence))}
     ctx.outputs["chip_assembly"] = path
