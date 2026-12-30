@@ -9,12 +9,14 @@ supplies on. Other topologies and power states need separate qualification.
 ## Reproduce
 
 Use the locked SKY130A installation, SiPath tools including OpenROAD,
-KLayout and Icarus, and a host OpenSTA executable named `sta`. The GDS
-builder additionally uses the optional KLayout Python bindings. From a
-SiPath environment with the configured PDK root, run
+KLayout and Icarus, and a host OpenSTA executable named `sta`. Docker runs use the selected
+tools image for GDS generation, connectivity and damage checks. Native
+runs need the KLayout Python bindings in the launching environment
+(`python3 -m pip install klayout==0.30.14`). The `geometry_runtime` and
+`klayout_db` fields in `island.json` identify the actual geometry runtime.
+From a SiPath environment with the configured PDK root, run
 
 ```sh
-python3 -m pip install klayout==0.30.14
 python3 -m sipath.islands runs/island
 python3 -m sipath.islands runs/reused --cells runs/island/cells.json
 ```

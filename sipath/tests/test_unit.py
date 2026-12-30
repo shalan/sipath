@@ -96,13 +96,11 @@ class VoltageIsland(unittest.TestCase):
             insert(self.cells, self.edges, self.views)
 
     def test_the_container_sees_the_decks_behind_a_linked_pdk(self):
-        import sys
         from pathlib import Path
         from sipath.islands import __main__ as island
         runner = unittest.mock.Mock()
         pdk = types.SimpleNamespace(trees=lambda: ["/store/versions/v1/sky130A"], files=lambda: ["/decks/drc/main.drc"])
         with tempfile.TemporaryDirectory() as tmp, \
-                unittest.mock.patch.dict(sys.modules, {"sipath.islands.verify": types.SimpleNamespace(check=None)}), \
                 unittest.mock.patch.multiple(
                     island, find_openroad=lambda cfg: runner, load=lambda *a: pdk,
                     pdk_status=lambda p: {"version": "v1", "locked": "v1", "tree": "/link/sky130A"},
@@ -112,6 +110,34 @@ class VoltageIsland(unittest.TestCase):
         mounted = runner.mount.call_args[0]
         self.assertIn("/store/versions/v1/sky130A", mounted)
         self.assertIn("/decks/drc/main.drc", mounted)
+
+    def test_island_geometry_uses_the_selected_runtime(self):
+        from pathlib import Path
+        from sipath.islands import __main__ as island
+        from sipath.islands import geometry
+        result = {"klayout_db": "test", "controls": {"open": "caught"}, "connectivity": {"pass": True}}
+        with tempfile.TemporaryDirectory() as tmp, \
+                unittest.mock.patch.object(island, "run_tool") as tool, \
+                unittest.mock.patch.object(geometry, "generate", return_value=result) as native:
+            root, ref = Path(tmp), Path(tmp) / "libs.ref"
+            ctx = types.SimpleNamespace(runner=types.SimpleNamespace(kind="docker"),
+                                        path=lambda name: str(root / name))
+            tool.side_effect = RuntimeError("missing bindings in image")
+            with self.assertRaisesRegex(RuntimeError, "missing bindings"):
+                island.geometry(ctx, root, ref)
+            tool.side_effect = None
+            (root / "geometry.json").write_text(json.dumps(result))
+            self.assertEqual(island.geometry(ctx, root, ref), dict(result, geometry_runtime="docker"))
+            native.assert_not_called()
+            package = Path(island.__file__).resolve().parent
+            args, kw = tool.call_args
+            self.assertEqual(args[1], ["python3", "-B", "-m", "islands.geometry", str(ref)])
+            self.assertIn(str(package), kw["mounts"])
+            self.assertEqual(kw["env"]["PYTHONPATH"], str(package.parent))
+            ctx.runner.kind = "native"
+            self.assertEqual(island.geometry(ctx, root, ref), dict(result, geometry_runtime="native"))
+            native.assert_called_once_with(ref, root)
+            self.assertEqual(tool.call_count, 2)
 
     def test_materialized_rows_and_voltage_contract(self):
         from sipath.islands import sky130, timing
