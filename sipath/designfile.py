@@ -891,6 +891,8 @@ def plan(path_or_design, workdir: str | None = None, config=None, flow_steps=Non
     else:
         d, spec = load(path_or_design)
         fcfg = file_config(path_or_design)
+    for root in d.rtl_data_dirs:  # as build() does
+        check_data_directory(root, *([workdir] if workdir else []))
     cfg = config or Config.load(**fcfg)
     pdk = None
     try:

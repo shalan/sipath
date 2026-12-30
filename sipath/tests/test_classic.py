@@ -622,7 +622,10 @@ endmodule
         with self.assertRaisesRegex(ValueError, "cannot contain"):
             designfile.build(d, str(root/"runs"), None)
         self.assertFalse((root/"runs").exists())
+        with self.assertRaisesRegex(ValueError, "cannot contain"):  # the plan refuses what the run would
+            designfile.plan(d, str(root/"runs"))
         (root/"cycle").symlink_to(root, target_is_directory=True)
+        self.assertIn("symlink", str(t.inspect(VERILOG_DEFINES=["ROOT={DESIGN_DIR}/rom"])["errors"]))
         with self.assertRaisesRegex(ValueError, "symlink"):
             d.input_files()
         (root/"cycle").unlink()

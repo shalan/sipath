@@ -20,7 +20,7 @@ import sys
 import yaml
 
 from . import classic_v3, params, schema
-from .design import check_data_directory
+from .design import check_data_directory, rtl_directory_files
 from .synth import clock_period_ps
 
 ALIASES = {"FP_PDN_MULTILAYER": "PDN_MULTILAYER", "ROUTING_CORES": "DRT_THREADS",
@@ -324,6 +324,7 @@ class Importer:
             if ".." in Path(tail).parts or not path.resolve().is_relative_to(self.base.resolve()):
                 raise ValueError(f"expected a data directory inside the project: {tail}")
             check_data_directory(path, self.base, self.dest)
+            rtl_directory_files(path)  # what the first run would refuse: a symlink or a special file
             return {"directory": relative + ("/" if tail.endswith("/") else ""), "quoted": quoted}
         if not path.is_file() or tail.endswith("/"):
             raise ValueError(f"expected an existing file or data directory for define: {tail}")
