@@ -1,8 +1,10 @@
 # Introducing SiPath: why another RTL-to-GDS flow?
 
-*26 December 2026, updated 29 December. The routed GCD8 walkthrough and
+*26 December 2026, updated 30 December. The routed GCD8 walkthrough and
 tuning runs use [`e3e3059`](https://github.com/shalan/sipath/tree/e3e305944309ba7dc9cfb60839606cf93577c8ce).
-The synthesis, quick start and three-flow comparisons link to their own records.*
+We ran the GCD8 synthesis, timing constraint and scan examples on SKY130A
+with [`f555361`](https://github.com/shalan/sipath/tree/f55536162684cedd0650ef660e41124551a9ec16).
+The comparisons link to their own records.*
 
 You change one placement setting and gain 215 ps of setup margin. Would
 you keep the change? On our eight-bit GCD block it also cost 52 ps of hold
@@ -14,22 +16,22 @@ three from the same floorplan and kept the results.
 Open-source silicon already has working flows. LibreLane, the successor
 to OpenLane, and OpenROAD-flow-scripts (ORFS) take RTL to GDS with Yosys,
 OpenROAD and KLayout, and designs built with them have taped out on open
-shuttles. SiPath runs the same tools. We built it so a team could keep
-several layouts, compare them after routing and explain its choice.
+shuttles. SiPath runs the same tools. We built it so a team could trace
+a decision from the first mapping to the checks on the routed design.
 
-- **Which layout should you keep?** A change that helps setup can hurt
-  hold, and a better placement estimate can disappear after routing.
-- **What did the checks establish?** A zero exit code does not show that
-  the netlist matches the RTL, or that the slow corner meets timing.
-- **Does last month's result still apply?** Constraints, tools, PDKs and
-  flow scripts all change.
+- **[Which netlist should we place?](#which-netlist-goes-to-placement)**
+  If six meet the target, how much area would we pay for extra slack?
+- **[Which constraints did we check?](#which-constraints-did-signoff-use)**
+  A margin we added to guide implementation can change a signoff verdict.
+- **[Can we test the routed chip?](#can-the-tester-reach-the-logic)**
+  A circuit can work in functional mode and fail to shift a scan pattern.
 
 A team can answer these with scripts that copy checkpoints, launch jobs,
 parse reports and track which results are still valid. As the design
 changes, those scripts have to understand the same dependencies as the
 flow itself. SiPath makes them part of the flow. You describe an experiment
 in the same YAML file as the design, and the run records what was tried,
-what was measured and why one layout won.
+what was measured and why one implementation won.
 
 ## When to choose SiPath, ORFS or LibreLane
 
@@ -59,6 +61,32 @@ already closes your blocks, if you need a PDK that SiPath lacks, or if
 turnaround matters more than signoff at every corner. The
 [limits below](#where-sipath-is-not-ready-yet) are part of that decision.
 
+## Which netlist goes to placement?
+
+For the [10 ns GCD8 block](../../sipath/examples/gcd8.yaml), the fastest
+mapping offered 1.713 ns of extra setup slack at a cost of 333 µm².
+The smallest mapping already had over 4 ns to spare. Here are the two
+netlists from the same synthesis run.
+
+| ABC recipe | Estimated setup slack | Cell area |
+|---|---:|---:|
+| `delay_map_resyn` | +6.519 ns | 1,768 µm² |
+| **`area_map` (selected)** | **+4.806 ns** | **1,435 µm²** |
+
+By default SiPath tries five recipes from its delay set plus `area_map`.
+OpenSTA times each mapped netlist at the slow corner with the library's
+wire-load model. All six met setup, so the smallest won. If all miss, the
+[default policy](../synthesis.md#the-fallback-when-nothing-meets-timing)
+keeps the best slack. In the [walkthrough](#try-it-on-one-block), open
+`runs/gcd8/graph.json` and find `outputs.abc_sweep` on `synth.0`.
+`results` lists the alternatives and `why` explains the choice.
+
+You can run [a separate strategy comparison in LibreLane](https://github.com/librelane/librelane/blob/cacba4a2c0b0c5a4319753752f88ea6276c0a79f/librelane/flows/synth_explore.py)
+or [choose an ABC script in ORFS](https://github.com/The-OpenROAD-Project/OpenROAD-flow-scripts/blob/e6d1da77a540ea5a06ab35155dd2dccda34c57bf/flow/scripts/synth_preamble.tcl#L225-L234).
+SiPath makes the competition part of `synth` and checks the selected
+netlist against the RTL before placement. For a multiplier or adder,
+you can also [try Booth recoding or different adder architectures](../examples.md#3-synthesis-recipes-front-ends-the-fallback).
+
 ## Would you pick the same netlist after placement?
 
 At a 3.6 ns target, SiPath's AES netlist had 317 ps more setup slack
@@ -80,9 +108,11 @@ only AES changed the order of the recipes.
 
 Would repair settle it? At 70% density, after setup repair and legalization,
 SiPath reached −1.261 ns using 93,198 µm² of cell area. AREA 3 reached
-−1.388 ns using 132,590 µm². Both still missed setup and both had slew
-and fanout violations. The order after repair also depends on the
-floorplan. Over [five of them](../../bench/synth/repair.md), SiPath had
+−1.388 ns using 132,590 µm². Both still missed setup. The
+[repair records](../../bench/results/synthesis-repair-3.1.json) also show
+24 slew and 6 fanout violations for SiPath, versus 11 and 3 for AREA 3.
+Fixing them could change both area and slack. The order after repair
+also depends on the floorplan. Over [five of them](../../bench/synth/repair.md), SiPath had
 more slack on two and AREA 3 on three, while SiPath used about 30% less
 cell area on all five. Given [those results](../benchmarks.md#from-mapping-to-repair),
 we would keep the smaller netlist and check whether its area advantage
@@ -154,6 +184,59 @@ Denser was not always better: 0.75 lost setup against 0.65. You can bound
 any measurement, prune weak candidates early or add a learning sampler.
 The [tuning guide](../tuning.md) covers these.
 
+## Which constraints did signoff use?
+
+The Synopsys Design Constraints (SDC) file can affect mapping as well as
+timing analysis. ABC models the block boundary with one driving cell and
+one output load. The Yosys flows in
+[ORFS](https://github.com/The-OpenROAD-Project/OpenROAD-flow-scripts/blob/e6d1da77a540ea5a06ab35155dd2dccda34c57bf/flow/scripts/synth_preamble.tcl#L273-L277)
+and [LibreLane](https://github.com/librelane/librelane/blob/cacba4a2c0b0c5a4319753752f88ea6276c0a79f/librelane/scripts/pyosys/synthesize.py#L322-L329)
+take those values from configuration variables.
+[SiPath](../../sipath/synth.py#L301-L331) can read simple
+`set_driving_cell` and `set_load` declarations from the implementation
+SDC and convert the load to femtofarads. This gives ABC a single
+representative load even if the ports differ. Our GCD8 SDC specifies
+neither value. In `outputs.abc_boundary` we found the PDK defaults for
+this block, a `sky130_fd_sc_hd__inv_2` driver and 33.442 fF.
+
+Now suppose we aim for a 0.60 ns transition during implementation while
+the final layout must meet each pin's Liberty limit. How can we check
+that our tighter target stayed out of signoff?
+
+Like [LibreLane Classic](https://github.com/librelane/librelane/blob/cacba4a2c0b0c5a4319753752f88ea6276c0a79f/librelane/steps/openroad.py#L149-L190),
+SiPath accepts separate implementation and signoff constraints. To try
+this, copy [GCD8's SDC](../../sipath/examples/rtl/gcd8.sdc) to both
+paths below, relative to your design YAML. Append
+`set_max_transition 0.60 [current_design]` only to `implementation.sdc`.
+Update these fields in the YAML.
+
+```yaml
+sdc: constraints/implementation.sdc
+signoff_sdc: constraints/signoff.sdc
+step_defaults:
+  signoff:
+    library_slew: true
+```
+
+Run the design in a fresh directory and compare the two files under
+`signoff/0/`.
+
+| File | What OpenSTA applied in our run |
+|---|---|
+| `sta/implementation/applied.sdc` | 10 ns on `clk`, 0.60 ns transition limit |
+| `sta/applied.sdc` | 10 ns on `clk`, no SDC transition override |
+
+SiPath evaluates the files in separate processes. A difference in the
+clock source ports fails timing signoff. Check the periods and exceptions
+yourself, since matching ports alone cannot establish the same timing
+intent. With `library_slew` enabled, a transition override in the signoff
+SDC fails the check. Capacitance and fanout checks still apply.
+
+The [signoff report](../signoff.md) records the evaluated clocks under
+`timing.sdc` in `signoff.json`. On resume, SiPath tracks changes through
+supported `source` and `read_sdc` dependencies. If Tcl builds a path it
+cannot resolve statically, SiPath explains why and reruns the steps.
+
 ## A verdict that says what was checked
 
 SiPath separates two questions. *Execution* asks whether the steps
@@ -168,7 +251,7 @@ On SKY130A the default checks cover three areas:
   names its method. On AES at a 3.6 ns clock, induction proved
   equivalence from reset. On GCD8 the report says "equivalent for 10
   cycles from reset", which leaves later cycles unproven. By default a
-  timeout counts as inconclusive, not as a pass.
+  timeout leaves verification inconclusive.
 - **Timing at every corner.** Optimization targets the typical, slow and
   fast corners. Signoff checks setup, hold, slew, capacitance and fanout
   at nine process and interconnect combinations.
@@ -177,6 +260,54 @@ On SKY130A the default checks cover three areas:
 
 The report links each check to the attempt that produced it and lists what
 it left out. See [the run's verdict](../signoff.md#the-runs-verdict).
+
+The two ends of an equivalence check matter. SiPath checks RTL against
+the selected synthesis netlist. LibreLane Classic offers an optional
+[RTL comparison with EQY](https://github.com/librelane/librelane/blob/cacba4a2c0b0c5a4319753752f88ea6276c0a79f/librelane/steps/yosys.py#L242-L266).
+With Kepler Formal installed, [ORFS can check sequential equivalence](https://github.com/The-OpenROAD-Project/OpenROAD-flow-scripts/blob/e6d1da77a540ea5a06ab35155dd2dccda34c57bf/flow/scripts/variables.yaml#L2030-L2052)
+between the initial synthesis netlist and the final one. That catches
+changes introduced later in physical implementation.
+
+## Can the tester reach the logic?
+
+Imagine a clock gate that shuts off while the tester is shifting data.
+The chip can pass functional timing while the scan chain stalls.
+SiFT, the optional design for test (DFT) plugin, can [connect the gate's
+test enable to scan enable](https://github.com/shalan/sift-dft/blob/95e75530c4b1284fabc3a3cef114ce323b21614c/docs/sift.md#design-rules-and-test-mode-fixes).
+It rechecks the design rules after the fix and verifies that normal
+operation is preserved.
+
+We ran [SiFT's GCD8 example](https://github.com/shalan/sift-dft/blob/95e75530c4b1284fabc3a3cef114ce323b21614c/examples/gcd8_sift.yaml).
+It needed no test-mode fixes. SiFT used [OpenROAD's scan support](https://github.com/The-OpenROAD-Project/OpenROAD/blob/51b519df387b40584a970e11160b1fbb3f869a05/openroad/dft/README.md)
+to replace the flip-flops with scan cells and stitched one 28-cell chain
+after placement. At signoff it traced the chain on the final netlist,
+checked functional equivalence against the pre-scan netlist and timed
+two modes at all nine corners. In shift mode the tester moves bits
+through the chain. In capture mode the flops sample the response of the
+logic.
+
+| Mode | Worst setup slack | Worst hold slack |
+|---|---:|---:|
+| Shift | +6.113 ns | +0.169 ns |
+| Capture | +4.108 ns | +0.169 ns |
+
+After signoff, automatic test pattern generation (ATPG) produced 44
+stuck-at patterns. Compaction kept 35. All 35 passed on the routed
+netlist in both Verilator and Icarus, the latter using the PDK's cell
+models. [Run the example with SiFT installed](https://github.com/shalan/sift-dft/blob/95e75530c4b1284fabc3a3cef114ce323b21614c/docs/sift.md#install)
+and open `sift_replay/0/sift_report.md` in the run directory.
+
+On a larger chip, tester time can drive the choice of chains. In a
+[separate PicoRV32 study](https://github.com/shalan/sift-dft/blob/95e75530c4b1284fabc3a3cef114ce323b21614c/docs/sift.md#results),
+two uncompressed chains took 87.81 ms. With the same two scan channels,
+40 internal chains and a 171-cell codec took 2.85 ms at the same 99.98%
+test coverage. That study replayed a sample of the patterns.
+
+SiFT can also export STIL for a tester, BSDL for boundary scan and SVF
+for JTAG access.
+[Its tested scope](https://github.com/shalan/sift-dft/blob/95e75530c4b1284fabc3a3cef114ce323b21614c/docs/sift.md#limits)
+is full scan on SKY130 HD. SRAM internals need separate testing, and
+at-speed transition tests currently require a single clock domain.
 
 ## Three flows under one judge
 
@@ -436,7 +567,9 @@ and the [parameter reference](../reference.md) cover the rest.
   or voltage-aware check.
 - **Caravel.** Only experimental wrapper checks. OpenFrame is the
   supported harness.
-- **Simulation.** There is no gate-level simulation.
+- **Simulation.** The base flow has no general-purpose gate-level simulation
+  step. [SiFT](#can-the-tester-reach-the-logic) replays manufacturing test
+  patterns on the routed netlist.
 - **Releases.** SiPath is at 0.1.0 with no tagged release yet. Install it
   from a clone. The [release notes](../../CHANGELOG.md) list changes by
   commit.
