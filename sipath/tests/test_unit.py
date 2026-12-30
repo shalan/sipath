@@ -1288,12 +1288,27 @@ class GateSimulation(unittest.TestCase):
                     text.replace("1:2:3", "1::3"), text.replace("ABSOLUTE", "INCREMENT")):
             with self.assertRaises(ValueError):
                 validate(bad, "block", {"u0": "buf_x1"}, {"u0": (-9, -12)}, "typ")
+        wires = '(CELL (CELLTYPE "block") (INSTANCE) (DELAY (ABSOLUTE (INTERCONNECT a u0/A (0.1::0.1)))))\n(CELL '
+        with self.assertRaisesRegex(ValueError, "INTERCONNECT delays are unsupported"):  # what an STA tool writes
+            validate(text.replace("(CELL ", wires, 1), "block", {"u0": "buf_x1"}, {"u0": (-9, -12)}, "typ")
+        with self.assertRaisesRegex(ValueError, "one literal instance name"):
+            validate(text.replace("(INSTANCE u0)", "(INSTANCE)"), "block", {"u0": "buf_x1"}, {"u0": (-9, -12)}, "typ")
         self.ctx.params.update(sdf="delays.sdf", corner="slow")
         self.gls.gls(self.ctx)
         self.assertFalse(_read_json(self.ctx.outputs["gls"])["pass"])
         (self.root / "block.v").write_text("changed")
         with self.assertRaisesRegex(ValueError, "changed"):
             self.gls.gate_source(self.ctx)
+
+    def test_a_replay_without_a_verdict_runs_again_on_resume(self):
+        from sipath.verdict import release_unsettled
+        self.ctx.params["models"] = ["late.v"]  # not there yet
+        self.gls.gls(self.ctx)
+        self.assertEqual(self.ctx.outputs["checks"]["gls"]["status"], "inconclusive")
+        self.assertEqual(release_unsettled(self.ctx.outputs), ["gls"])
+        for settled in ("passed", "failed"):
+            self.ctx.outputs["checks"]["gls"]["status"] = settled
+            self.assertEqual(release_unsettled(self.ctx.outputs), [])
 
     @unittest.skipUnless(shutil.which("iverilog") and shutil.which("vvp"), "requires Icarus")
     def test_gate_and_known_delay(self):

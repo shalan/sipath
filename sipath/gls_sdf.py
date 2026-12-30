@@ -43,15 +43,18 @@ def validate(text, design, leaves, scales, corner):
                 raise ValueError(f"unknown or duplicate SDF header {key}")
             header[key] = "".join(values)
             continue
+        if any(isinstance(d, list) and d[:1] == ["ABSOLUTE"] and ["INTERCONNECT"] in [x[:1] for x in d[1:]]
+               for v in values if isinstance(v, list) and v[:1] == ["DELAY"] for d in v[1:]):
+            raise ValueError("SDF INTERCONNECT delays are unsupported. Use a delay-only SDF with module IOPATH")
         if any(isinstance(v, list) and v[:1] == ["TIMINGCHECK"] for v in values):
             raise ValueError("Icarus lacks SDF TIMINGCHECK support. Use a delay-only SDF for IOPATH replay")
         if len(values) != 3:
             raise ValueError("SDF needs CELLTYPE, INSTANCE and DELAY only")
         cell, = _form(values[0], "CELLTYPE")
-        instance, = _form(values[1], "INSTANCE")
-        if not isinstance(instance, str):
-            raise ValueError("invalid SDF instance")
-        name = instance.replace("/", ".")
+        instance = _form(values[1], "INSTANCE")
+        if len(instance) != 1 or not isinstance(instance[0], str):
+            raise ValueError(f"SDF cell {cell} needs one literal instance name")
+        name = instance[0].replace("/", ".")
         if name in cells or name not in leaves or cell != leaves[name]:
             raise ValueError(f"duplicate or unbound SDF cell {cell} at {name}")
         absolute, = _form(values[2], "DELAY")
