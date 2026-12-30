@@ -55,6 +55,33 @@ class MissingInput(FileNotFoundError):
     pass
 
 
+# what a design's constraint_coverage can require or exclude (sipath.coverage finds it)
+COVERAGE_CATEGORIES = {
+    "clocks": "generated clocks without a master, registers without a clock",
+    "inputs": "input ports without an input delay",
+    "outputs": "output ports without an output delay",
+    "io_delays": "inconsistent input and output delays",
+    "endpoints": "register and macro pins no constrained path ends at",
+    "unmatched": "SDC commands with objects that do not exist",
+    "changes": "differences from the run's first record, normally the synthesized netlist's",
+}
+
+
+def coverage_policy_problems(policy) -> list[str]:
+    """What is wrong with a design's ``constraint_coverage``."""
+    if not isinstance(policy, dict):
+        return ["constraint_coverage takes require and exclude"]
+    out = [f"constraint_coverage: unknown key {k!r} (require, exclude)" for k in policy if k not in ("require", "exclude")]
+    require, exclude = policy.get("require") or [], policy.get("exclude") or {}
+    if not isinstance(require, list) or not isinstance(exclude, dict):
+        return [*out, "constraint_coverage: require is a list of categories, exclude maps a category to name patterns"]
+    if bad := [k for k in (*require, *exclude) if k not in COVERAGE_CATEGORIES]:
+        out.append(f"constraint_coverage: unknown categories {bad} (one of {', '.join(COVERAGE_CATEGORIES)})")
+    if not all(isinstance(v, list) and all(isinstance(x, str) and x for x in v) for v in exclude.values()):
+        out.append("constraint_coverage: exclude maps a category to a list of name patterns")
+    return out
+
+
 @dataclass
 class Strap:
     layer: str
@@ -411,6 +438,7 @@ class Design:
     core_margins: dict | None = field(default=None, kw_only=True)
     core_area: tuple | None = field(default=None, kw_only=True)
     row_rules: dict = field(default_factory=dict, kw_only=True)
+    constraint_coverage: dict = field(default_factory=dict, kw_only=True)  # {require, exclude}: sipath.coverage
 
     def __post_init__(self):
         self.pin_placement = pin_settings(self.pin_placement)
@@ -761,6 +789,7 @@ class Design:
         if not isinstance(cuts, list) or not all(isinstance(c, str) and re.fullmatch(r"[^\s/][^\s]*/[^\s/]+", c)
                                                  for c in cuts):
             problems.append(f"timing_loop_cuts takes instance pins, inst/pin (no patterns): {cuts}")
+        problems += coverage_policy_problems(self.constraint_coverage or {})
         return problems
 
     def validate(self, pdk=None, check_pdk_files: bool = True, runner_prefixes: tuple[str, ...] = ()):

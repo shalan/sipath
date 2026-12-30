@@ -14203,10 +14203,10 @@ set_driving_cell -lib_cell inv_2 -pin {Y} -input_transition_rise 0.0 -input_tran
     def test_the_evaluation_does_not_go_through_the_tools_output(self):
         # a list of 700 port names is one line of 15 KiB, which OpenROAD garbles on stdout
         from sipath import constraints
-        read, evaluate = constraints.read_tcl("/d/t.sdc", "/w/applied.sdc")
+        evaluate = constraints.evaluate_tcl("/w/applied.sdc")
         self.assertNotIn("puts \"", evaluate)
         self.assertIn("open /w/applied.evaluated w", evaluate)
-        self.assertIn("file delete /w/applied.sdc /w/applied.evaluated", read)  # never an earlier run's
+        self.assertIn("file delete /w/applied.sdc /w/applied.evaluated", evaluate)  # never an earlier run's
 
     def test_one_target_for_several_clocks(self):
         sdc = self.CLK + "create_clock -name clk_b -period 12.5 [get_ports clk_b]\nset_load [expr 0.03] [all_outputs]\n"
@@ -14284,6 +14284,250 @@ set_driving_cell -lib_cell inv_2 -pin {Y} -input_transition_rise 0.0 -input_tran
             self.assertEqual(ctx.outputs["abc_sweep"]["why"], "least area among 1/1 meeting timing; 1 of 2 recipes failed")
             self.assertEqual(ctx.metrics["synth_recipes_failed"], 1)
             self.assertIn("delay_map: ToolFailed: ABC failed", logs.output[0])
+
+
+class ConstraintCoverage(unittest.TestCase):
+    """#738: what an SDC constrains at each stage, and what it drops without an error."""
+
+    SDC = """create_clock -name clk -period 10 [get_ports clk]
+set old [get_cells {u_old*}]
+set_input_delay 1 -clock clk [get_ports {a[*]}]
+set_multicycle_path 2 -setup -from [get_cells {s[*]_reg}] \\
+  -to [get_cells {y_reg}]
+set_false_path -from [get_pins {gone/Q}]
+foreach p {b0 nob} { set_output_delay 1 -clock clk [get_ports $p] }
+set_false_path -from [get_cells {y_reg lost_reg}]
+"""
+    # what the watched SDC leaves (tcl.SDC_WATCH) and prints
+    ENTRIES = [
+        "create_clock {create_clock -name clk -period 10 [get_ports clk]} {{} 1 clk}",
+        "set_input_delay {set_input_delay 1 -clock clk [get_ports {a[*]}]} {-add_delay 2 {{a[0]} {a[1]}}}",
+        "set_multicycle_path {set_multicycle_path 2 -setup -from [get_cells {s[*]_reg}] -to [get_cells {y_reg}]} "
+        "{-from 2 {{s[0]_reg} {s[1]_reg}}} {-to 1 y_reg}",
+        "set_false_path {set_false_path -from [get_pins {gone/Q}]} {-from 0 {}}",
+        "set_output_delay {set_output_delay 1 -clock clk [get_ports $p]} {{} 1 b0}",
+        "set_output_delay {set_output_delay 1 -clock clk [get_ports $p]} {{} 0 {}}",
+        "set_false_path {set_false_path -from [get_cells {y_reg lost_reg}]} {-from 1 y_reg}"]
+    READ = """SIPATH_SDC_ENTER 1
+SIPATH_SDC_LEAVE 1
+[WARNING STA-0349] instance 'u_old*' not found.
+SIPATH_SDC_ENTER 2
+SIPATH_SDC_LEAVE 2
+SIPATH_SDC_ENTER 3
+SIPATH_SDC_LEAVE 3
+[WARNING STA-0363] pin 'gone/Q' not found.
+SIPATH_SDC_ENTER 4
+[WARNING STA-0471] no valid objects specified for -from.
+SIPATH_SDC_LEAVE 4
+SIPATH_SDC_ENTER 5
+SIPATH_SDC_LEAVE 5
+[WARNING STA-0366] port 'nob' not found.
+SIPATH_SDC_ENTER 6
+SIPATH_SDC_LEAVE 6
+[WARNING STA-0349] instance 'lost_reg' not found.
+SIPATH_SDC_ENTER 7
+SIPATH_SDC_LEAVE 7
+"""
+    APPLIED = """create_clock -name clk -period 10.000000 [get_ports {clk}]
+set_input_delay 1.000000 -clock [get_clocks {clk}] -add_delay [get_ports {a[0]}]
+set_input_delay 2.000000 -clock [get_clocks {clk}] -min -add_delay [get_ports {a[1]}]
+set_input_delay 1.000000 -clock [get_clocks {clk}] -max -add_delay [get_ports {a[1]}]
+set_input_delay 1.000000 -clock [get_clocks {clk}] -max -add_delay [get_ports {a[2]}]
+set_output_delay 10.000000 -clock [get_clocks {clk}] -add_delay [get_ports {b0}]
+set_output_delay 1.000000 [get_ports {b1}]
+set_false_path\\
+    -from [get_ports {rst_n}]
+set_false_path\\
+    -from [get_ports {scan}]\\
+    -to [get_cells {y_reg}]
+set_case_analysis 0 [get_ports {mode}]
+"""
+    CHECK = """Warning: There are 4 input ports missing set_input_delay.
+  mode
+  rst_n
+  scan
+  spare
+Warning: There is 1 output port missing set_output_delay.
+  q
+Warning: There is 1 unclocked register/latch pin.
+  z\\[0\\]_reg/CLK
+Warning: There are 2 unconstrained endpoints.
+  q
+  z\\[0\\]_reg/D
+"""
+
+    def record(self, td, stage="synth", parasitics="placement", entries=None, read=None, applied=None, check=None,
+               sdc=None, clocks=None):
+        from sipath import coverage
+        base = os.path.join(td, stage)
+        files = {base + ".sdc": self.SDC if sdc is None else sdc, base + "_applied.sdc": applied or self.APPLIED,
+                 base + "_applied_check_setup.rpt": self.CHECK if check is None else check,
+                 base + "_applied.coverage": "".join(f"COMMAND {e}\n" for e in entries or self.ENTRIES) +
+                 f"PARASITICS {parasitics}\nSLACK 1.25 1e+30\nENDPOINTS 12\nREGISTERS 4\nCLOCKED clk 3\n"}
+        for path, text in files.items():
+            with open(path, "w") as fh:
+                fh.write(text)
+        evaluated = {"clocks": clocks or [{"name": "clk", "period_ns": 10.0, "waveform_ns": [0.0, 5.0], "virtual": False,
+                                           "generated": False, "sources": [{"name": "clk", "port": True}]}],
+                     "relations": [], "unresolved": [], "boundary": {"inputs": 7, "outputs": 3}}
+        return coverage.parse(self.READ if read is None else read, base + "_applied.sdc", base + ".sdc", evaluated)
+
+    def ctx(self, td, parent=None, **policy):
+        return types.SimpleNamespace(design=types.SimpleNamespace(constraint_coverage=policy), parent=parent, outputs={})
+
+    def test_every_command_says_what_it_matched(self):
+        with tempfile.TemporaryDirectory() as td:
+            rec = self.record(td)
+        got = [(c["command"], c["line"], c["status"], c["missing"]) for c in rec["commands"]]
+        self.assertEqual(got, [("create_clock", 1, "matched", []), ("set_input_delay", 3, "matched", []),
+                               ("set_multicycle_path", 4, "matched", []),
+                               ("set_false_path", 6, "unmatched", ["gone/Q"]),  # OpenSTA drops it
+                               ("set_output_delay", 7, "matched", []), ("set_output_delay", 7, "unmatched", ["nob"]),
+                               ("set_false_path", 8, "partial", ["lost_reg"])])
+        self.assertEqual(rec["commands"][1]["objects"], {"objects": {"count": 2, "names": ["a[0]", "a[1]"]}})
+        self.assertEqual(rec["commands"][2]["objects"]["-from"]["count"], 2)
+        self.assertEqual(rec["unmatched_objects"], ["u_old*"])  # looked up into a variable: no command's own
+
+    def test_ports_registers_and_endpoints(self):
+        from sipath import coverage
+        with tempfile.TemporaryDirectory() as td:
+            rec = self.record(td)
+        # a false path from the port alone, or a constant, is the SDC's own word on it; one to a cell is not
+        self.assertEqual((rec["inputs"]["missing"], rec["inputs"]["by_exception"]), (["scan", "spare"], ["mode", "rst_n"]))
+        self.assertEqual(rec["outputs"]["missing"], ["q"])
+        self.assertEqual((rec["registers"]["total"], rec["registers"]["unclocked"]), (4, ["z[0]_reg/CLK"]))
+        self.assertEqual(rec["endpoints"], {"total": 12, "unconstrained": ["z[0]_reg/D"]})  # q is under outputs
+        self.assertEqual(rec["clocks"][0]["registers"], 3)
+        self.assertEqual((rec["timing"]["setup_wns_ns"], rec["timing"]["hold_wns_ns"]), (1.25, None))
+        found = coverage.findings(rec)
+        self.assertEqual([i["name"] for i in found["clocks"]], ["z[0]_reg/CLK"])
+        text = {i["name"]: i["what"] for i in found["io_delays"]}
+        self.assertEqual(set(text), {"a[1]", "a[2]", "b0", "b1"})
+        self.assertIn("-min delay of 2 ns above its -max of 1 ns", text["a[1]"])
+        self.assertIn("hold is not checked", text["a[2]"])
+        self.assertIn("all of clk's period", text["b0"])
+        self.assertIn("names no clock", text["b1"])
+
+    def test_estimated_and_extracted_timing_are_told_apart(self):
+        with tempfile.TemporaryDirectory() as td:
+            for parasitics, kind in (("placement", "estimate"), ("global_routing", "estimate"), ("rcx", "extracted")):
+                self.assertEqual(self.record(td, parasitics=parasitics)["timing"]["kind"], kind)
+
+    def test_a_wildcard_that_lost_a_register_is_a_change(self):
+        # no OpenSTA warning: s[*]_reg still matches the other one
+        from sipath import coverage
+        after = [e.replace("-from 2 {{s[0]_reg} {s[1]_reg}}", "-from 1 {{s[0]_reg}}") for e in self.ENTRIES]
+        same = [e.replace("{s[1]_reg}", "bank_s1") for e in self.ENTRIES]
+        with tempfile.TemporaryDirectory() as td:
+            before, now = self.record(td), self.record(td, "cts", entries=after)
+            kept = self.record(td, "route", entries=same)
+            other = self.record(td, "signoff", entries=after, sdc=self.SDC + "# another file\n")
+        changes = coverage.compare(before, now)
+        self.assertEqual([c["name"] for c in changes], ["s[1]_reg"])
+        self.assertIn("matched 2 object(s), now 1, without s[1]_reg (line 4:", changes[0]["what"])
+        self.assertIn("s[1]_reg (renamed bank_s1)", coverage.compare(before, now, {"s[1]_reg": "bank_s1"})[0]["what"])
+        self.assertEqual(coverage.compare(before, kept, {"s[1]_reg": "bank_s1"}), [])  # renamed, and still covered
+        self.assertEqual([c["name"] for c in coverage.compare(before, kept)], ["s[1]_reg"])
+        self.assertEqual(coverage.compare(before, other), [])  # another SDC: its commands are its own
+
+    def test_changes_of_clocks_ports_and_endpoints(self):
+        from sipath import coverage
+        clock = {"name": "clk", "period_ns": 10.0, "waveform_ns": [0.0, 5.0], "virtual": False, "generated": False}
+        div = {"name": "div2", "period_ns": 20.0, "waveform_ns": [0.0, 10.0], "virtual": False, "generated": True,
+               "master": "clk"}
+        with tempfile.TemporaryDirectory() as td:
+            before = self.record(td, clocks=[clock, div])
+            self.assertEqual(coverage.compare(before, self.record(td, "same", clocks=[clock, div])), [])
+            now = self.record(td, "cts", clocks=[{**clock, "period_ns": 8.0}],
+                              applied=self.APPLIED.replace("set_input_delay 1.000000 -clock [get_clocks {clk}] -add_delay [get_ports {a[0]}]\n", "")
+                              .replace("set_output_delay 10.0", "set_output_delay 9.0"),
+                              check=self.CHECK.replace("  z\\[0\\]_reg/D\n", "  z\\[0\\]_reg/D\n  y_reg/D\n"))
+        what = " | ".join(c["what"] for c in coverage.compare(before, now))
+        for part in ("clock div2 is gone", "clock clk: period 10.0 is now 8.0", "a[0] lost its input delay",
+                     "b0 has another output delay", "y_reg/D is no longer constrained"):
+            self.assertIn(part, what)
+        self.assertNotIn("z[0]_reg", what)  # it never was
+        with tempfile.TemporaryDirectory() as td:  # a pin follows its renamed instance
+            before = self.record(td)
+            now = self.record(td, "cts", check=self.CHECK.replace("z\\[0\\]_reg", "bank"))
+        self.assertEqual(coverage.compare(before, now, {"z[0]_reg": "bank"}), [])
+        self.assertEqual([c["name"] for c in coverage.compare(before, now)], ["bank/CLK", "bank/D"])
+
+    def test_analog_ports_are_untimed_on_purpose(self):
+        from sipath import coverage
+        with tempfile.TemporaryDirectory() as td:
+            ctx = self.ctx(td, require=["inputs"])
+            ctx.design.analog_nets = ["spare", "scan[1]"]
+            with self.assertLogs("sipath", "WARNING"), self.assertRaisesRegex(coverage.CoverageError, "inputs: 1 .*scan has"):
+                rec = self.record(td)
+                coverage.finish(ctx, "synth", rec, os.path.join(td, "s.json"))
+        self.assertEqual(rec["inputs"]["not_digital"], ["spare"])
+
+    def test_the_policy_requires_and_excludes(self):
+        from sipath import coverage
+        from sipath.design import coverage_policy_problems
+        with tempfile.TemporaryDirectory() as td:
+            found = coverage.findings(self.record(td))
+        self.assertEqual(coverage.judge(found, {})["failures"], [])  # the default: recorded, never fatal
+        got = coverage.judge(found, {"require": ["clocks", "inputs"],
+                                     "exclude": {"clocks": ["z[0]_reg/*"], "inputs": ["s*", "nothing"]}})
+        self.assertEqual((got["failures"], got["unused_exclusions"]), ([], ["inputs: nothing"]))
+        self.assertEqual([i["name"] for i in got["excluded"]["clocks"]], ["z[0]_reg/CLK"])  # brackets are literal
+        got = coverage.judge(found, {"require": ["unmatched"], "exclude": {"unmatched": ["gone/*", "u_old[*]"]}})
+        self.assertRegex(got["failures"][0], r"unmatched: 3 .*nob not found \(line 7")
+        self.assertEqual(coverage_policy_problems({"require": ["clocks"], "exclude": {"inputs": ["a"]}}), [])
+        for bad, why in (({"require": ["clock"]}, "unknown categories"), ({"requires": []}, "unknown key"),
+                         ({"require": "clocks"}, "list of categories"), ({"exclude": {"inputs": "a"}}, "list of name")):
+            self.assertIn(why, " ".join(coverage_policy_problems(bad)))
+
+    def test_a_stage_is_compared_with_the_synthesized_netlist(self):
+        from sipath import coverage
+        after = [e.replace("-from 2 {{s[0]_reg} {s[1]_reg}}", "-from 1 {{s[0]_reg}}") for e in self.ENTRIES]
+        with tempfile.TemporaryDirectory() as td, self.assertLogs("sipath", "WARNING") as logs:
+            synth = self.ctx(td)
+            coverage.finish(synth, "synth", self.record(td), os.path.join(td, "s.json"))
+            place = types.SimpleNamespace(outputs={"name_map": {"s[1]_reg": "tmp"}}, parent=synth)
+            cts = self.ctx(td, types.SimpleNamespace(outputs={"name_map": {"tmp": "bank"}}, parent=place),
+                           require=["changes"])
+            with self.assertRaisesRegex(coverage.CoverageError, r"cts: constraint_coverage: changes: 1 .*renamed bank"):
+                coverage.finish(cts, "cts", self.record(td, "cts", entries=after), os.path.join(td, "c.json"))
+            out = cts.outputs["constraint_coverage"]  # the evidence stays
+            self.assertEqual((out["findings"]["changes"], len(out["failures"])), (1, 1))
+            with open(out["file"]) as fh, open(out["report"]) as text:
+                self.assertEqual(json.load(fh)["reference"], {"stage": "synth", "same_sdc": True})
+                self.assertIn("Timing: estimate (placement), worst setup +1.250 ns, worst hold none", text.read())
+        said = "\n".join(logs.output)
+        self.assertEqual(said.count("gone/Q not found"), 1)  # not again at every stage
+
+    def test_no_record_never_passes_a_policy(self):
+        from sipath import coverage
+        with tempfile.TemporaryDirectory() as td, self.assertLogs("sipath", "WARNING"):
+            path = os.path.join(td, "c.json")
+            broken = {"schema": 1, "sdc": {"file": "t.sdc"}, "error": "no such command"}
+            quiet = self.ctx(td)
+            coverage.finish(quiet, "cts", dict(broken), path)
+            self.assertEqual(quiet.outputs["constraint_coverage"]["error"], "no such command")
+            later = self.ctx(td, quiet)  # such a stage is no reference for the next one
+            self.assertIsNone(coverage.finish(later, "route", self.record(td), os.path.join(td, "r.json"))["reference"])
+            with self.assertRaisesRegex(coverage.CoverageError, "no coverage to judge: no such command"):
+                coverage.finish(self.ctx(td, require=["clocks"]), "cts", dict(broken), path)
+            with self.assertLogs("sipath", "WARNING") as logs:  # signoff with fail_on_violation: false
+                coverage.finish(self.ctx(td, require=["clocks"]), "signoff", dict(broken), path, fail=False)
+            self.assertIn("no coverage to judge", "\n".join(logs.output))
+            gone = types.SimpleNamespace(parent=None, outputs={"constraint_coverage": {
+                "stage": "synth", "file": os.path.join(td, "gone.json")}})
+            with self.assertRaisesRegex(coverage.CoverageError, "synth record cannot be read"):
+                coverage.finish(self.ctx(td, gone, require=["changes"]), "cts", self.record(td), path)
+            os.remove(os.path.join(td, "synth_applied.coverage"))
+            self.assertIn("error", coverage.parse("", os.path.join(td, "synth_applied.sdc"), os.path.join(td, "synth.sdc"),
+                                                  {"clocks": [], "boundary": {}}))
+
+    def test_an_sdc_is_read_the_same_without_the_helpers(self):
+        from sipath.tools.openroad import tcl
+        script = tcl.read_sdc("/d/t.sdc")
+        self.assertIn("read_sdc /d/t.sdc", script)
+        self.assertIn("catch {::flow_sdc_watch 1}", script)  # a script replayed outside a flow session
+        self.assertIn("proc ::flow_sdc_watch", tcl.HELPERS)
 
 
 class SynthesisWorkerBudget(unittest.TestCase):

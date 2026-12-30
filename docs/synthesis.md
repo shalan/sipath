@@ -308,6 +308,9 @@ period, and ABC does not see exceptions, I/O delays or uncertainty. The
 OpenSTA estimate after mapping uses all of them, and recipes are chosen by
 that estimate. With `timing: false` there is no evaluation after mapping.
 
+[Constraint coverage](constraint-coverage.md) records which clocks, ports,
+endpoints and exceptions the SDC reaches, here and at every later stage.
+
 ## Clock gating
 
 `clock_gating: true` (off by default) puts an integrated clock-gating cell
