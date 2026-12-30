@@ -123,4 +123,5 @@ A measured negative slack counts as a completed measurement.
 
 Use `--repair` to extend the same experiment through setup repair and
 legalization. See the [paired results and reproduction steps](repair.md)
-for the timing improvement and the area cost of each recipe.
+for the timing and area changes and the remaining slew, capacitance and
+fanout violations for each recipe.

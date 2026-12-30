@@ -55,10 +55,30 @@ class SynthesisMatrix(unittest.TestCase):
                 m.judge(row, folder, {}, 10, False)
                 self.assertEqual((folder/"judge.tcl").read_text(), m.JUDGE)
                 self.assertNotIn("repaired", row)
-                log.write_text(prefix + valid)
+                log.write_text(prefix + valid + "REPAIRED_DRV 24 0 6\n")
                 m.judge(row, folder, {}, 10, True)
                 self.assertEqual((folder/"judge.tcl").read_text(), m.JUDGE + m.REPAIR)
                 self.assertEqual(row["repaired"]["setup_slack_ns"], -0.5)
+                self.assertEqual(row["repaired"]["drv_slew"], 24)
+                self.assertIn("| 24/0/6 |", m.repair_table([dict(row, design="aes", recipe="sipath", status="measured")]))
+
+    def test_repair_requires_final_electrical_measurement(self):
+        self.assertEqual(m.electrical_counts("REPAIRED_DRV 0 0 0"), {"drv_slew": 0, "drv_cap": 0, "drv_fanout": 0})
+        self.assertEqual(m.electrical_counts("REPAIRED_DRV 7 3 2"), {"drv_slew": 7, "drv_cap": 3, "drv_fanout": 2})
+        prefix = "MATRIX 10 2 30 1 0\nPLACED 10 2 30 -2 -2\nREPAIRED 10 3 40 -0.5 -1\n"
+        with tempfile.TemporaryDirectory() as tmp, patch.object(m, "run"):
+            folder = Path(tmp)
+            for suffix in ("", "REPAIRED_DRV", "REPAIRED_DRV 1 2", "REPAIRED_DRV 1 2 3 4",
+                           "REPAIRED_DRV 0 -1 0", "REPAIRED_DRV 0 1.5 0", "REPAIRED_DRV 0 0 nan",
+                           "REPAIRED_DRV 0 0 0\nREPAIRED_DRV 0 0 0"):
+                (folder/"judge.log").write_text(prefix + suffix)
+                row = dict(design="aes", recipe="sipath", status="failed")
+                with self.subTest(suffix=suffix), self.assertRaisesRegex(ValueError, "REPAIRED_DRV"):
+                    m.judge(row, folder, {}, 10, True)
+                self.assertEqual(row["placed"]["tns_ns"], -2)
+                self.assertEqual(row["repaired"]["tns_ns"], -1)
+                self.assertNotIn("drv_slew", row["repaired"])
+                self.assertNotIn("0/0/0", m.repair_table([row]))
 
     def test_published_repair(self):
         root = Path(__file__).parent
@@ -79,6 +99,10 @@ class SynthesisMatrix(unittest.TestCase):
             self.assertTrue(math.isfinite(repaired["setup_slack_ns"]))
             self.assertTrue(-math.inf < repaired["tns_ns"] <= 0)
             self.assertEqual(repaired["setup_slack_ns"] < 0, repaired["tns_ns"] < 0)
+            counts = tuple(repaired[key] for key in ("drv_slew", "drv_cap", "drv_fanout"))
+            self.assertTrue(all(type(n) is int and n >= 0 for n in counts))
+            if row["design"] == "aes" and row["recipe"] in ("sipath", "classic-best"):
+                self.assertEqual(counts, (24, 0, 6) if row["recipe"] == "sipath" else (11, 0, 3))
 
     def test_committed_inputs_and_measurements(self):
         path = Path(__file__).with_name("results")/"synthesis-3.1.json"

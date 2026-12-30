@@ -6,7 +6,7 @@
   },
   "pdk": "8afc8346a57fe1ab7934ba5a6056ea8b43078e71",
   "corner": "ss_100C_1v60",
-  "judge_sha256": "4ed5aa25f693a6b04cd8255f073fa6a80e888b8991cfbab7ee0c99e2e549f321",
+  "judge_sha256": "1eb333bf5d399b5e010086585041d86414521555c6f25db0d4321cbfb76b4171",
   "results": [
     {
       "design": "gcd8",
@@ -55,7 +55,10 @@
         "cells": 133,
         "area_um2": 1769.197,
         "setup_slack_ns": 3.03713,
-        "tns_ns": 0.0
+        "tns_ns": 0.0,
+        "drv_slew": 0,
+        "drv_cap": 0,
+        "drv_fanout": 0
       }
     },
     {
@@ -105,7 +108,10 @@
         "cells": 188,
         "area_um2": 2193.353,
         "setup_slack_ns": 4.90579,
-        "tns_ns": 0.0
+        "tns_ns": 0.0,
+        "drv_slew": 0,
+        "drv_cap": 0,
+        "drv_fanout": 0
       }
     },
     {
@@ -156,7 +162,10 @@
         "cells": 188,
         "area_um2": 2279.686,
         "setup_slack_ns": 5.0803,
-        "tns_ns": 0.0
+        "tns_ns": 0.0,
+        "drv_slew": 0,
+        "drv_cap": 0,
+        "drv_fanout": 0
       }
     },
     {
@@ -207,7 +216,10 @@
         "cells": 197,
         "area_um2": 2117.03,
         "setup_slack_ns": 5.41238,
-        "tns_ns": 0.0
+        "tns_ns": 0.0,
+        "drv_slew": 0,
+        "drv_cap": 0,
+        "drv_fanout": 0
       }
     },
     {
@@ -257,7 +269,10 @@
         "cells": 188,
         "area_um2": 2193.353,
         "setup_slack_ns": 4.90579,
-        "tns_ns": 0.0
+        "tns_ns": 0.0,
+        "drv_slew": 0,
+        "drv_cap": 0,
+        "drv_fanout": 0
       }
     },
     {
@@ -307,7 +322,10 @@
         "cells": 188,
         "area_um2": 2193.353,
         "setup_slack_ns": 4.90579,
-        "tns_ns": 0.0
+        "tns_ns": 0.0,
+        "drv_slew": 0,
+        "drv_cap": 0,
+        "drv_fanout": 0
       }
     },
     {
@@ -370,7 +388,10 @@
         "cells": 192,
         "area_um2": 1492.682,
         "setup_slack_ns": 4.31475,
-        "tns_ns": 0.0
+        "tns_ns": 0.0,
+        "drv_slew": 0,
+        "drv_cap": 0,
+        "drv_fanout": 0
       }
     },
     {
@@ -426,7 +447,10 @@
         "cells": 10170,
         "area_um2": 105259.701,
         "setup_slack_ns": -3.62093,
-        "tns_ns": -557.65362
+        "tns_ns": -557.65362,
+        "drv_slew": 207,
+        "drv_cap": 0,
+        "drv_fanout": 0
       }
     },
     {
@@ -482,7 +506,10 @@
         "cells": 13549,
         "area_um2": 132010.356,
         "setup_slack_ns": -3.42403,
-        "tns_ns": -862.58242
+        "tns_ns": -862.58242,
+        "drv_slew": 152,
+        "drv_cap": 0,
+        "drv_fanout": 2
       }
     },
     {
@@ -539,7 +566,10 @@
         "cells": 13543,
         "area_um2": 132319.4,
         "setup_slack_ns": -3.35438,
-        "tns_ns": -786.03446
+        "tns_ns": -786.03446,
+        "drv_slew": 179,
+        "drv_cap": 0,
+        "drv_fanout": 1
       }
     },
     {
@@ -596,7 +626,10 @@
         "cells": 15318,
         "area_um2": 132589.662,
         "setup_slack_ns": -1.38781,
-        "tns_ns": -301.52666
+        "tns_ns": -301.52666,
+        "drv_slew": 11,
+        "drv_cap": 0,
+        "drv_fanout": 3
       }
     },
     {
@@ -652,7 +685,10 @@
         "cells": 13549,
         "area_um2": 132010.356,
         "setup_slack_ns": -3.42403,
-        "tns_ns": -862.58242
+        "tns_ns": -862.58242,
+        "drv_slew": 152,
+        "drv_cap": 0,
+        "drv_fanout": 2
       }
     },
     {
@@ -708,7 +744,10 @@
         "cells": 13549,
         "area_um2": 132010.356,
         "setup_slack_ns": -3.42403,
-        "tns_ns": -862.58242
+        "tns_ns": -862.58242,
+        "drv_slew": 152,
+        "drv_cap": 0,
+        "drv_fanout": 2
       }
     },
     {
@@ -777,7 +816,10 @@
         "cells": 13872,
         "area_um2": 93198.132,
         "setup_slack_ns": -1.26104,
-        "tns_ns": -242.14251
+        "tns_ns": -242.14251,
+        "drv_slew": 24,
+        "drv_cap": 0,
+        "drv_fanout": 6
       }
     },
     {
@@ -829,7 +871,10 @@
         "cells": 2148,
         "area_um2": 24095.609,
         "setup_slack_ns": -5.78936,
-        "tns_ns": -779.53077
+        "tns_ns": -779.53077,
+        "drv_slew": 31,
+        "drv_cap": 2,
+        "drv_fanout": 0
       }
     },
     {
@@ -881,7 +926,10 @@
         "cells": 2751,
         "area_um2": 30007.531,
         "setup_slack_ns": -2.14221,
-        "tns_ns": -278.80891
+        "tns_ns": -278.80891,
+        "drv_slew": 0,
+        "drv_cap": 0,
+        "drv_fanout": 0
       }
     },
     {
@@ -934,7 +982,10 @@
         "cells": 2786,
         "area_um2": 30678.173,
         "setup_slack_ns": -1.93814,
-        "tns_ns": -248.98913
+        "tns_ns": -248.98913,
+        "drv_slew": 0,
+        "drv_cap": 0,
+        "drv_fanout": 0
       }
     },
     {
@@ -987,7 +1038,10 @@
         "cells": 3175,
         "area_um2": 27386.266,
         "setup_slack_ns": -0.43515,
-        "tns_ns": -41.06111
+        "tns_ns": -41.06111,
+        "drv_slew": 0,
+        "drv_cap": 0,
+        "drv_fanout": 0
       }
     },
     {
@@ -1039,7 +1093,10 @@
         "cells": 2751,
         "area_um2": 30007.531,
         "setup_slack_ns": -2.14221,
-        "tns_ns": -278.80891
+        "tns_ns": -278.80891,
+        "drv_slew": 0,
+        "drv_cap": 0,
+        "drv_fanout": 0
       }
     },
     {
@@ -1091,7 +1148,10 @@
         "cells": 2751,
         "area_um2": 30007.531,
         "setup_slack_ns": -2.14221,
-        "tns_ns": -278.80891
+        "tns_ns": -278.80891,
+        "drv_slew": 0,
+        "drv_cap": 0,
+        "drv_fanout": 0
       }
     },
     {
@@ -1156,7 +1216,10 @@
         "cells": 3281,
         "area_um2": 23148.452,
         "setup_slack_ns": -0.00774,
-        "tns_ns": -0.03618
+        "tns_ns": -0.03618,
+        "drv_slew": 0,
+        "drv_cap": 0,
+        "drv_fanout": 0
       }
     },
     {
@@ -1206,7 +1269,10 @@
         "cells": 6379,
         "area_um2": 58929.018,
         "setup_slack_ns": -13.79082,
-        "tns_ns": -275.8595
+        "tns_ns": -275.8595,
+        "drv_slew": 51,
+        "drv_cap": 1,
+        "drv_fanout": 0
       }
     },
     {
@@ -1256,7 +1322,10 @@
         "cells": 7744,
         "area_um2": 76771.13,
         "setup_slack_ns": -12.86197,
-        "tns_ns": -193.69343
+        "tns_ns": -193.69343,
+        "drv_slew": 0,
+        "drv_cap": 0,
+        "drv_fanout": 0
       }
     },
     {
@@ -1307,7 +1376,10 @@
         "cells": 7856,
         "area_um2": 79693.933,
         "setup_slack_ns": -11.55244,
-        "tns_ns": -156.43733
+        "tns_ns": -156.43733,
+        "drv_slew": 0,
+        "drv_cap": 0,
+        "drv_fanout": 0
       }
     },
     {
@@ -1358,7 +1430,10 @@
         "cells": 6555,
         "area_um2": 57865.499,
         "setup_slack_ns": -8.26459,
-        "tns_ns": -85.36899
+        "tns_ns": -85.36899,
+        "drv_slew": 0,
+        "drv_cap": 0,
+        "drv_fanout": 0
       }
     },
     {
@@ -1408,7 +1483,10 @@
         "cells": 7744,
         "area_um2": 76771.13,
         "setup_slack_ns": -12.86197,
-        "tns_ns": -193.69343
+        "tns_ns": -193.69343,
+        "drv_slew": 0,
+        "drv_cap": 0,
+        "drv_fanout": 0
       }
     },
     {
@@ -1458,7 +1536,10 @@
         "cells": 8541,
         "area_um2": 88997.858,
         "setup_slack_ns": -8.54445,
-        "tns_ns": -95.73657
+        "tns_ns": -95.73657,
+        "drv_slew": 0,
+        "drv_cap": 0,
+        "drv_fanout": 0
       }
     },
     {
@@ -1521,7 +1602,10 @@
         "cells": 13277,
         "area_um2": 74784.225,
         "setup_slack_ns": -0.31111,
-        "tns_ns": -0.31111
+        "tns_ns": -0.31111,
+        "drv_slew": 0,
+        "drv_cap": 0,
+        "drv_fanout": 0
       }
     }
   ],
