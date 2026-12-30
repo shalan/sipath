@@ -10523,6 +10523,69 @@ class HierarchicalTimingViews(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "master view"):
             self.sta.prepare(self.plan, self.corner, self.root)
 
+    def test_literal_bits_in_driver_net_instance_and_path(self):
+        from bench.qualify_hier_sta import indexed_fixture
+        plan = indexed_fixture(self.root, self.plan)
+        corner = plan["corners"]["slow_max"]
+        script, meta, (reads, drivers, instances) = self.sta.prepare(plan, corner, self.root)
+        self.assertEqual(drivers, {"d[3]/X": "count[3]", "u[3]/b[3]/X": "u[3]/m[3]", "u[4]/b[3]/X": "u[4]/m[3]"})
+        self.assertEqual([r[0] for r in reads], ["parent", "u[3]", "u[4]"])
+        self.assertEqual(instances, {"u[3]": "block", "u[4]": "block"})
+        self.assertEqual(meta["path"], {"from": "a[3]", "through": ["u[3]/b[3]/X"], "to": "y[3]"})
+        self.assertIn("read_spef -path {u[3]}", script)
+        self.assertIn("get_pins -quiet {u[3]/b[3]/X}", script)
+        self.assertIn("get_ports -quiet {a[3]}", script)
+        self.assertIn("get_ports -quiet {y[3]}", script)
+        for bad in ("a[3:0]", "a[3", "a3]", "a[]", "a[*]", "a[?]", "a[1+2]", "a[$n]", r"a\[3\]",
+                    "a[3];exit", "a[3]\n", "a[-1]", "a/[0]", "a[puts x]", "a[３]"):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "literal object name"):
+                corner["path"]["from"] = bad
+                self.sta.prepare(plan, corner, self.root)
+        with self.assertRaisesRegex(ValueError, "literal object name"):
+            self.sta.prepare(dict(self.plan, top="top[0]"), self.corner, self.root)
+
+    def test_escaped_report_bits_preserve_partial_and_lost_coverage(self):
+        trace = r""" time 1ns
+SIPATH_CELL u[3] block
+SIPATH_PIN d[3]/X count[3]
+SIPATH_PIN u[3]/b[3]/X u[3]/m[3]
+SIPATH_BEGIN 0
+Found 3 unannotated drivers.
+ d\[3\]/X
+ d[4]/X
+ u\[3\]/b\[3\]/X
+Found 0 partially unannotated drivers.
+SIPATH_END
+SIPATH_BEGIN 1
+Found 2 unannotated drivers.
+ d[4]/X
+ u[3]/b[3]/X
+Found 0 partially unannotated drivers.
+SIPATH_END
+SIPATH_BEGIN 2
+Found 1 unannotated drivers.
+ d[4]/X
+Found 1 partially unannotated drivers.
+ d\[3\]/X
+  u\[3\]/b\[3\]/A
+SIPATH_END
+Path Type: min
+0.2 slack (MET)
+Path Type: max
+1.03 slack (MET)
+SIPATH_DONE
+"""
+        args = ([("parent", ["d[3]/X"]), ("u[3]", ["u[3]/b[3]/X"])],
+                {"d[3]/X": "count[3]", "u[3]/b[3]/X": "u[3]/m[3]"}, {"u[3]": "block"})
+        loss = self.sta.analyze(trace, *args)
+        self.assertTrue(loss["failures"])
+        self.assertEqual(loss["reads"][-1]["lost"], ["count[3]"])
+        self.assertEqual(loss["reads"][-1]["after"], ["u[3]/m[3]"])
+        with self.assertRaisesRegex(ValueError, "driver-to-net"):
+            self.sta.analyze(trace.replace("count[3]", "count[4]"), *args)
+        with self.assertRaisesRegex(ValueError, "incomplete driver list"):
+            self.sta.analyze(trace.replace("d[4]/X", "d[3]/X"), *args)
+
     def test_required_coverage_cannot_move_from_parent_to_child(self):
         header = " time 1ns\nSIPATH_CELL u block\nSIPATH_PIN d/X p\nSIPATH_PIN u/b/X u/m\n"
         def snapshot(i, missing, partial=""):
