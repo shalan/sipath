@@ -54,6 +54,15 @@ Would you keep a placement that gains 215 ps of setup slack but loses
 SiPath keeps the alternatives together so you can make that decision after
 routing, inspect the measurements and return to a different branch.
 
+Other decisions leave the same kind of evidence.
+
+- **Which netlist to place.** Six synthesis recipes compete, and the smallest
+  netlist that meets setup [wins and is checked against the RTL](#synthesis-and-equivalence).
+- **Which constraints were checked.** Implementation and signoff can use
+  separate SDC files. SiPath [saves what each one applied](#sdc-and-timing-signoff).
+- **Whether the chip can be tested.** The optional SiFT plugin adds scan chains
+  and [replays test patterns on the routed netlist](#design-for-test-with-sift).
+
 ### SiPath in action
 
 The [GCD8 experiment](sipath/examples/gcd8_macro_route_search.yaml) shares
