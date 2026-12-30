@@ -27,6 +27,18 @@ CORE_PINS = dict(VPWR="VDD", VPB="VDD", VGND="VSS", VNB="VSS")
 AON_PINS = dict(CORE_PINS, VPWR="VDD_AON", VPB="VDD_AON")
 
 
+def description():
+    """sky130A from its description alone, so these tests need no installed PDK."""
+    path = pdks.resolve_spec("sky130A")
+    data = pdks._with_base(pdks.read_file(path), path)
+    for key in ("rc_tech_lefs", "tracks_file"):  # loading reads the PDK's files for these and the excluded cells
+        data.pop(key)
+    data["tracks"] = ""
+    data["cells"] = {k: v for k, v in data["cells"].items() if k != "exclude_files"}
+    env = {k: v["default"] for k, v in data["vars"].items()}
+    return pdks.from_dict(data, {**env, "here": os.path.dirname(path), "pdk_root": "/pdk", "platforms": "/p"}, source=path)
+
+
 def two_rail(pdk) -> Design:
     return designfile.load(os.path.join(EXAMPLES, "two_rail.yaml"))[0].resolve(pdk)
 
@@ -51,7 +63,7 @@ def mixed() -> Design:
 class PowerDomainCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.pdk = pdks.load("sky130A")
+        cls.pdk = description()
 
     def refused(self, d, *words):
         with self.assertRaises(pd.PowerIntentError) as e:

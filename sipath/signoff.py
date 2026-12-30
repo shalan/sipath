@@ -1340,8 +1340,10 @@ def run(ctx) -> dict:
     final_def, final_v = ctx.path(f"{d.top}.def"), ctx.path(f"{d.top}.v")
     final_pwr_v = ctx.path(f"{d.top}.pwr.v")  # with supply pins: a precheck's LVS (sipath.precheck) reads it
     s.run(f"write_def {q(final_def)}\nwrite_verilog {q(final_v)}\nwrite_verilog -include_pwr_gnd {q(final_pwr_v)}")
-    from . import power_domains  # a check of its own: signoff.json keeps its form
-    power_failure = power_domains.verify(ctx, final_pwr_v, tcl.design_lefs(ctx.pdk, d))
+    power_failure = None
+    if getattr(d, "power_domains", None):  # a check of its own: signoff.json keeps its form
+        from . import power_domains
+        power_failure = power_domains.verify(ctx, final_pwr_v, tcl.design_lefs(ctx.pdk, d))
     corners = fix_zero_ext_corners(final_def)  # the outputs (DEF, GDS) get square corners
     ctx.metrics["corners_squared"] = len(corners)
     jogs = fix_short_end_jogs(final_def, _route_widths(ctx))  # and square ends where a pin jog was
