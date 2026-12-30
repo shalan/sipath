@@ -107,7 +107,7 @@ def run(root, resolved=None):
     tree = Path(release["tree"])
     ref = tree / "libs.ref"
     root.mkdir(parents=True)
-    runner.mount(str(root), str(tree))
+    runner.mount(str(root), str(tree), *pdk.trees(), *pdk.files())  # the decks sit behind ciel's link to the version
     ctx = SimpleNamespace(dir=str(root), path=lambda name: str(root / name), pdk=pdk, runner=runner, config=cfg,
                           params={}, design=SimpleNamespace(top=TOP), threads=4)
     record = {"pass": False, "pdk": release["version"], "runtime": cfg.image, "top": TOP,

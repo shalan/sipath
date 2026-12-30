@@ -92,6 +92,24 @@ class VoltageIsland(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no qualified"):
             insert(self.cells, self.edges, self.views)
 
+    def test_the_container_sees_the_decks_behind_a_linked_pdk(self):
+        import sys
+        from pathlib import Path
+        from sipath.islands import __main__ as island
+        runner = unittest.mock.Mock()
+        pdk = types.SimpleNamespace(trees=lambda: ["/store/versions/v1/sky130A"], files=lambda: ["/decks/drc/main.drc"])
+        with tempfile.TemporaryDirectory() as tmp, \
+                unittest.mock.patch.dict(sys.modules, {"sipath.islands.verify": types.SimpleNamespace(check=None)}), \
+                unittest.mock.patch.multiple(
+                    island, find_openroad=lambda cfg: runner, load=lambda *a: pdk,
+                    pdk_status=lambda p: {"version": "v1", "locked": "v1", "tree": "/link/sky130A"},
+                    check_lefs=unittest.mock.Mock(side_effect=ValueError("stop here"))):
+            with self.assertRaisesRegex(ValueError, "stop here"):
+                island.run(Path(tmp) / "out")
+        mounted = runner.mount.call_args[0]
+        self.assertIn("/store/versions/v1/sky130A", mounted)
+        self.assertIn("/decks/drc/main.drc", mounted)
+
     def test_materialized_rows_and_voltage_contract(self):
         from sipath.islands import sky130, timing
         from pathlib import Path
