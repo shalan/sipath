@@ -188,16 +188,23 @@ def main():
         if not row["pass"] or row["reads"][-1]["after"] != ["count[3]", "u[3]/m[3]", "u[4]/m[3]"]:
             print(f"{name}: indexed coverage failed", row["failures"])
             return 1
-    invalid = deepcopy(indexed)
-    invalid["corners"]["slow_max"]["path"]["from"] = "a[7]"
-    invalid["corners"]["fast_min"]["path"]["from"] = "a"
-    (root / "bad-ports.json").write_text(json.dumps(invalid, indent=2) + "\n")
-    rejected = qualify(root / "bad-ports.json", root / "bad-ports")
-    for name, row in rejected["corners"].items():
-        port = invalid["corners"][name]["path"]["from"]
-        if row["pass"] or f"missing or ambiguous timing object: {port}" not in Path(row["log"]).read_text():
-            print(f"{name}: failed to reject missing or ambiguous port {port}")
-            return 1
+    # Each bad selector must fail at lookup, before a generic missing-path error.
+    for case, field, targets in (
+            ("bad-ports", "from", {"slow_max": "a[7]", "fast_min": "a"}),
+            ("bad-through", "through", dict.fromkeys(indexed["corners"], "u[3]/b[7]/X"))):
+        invalid = deepcopy(indexed)
+        for name, corner in invalid["corners"].items():
+            target = targets[name]
+            corner["path"][field] = [target] if field == "through" else target
+        profile = root / f"{case}.json"
+        profile.write_text(json.dumps(invalid, indent=2) + "\n")
+        rejected = qualify(profile, root / case)
+        for name, row in rejected["corners"].items():
+            expected = f"missing or ambiguous timing object: {targets[name]}"
+            log = Path(row["log"]).read_text() if row.get("log") else ""
+            if row["pass"] or not any(line.endswith(expected) for line in log.splitlines()):
+                print(f"{name}: expected {expected}", row["failures"])
+                return 1
     indexed["drivers"]["d[3]/X"] = "count[4]"
     (root / "wrong-bit.json").write_text(json.dumps(indexed, indent=2) + "\n")
     wrong = qualify(root / "wrong-bit.json", root / "wrong-bit")
@@ -212,7 +219,7 @@ def main():
         print("wrong behavior with missing child data")
         return 1
     print("both view modes and indexed paths passed at both corners, "
-          "wrong bit, missing or ambiguous ports, lost coverage and missing data rejected")
+          "wrong bit, invalid ports and through pins, lost coverage and missing data rejected")
     return 0
 
 
