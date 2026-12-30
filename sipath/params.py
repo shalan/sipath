@@ -121,6 +121,7 @@ def signoff_jobs(checks):
 # identities must also remain unambiguous when reading reports without plugins.
 def reserved_signoff_name(name: str) -> bool:
     return (name in {"equivalence", "precheck", "signoff", "timing", "checks", "required", "pass",
+                     "verification_scope", "approved_abstracts",
                      "failures", "failure_ids", "seconds", "gds", "feol_fill", "corners_squared", "end_jogs_dropped"}
             or name.startswith(("precheck:", "signoff evidence")))
 
@@ -409,6 +410,10 @@ STEP_PARAMS: dict[str, list[Param]] = {
               "(of those run)", choices=SIGNOFF_CHECKS + SIGNOFF_OPTIONAL),
         Param("fail_on_violation", "bool", True, "fail the attempt when a required check fails (signoff.json "
               "is written either way)"),
+        Param("approved_abstracts", "list[str]", None, "exact set of approved abstract DRC and black-box "
+              "LVS instance names. An empty list requires complete views"),
+        Param("magic_drc_input", "str", "gds", "layout input to Magic DRC. A DEF read excludes metal fill",
+              choices=("gds", "def")),
         Param("drc_split", "bool", True, "run the PDK's DRC rule groups (signoff.drc_groups) as concurrent "
               "processes and merge their reports"),
     ],

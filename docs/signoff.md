@@ -1,6 +1,6 @@
 # Signoff
 
-Part of the [SiPath documentation](README.md).
+Part of the [SiPath documentation](README.md). See the [independent SKY130 profile](independent-signoff.md) for a runnable comparison of DRC, LVS and stream-out engines.
 
 For a design inside a frame, wrapper signoff and assembly alone leave
 [final-chip verification](chip-signoff.md) omitted. Run `chip_signoff`

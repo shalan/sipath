@@ -556,14 +556,32 @@ def magic_cell_problem(out: str, top: str, log: str):
         raise SignoffError(f"Magic has no cell {top}: the GDS was not read or does not contain it (log {log})")
 
 
-def magic_drc(ctx, gds: str) -> dict:
-    """Magic's DRC (style drc(full), euclidean) on the GDS: a second DRC
+def _magic_def(ctx, path):
+    """Use the same library geometry and label policy for both independent DEF reads."""
+    so, d = _cfg(ctx), ctx.design
+    layouts = list(so.get("cell_gds", [])) + (list(so.get("io_gds", [])) if d.pads else [])
+    layouts.extend(m.gds for m in d.macros if m.gds)
+    if any(not m.gds for m in d.macros):
+        raise SignoffError("Magic DEF needs a layout for every macro")
+    _runner(ctx).mount(*layouts)
+    reads = "\n".join(f"gds read {{{g}}}" for g in dict.fromkeys(layouts))
+    return f"""gds rescale false
+cif *hier write disable
+cif *array write disable
+lef read {{{ctx.pdk.tech_lef}}}
+{reads}
+def read {{{path}}}"""
+
+
+def magic_drc(ctx, gds: str, *, from_def=False) -> dict:
+    """Magic's DRC (style drc(full), euclidean) on GDS or DEF: a second DRC
     engine beside KLayout, as in the Efabless/ChipFoundry precheck."""
     rpt = ctx.path("magic_drc.rpt")
+    load = _magic_def(ctx, gds) if from_def else f"gds read {{{gds}}}"
     script = f"""crashbackups stop
 drc off
 gds readonly true
-gds read {{{gds}}}
+{load}
 puts "SIPATH_MAGIC_CELL [tech name] [cellname list exists {{{ctx.design.top}}}]"
 load {{{ctx.design.top}}} -dereference
 select top cell
@@ -601,20 +619,12 @@ def xor(ctx, def_path: str, klayout_gds: str) -> dict:
     readers must agree). Metal fill is not compared: Magic does not read DEF
     FILLS."""
     so, d = _cfg(ctx), ctx.design
-    lib_gds = list(so.get("cell_gds", [])) + (list(so.get("io_gds", [])) if d.pads else [])
-    lib_gds += [m.gds for m in d.macros if m.gds]
-    _runner(ctx).mount(XOR, *lib_gds)
+    _runner(ctx).mount(XOR)
     mgds = ctx.path(f"{d.top}.magic.gds")
-    reads = "\n".join(f"gds read {{{g}}}" for g in dict.fromkeys(lib_gds))
     script = f"""crashbackups stop
 drc off
 gds readonly true
-gds rescale false
-cif *hier write disable
-cif *array write disable
-lef read {{{ctx.pdk.tech_lef}}}
-{reads}
-def read {{{def_path}}}
+{_magic_def(ctx, def_path)}
 load {{{d.top}}} -dereference
 select top cell
 gds write {{{mgds}}}
@@ -637,7 +647,8 @@ quit -noprompt
     with open(res) as f:
         r = json.load(f)
     return {"count": len(r["differences"]), "layers_compared": r["layers_compared"],
-            "differences": r["differences"], "magic_gds": mgds, "report": res}
+            "differences": r["differences"], "magic_gds": mgds, "report": res,
+            "ignored_layers": list(so.get("xor_ignore", [])) + fill}
 
 
 # ----------------------------------------------------------------------- LVS
@@ -1395,7 +1406,10 @@ def run(ctx) -> dict:
                          if c in checks]
         else:
             if "magic_drc" in checks:
-                jobs["magic_drc"] = lambda: magic_drc(ctx, summary["gds"]["file"])
+                if p.get("magic_drc_input") == "def":
+                    jobs["magic_drc"] = lambda: magic_drc(ctx, final_def, from_def=True)
+                else:
+                    jobs["magic_drc"] = lambda: magic_drc(ctx, summary["gds"]["file"])
             if "xor" in checks:
                 jobs["xor"] = lambda: xor(ctx, final_def, summary["gds"]["file"])
     lvs_prep = None
@@ -1514,6 +1528,8 @@ def run(ctx) -> dict:
                 failures.append(f"harness: {summary['harness']['reason']}, e.g. {summary['harness']['missing'][:3]}")
         else:
             summary["harness"] = {"pass": True, "skipped": "no harness"}
+    from .verification_scope import record_scope
+    failures.extend(record_scope(ctx, summary, final_def, final_pwr_v, failures))
     # Built-in messages have fixed, colon-free rule names. Capture plugin IDs
     # directly, before rendering messages that may themselves contain colons.
     failure_ids = [message.partition(":")[0] for message in failures]
@@ -1570,7 +1586,7 @@ def run(ctx) -> dict:
     ctx.outputs.update(signoff=path, def_=final_def, verilog=final_v, verilog_pwr=final_pwr_v,
                        gds=summary.get("gds", {}).get("file"))
     rep = ctx.outputs.setdefault("reports", {})
-    for k in ("drc", "density", "lvs", "lvs_full", "magic_drc", "xor"):
+    for k in ("drc", "density", "lvs", "lvs_full", "lvs_netgen", "magic_drc", "xor"):
         if summary.get(k, {}).get("report"):
             rep[f"signoff_{k}"] = summary[k]["report"]
     for k, f in summary.get("timing", {}).get("reports", {}).items():

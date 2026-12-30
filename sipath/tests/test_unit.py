@@ -1912,6 +1912,55 @@ class PdkFiles(unittest.TestCase):
         self.assertEqual(bad, [])
 
 
+class VerificationScope(unittest.TestCase):
+    def test_plugin_only_needs_no_physical_context(self):
+        from sipath.verification_scope import record_scope
+        summary = {"checks": ["custom_grid"], "required": ["custom_grid"]}
+        self.assertEqual(record_scope(types.SimpleNamespace(pdk=None), summary, None, None, []), [])
+        self.assertNotIn("verification_scope", summary)
+
+    def test_independent_engines_disagree(self):
+        from sipath.verification_scope import record_scope
+        ctx = types.SimpleNamespace(params={"magic_drc_input": "def", "approved_abstracts": []},
+                                    design=types.SimpleNamespace(top="top", pads=[], macros=[]),
+                                    pdk=types.SimpleNamespace(signoff={"magic_rc": __file__}))
+        summary = dict(checks=["drc", "magic_drc", "lvs", "lvs_netgen", "xor"],
+                       required=["drc", "lvs_netgen"], gds={"file": __file__},
+                       drc={"gds": __file__, "abstract_macros": ["u_mem"], "count": 0},
+                       magic_drc={"count": 1}, lvs={"match": True, "blackboxed": {"u_mem": "ram"}},
+                       lvs_netgen={"match": False, "report": "short.rpt"}, xor={"ignored_layers": ["1/4"]})
+        self.assertEqual([f.split(":")[0] for f in record_scope(ctx, summary, "top.def", "top.v",
+                         ["magic_drc: spacing", "lvs_netgen: short"])], ["drc", "lvs"])
+        rows = summary["verification_scope"]
+        self.assertEqual(rows["magic_drc"]["layout"], "top.def")
+        self.assertTrue(rows["magic_drc"]["def_fill_excluded"])
+        self.assertTrue(rows["drc"]["layout_digest"])
+        self.assertTrue(rows["drc"]["failed"])
+        self.assertEqual(rows["lvs"]["outcome"], "match")
+        self.assertEqual(rows["lvs_netgen"]["outcome"], "mismatch")
+        self.assertTrue(rows["lvs_netgen"]["required"])
+        self.assertEqual(rows["xor"]["ignored_layers"], ["1/4"])
+        ctx.params = {"approved_abstracts": ["u_mem"]}
+        self.assertFalse(record_scope(ctx, summary, "top.def", "top.v", []))
+        self.assertEqual(summary["verification_scope"]["magic_drc"]["format"], "gds")
+        ctx.params["approved_abstracts"].append("u_mem")
+        self.assertTrue(record_scope(ctx, summary, "top.def", "top.v", []))
+
+    def test_independent_profile_and_missing_reference(self):
+        from sipath import designfile, params
+        from sipath.verification_scope import record_scope
+        _, flow = designfile.load(os.path.join(os.path.dirname(__file__), "..", "examples", "gcd8_independent.yaml"))
+        row = flow[-1]["variants"][0]
+        self.assertTrue({"magic_drc", "lvs", "lvs_netgen", "xor", "setup", "hold", "annotation"} <= set(row["require"]))
+        self.assertEqual(row["approved_abstracts"], [])
+        self.assertTrue(params.reserved_signoff_name("verification_scope"))
+        ctx = types.SimpleNamespace(params={}, design=types.SimpleNamespace(top="top", pads=[], macros=[]),
+                                    pdk=types.SimpleNamespace(signoff={}))
+        summary = dict(checks=["lvs"], required=["lvs"], lvs={"match": False, "reason": "missing subckt"})
+        record_scope(ctx, summary, "chip.def", None, ["lvs: missing subckt"])
+        self.assertEqual(summary["verification_scope"]["lvs"]["outcome"], "inconclusive")
+
+
 class SignoffPdkDecks(unittest.TestCase):
     """Signoff runs each PDK's own decks as they are written: the DRC deck's thread variable, the PDK's
     LVS deck when there is no standard-cell one, the density deck's log in either PDK's format."""
@@ -13383,6 +13432,7 @@ class McpProtocol(unittest.TestCase):
         self.assertFalse(err)
         self.assertEqual(set(out["designs"]), {"dp8", "dp8_hs", "mcu8", "ihp_add8", "gcd8", "gcd8_sv",
                                              "openframe_gcd8", "gcd8_pair", "sram2", "sram8", "gcd8_explore",
+                                         "gcd8_independent",
                                              "openframe_gcd8_route_search", "gcd8_macro_route_search",
                                              "uart_fifo", "openframe_uart", "clkmix"})
         self.assertTrue(c.call("run_step", run_id="nope", step="floorplan")[0])

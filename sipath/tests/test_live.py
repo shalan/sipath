@@ -2709,6 +2709,40 @@ def _magic_image():
 class LiveMagic(unittest.TestCase):
     """Magic DRC judges a cell it really loaded: a top cell the GDS lacks is an error, not 0 violations."""
 
+    def test_gcd8_engines_and_faults(self):
+        if not _magic_image() or not _precheck_image():
+            self.skipTest("requires the Magic and Netgen tool images")
+        from pathlib import Path
+        from sipath import designfile, signoff
+        root = Path(_workdir("gcd8_independent"))
+        if not KEEP:
+            self.addCleanup(_rmtree, str(root))
+        flow = designfile.run(str(Path(__file__).parents[1] / "examples/gcd8_independent.yaml"), str(root), RUNNER)
+        self.addCleanup(flow.close)
+        self.assertEqual(flow.verification()["verification"], "passed", flow.verification())
+        outputs = flow.steps["signoff"].selected.outputs
+        report = _read_json(outputs["signoff"])
+        for name in ("lvs_netgen", "lvs"):
+            self.assertEqual(report["verification_scope"][name]["outcome"], "match")
+        for name in ("magic_drc", "drc", "xor"):
+            self.assertEqual(report["verification_scope"][name]["outcome"], "clean")
+        self.assertGreater(len(report["timing"]["expected_corners"]), 1)
+        src = Path(outputs["verilog_pwr"]).read_text()
+        pdk = load_pdk("sky130A")
+        for case, signal in (("short", "VSS"), ("open", "floating_input")):
+            folder = root / case
+            folder.mkdir()
+            ref = folder / "damaged.v"
+            # Keep the layout fixed and disconnect one previously driven sink in the reference.
+            net, count = re.subn(r"\.A\(\\state\[2\]\s*\)", f".A({signal})", src, count=1)
+            self.assertEqual(count, 1, "update the GCD8 fault target after a mapping change")
+            ref.write_text(net.replace(" wire _000_;", " wire floating_input;\n wire _000_;"))
+            ctx = types.SimpleNamespace(config=flow.config, dir=str(folder), runner=RUNNER, design=flow.design,
+                                        pdk=pdk, params={}, threads=1, path=lambda name: str(folder / name))
+            result = signoff.lvs_netgen(ctx, outputs["gds"], str(ref))
+            self.assertFalse(result["match"])
+            self.assertIn("do not match", result["reason"])
+
     def test_magic_drc_refuses_a_cell_it_did_not_load(self):
         import types
         from unittest import mock
