@@ -1,0 +1,34 @@
+# Sealed OpenFrame GCD8 assembly for the digital boundary diagnostic in docs/chip-signoff.md.
+# Requires the pinned SKY130A release and the SiPath tools image.
+name: openframe_gcd8_sealed
+top: openframe_project_wrapper
+mode: macro
+pdk: sky130A
+harness: openframe
+harness_options:
+  core_region: [2900.0, 300.0, 3120.0, 4650.0]   # 220 um east strip (the grid needs one strap pitch): pads 0-14, vccd1/vssd1 pins
+rtl: [rtl/gcd8.v, rtl/openframe_gcd8.v]
+rtl_defines: {OPENFRAME_IO_PADS: 44, GCD_W: 4}
+sdc: rtl/openframe_gcd8.sdc
+clock_ports: ["gpio_in[0]"]
+config:
+  tool_timeout: 21600       # LVS of the 4.35 mm row strip (~98k cells) under Rosetta takes > 2 h
+flow:
+- step: synth
+  variants: [{port_buffers: false, equiv_reset: "resetb_l:0"}]      # pad controls stay wires to the frame's loopback inputs
+- step: floorplan
+- step: physical
+- step: place
+  variants: [{timing_driven: false, density: 0.4}]   # pad nets up to 2 mm long: buffering is repair's job
+- step: cts
+- step: route_analog
+- step: route_digital
+- step: route_repair
+  variants: [{fillers: [sky130_fd_sc_hd__fill_2, sky130_fd_sc_hd__fill_1], drv_sizing: true}]
+                                      # fill only: the strip is mostly empty rows, decaps there (~70k)
+                                      # would only add LVS devices; drivers of nets over the slew limit
+                                      # on extracted parasitics sized up
+- step: extract
+- step: signoff
+- step: integrate
+  variants: [{seal_ring: true, assembly_views: true, drc: true}]

@@ -13758,7 +13758,8 @@ class McpProtocol(unittest.TestCase):
         self.assertEqual(set(out["designs"]), {"dp8", "dp8_hs", "mcu8", "ihp_add8", "gcd8", "gcd8_sv",
                                              "openframe_gcd8", "gcd8_pair", "sram2", "sram8", "gcd8_explore",
                                          "gcd8_independent",
-                                             "openframe_gcd8_route_search", "gcd8_macro_route_search",
+                                             "openframe_gcd8_route_search", "openframe_gcd8_sealed",
+                                             "gcd8_macro_route_search",
                                              "uart_fifo", "openframe_uart", "clkmix", "two_rail"})
         self.assertTrue(c.call("run_step", run_id="nope", step="floorplan")[0])
         self.assertTrue(c.call("no_such_tool")[0])
