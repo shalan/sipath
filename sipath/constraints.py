@@ -116,30 +116,40 @@ def literal_boundary(text: str) -> tuple[str | None, float | None]:
 
 # ------------------------------------------------------------------ the SDC as evaluated
 _EVALUATE = r"""
+set __ev [open @EVALUATED@ w]
 if {[catch {
   @CLOCKS@
-  puts "SIPATH_CLOCKS $__ck_o"
-  puts "SIPATH_INPUTS [lmap p [all_inputs -no_clocks] {get_full_name $p}]"
-  puts "SIPATH_OUTPUTS [lmap p [all_outputs] {get_full_name $p}]"
+  puts $__ev "CLOCKS $__ck_o"
+  puts $__ev "INPUTS [lmap p [all_inputs -no_clocks] {get_full_name $p}]"
+  puts $__ev "OUTPUTS [lmap p [all_outputs] {get_full_name $p}]"
   write_sdc -no_timestamp -digits 6 @APPLIED@
   set __f [open @APPLIED@]; set __t [read $__f]; close $__f
   # the clocks that reach the source pin of each generated clock (a port has no such property)
   foreach {- __n __s} [regexp -all -inline -line \
       {^create_generated_clock -name (\S+).*? -source \[get_pins \{([^\}]*)\}\]} $__t] {
-    puts "SIPATH_MASTER [list $__n [lmap c [get_property [get_pins $__s] clocks] {get_name $c}]]"
+    puts $__ev "MASTER [list $__n [lmap c [get_property [get_pins $__s] clocks] {get_name $c}]]"
   }
-} __err]} { puts "SIPATH_EVALUATION_FAILED [string map {\n { }} $__err]" }
+} __err]} { puts $__ev "FAILED [string map {\n { }} $__err]" }
+close $__ev
 """
+
+
+def _evaluated(applied: str) -> str:
+    """The file with the evaluation, next to the SDC as applied. Not the tool's output: OpenROAD garbles lines
+    longer than 4 KiB there, and a list of ports soon is."""
+    return os.path.splitext(applied)[0] + ".evaluated"
 
 
 def read_tcl(sdc: str, applied: str) -> tuple[str, str]:
     """Tcl for a script with a linked design: (read ``sdc``, record its evaluation). The first goes where the
-    script reads the SDC. The second comes last: it resolves the generated clocks, writes the constraints as
-    applied and prints what ``parse`` reads. Its own failure is recorded, and never fails the script."""
+    script reads the SDC. The second comes last: it resolves the generated clocks and writes the constraints as
+    applied and the file ``parse`` reads. Its own failure is recorded, and never fails the script."""
     from .tools.openroad.ops.report import CLOCKS_TCL
     from .tools.openroad.tcl import q
-    return (f"puts SIPATH_SDC_BEGIN\nread_sdc {q(sdc)}\nputs SIPATH_SDC_END",
-            _EVALUATE.replace("@CLOCKS@", CLOCKS_TCL.strip()).replace("@APPLIED@", q(applied)))
+    evaluated = q(_evaluated(applied))
+    return (f"file delete {q(applied)} {evaluated}\nputs SIPATH_SDC_BEGIN\nread_sdc {q(sdc)}\nputs SIPATH_SDC_END",
+            _EVALUATE.replace("@CLOCKS@", CLOCKS_TCL.strip()).replace("@APPLIED@", q(applied))
+            .replace("@EVALUATED@", evaluated))
 
 
 def _names(word: str) -> list[str]:
@@ -194,25 +204,30 @@ def _common(values: dict, ports: list) -> dict:
 
 
 def parse(output: str, applied: str, unit_ff: float) -> dict:
-    """The record of one evaluation, from the tool's ``output`` and the ``applied`` SDC it wrote. ``unit_ff``: fF
+    """The record of one evaluation, from the tool's ``output`` and the files it wrote (``applied``). ``unit_ff``: fF
     per capacitance unit of the SDC. Keys: ``clocks`` ({name, period_ns, waveform_ns, sources, virtual, generated}
     and for a generated clock master, source_pin, by; period_ns None: OpenSTA found no master clock for it),
     ``relations`` between clocks, ``boundary``, ``warnings`` (OpenSTA's, while it read the SDC) and
     ``unresolved`` (what it could not evaluate)."""
     from .tools.openroad.ops.report import parse_clocks
     from .tools.openroad.tcl import tcl_words
-    value = {m[1]: m[2] for m in re.finditer(r"^SIPATH_(CLOCKS|INPUTS|OUTPUTS|EVALUATION_FAILED) ?(.*)$", output, re.M)}
+    try:
+        with open(_evaluated(applied), errors="replace") as f:
+            text = f.read()
+    except OSError:
+        text = ""
+    value = {m[1]: m[2] for m in re.finditer(r"^(CLOCKS|INPUTS|OUTPUTS|FAILED) ?(.*)$", text, re.M)}
     read = re.search(r"^SIPATH_SDC_BEGIN$(.*?)^SIPATH_SDC_END$", output, re.M | re.S)
     warnings = list(dict.fromkeys(re.findall(r"^\[WARNING (STA-\d+\].*)$", read[1] if read else "", re.M)))
     rec: dict = {"schema": SCHEMA, "engine": "OpenSTA", "applied": applied,
                  "warnings": ["[" + w for w in warnings[:50]], "warning_count": len(warnings)}
-    if "EVALUATION_FAILED" in value or not {"CLOCKS", "INPUTS", "OUTPUTS"} <= set(value) or not os.path.isfile(applied):
-        return {**rec, "error": value.get("EVALUATION_FAILED") or "OpenSTA printed no evaluation"}
+    if "FAILED" in value or not {"CLOCKS", "INPUTS", "OUTPUTS"} <= set(value) or not os.path.isfile(applied):
+        return {**rec, "error": value.get("FAILED") or "OpenSTA wrote no evaluation"}
     with open(applied, errors="replace") as f:
         sdc = _applied(f.read())
     clocks, unresolved = parse_clocks(value["CLOCKS"]), []
     masters = {name: tcl_words(found) for name, found in
-               (tcl_words(m) for m in re.findall(r"^SIPATH_MASTER (.*)$", output, re.M))}
+               (tcl_words(m) for m in re.findall(r"^MASTER (.*)$", text, re.M))}
     for c in clocks:
         if not c["generated"]:
             continue

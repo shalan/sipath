@@ -13961,13 +13961,14 @@ class SynthesisConstraints(unittest.TestCase):
 SIPATH_SDC_END
 SYNTHSTA 4.78 0.0
 [WARNING STA-9999] not about the SDC
-SIPATH_CLOCKS clk 7.999999773744548e-9 0 0 2 0.0 3.999999886872274e-9 1 clk 1 clk_b 1.2499999257897798e-8 0 0 2 \
+"""
+    EVALUATED = """CLOCKS clk 7.999999773744548e-9 0 0 2 0.0 3.999999886872274e-9 1 clk 1 clk_b 1.2499999257897798e-8 0 0 2 \
 2.4999999848063226e-9 7.499999732374363e-9 1 clk_b 1 v_io 4.999999703159119e-8 0 1 2 0.0 2.4999998515795596e-8 0 \
 div2 1.5999999547489097e-8 1 0 2 0.0 7.999999773744548e-9 1 div_reg/Q 0 lost 0.0 1 0 0 1 x_reg/Q 0
-SIPATH_INPUTS {a[0]} {a[1]} rst_n
-SIPATH_OUTPUTS div_o {y[0]} {y[1]}
-SIPATH_MASTER div2 clk
-SIPATH_MASTER lost {}
+INPUTS {a[0]} {a[1]} rst_n
+OUTPUTS div_o {y[0]} {y[1]}
+MASTER div2 clk
+MASTER lost {}
 """.replace("\\\n", "")
     APPLIED = """create_clock -name clk -period 8.000000 [get_ports {clk}]
 create_clock -name v_io -period 50.000000
@@ -13992,6 +13993,8 @@ set_driving_cell -lib_cell inv_2 -pin {Y} -input_transition_rise 0.0 -input_tran
             applied = os.path.join(td, "applied.sdc")
             with open(applied, "w") as fh:
                 fh.write(self.APPLIED)
+            with open(os.path.join(td, "applied.evaluated"), "w") as fh:
+                fh.write(self.EVALUATED)
             return constraints.parse(self.OUTPUT, applied, 1000.0)
 
     def inputs(self, sdc, evaluate=None, mode="macro", **params):
@@ -14068,8 +14071,17 @@ set_driving_cell -lib_cell inv_2 -pin {Y} -input_transition_rise 0.0 -input_tran
             gone = os.path.join(td, "applied.sdc")
             self.assertIn("no evaluation", constraints.parse(self.OUTPUT, gone, 1000.0)["error"])
             open(gone, "w").close()
-            self.assertEqual(constraints.parse("SIPATH_EVALUATION_FAILED no such command", gone, 1000.0)["error"],
-                             "no such command")
+            with open(os.path.join(td, "applied.evaluated"), "w") as fh:
+                fh.write("FAILED no such command\n")
+            self.assertEqual(constraints.parse(self.OUTPUT, gone, 1000.0)["error"], "no such command")
+
+    def test_the_evaluation_does_not_go_through_the_tools_output(self):
+        # a list of 700 port names is one line of 15 KiB, which OpenROAD garbles on stdout
+        from sipath import constraints
+        read, evaluate = constraints.read_tcl("/d/t.sdc", "/w/applied.sdc")
+        self.assertNotIn("puts \"", evaluate)
+        self.assertIn("open /w/applied.evaluated w", evaluate)
+        self.assertIn("file delete /w/applied.sdc /w/applied.evaluated", read)  # never an earlier run's
 
     def test_one_target_for_several_clocks(self):
         sdc = self.CLK + "create_clock -name clk_b -period 12.5 [get_ports clk_b]\nset_load [expr 0.03] [all_outputs]\n"

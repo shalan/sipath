@@ -184,8 +184,10 @@ class LiveRtl(unittest.TestCase):
         if not KEEP:
             self.addCleanup(_rmtree, wd)
         with open(os.path.join(wd, "mclk.v"), "w") as fh:
+            # the list of the 700 wide ports is longer than a line OpenROAD prints intact
             fh.write("module mclk(input clk, input clk_b, input rst_n, input [3:0] a, output reg [3:0] y,\n"
-                     "            output reg [3:0] z, output div_o);\n  reg div;\n"
+                     "            output reg [3:0] z, output div_o, input [699:0] wide_i, output [699:0] wide_o);\n"
+                     "  reg div;\n  assign wide_o = ~wide_i;\n"
                      "  always @(posedge clk or negedge rst_n) if (!rst_n) div <= 0; else div <= ~div;\n"
                      "  always @(posedge div or negedge rst_n) if (!rst_n) y <= 0; else y <= y + a;\n"
                      "  always @(posedge clk_b or negedge rst_n) if (!rst_n) z <= 0; else z <= z ^ a;\n"
@@ -216,6 +218,7 @@ class LiveRtl(unittest.TestCase):
                 self.assertEqual({c["name"]: (c["period_ns"], c.get("master")) for c in found["clocks"]},
                                  {"clk": (8.0, None), "clk_b": (12.5, None), "div2": (16.0, "clk")})
                 self.assertEqual(found["boundary"]["load_range_ff"], [30.0, 50.0])
+                self.assertEqual((found["boundary"]["outputs"], found["boundary"]["outputs_other"]), (709, 1))
                 self.assertEqual((found["warnings"], found["unresolved"]), ([], []))
 
     def test_gcd8_rtl_to_signoff(self):
