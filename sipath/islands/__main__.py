@@ -14,9 +14,8 @@ from ..toolchain import pdk_status
 from ..tools.openroad.session import find_openroad
 from ..tools.openroad.tclquote import q
 from ..tools.run import run_tool
-from . import insert
-from .layout import HD, HV, ROWS, SLOTS, TOP, build
-from .sky130 import EDGES, check_lefs, contracts, implement, inputs, libraries
+from .layout import HD, HV, ROWS, SLOTS, TOP
+from .sky130 import check_lefs, implement
 from .timing import analyze
 
 
@@ -66,36 +65,19 @@ endmodule
         raise ValueError("no functional completion marker")
 
 
-def controls(ref, root, path, cells):
-    from .verify import check, damage
-    detected = {}
-    for case, expected in (("placement", "illegal placement"), ("short", "short between"),
-                           ("open", "open or miswired"), ("supply", "open or miswired")):
-        broken = root / f"{case}.gds"
-        damage(path, broken, case)
-        try:
-            check(broken, cells)
-        except ValueError as exc:
-            if expected not in str(exc):
-                raise
-            detected[case] = str(exc)
-        else:
-            raise ValueError(f"{case} escaped connectivity or placement checks")
-    approved = contracts(libraries(ref)[-1])
-    del approved[1800, 3300]
-    try:
-        insert(inputs(), EDGES, approved)
-    except ValueError as exc:
-        if "no qualified" not in str(exc):
-            raise
-        detected["unavailable"] = str(exc)
-    else:
-        raise ValueError("unsupported interface was accepted")
-    return detected
+def geometry(ctx, root, ref):
+    if ctx.runner.kind != "docker":
+        from .geometry import generate
+        return dict(generate(ref, root), geometry_runtime="native")
+    # Mount only this self-contained package, including for wheel installations.
+    package = Path(__file__).resolve().parent
+    run_tool(ctx, ["python3", "-B", "-m", "islands.geometry", str(ref)], ctx.path("geometry.log"),
+             env={"PYTHONPATH": str(package.parent)}, mounts=(str(package),))
+    result = json.loads((root / "geometry.json").read_text())
+    return dict(result, geometry_runtime="docker")
 
 
 def run(root, resolved=None):
-    from .verify import check
     cfg = Config.load()
     runner = find_openroad(cfg)
     if not runner:
@@ -122,15 +104,15 @@ def run(root, resolved=None):
         placement(ctx, root, ref)
         record["checked_sites"] = [r[0] for r in ROWS]
         path = root / "island.gds"
-        build(ref, path, cells)
-        record["connectivity"] = check(path, cells)
+        result = geometry(ctx, root, ref)
+        record.update(geometry_runtime=result["geometry_runtime"], klayout_db=result["klayout_db"],
+                      connectivity=result["connectivity"], controls=result["controls"])
         record["drc"] = signoff.drc(ctx, str(path), top=TOP)
         if record["drc"]["count"] != 0:
             raise ValueError("assembled island failed DRC")
         simulate(ctx, root, ref)
         record["function"] = "low-high-low passed"
         record["timing"] = analyze(ref, root)
-        record["controls"] = controls(ref, root, path, cells)
         record["files"] = {p.name: file_hash(str(p)) for p in sorted(root.iterdir()) if p.is_file()}
         record["pass"] = True
     except Exception as exc:
