@@ -2568,6 +2568,125 @@ class LiveMcp(unittest.TestCase):
         self.assertTrue(spef.startswith("*SPEF"))
         self.assertIn('*DESIGN "ihp_add8"', spef[:2000])
 
+    def _placed_gcd8(self, name):
+        """gcd8 to CTS with settings of its own in the file, from the command line; the file and the run."""
+        import subprocess
+        import sys
+        wd = _workdir(name)
+        if not KEEP:
+            self.addCleanup(_rmtree, wd)
+        examples = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "examples"))
+        with open(os.path.join(examples, "gcd8.yaml")) as f:
+            head = f.read().split("flow:")[0]
+        path = os.path.join(wd, "gcd8.yaml")
+        with open(path, "w") as f:
+            f.write(head.replace("rtl/", os.path.join(examples, "rtl", "")) + """flow:
+- {step: synth, variants: [{synth_opts: [booth]}]}
+- step: floorplan
+- step: physical
+- {step: place, variants: [{density: 0.6}, {density: 0.75, timing_driven: false}], score: hpwl, parallel: 2}
+- {step: cts_tight, fn: cts, variants: [{distance_between_buffers: 60.0}]}
+""")
+        p = subprocess.run([sys.executable, "-m", "sipath", "run", path, os.path.join(wd, "cli")], capture_output=True,
+                           text=True, cwd=os.path.join(examples, "..", ".."))
+        graph = _read_json(os.path.join(wd, "cli", "graph.json"))
+        self.assertEqual(graph["steps"]["cts_tight"]["selected"], "cts_tight.0", p.stdout[-2000:] + p.stderr[-2000:])
+        return wd, path, graph
+
+    def test_a_design_file_runs_the_same_from_the_command_line_and_over_mcp(self):
+        """#781: open_run dropped the file's flow: settings, so every step ran with its defaults."""
+        wd, path, cli = self._placed_gcd8("mcp_same")
+        c = McpClient()
+        self.addCleanup(c.close)
+        c.rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t"}})
+        err, run, txt = c.call("open_run", design=path, workdir=os.path.join(wd, "mcp"))
+        self.assertFalse(err, txt)
+        parent = {}
+        for item in run["flow"]:
+            err, out, txt = c.call("run_step", run_id=run["run_id"], step=item["step"], **parent)
+            self.assertFalse(err, txt)
+            parent = {"parent": out["selected"]}
+        mcp = _read_json(os.path.join(wd, "mcp", "graph.json"))
+        same = ("id", "params", "parent", "status", "score")
+        self.assertEqual([{k: a[k] for k in same} for a in mcp["attempts"]],
+                         [{k: a[k] for k in same} for a in cli["attempts"]])
+        place = [a["params"] for a in mcp["attempts"] if a["step"] == "place"]
+        self.assertEqual(place, [{"density": 0.6}, {"density": 0.75, "timing_driven": False}])
+        self.assertEqual({k: (s["score"], s["variants"]) for k, s in mcp["steps"].items()},
+                         {k: (s["score"], s["variants"]) for k, s in cli["steps"].items()})
+
+    def test_no_query_changes_a_file_of_the_run(self):
+        """#781: ord::write_db_cmd replaced the checkpoint. Every command that is named like a writer, in any
+        namespace, is tried on it in a query; then with the guard off, where the read-only mounts alone hold."""
+        import hashlib
+        import re
+        from unittest import mock
+        from sipath import mcp_server
+        from sipath.tools.openroad.session import OpenRoadSession
+        wd, path, _ = self._placed_gcd8("mcp_query")
+        s = mcp_server.Server()
+        run = s.open_run(path, workdir=os.path.join(wd, "cli"), resume=True)
+        rid, flow = run["run_id"], s.runs[run["run_id"]]["flow"]
+        self.addCleanup(s.close_run, rid)
+        odb = flow.head.checkpoint
+
+        def digests():
+            out = {}
+            for root, _, names in os.walk(flow.workdir):
+                for n in names:
+                    if "_queries" not in root:
+                        with open(os.path.join(root, n), "rb") as f:
+                            out[os.path.join(root, n)] = hashlib.sha256(f.read()).hexdigest()
+            return out
+
+        def query(text):
+            return s.query_checkpoint(rid, flow.head.id, text)["result"]
+        before = digests()
+        self.assertIn(odb, before)
+        with OpenRoadSession(os.path.join(wd, "list"), flow.runner, timeout=120) as plain:
+            every = plain.value("""proc walk {ns} { set out [info commands ${ns}::*]
+              foreach c [namespace children $ns] { lappend out {*}[walk $c] }; return $out }; join [walk {}] \\n""").split("\n")
+        writers = sorted(c for c in every if re.search(mcp_server.QUERY_WRITERS, c.rpartition("::")[2]))
+        self.assertTrue({"::write_db", "::ord::write_db_cmd", "::odb::write_def", "::sta::redirect_file_begin"}
+                        <= set(writers), writers)
+        self.assertGreater(len(writers), 100)
+        attack = """set ::ran {}; set block [ord::get_db_block]
+          foreach c {%s} { puts "try $c"; if {[llength [info commands $c]]} { lappend ::ran $c
+            foreach a [list [list $path] [list $block $path] [list [ord::get_db] $path] [list $path $block]] { catch {$c {*}$a} } } }
+          set ::ran"""
+        # with the guard: none of them is left, and what goes around a name fails too
+        self.assertEqual(query(f"set path {{{odb}}}; " + attack % " ".join(writers)), "")
+        for text in (f"[ord::get_db_block] writeDb {{{odb}}}", f"report_checks > {{{odb}}}", f"file delete {{{odb}}}",
+                     f"::tcl::file::delete {{{odb}}}", f"open {{{odb}}} w", f"close [::__flow_open {{{odb}}} w]"):
+            try:
+                query(text)
+            except mcp_server.ToolError:
+                pass
+            self.assertEqual(digests(), before, text)
+        # what a query is for still works: objects out of a list, a bus subscript, a report
+        self.assertGreater(int(query("set n 0; foreach i [[ord::get_db_block] getInsts] { if {[[$i getMaster] getName] "
+                                     "ne {}} { incr n } }; set n")), 100)
+        self.assertEqual(query("get_name [get_ports a[3]]"), "a[3]")
+        self.assertIn("slack", s.query_checkpoint(rid, flow.head.id, "report_checks")["transcript_tail"])
+        if not flow.runner.isolates:
+            return  # native: a change is found afterwards (test_unit.McpSafety), not prevented
+        with mock.patch.multiple(mcp_server, QUERY_REMOVE="set off 1", QUERY_OPEN_GUARD="set off 1"):
+            left, ran = list(writers), 0
+            while left:  # a command given a wrong argument can end the process: go on after it
+                try:
+                    ran += len(query(f"set path {{{odb}}}; " + attack % " ".join(left)).split())
+                    left = []
+                except mcp_server.ToolError as e:
+                    last = re.findall(r"^try (\S+)", str(e), re.M)
+                    self.assertTrue(last, e)
+                    at = left.index(last[-1])
+                    ran, left = ran + at + 1, left[at + 1:]
+                self.assertEqual(digests(), before)
+            self.assertGreater(ran, 100)
+            with self.assertRaisesRegex(mcp_server.ToolError, "Read-only file system"):
+                query(f"exec sh -c {{rm -f '{odb}'; echo x > '{odb}'}}")
+            self.assertEqual(digests(), before)
+
 
 
 @LIVE

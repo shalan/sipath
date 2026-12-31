@@ -36,6 +36,14 @@ includes them.
   top-level layout, when the deck measured no layer. A core
   [power domain](docs/power-domains.md) at another voltage than the PDK's
   library is refused, also without a region.
+- **[Design files over MCP](docs/agents.md#the-tools)** — `run_step` now uses
+  the settings that the file's `flow:` gives the step. Before, `open_run`
+  dropped them without a word and every step ran with its defaults. Resuming
+  such a run runs the steps with other settings again. `query_checkpoint`
+  can no longer change a file of the run in a container, and reports a change on
+  the native runtime. Queries can now loop over instances and nets.
+- **Resuming a [bounded search](docs/flow.md)** — After an input edit, a second
+  resume dropped the baseline branch and could choose a worse result.
 - **[SiPath Power](plugins/power/README.md)** — The optional `sipath-power`
   plugin estimates average and per-cycle power on extracted SKY130A layouts
   from a gate-level simulation. It maps activity through buffers and inverters

@@ -9,7 +9,8 @@ ways to run it:
 - CLI: `python3 -m sipath run my.yaml [workdir] [--resume|--fresh] [--explore] [--config cfg.yaml]`.
 - Python: `sipath.designfile.run("my.yaml", workdir)`, or build a
   `sipath.design.Design` and pass `flow_steps=[...]`.
-- MCP: `open_run` with the file's path.
+- MCP: `open_run` with the file's path. Each `run_step` then uses the step's
+  settings from `flow:` ([what applies](agents.md#the-tools)).
 
 If `--fresh` stops before writing a new graph, SiPath leaves the previous
 `graph.json` in place and exits with status 1 without reporting the old
