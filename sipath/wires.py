@@ -94,6 +94,13 @@ def needs_split(paths) -> bool:
 from .tools.openroad.ops.wires import encoder_tcl  # noqa: E402,F401  (the encoding lives with its operations)
 
 
+def patch_after_via(paths) -> bool:
+    """A path places a patch right after a via (``( x y ) VIA RECT ( ... )``).
+    The patch is on the layer the via leads to; Magic 8.3.685 reads it on the
+    layer before the via and drops the via."""
+    return any(a[0] == "via" and b[0] == "rect" for p in paths for a, b in zip(p["items"], p["items"][1:]))
+
+
 def normalize(session, def_path: str) -> int:
     """Re-encode every routed net whose paths continue after a via."""
     from .analog import query_via_layers_tcl
@@ -154,8 +161,11 @@ def geometry(info: dict, via_layers: dict[str, tuple[str, str]] | None = None) -
 
 def restore(session, before_def: str, check_def: str) -> int:
     """Re-encode every routed net whose wiring differs from ``before_def``
-    (OpenRCX re-orders wires and drops their patches), then check the
-    geometry matches the saved one. Returns the number of nets restored."""
+    (OpenRCX up to 26Q4-2853 re-orders wires and drops their patches), and
+    every net with a patch right after a via, which Magic misreads
+    (``patch_after_via``: newer builds leave the router's wires as they are).
+    Then check the geometry matches the saved one. Returns the number of nets
+    re-encoded."""
     from .analog import query_via_layers_tcl
     with open(before_def) as f:
         saved = parse_def_paths(f.read())
@@ -165,7 +175,8 @@ def restore(session, before_def: str, check_def: str) -> int:
     names = sorted({it[1] for i in saved.values() for p in i["paths"] for it in p["items"] if it[0] == "via"})
     flat = session.value(query_via_layers_tcl(names)).split() if names else []
     vias = {flat[k]: (flat[k + 1], flat[k + 2]) for k in range(0, len(flat), 3)}
-    todo = [n for n, i in saved.items() if n not in now or geometry(now[n], vias) != geometry(i, vias)]
+    todo = [n for n, i in saved.items() if n not in now or geometry(now[n], vias) != geometry(i, vias)
+            or patch_after_via(now[n]["paths"])]
     if not todo:
         return 0
     session.run("\n".join(encoder_tcl(n, saved[n], vias) for n in todo))

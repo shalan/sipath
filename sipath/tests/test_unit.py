@@ -1765,6 +1765,36 @@ END NETS
         tcl_ = wires.encoder_tcl("n1", nets["n1"], {"L1M1_PR_MR": ("li1", "met1")})
         self.assertEqual(tcl_.count("newPath"), 4)
 
+    def test_restore_moves_a_patch_off_the_via_before_it(self):
+        """Magic reads a patch right after a via on the layer before the via, and drops the via. An extraction
+        that leaves the router's wires alone keeps that wording, so ``restore`` re-encodes those nets."""
+        from unittest import mock
+        net = "\nNETS 1 ;\n    - n1 ( u1 Y ) ( u2 A ) + USE SIGNAL\n      + ROUTED {} ;\nEND NETS\n"
+        after = net.format("li1 ( 100 200 ) L1M1_PR_MR RECT ( -355 -70 0 70 ) ( 50 * )")
+        split = net.format("li1 ( 100 200 ) L1M1_PR_MR\n      NEW met1 ( 100 200 ) RECT ( -355 -70 0 70 ) ( 50 * )")
+        lost = net.format("li1 ( 100 200 ) L1M1_PR_MR\n      NEW met1 ( 100 200 ) ( 50 * )")
+        for text, want in ((after, True), (split, False), (lost, False)):
+            self.assertEqual(wires.patch_after_via(wires.parse_def_paths(text)["n1"]["paths"]), want)
+
+        def restore(before, *written):
+            """``restore`` with the database holding ``written`` at each write; the count and what it ran."""
+            texts, session = iter(written), mock.Mock(value=mock.Mock(return_value="L1M1_PR_MR li1 met1"))
+            with tempfile.TemporaryDirectory() as tmp:
+                saved = os.path.join(tmp, "before.def")
+                _write_text(saved, before)
+                with mock.patch.object(wires.route_ops, "write_def", lambda s, path: _write_text(path, next(texts))):
+                    n = wires.restore(session, saved, os.path.join(tmp, "check.def"))
+            self.assertEqual(next(texts, None), None, "a DEF was not read back")
+            return n, "".join(c.args[0] for c in session.run.call_args_list)
+        n, script = restore(after, after, split)  # the wires are as they were: only the wording changes
+        self.assertEqual((n, script.count("addRect -355 -70 0 70")), (1, 1))
+        self.assertLess(script.index("addTechVia"), script.rindex("newPath"))
+        self.assertLess(script.rindex("newPath"), script.index("addRect"))
+        self.assertEqual(restore(split, split), (0, ""))  # nothing to do
+        self.assertEqual(restore(split, lost, split)[0], 1)  # a patch the extraction dropped still comes back
+        with self.assertRaisesRegex(RuntimeError, "n1.*could not be restored"):
+            restore(after, after, lost)
+
     def test_analog_ops_to_special_boxes(self):
         vias = {"M2M3_PR": ("met2", "met3")}
         ops = analog.def_net_routing(self.DEF, "ana", vias)

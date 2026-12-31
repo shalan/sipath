@@ -198,7 +198,10 @@ Found by signoff and fixed (DRC alone sees none of the LVS ones):
   DRC went from 12 markers to 0.
 - OpenRCX re-orders each net's wire and drops the router's minimum-area
   patches; every extraction restores the routing from a DEF written just
-  before (geometry checked). A post-route minimum-area repair stays as a
+  before (geometry checked). OpenROAD 26Q4-5233 leaves the wires alone, so
+  the router's patches right after a via stay in the DEF. Magic 8.3.685 reads
+  such a patch on the layer before the via and drops the via, which fails the
+  Magic XOR (gcd8: four layers); the restore rewrites those nets too. A post-route minimum-area repair stays as a
   safety net and normally finds nothing.
 - Cells added after the power grid (CTS buffers, fillers, ties, diodes) had
   unconnected supply pins; global connections are re-applied after every step
