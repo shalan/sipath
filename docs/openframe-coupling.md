@@ -49,7 +49,11 @@ when another corner fails. No outcome qualifies a release.
 5. Compare the mutual sum, total capacitance and both endpoint loads
    against the largest window. Stop before timing if the last two
    windows disagree by more than 0.00001 fF. This checks numerical
-   stability for this example. It cannot bound physical error.
+   stability for this example. It cannot bound physical error. On this
+   design OpenRCX looks little further than 4 µm: a 4 µm window already
+   gives the same mutual terms, and only the total of GPIO 14 differs, by
+   0.007 fF. The three windows therefore agree because of the extractor's
+   reach.
 6. Use the 20 µm result in OpenSTA. Read the reduced frame SPEF first
    and the matching wrapper SPEF second. Check that the scope of partial
    annotation is exactly the 15 crossings after the first read and empty
@@ -98,6 +102,43 @@ and +0.6225168 ns on GPIO 7, both at SS maximum RC. Across six TT and
 SS cases the largest absolute change was +3.2749 ps on GPIO 13 hold.
 This measures a different effect from comparing the isolated and
 joined wrapper extractions.
+
+**Each change also contains the clock crossing.** The clock enters through
+GPIO 0, whose route has neighbors too. With quiet neighbors on GPIO 0 alone,
+every port moves by 1.21 ps at TT nominal: later data at the outputs, more
+setup and less hold at the inputs. The rest comes from the port's own route.
+For GPIO 12 hold that is 0.46 of the 1.67 ps.
+
+## How much the omitted metal matters
+
+The model holds the frame wiring and the pin metal, not the inside of the
+pads or of the wrapper. A comparison with the flat GDS found no metal in the
+model that the chip does not have, but much that is left out. Within 1 µm of
+the GPIO 12 route, the model has 0.16 of 1.64 µm² of Metal3 and none of the
+2.5 µm² of Metal2 and Metal4.
+
+For a control, all Metal1 to Metal5 of the flat GDS within 6 µm was put
+through the same projection, extraction and timing, without the metal
+connected to the route itself:
+
+| Nominal quiet total | This model | All metal |
+| --- | ---: | ---: |
+| Inputs, GPIO 0 to 6 | 2.71 to 2.75 fF | 2.58 to 2.60 fF |
+| Inputs, GPIO 7 to 9 | 2.88 to 2.89 fF | 2.64 to 2.65 fF |
+| Outputs, GPIO 10 to 13 | 1.61 to 1.62 fF | 1.74 to 1.75 fF |
+| Output, GPIO 14 | 1.42 fF | 1.61 fF |
+
+No slack at TT nominal moved by more than 0.27 ps from this model's result,
+so the timing conclusion stands. The added capacitance of a single output
+does not: over the isolated route it is about 0.38 fF rather than 0.25 fF,
+and on GPIO 14 0.24 fF rather than 0.04 fF.
+
+Two smaller effects were measured the same way. Cutting the neighbors into
+vertical instead of horizontal strips lowers the input totals by about 1%.
+The output routes use a rule and a via, so OpenRCX extracts them with the
+[wrong width beside the via](https://github.com/shalan/sipath/pull/793).
+That adds up to 0.02 fF to both the isolated and the quiet total, and nearly
+cancels in the change.
 
 ## Limits
 

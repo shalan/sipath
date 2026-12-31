@@ -60,6 +60,21 @@ class CouplingTest(unittest.TestCase):
                          ("A0 P0", "B0 P0"), ("0.00025", "0.00025\n5 P0 A0 0.00025")]:
             with self.subTest(change=(old, new)), self.assertRaises(ValueError):
                 self.fold(self.source.replace(old, new, 1))
+        # The totals and both copies stay consistent here: only the check named can see the fault.
+        head, first, second, rest = self.source.split("*D_NET ", 3)
+
+        def rebuild(a, b, more=""):
+            return "*D_NET ".join((head, a, b, rest + more))
+        for text, why in (
+                (rebuild(first, second, "*D_NET " + first), "unexpected two-terminal network"),
+                (rebuild(first.replace("3 P0 A0", "5 P0 0\n3 P0 A0"), second), "duplicate ground"),
+                (rebuild(first.replace("0.00375", "0.0035").replace("1 P0 0.001", "1 P0 0.00125").replace(
+                    "3 P0 A0 0.00025", "3 P0 A0 -0.00025"), second), "invalid capacitance"),
+                (rebuild(first, second.replace("0.00375", "0.00376").replace("0.00025", "0.00026")), "asymmetric"),
+                (rebuild(*(n.replace("0.00375", "0.004").replace("0.00025", "0.00025\n5 P0 A0 0.00025")
+                           for n in (first, second))), "duplicate mutual")):
+            with self.subTest(why=why), self.assertRaisesRegex(ValueError, why):
+                self.fold(text)
         with self.assertRaises(ValueError):
             self.fold(self.source.partition("*D_NET *30 ")[0])
 
@@ -86,6 +101,12 @@ class CouplingTest(unittest.TestCase):
         log = "".join(f"CONTEXT {n} {m['layer']} " + " ".join(map(str, m["def_nm"])) + "\n"
                       for n, m in mapping.items())
         cp.audit_shapes(log, mapping)
+        # Each rule widens the layer of its own conductor only.
+        self.assertIn("LAYER met2 WIDTH 140 + LAYER met3 WIDTH 330 + LAYER met4 WIDTH 300", body)
+        self.assertIn("LAYER met2 WIDTH 260 + LAYER met3 WIDTH 300 + LAYER met4 WIDTH 300", body)
+        for bad in ([3, 0, 100, 200, 431, 850], [6, 1, 100, 200, 431, 850], [3, 1, 100, 200, 101, 850]):
+            with self.assertRaisesRegex(ValueError, "invalid conductor"):
+                cp.project(routes, dict(boxes, **{rcx.PORTS[0]: [bad]}))
         for wrong in ("", log + log, log.replace("met2", "met3"), log.replace("430", "431")):
             with self.assertRaises(ValueError):
                 cp.audit_shapes(wrong, mapping)
@@ -152,6 +173,16 @@ class CouplingTest(unittest.TestCase):
         self.assertEqual(report["violations"], ["ss_max: hold"])
         self.assertEqual(report["errors"], ["tt_min: stale"])
 
+        data["corners"]["tt_nom"]["report_sha256"] = "older"
+        report = {"corners": {}, "violations": [], "errors": []}
+        for c in cp.CORNERS[:6]:
+            (self.root / c / "timing.json").unlink(missing_ok=True)
+            (self.root / c).rmdir()
+        with patch.object(cp.sta, "analyze", side_effect=analyze), patch.object(cp, "check_inputs"):
+            cp.timing({}, self.root, base, data, {}, report)
+        self.assertIn("tt_nom: changed isolated timing report", report["errors"])
+        self.assertEqual(report["corners"]["tt_nom"]["status"], "inconclusive")
+
     def test_reuse_binds_geometry_corner_and_threshold(self):
         routes, boxes = {}, {}
         for i, name in enumerate(rcx.PORTS):
@@ -162,7 +193,7 @@ class CouplingTest(unittest.TestCase):
         mapping = cp.project(routes, boxes)[1]
         keys = {m["port"]: name[1:] for name, m in mapping.items()}
         raw = re.sub(r"\b([ABC])(\d+)\b", lambda m: m[1] + keys[rcx.PORTS[int(m[2])]], self.source)
-        intact = {"routes": routes, "neighbors": {"6000": boxes}, "cluster_pins": {}}
+        intact = {"routes": routes, "neighbors": {"6000": boxes, "12000": boxes}, "cluster_pins": {}}
         lef = self.root / "tech.lef"
         lef.write_text("tech")
         decks, isolated = {}, {}
@@ -177,8 +208,8 @@ class CouplingTest(unittest.TestCase):
             self.assertEqual((tech, deck), (lef, decks[c]))
             (root / f"{c}.spef").write_text(f"*DATE {c}\n" + raw)
 
-        def extract(name, reuse=cache):
-            return cp.extract(self.root / name, 6000, intact, lef, decks, reference, reuse)
+        def extract(name, reuse=cache, margin=6000):
+            return cp.extract(self.root / name, margin, intact, lef, decks, reference, reuse)
 
         with patch.object(rcx, "engine", return_value=(None, {"id": "test"})), \
                 patch.object(cp, "measure", side_effect=measure) as calls:
@@ -186,6 +217,23 @@ class CouplingTest(unittest.TestCase):
             self.assertEqual(calls.call_count, 3)
             self.assertEqual(first["corners"], extract("reuse")["corners"])
             self.assertEqual(calls.call_count, 3)
+            # Total against the isolated wire: the mutual terms alone would hide the change of the ground part.
+            row = first["corners"]["nom"]["nets"]["gpio_out[12]"]
+            self.assertAlmostEqual(row["change_pf"], 0.00075)
+            reference["corners"]["nom"]["nets"]["gpio_out[12]"]["pf"] = 0.002
+            row = extract("total")["corners"]["nom"]["nets"]["gpio_out[12]"]
+            self.assertAlmostEqual(row["change_pf"], 0.00175)
+            self.assertAlmostEqual(row["mutual_pf"], 0.00075)
+            with self.assertRaisesRegex(ValueError, "changed"):
+                extract("window", margin=12000)
+            reference["corners"]["max"]["nets"]["gpio_in[3]"]["ohm"] = 11
+            with self.assertRaisesRegex(ValueError, r"resistance on gpio_in\[3\]"):
+                extract("resistance")
+            reference["corners"]["max"]["nets"]["gpio_in[3]"]["ohm"] = 10
+            reference["identity"]["tools"] = {"id": "other"}
+            with self.assertRaisesRegex(ValueError, "changed extraction tools"):
+                extract("tools")
+            reference["identity"]["tools"] = {"id": "test"}
             with patch.object(cp, "THRESHOLD_FF", 1.0), self.assertRaisesRegex(ValueError, "changed"):
                 extract("threshold")
             boxes[rcx.PORTS[0]][0][4] += 1
@@ -218,3 +266,77 @@ class CouplingTest(unittest.TestCase):
         self.assertIn("incomplete isolated", result["errors"][0])
         self.assertEqual(result["diagnostic_status"], "incomplete")
         self.assertEqual(result["corners"], {})
+
+    def test_run_times_the_largest_window_and_reports_the_outcome(self):
+        manifest = self.root / "integrate/0/chip_assembly.json"
+        cp.write(self.root / "graph.json", {})
+        state = {"violations": [], "errors": [], "stale": False}
+
+        def isolated(_, base, binary, source, margins):
+            for name, value in (("boundary/clusters.json", {"intact": {}}), ("rcx/extraction.json", {})):
+                (base / name).parent.mkdir(parents=True)
+                cp.write(base / name, value)
+            cp.write(base / "boundary/boundary.json", {"raw_sha256": cp.sha(base / "boundary/clusters.json"),
+                                                       "assembly_identity": "fixture"})
+            cp.write(base / "summary.json", {
+                "diagnostic_status": "complete", "errors": [], "violations": [], "gds_sha256": "gds", "sta": {},
+                "extraction_sha256": "older" if state["stale"] else cp.sha(base / "rcx/extraction.json")})
+            return 3
+
+        def extract(root, margin, intact, lef, decks, reference, reuse):
+            self.assertEqual((lef, decks, reuse), ("tech", "decks", None))
+            root.mkdir()
+            report = {"margin": margin, "rectangles": 1, "clusters": 1, "reused": False}
+            cp.write(root / "extraction.json", report)
+            return report
+
+        def timing(data, root, base, summary, measured, report):
+            self.assertEqual(measured["margin"], 20000)
+            self.assertEqual(cp.read(root / "rcx/extraction.json")["margin"], 20000)  # the folder STA reads
+            report["violations"] += state["violations"]
+            report["errors"] += state["errors"]
+
+        def run(name):
+            code = cp.run(manifest, self.root / name, "sta")
+            return code, cp.read(self.root / name / "summary.json")
+
+        with patch.object(cp, "checked", return_value={"identity": "fixture"}), \
+                patch.object(rcx, "source_files", return_value=(None, ["tech", "cells"], "decks")), \
+                patch.object(cp.sta, "run", side_effect=isolated), patch.object(cp, "extract", side_effect=extract), \
+                patch.object(cp, "check_windows", return_value={}), \
+                patch.object(cp, "timing", side_effect=timing) as timed, patch("builtins.print"):
+            code, result = run("good")
+            self.assertEqual((code, result["diagnostic_status"], result["errors"]), (3, "complete", []))
+            self.assertEqual({k: v["folder"] for k, v in result["windows"].items()},
+                             {"6000": "window_6000", "12000": "window_12000", "20000": "rcx"})
+            state["violations"] = ["ss_max: gpio[3]/hold_ns"]
+            code, result = run("late")
+            self.assertEqual((code, result["diagnostic_status"]), (1, "violations"))
+            state.update(violations=[], errors=["tt_min: stale"])
+            code, result = run("partial")
+            self.assertEqual((code, result["diagnostic_status"]), (3, "incomplete"))
+            state.update(errors=[], stale=True)
+            count = timed.call_count
+            code, result = run("stale")
+            self.assertEqual((code, result["diagnostic_status"], timed.call_count), (3, "incomplete", count))
+            self.assertIn("stale isolated extraction", result["errors"][0])
+
+    def test_margins_reach_the_trace_script(self):
+        gds = self.root / "chip.gds"
+        gds.write_text("gds")
+        files = {k: {"path": str(gds)} for k in ("frame_top", "frame_io", "powered_wrapper", "chip_gds")}
+        seen = {}
+
+        class Stop(Exception):
+            pass
+
+        def tool(ctx, args, log, mounts):
+            seen.update(cp.read(self.root / "trace/inputs.json"))
+            raise Stop
+
+        boundary = cp.sta.openframe_boundary
+        with patch.object(boundary, "checked", return_value={"files": files, "pads": {}}), \
+                patch.object(boundary, "reference"), patch.object(boundary, "find_openroad"), \
+                patch.object(boundary, "run_tool", side_effect=tool), self.assertRaises(Stop):
+            boundary.run(Path("manifest"), self.root / "trace", trace=True, margins=cp.MARGINS)
+        self.assertEqual((seen["trace"], seen["margins"]), (True, list(cp.MARGINS)))
