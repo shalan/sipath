@@ -109,6 +109,26 @@ class Assembly(unittest.TestCase):
                 finish.integrate(ctx)
             self.assertEqual(frame.prepare_frame.call_count, 2)
 
+    def test_failed_wrapper_blocks_publication_before_extraction(self):
+        from unittest.mock import patch
+        from sipath import signoff, verdict
+
+        parent = SimpleNamespace(id="signoff.0", parent=None, outputs={"signoff": str(self.signoff)}, metrics={})
+        ctx = SimpleNamespace(design=SimpleNamespace(harness="openframe", top="openframe_project_wrapper"),
+                              parent=parent, outputs={}, path=lambda name: str(self.root / name))
+        self.assertTrue(verdict.layout_verdict(parent)["pass"])
+
+        # A passing verdict at staging cannot authorize publication after a required check fails.
+        self.report.update({"pass": False, "failures": ["drc: violation"], "drc": {"pass": False}})
+        self.signoff.write_text(json.dumps(self.report))
+        self.assertFalse(verdict.layout_verdict(parent)["pass"])
+        with patch.object(signoff, "_current_extraction", return_value=None) as extraction:
+            with self.assertRaisesRegex(ValueError, "passing wrapper verification"):
+                assembly.publish(ctx, None, None)
+            extraction.assert_not_called()
+        self.assertFalse((self.root / "chip_assembly.json").exists())
+        self.assertEqual(ctx.outputs, {})
+
     def test_unproven_wrapper_checks(self):
         self.report["density"] = {"skipped": "parent layout"}
         self.report["required"].remove("drc")
