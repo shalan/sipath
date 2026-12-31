@@ -60,6 +60,55 @@ class Assembly(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "qualification"):
             self.read()
 
+    def test_assembly_preflight_before_staging_and_at_publication(self):
+        from unittest.mock import Mock, patch
+        from sipath import harness, scheduler, signoff, verdict
+        from sipath.steps import finish
+        from sipath.fingerprint import file_hash
+
+        spef = str(self.root / "ss.spef")
+        Path(spef).write_text("original")
+        parent = SimpleNamespace(id="extract.0", outputs={"spef_corners": {"ss": spef}},
+                                 artifacts={spef: file_hash(spef)})
+        ctx = SimpleNamespace(design=SimpleNamespace(harness="openframe", top="openframe_project_wrapper",
+                                                     harness_options={}), params={"assembly_views": True},
+                              parent=parent, pdk=SimpleNamespace(signoff_corners=lambda: [
+                                  SimpleNamespace(name="ss", liberty="ss.lib")]))
+        frame = Mock()
+        frame.spec = {"frame": {"magic": True}}
+        frame.prepare_frame = Mock(side_effect=RuntimeError("staged"))
+        source = SimpleNamespace(outputs={"gds": "wrapper.gds"})
+        ctx.path = lambda name: str(self.root / name)
+        with patch.object(harness, "get", return_value=frame), \
+                patch.object(finish, "_wrapper_source", return_value=source), \
+                patch.object(verdict, "layout_verdict", return_value={"pass": False}) as verdict_mock, \
+                patch.object(scheduler, "artifacts_changed", return_value=[]), \
+                patch.object(signoff, "_magic") as magic:
+            with self.assertRaisesRegex(ValueError, "passing wrapper"):
+                finish.integrate(ctx)
+            verdict_mock.return_value = {"pass": True}
+            with patch.object(signoff, "_current_extraction", return_value=None):
+                with self.assertRaisesRegex(ValueError, "current extraction"):
+                    finish.integrate(ctx)
+            parent.outputs["spef_corners"] = {}
+            with self.assertRaisesRegex(ValueError, "every signoff corner"):
+                finish.integrate(ctx)
+            parent.outputs["spef_corners"] = {"ss": spef}
+            frame.prepare_frame.assert_not_called()
+            magic.assert_not_called()
+            self.assertFalse((self.root / "frame_work").exists())
+            with self.assertRaisesRegex(RuntimeError, "staged"):
+                finish.integrate(ctx)
+            Path(spef).write_text("changed")
+            for check in (lambda: assembly.publish(ctx, frame, source), lambda: finish.integrate(ctx)):
+                with self.assertRaisesRegex(signoff.SignoffError, "changed or unrecorded"):
+                    check()
+            frame.prepare_frame.assert_called_once()
+            ctx.params.clear()
+            with self.assertRaisesRegex(RuntimeError, "staged"):
+                finish.integrate(ctx)
+            self.assertEqual(frame.prepare_frame.call_count, 2)
+
     def test_unproven_wrapper_checks(self):
         self.report["density"] = {"skipped": "parent layout"}
         self.report["required"].remove("drc")

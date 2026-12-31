@@ -114,8 +114,8 @@ def current(ctx):
     return data
 
 
-def publish(ctx, harness, source):
-    """Bind the checked, integrated OpenFrame geometry and its simulation sources."""
+def preflight(ctx):
+    """Check the wrapper and extraction before integration and again at publication."""
     if ctx.design.harness != "openframe" or ctx.design.top != "openframe_project_wrapper":
         raise ValueError("assembly_views supports the OpenFrame wrapper only")
     from .scheduler import artifacts_changed
@@ -126,6 +126,17 @@ def publish(ctx, harness, source):
     extract = _current_extraction(ctx.parent)
     if extract is None or artifacts_changed(extract):
         raise ValueError("assembly needs a current extraction")
+    spefs = extract.outputs["spef_corners"]
+    corners = list(ctx.pdk.signoff_corners())
+    if not corners or not spefs or any(not spefs.get(c.name) for c in corners):
+        raise ValueError("assembly needs wrapper SPEF for every signoff corner")
+    _spef_digests(extract, spefs)
+    return {c.name: {"liberty": c.liberty, "spef": spefs[c.name]} for c in corners}
+
+
+def publish(ctx, harness, source):
+    """Bind the checked, integrated OpenFrame geometry and its simulation sources."""
+    corners = preflight(ctx)
     root = Path(harness.root)
     frame = harness.spec["frame"]
     models = frame["simulation"]
@@ -144,9 +155,6 @@ def publish(ctx, harness, source):
     for family, names in models["verilog"].items():
         for name in names:
             files[f"model:{family}/{name}"] = ref / family / "verilog" / (name + ".v")
-    spefs = extract.outputs["spef_corners"]
-    _spef_digests(extract, spefs)
-    corners = {c.name: {"liberty": c.liberty, "spef": spefs[c.name]} for c in ctx.pdk.signoff_corners()}
     pads = {f"gpio[{i}]": {"input": f"gpio_in[{i}]", "output": f"gpio_out[{i}]",
                             "enable_low": f"gpio_oeb[{i}]"} for i in range(harness.spec["defines"]["OPENFRAME_IO_PADS"])}
     path = ctx.path("chip_assembly.json")
