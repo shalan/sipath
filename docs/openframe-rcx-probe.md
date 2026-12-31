@@ -84,6 +84,15 @@ removed and the same wires, their total capacitance changes by at most 1.3%
 on the routed GCD8 and MCU8. A long ruled wire next to a Metal4 to Metal5
 via would see more.
 
+**The fault is known and fixed in OpenROAD.** Before it extracts, OpenRCX
+rewrites each net as paths that start at the driver and run through the
+vias. In `26Q4-2853`, `dbWireShapeItr`, which OpenRCX reads the wires with,
+keeps the width of a ruled path's first layer after a via. The box check of
+this probe reads the wires with `dbWirePathItr`, which is right, so its
+boxes agree. [OpenROAD#12941](https://github.com/The-OpenROAD-Project/OpenROAD/pull/12941),
+merged on 2026-12-29, corrects it. With a build that has the fix, expect the
+explicit and implicit values to agree. This has not been run here.
+
 ### Effect on the hierarchical comparison
 
 The original reimported wrapper minus joined residuals were +3.7423 ps
@@ -91,9 +100,8 @@ for GPIO 8 setup and −7.4396 ps for GPIO 12 hold. Against the implicit
 control these become −0.0133 ps and +0.1569 ps. This localizes the main
 discrepancy to the joined DEF, whose extension uses a rule. The
 hierarchical method is not affected at these two ports. The experiment does
-not show which internal OpenROAD routine picks the width, and it does not
-measure the accuracy of the deck. Do not change design widths or subtract
-these differences for signoff.
+not measure the accuracy of the deck. Do not change design widths or
+subtract these differences for signoff.
 
 ### Replaying the small case
 

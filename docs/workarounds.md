@@ -118,6 +118,12 @@ it is correct on every build). The `views` step
   core leaves such a gap. The floorplan refuses it and says how much room to
   leave (`check_row_levels`, [power domains](power-domains.md#limits)). Seen
   on 26Q4-2853.
+- On a net with a non-default rule, OpenRCX can extract the wire after a via
+  with the width of the layer before it. The flow does not work around this:
+  on the clock nets of the routed GCD8 and MCU8, which have such a rule, the
+  total capacitance changes by at most 1.3%. Seen on 26Q4-2853; fixed by
+  [OpenROAD#12941](https://github.com/The-OpenROAD-Project/OpenROAD/pull/12941),
+  merged on 2026-12-29. Evidence: [the OpenRCX probe](openframe-rcx-probe.md).
 
 ### Dangling signal nets during global-route repair
 
