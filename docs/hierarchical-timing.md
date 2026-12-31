@@ -111,6 +111,9 @@ export against GDS and evaluates the other signoff requirements.
 
 ## Extract the active OpenFrame GCD8 crossings
 
+For the companion measurement with surrounding frame conductors, see
+[OpenFrame GCD8 with quiet neighbors](openframe-coupling.md).
+
 Run this diagnostic from the checkout. It needs a pinned SKY130A installation,
 the SiPath KLayout and OpenROAD tools, and native OpenSTA (`--sta` selects
 the executable). Use a new output directory. Keep the original run graph,

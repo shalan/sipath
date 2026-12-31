@@ -72,7 +72,50 @@ def route(netlist, layers, inside, pin, role, port):
     return {"wrapper": [left + 150, y], "bend": bend, "via": via, "pad": [x, end]}
 
 
-def extract(layout, case, trace=False):
+def conductor_labels(netlist, layers, inside, gpio_pins):
+    """Use the physical pin names on each cluster, without inferring a switching state."""
+    labels = defaultdict(set)
+    for prefix, pins in [("", inside), *gpio_pins]:
+        for pin, points in pins.items():
+            for m, pt in points:
+                net = netlist.probe_net(layers[m, 20], pt)
+                if net is not None:
+                    labels[str(net.cluster_id)].add(prefix + pin)
+    return {key: sorted(values) for key, values in labels.items()}
+
+
+def neighborhood(layers, netlist, routes, margin):
+    """Clip the frame conductors around each crossing. Exclude its own connected metal."""
+    windows = []
+    boxes = {}
+    for port, path in routes.items():
+        point = db.Point(*path["wrapper"])
+        window = db.Box(point, db.Point(*path["pad"])).enlarged(margin)
+        require(not any(window.touches(other) for other in windows), "overlapping frame windows")
+        windows.append(window)
+        active = netlist.probe_net(layers[70, 20], point)
+        require(active is not None, f"missing crossing at {port}")
+        parts = []
+        for m in range(68, 73):
+            layer = layers[m, 20]
+            own = netlist.shapes_of_net(active, layer, True)
+            others = ((layer & db.Region(window)) - own).merged()
+            for poly in others.each():
+                net = netlist.probe_net(layer, next(poly.each_point_hull()))
+                require(net is not None and net.cluster_id != active.cluster_id, f"unknown neighbor at {port}")
+                area = 0
+                for rect in poly.decompose_trapezoids():
+                    box = rect.bbox()
+                    require(box.area() == rect.area(), f"nonrectilinear frame geometry at {port}")
+                    area += box.area()
+                    parts.append([m-67, net.cluster_id, box.left, box.bottom, box.right, box.top])
+                require(area == poly.area(), f"incomplete frame decomposition at {port}")
+        require(parts, f"no neighboring wires at {port}")
+        boxes[port] = sorted(parts)
+    return boxes
+
+
+def extract(layout, case, trace=False, margins=()):
     top = layout.top_cell()
     require(layout.dbu == 0.001 and top.name == "caravel_openframe", "unexpected top or database unit")
     if case == "pad_swap":
@@ -171,6 +214,7 @@ def extract(layout, case, trace=False):
             other = owners.get(net.cluster_id) if net is not None else None
             require(other is None, f"short between {other} and {name}")
 
+    gpio_pins = []
     routes = {}
     observed = {"pads": {}, "supplies": {}}
     for master, pins in pads:
@@ -186,6 +230,7 @@ def extract(layout, case, trace=False):
             terminals[name] = [external, node]
         else:
             require(name.startswith("gpio["), f"miswired GPIO pad {name}")
+            gpio_pins.append((name + ".", pins))
             for role in SIGNALS:
                 node = cluster(pins, role)
                 key = f"{name}.{role}"
@@ -200,6 +245,9 @@ def extract(layout, case, trace=False):
     result = {"connections": observed, "clusters": terminals}
     if trace:
         result["routes"] = routes
+        if margins:
+            result["cluster_pins"] = conductor_labels(netlist, layers, inside, gpio_pins)
+            result["neighbors"] = {str(m): neighborhood(layers, netlist, routes, m) for m in margins}
     return result
 
 
@@ -209,7 +257,8 @@ chip.read(cfg["gds"])
 results = {"version": db.Application.instance().version() if hasattr(db, "Application") else f"KLayout {db.__version__}"}
 for case in ("intact", "open", "rail_open", "rail_short", "control_short", "domain_tie", "pad_swap"):
     try:
-        results[case] = extract(chip, case, trace=case == "intact" and cfg.get("trace"))
+        results[case] = extract(chip, case, trace=case == "intact" and cfg.get("trace"),
+                                margins=cfg.get("margins", ()))
     except ValueError as exc:
         results[case] = {"error": str(exc)}
 Path(cfg["output"]).write_text(json.dumps(results, indent=2, sort_keys=True) + "\n")
