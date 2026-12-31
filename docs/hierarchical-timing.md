@@ -168,9 +168,12 @@ Without it, the two methods agree within 0.7 ps at 12 of the 14 ports. GPIO 8
 differs by 3.7 ps and GPIO 12 by 7.4 ps. In the joined DEF, OpenRCX reports
 2.9 fF more between the route of GPIO 8 and `net7`, which feeds GPIO 12. The
 wires of both nets there are the same in the two DEFs, and `net7` is 57 um from
-the added wire. The extra capacitance is gone when the same jog is drawn at the
-default width, or mirrored. Treat it as extractor noise. This comparison
-therefore cannot confirm the frame contribution port by port.
+the added wire. The [controlled two-net and GCD8 experiment](openframe-rcx-probe.md)
+reproduces the change when only an explicit default-width rule is selected
+and all watched wire boxes agree. OpenRCX then extracts the Metal2 wire of
+GPIO 8 with the width of Metal3. The error is in the joined DEF, not in the
+hierarchical result. This comparison cannot establish the accuracy of the
+frame contribution port by port.
 
 ### Corners and constraints
 
