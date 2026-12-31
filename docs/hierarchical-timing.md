@@ -58,8 +58,13 @@ python3 -m bench.openframe_timing runs/sealed/integrate/0/chip_assembly.json run
 
 The command checks the run graph, wrapper revision, seal and nine SKY130A
 corners. It inventories the I/O Liberty **cell declarations**. A matching
-filename can still describe a different master. It links the reference
-frame and powered wrapper at TT and checks the external ports in OpenSTA.
+filename can still describe a different master. None declares the frame's
+`sky130_ef_io__gpiov2_pad`. The PDK's Verilog defines that pad as a module
+holding only `sky130_fd_io__top_gpiov2`, with every pin on the pin of the same
+name, and so does its layout, with extra metal. That inner pad has Liberty
+models. The probe checks the module, writes it to `pad.v` and times through it.
+It links the reference frame and powered wrapper at TT and checks the external
+ports in OpenSTA. `paths_through_pads` counts the reported paths with a pad in them.
 The generated `probe.sdc` projects the example's 20 ns period, 0.2 ns
 uncertainty and 2 ns I/O delays onto GPIO 0 (clock), GPIOs 1–9 and resetb
 (inputs), and GPIOs 10–14 (outputs). It is a diagnostic budget. It has no
@@ -80,10 +85,13 @@ integrated database, its independent export, powered chip netlist, actual
 chip SDC, extraction deck and top SPEF at all nine corners. The timing deck
 pins the assembly, exact port lists and per-corner standard-cell hashes.
 Set each `io_liberty` and `io_sha256` to a single-cell GPIO model and
-its SHA-256. This probe supports multiline Liberty delay tables for both
+its SHA-256, normally of `sky130_fd_io__top_gpiov2`, linked through the PDK's
+module as in `pad.v`. This probe supports multiline Liberty delay tables for both
 edges of PAD to IN, OUT to PAD and OE_N to PAD. Select a characterized
-model for the operating conditions. Renaming a cell cannot establish
-electrical equivalence.
+model for the operating conditions. With a 3.3 V I/O supply the PDK has one at
+TT (1.80 V, 3.30 V) and at SS 100 °C (1.60 V, 3.00 V). At FF −40 °C and 1.95 V
+its fast I/O model is for 5.50 V only, so that corner needs a decision. Renaming
+a cell cannot establish electrical equivalence.
 
 Have the STA adapter bind the completed decks and inputs and record the
 **observed** `timed_ports` in each timing corner alongside the standard

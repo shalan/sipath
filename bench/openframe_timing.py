@@ -17,6 +17,7 @@ from sipath.tools.openroad.tclquote import q
 TOP = "caravel_openframe"
 WRAPPER = "openframe_project_wrapper"
 GPIO = "sky130_ef_io__gpiov2_pad"
+BASE = "sky130_fd_io__top_gpiov2"  # what the PDK's GPIO contains, in its Verilog and its layout; this one is characterized
 CORNERS = tuple(f"{p}_{rc}" for p in ("tt", "ss", "ff") for rc in ("nom", "min", "max"))
 PORTS = {"clocks": ["gpio[0]"], "inputs": [f"gpio[{i}]" for i in range(1, 10)] + ["resetb"],
          "outputs": [f"gpio[{i}]" for i in range(10, 15)]}
@@ -70,6 +71,24 @@ def cells(path):
     return re.findall(r'\bcell\s*\(\s*"?([\w.$-]+)"?\s*\)\s*\{', source)
 
 
+def pad_wrapper(source):
+    """The PDK's own module for the frame's GPIO, with its supplies: only the characterized pad inside it, every
+    port on the pin of the same name. No cell is renamed and no timing is assumed for the module itself."""
+    found = re.findall(rf"^module\s+{GPIO}\s*\(.*?^endmodule", source, re.S | re.M)
+    require(len(found) == 1, f"expected one {GPIO} module in the PDK's Verilog")
+    text = re.sub(r"`ifdef\s+USE_POWER_PINS(.*?)`endif[^\n]*", r"\1", found[0], flags=re.S)
+    plain = re.sub(r"/\*.*?\*/|//[^\n]*", "", text, flags=re.S)
+    require("`" not in plain and "assign" not in plain, f"unsupported {GPIO} module")
+    body = re.sub(r"^module[^;]*;|\bendmodule|\b(?:input|output|inout)\b[^;]*;", "", plain, flags=re.S).strip()
+    inst = re.fullmatch(rf"{BASE}\s+\w+\s*\(([^;]*)\)\s*;", body, re.S)
+    require(inst is not None, f"{GPIO} is more than {BASE}")
+    pins = re.findall(r"\.(\w+)\s*\(\s*(\w+)\s*\)", inst.group(1))
+    ports = re.findall(r"\w+", re.search(rf"{GPIO}\s*\((.*?)\)", plain, re.S).group(1))
+    require(pins and all(a == b for a, b in pins) and sorted(a for a, _ in pins) == sorted(ports),
+            f"{GPIO} renames or drops a pin of {BASE}")
+    return text
+
+
 def probe(data, out, sta):
     """Run a diagnostic TT link of the actual powered reference, without parasitics."""
     files = data["files"]
@@ -77,12 +96,13 @@ def probe(data, out, sta):
     inventory = {p.name: cells(p) for p in sorted(libdir.glob("*.lib"))}
     write(out / "io-cells.json", inventory)
     matches = [name for name, masters in inventory.items() if GPIO in masters]
-    tt = libdir / f"{GPIO}_tt_tt_025C_1v80_3v30.lib"
+    (out / "pad.v").write_text(pad_wrapper(Path(files["model:sky130_fd_io/sky130_ef_io"]["path"]).read_text()) + "\n")
+    tt = libdir / f"{BASE}_tt_tt_025C_1v80_3v30.lib"
     libs = [Path(data["wrapper_corners"]["tt_nom"]["liberty"]["path"])]
     if tt.is_file():
         libs.append(tt)
     inputs = {str(p): sha(p) for p in libs}
-    lines = [f"read_liberty {q(p)}" for p in libs]
+    lines = [f"read_liberty {q(p)}" for p in libs] + ["read_verilog pad.v"]
     lines.extend("read_verilog " + q(files[k]["path"]) for k in ("powered_wrapper", "frame_io", "frame_top"))
     lines.append(f"link_design {TOP}")
     for role, names in PORTS.items():
@@ -96,7 +116,7 @@ def probe(data, out, sta):
         f"set_input_delay 2.0 -clock clk [get_ports {q(' '.join(PORTS['inputs']))}]\n"
         f"set_output_delay 2.0 -clock clk [get_ports {q(' '.join(PORTS['outputs']))}]\n")
     lines.extend(["read_sdc probe.sdc", 'puts "PROBE_CLOCKS [llength [all_clocks]]"',
-                  f'puts "PROBE_GPIO [llength [get_lib_cells -quiet */{GPIO}]]"',
+                  f'puts "PROBE_GPIO [llength [get_lib_cells -quiet */{BASE}]]"',
                   "report_checks -from [get_ports " + q(" ".join(PORTS["inputs"])) + "] -path_delay min_max",
                   "report_checks -to [get_ports " + q(" ".join(PORTS["outputs"])) + "] -path_delay min_max",
                   "puts PROBE_DONE", "exit"])
@@ -111,15 +131,18 @@ def probe(data, out, sta):
     return {"scope": "TT reference link only, diagnostic constraints, no extraction",
             "ports": PORTS, "libraries_sha256": inputs, "io_libraries_scanned": len(inventory),
             "exact_gpio_libraries": matches, "tt_candidate_cells": inventory.get(tt.name, []),
-            "linked_gpio_master": "PROBE_GPIO 1" in log.splitlines(),
+            "gpio_model": {"cell": BASE, "through": f"the PDK's {GPIO} module"},
+            "linked_gpio_model": "PROBE_GPIO 1" in log.splitlines(),
+            "paths_through_pads": len(re.findall(rf"/(?:IN|PAD) \({BASE}\)", log)),
             "blackboxes": sorted(set(re.findall(r"module (\S+) not found\. Creating black box", log))),
             "no_path_reports": log.count("No paths found."), "log_sha256": sha(out / "probe.log")}
 
 
 def gpio_model(path):
-    """Require one unambiguous model and nonempty delay tables in both directions."""
+    """Require one unambiguous model and nonempty delay tables in both directions. The PDK's module for the
+    frame's pad only contains BASE (pad_wrapper), so a bundle times through that module and BASE's own Liberty."""
     source = re.sub(r"/\*.*?\*/|//[^\n]*", "", path.read_text(), flags=re.S)
-    require(cells(path) == [GPIO], f"{path}: expected a single {GPIO} cell")
+    require(cells(path) in ([GPIO], [BASE]), f"{path}: expected a single {GPIO} or {BASE} cell")
     arcs = {(k[0], k[1], k[4]) for k, values in delay_arcs(source).items()
             if values and all(math.isfinite(x) for x in values)}
     for pin, related in (("IN", "PAD"), ("PAD", "OUT"), ("PAD", "OE_N")):
@@ -195,8 +218,8 @@ def run(manifest, out, sta, profile=None):
         if profile is None:
             report["problems"].append("missing chip profile: database, export, powered netlist, SDC, "
                                       "extraction and timing decks, chip SPEFs and external timing reports")
-            if not diagnostic["exact_gpio_libraries"]:
-                report["problems"].append(f"no exact {GPIO} Liberty in the installed I/O library directory")
+            if not diagnostic["paths_through_pads"]:
+                report["problems"].append(f"no timing path through the GPIO pads, with {BASE} in the PDK's {GPIO}")
         else:
             evidence = Evidence(profile.parent)
             try:

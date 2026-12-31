@@ -66,6 +66,42 @@ class GcdTiming(unittest.TestCase):
             with self.assertRaises(ValueError):
                 timing.check_directions("\n".join(change))
 
+    PAD = f"""// `include "other.v"
+module {timing.GPIO} (IN, PAD, OUT, OE_N, VDDIO
+    );
+input OUT, OE_N;  // from the core
+inout PAD, VDDIO;
+output IN;
+/* sky130_other wrong (.IN(OUT)); */
+{timing.BASE} gpiov2_base (
+\t`ifdef USE_POWER_PINS
+\t\t.VDDIO(VDDIO),
+\t`endif // USE_POWER_PINS
+\t.IN(IN), .PAD(PAD),
+\t.OUT(OUT), .OE_N(OE_N)
+);
+
+endmodule
+module {timing.GPIO}_wrapped (IN);
+endmodule
+"""
+
+    def test_the_pdk_pad_module_is_only_the_characterized_pad(self):
+        text = timing.pad_wrapper(self.PAD)
+        self.assertNotIn("`", text)
+        self.assertIn(".VDDIO(VDDIO)", text)
+        self.assertNotIn("_wrapped", text)
+        for before, after, why in ((".IN(IN)", ".IN(OUT)", "renames"), ("\t.OUT(OUT), ", "\t", "renames or drops"),
+                                   ("gpiov2_base (", "gpiov2_base (\n.X(Y),", "renames"),
+                                   (f"{timing.BASE} gpiov2_base", "sky130_fd_io__other gpiov2_base", "is more than"),
+                                   ("\nendmodule\nmodule", "\nbuf b(IN, PAD);\nendmodule\nmodule", "is more than"),
+                                   ("output IN;", "output IN;\nassign IN = PAD;", "unsupported"),
+                                   ("`ifdef USE_POWER_PINS", "`ifdef OTHER", "unsupported"),
+                                   (f"module {timing.GPIO} ", "module other ", "expected one")):
+            with self.subTest(after), self.assertRaisesRegex(ValueError, why):
+                self.assertIn(before, self.PAD)
+                timing.pad_wrapper(self.PAD.replace(before, after, 1))
+
     def test_contract_and_one_failing_corner(self):
         self.assertTrue(self.audit()["passed"])
         self.report["corners"]["ss_max"]["setup_ns"] = -0.2
@@ -126,6 +162,8 @@ class GcdTiming(unittest.TestCase):
             self.audit()
         with self.assertRaisesRegex(ValueError, "single sky130"):
             timing.gpio_model(p)
+        p.write_text(liberty(timing.BASE))  # the characterized pad inside the PDK's module for GPIO
+        timing.gpio_model(p)
         p.write_text(liberty(timing.GPIO).replace("OE_N", "WRONG"))
         with self.assertRaisesRegex(ValueError, "missing OE_N"):
             timing.gpio_model(p)
