@@ -196,6 +196,16 @@ def external(name, path, profile, bindings, evidence):
     return dict(measurement=record, passed=not errors, failures=errors)
 
 
+def bind_inputs(prof, gds_hash, ev):
+    """Bind a release report or an independent timing audit to the same physical inputs."""
+    inputs = {k: prof[k] for k in ("database", "export", "powered_netlist", "sdc")}
+    bindings = dict(ev.bind(inputs), gds=gds_hash, spef=ev.bind(prof["spef"]), decks=ev.bind(prof["decks"]))
+    require(len(set(bindings[k] for k in ("database", "powered_netlist", "sdc", "gds"))) == 4,
+            "expected distinct database, netlist, SDC and layout")
+    require(bindings["export"] != bindings["gds"], "the database export is a copy of the final stream")
+    return bindings
+
+
 def evaluate(ctx, source, profile_file, ev):
     prof = read(ev.add(profile_file))
     chip = ev.add(source.outputs["chip_gds"])
@@ -215,11 +225,7 @@ def evaluate(ctx, source, profile_file, ev):
     require(set(reports) == scheduled, "missing or unexpected release reports")
     require(isinstance(prof["decks"], dict) and set(prof["decks"]) == scheduled | {"extraction"},
             "deck set differs from requested checks")
-    inputs = {k: prof[k] for k in ("database", "export", "powered_netlist", "sdc")}
-    bindings = dict(ev.bind(inputs), gds=ev.files[chip], spef=ev.bind(spef), decks=ev.bind(prof["decks"]))
-    require(len(set(bindings[k] for k in ("database", "powered_netlist", "sdc", "gds"))) == 4,
-            "expected distinct database, netlist, SDC and layout")
-    require(bindings["export"] != bindings["gds"], "the database export is a copy of the final stream")
+    bindings = bind_inputs(prof, ev.files[chip], ev)
     approvals = prof.get("waivers", {})
     require(isinstance(approvals, dict) and set(approvals) <= {"drc", "density"}, "unsupported waiver scope")
     results = {}
