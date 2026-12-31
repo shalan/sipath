@@ -60,6 +60,44 @@ class Assembly(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "qualification"):
             self.read()
 
+    def test_successful_integration_publishes_views_only_on_request(self):
+        from unittest.mock import Mock, patch
+        from sipath import harness, signoff
+        from sipath.steps import finish
+
+        frame = Mock()
+        frame.spec = {"frame": {"magic": {"top": "chip", "wrapper_cell": "openframe_project_wrapper"},
+                                "die": [100, 100], "wrapper_origin": [0, 0]}}
+        wrapper = SimpleNamespace(outputs={"gds": self.files["wrapper_gds"]})
+        for params in ({}, {"assembly_views": False}, {"assembly_views": True}):
+            with self.subTest(params=params), tempfile.TemporaryDirectory() as tmp, \
+                    patch.object(harness, "get", return_value=frame), \
+                    patch.object(finish, "_wrapper_source", return_value=wrapper) as source, \
+                    patch.object(signoff, "_runner"), patch.object(signoff, "_magic", return_value="SIPATH_DONE"), \
+                    patch.object(signoff, "run_tool") as chipcheck, \
+                    patch.object(assembly, "preflight") as preflight, patch.object(assembly, "publish") as publish:
+                root = Path(tmp)
+                ctx = SimpleNamespace(design=SimpleNamespace(harness="openframe", harness_options={}),
+                                      params=params, pdk=SimpleNamespace(signoff={}), parent=wrapper,
+                                      path=lambda name: str(root / name), outputs={}, metrics={})
+                # Stand in for the files Magic and the KLayout chip check would produce.
+                (root / "chip.gds").write_bytes(b"chip")
+                (root / "chipcheck.json").write_text(self.check.read_text())
+                finish.integrate(ctx)
+                chipcheck.assert_called_once()
+                self.assertTrue(ctx.metrics["chip_check_pass"])
+                self.assertEqual(ctx.outputs["chip_gds"], str(root / "chip.gds"))
+                source.assert_called_once_with(wrapper, powered=bool(params.get("assembly_views")))
+                if params.get("assembly_views"):
+                    preflight.assert_called_once_with(ctx)
+                    publish.assert_called_once_with(ctx, frame, wrapper)
+                else:
+                    preflight.assert_not_called()
+                    publish.assert_not_called()
+                    self.assertNotIn("chip_assembly", ctx.outputs)
+                    self.assertNotIn("assembly_views", ctx.outputs["checks"])
+                    self.assertFalse((root / "chip_assembly.json").exists())
+
     def test_assembly_preflight_before_staging_and_at_publication(self):
         from unittest.mock import Mock, patch
         from sipath import harness, scheduler, signoff, verdict
