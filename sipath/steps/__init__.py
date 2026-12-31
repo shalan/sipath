@@ -8,7 +8,7 @@ One module per stage: ``floorplan`` (floorplan, macros, physical), ``place``
 and ``structure`` helpers. Every name stays importable from ``sipath.steps``."""
 from __future__ import annotations
 
-from .. import params, registry
+from .. import padplan, params, registry
 from ..gls import gls
 from ..synth import synth  # tool step: Yosys, no OpenROAD process
 from .common import (  # noqa: F401
@@ -139,6 +139,8 @@ for _name, (_req, _prov) in CAPS.items():
     STEPS[_name].requires = _req if callable(_req) else frozenset(_req)
     STEPS[_name].provides = frozenset(_prov)
     STEPS[_name].declared_as = _name
+# settings a step can only fail with, refused before the run (sipath.scheduler.chain_problems)
+STEPS["physical"].refuses = lambda design, pdk, params: padplan.supply_problems(design, pdk)
 # Full signoff can also run a timing-only profile. Its GDS is conditional.
 signoff.streams_gds = lambda p: params.streams_gds(p.get("checks", params.SIGNOFF_CHECKS))
 registry.ADAPTERS.setdefault("place", adapt_place)  # adaptive rounds: hotspots -> the next placements

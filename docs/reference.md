@@ -61,7 +61,7 @@ YAML or JSON; relative paths are relative to the file. Keys not listed are error
 | `analog_keepaway` | bool |  | no digital wiring on the layers just above and below the shielded nets |
 | `extra_lefs` | list[path] |  | more LEFs (black boxes, pads) |
 | `extra_libs` | list[path] |  | more Liberty files |
-| `is_core` | bool |  | the design is a chip core (routing to the PDK's top layer); false: embedded macro |
+| `is_core` | bool |  | the design is a chip core (routing to the PDK's top layer); false: embedded macro (default: true for mode: die, which refuses false, else false) |
 | `min_route_layer` | str |  | lowest routing layer; default: the PDK's |
 | `max_route_layer` | str |  | highest routing layer; default: the PDK's core or macro top |
 | `pdn` | object |  | power grid; unset fields take the PDK's |
@@ -165,6 +165,7 @@ YAML or JSON; relative paths are relative to the file. Keys not listed are error
 | `require_supply_pairs_adjacent` | bool |  | supply pads next to their ground pad |
 | `analog_needs_analog_supply` | bool |  | analog pads need a VDDA/VSSA pair on their edge |
 | `analog_not_next_to_outputs` | bool |  | no analog pad next to an output pad |
+| `require_core_supply_connected` | bool |  | the core ring joins the supply pads, and pad_supplies puts one on VDD and one on VSS; false: something else feeds the power grid |
 
 ### macros
 
@@ -224,8 +225,8 @@ YAML or JSON; relative paths are relative to the file. Keys not listed are error
 | `rail_width` | number |  | rail width (um); default: the PDK's |
 | `straps` | list[object] |  | core straps, bottom to top; default: the PDK's |
 | `connects` | list[pair] |  | layer pairs joined by vias; default: the PDK's |
-| `rings` | bool |  | core ring (off unless asked) |
-| `ring_connect_to_pads` | bool |  | join the core ring to pad supply pins of the same net |
+| `rings` | bool |  | core ring (default: on for a die with pads, off otherwise) |
+| `ring_connect_to_pads` | bool |  | join the core ring to the supply pads of the same net (default: on for a die with a ring) |
 | `ring_pad_layers` | list[str] |  | pad pin layers the ring may connect to |
 | `ring_layers` | list[str] |  | one horizontal and one vertical layer, in either order |
 | `ring_width` | number |  | ring width (um) |

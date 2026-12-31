@@ -122,6 +122,8 @@ io:
   roles: {"*IOPadIn*": signal, "*IOPadOut*": signal, "*IOPadTriOut*": signal, "*IOPadInOut*": signal,
           "*IOPadAnalog*": signal, "*IOPadIOVdd*": vddio, "*IOPadIOVss*": vssio, "*IOPadVdd*": vccd,
           "*IOPadVss*": vssd}
+  supply_pins: {vccd: vdd, vssd: vss, vddio: iovdd, vssio: iovss}   # the supply pads' own pins
+  supply_rails: true   # vdd and vss run through every pad on the top metals: the core ring joins these rails
   corner: sg13g2_Corner
   fill: [sg13g2_Filler10000, sg13g2_Filler4000, sg13g2_Filler2000, sg13g2_Filler1000, sg13g2_Filler400,
          sg13g2_Filler200]

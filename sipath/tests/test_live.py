@@ -2304,6 +2304,53 @@ class LiveIhpRing(unittest.TestCase):
         self.assertEqual(ring["ring_supplies"], 4)
         self.assertEqual((ring["io_geometry"]["rotation_ns"], ring["io_geometry"]["rotation_ew"]), ("R0", "R270"))
 
+    def test_core_ring_joins_the_pads_rails(self):
+        """#783: IHP's core supplies run through every pad on the top metals; the core ring joins them there. The same
+        die with its supplies mapped to pins no pad has is refused before the run."""
+        from sipath import designfile
+        from sipath.examples import ihp_ring
+        wd = _workdir("ihp_die")
+        if not KEEP:
+            self.addCleanup(_rmtree, wd)
+        d = ihp_ring.make_design(ihp_ring.ihp_pdk(RUNNER.platform_root()), os.path.join(wd, "in"))
+        d.pdk, flow = "ihp-sg13g2", [{"step": "floorplan"}, {"step": "physical"}]
+        d.pad_supplies = {"^VCCD$": "VDD", "^VSSD$": "VSS"}
+        with self.assertRaisesRegex(ValueError, "no pad feeds VDD or VSS"):
+            designfile.run(d, os.path.join(wd, "refused"), RUNNER, flow_steps=flow)
+        d.pad_supplies = {"^vdd$": "VDD", "^vss$": "VSS"}
+        f = designfile.run(d, os.path.join(wd, "run"), RUNNER, flow_steps=flow)
+        records = f.steps["physical"].selected.outputs["power_connections"]
+        self.assertEqual([(r["net"], r["ok"]) for r in records], [("VDD", True), ("VSS", True)])
+        self.assertTrue(all(len(r["rail_joined_at"]) >= 4 for r in records), records)
+
+
+@LIVE
+class LiveSkyDies(unittest.TestCase):
+    """What the docs say of a sky130 die (#783)."""
+
+    def test_a_die_without_a_pdn_section_is_connected(self):
+        """Recipe 7 of docs/examples.md: neither is_core nor pdn, and every core supply pad is strapped to the ring."""
+        from sipath import designfile
+        wd = _workdir("die_defaults")
+        if not KEEP:
+            self.addCleanup(_rmtree, wd)
+        cells = [(f"{r}_{e}", e, k, f"sky130_ef_io__{r}_hvc_pad") for e in ("west", "south")
+                 for k, r in enumerate(("vccd", "vssd", "vddio", "vssio"))]
+        with open(os.path.join(wd, "chip.v"), "w") as fh:
+            fh.write("module chip;\nwire a, b;\n" + "".join(f"{m} {i} ();\n" for i, _, _, m in cells) +
+                     "sky130_fd_sc_hd__inv_2 u0 (.A(a), .Y(b));\nsky130_fd_sc_hd__inv_2 u1 (.A(b), .Y(a));\nendmodule\n")
+        with open(os.path.join(wd, "chip.sdc"), "w"):
+            pass
+        d = designfile.design_from_dict(dict(
+            name="chip", top="chip", mode="die", pdk="sky130A", netlist="chip.v", sdc="chip.sdc", die=[0, 0, 1200, 1200],
+            core_margin=241, pads=[dict(inst=i, edge=e, order=k, master=m) for i, e, k, m in cells],
+            pad_supplies={"^VCCD$": "VDD", "^VSSD$": "VSS"}), wd)
+        f = designfile.run(d, os.path.join(wd, "run"), RUNNER, flow_steps=[{"step": "floorplan"}, {"step": "physical"}])
+        self.assertEqual((d.is_core, d.max_route_layer), (True, "met5"))
+        self.assertEqual({(r["inst"], r["net"], r["ok"]) for r in f.steps["physical"].selected.outputs["power_connections"]},
+                         {("vccd_west", "VDD", True), ("vssd_west", "VSS", True),
+                          ("vccd_south", "VDD", True), ("vssd_south", "VSS", True)})
+
 
 @LIVE
 class LiveScale(unittest.TestCase):

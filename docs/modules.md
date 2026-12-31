@@ -11,7 +11,7 @@ on any import that crosses these rules.
 | layer | modules | may import |
 |---|---|---|
 | core | `scheduler`, `params`, `scores`, `registry`, `config`, `report`, `recipes`, `toolchain`, `fingerprint`, `verdict`, `convergence` | core, model |
-| model | `design`, `fields`, `pdk`, `netlist`, `lef`, `heatmap`, `sdc`, `decks` | core, model |
+| model | `design`, `fields`, `pdk`, `netlist`, `lef`, `heatmap`, `sdc`, `decks`, `padplan` | core, model |
 | tools | `tools/` | core, model, tools |
 | steps | `steps/` and the libraries they use (everything not listed elsewhere) | core, model, tools, steps |
 | flows | `designfile`, `tune`, `tune_space`, `tune_goals`, `tune_stages`, `tune_trial`, `tune_workers`, `experiments`, `tradeoffs`, `refine`, `mcp_server`, `__main__`, the package's `__init__` | everything |
@@ -25,8 +25,8 @@ on any import that crosses these rules.
   `steps/`). It names these built-ins by module path (`registry.BUILTIN`) and
   imports them on first use, as it does for plugins. `toolchain` reads the
   lock; it runs nothing.
-- **Model:** the design and PDK descriptions, Verilog netlists, LEF macros
-  and heatmap CSVs, read without a tool.
+- **Model:** the design and PDK descriptions, the pad plan rules, Verilog
+  netlists, LEF macros and heatmap CSVs, read without a tool.
 - **Tools:** how a tool runs and what it is told.
 - **Steps:** stage logic: which operations run, in what order, with which
   parameters, and what their results decide. The step modules (`steps/`)
@@ -36,7 +36,7 @@ on any import that crosses these rules.
   `.run(...)` or `.value(...)` on a session inside `steps/`, and inside the
   libraries `eco`, `macroplace`, `congestion` and `minarea` (their operations:
   `ops/eco.py`, `ops/macros.py`, `ops/minarea.py`). The other libraries
-  (`chip`, `padplan`, `powerconnect`, `analog`, `shield`, `datapath`, the
+  (`chip`, `powerconnect`, `analog`, `shield`, `datapath`, the
   signoff side) still write their Tcl inline.
 - **Flows:** design files, the default chain, the CLI and the MCP server.
 - **Compatibility aliases.** `sipath.session`, `sipath.tcl`,

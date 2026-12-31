@@ -290,7 +290,8 @@ def comparable_views(name, profiles, pdk=None):
 def chain_problems(root: set, chain, resolve=None, design=None, pdk=None) -> list[str]:
     """Check a whole flow before it runs: ``chain`` is [(name, fn, variants)], each continuing from the one
     before; the problems (a step whose chain lacks what it needs), in order. ``resolve(fn, name, variant)``:
-    the parameters the step will run with (step_defaults too), as Flow._resolve gives them."""
+    the parameters the step will run with (step_defaults too), as Flow._resolve gives them. A step with
+    ``refuses(design, pdk, params)`` also says which settings it cannot run with."""
     have, out = set(root), []
     for name, fn, variants in chain:
         miss = set()
@@ -302,6 +303,9 @@ def chain_problems(root: set, chain, resolve=None, design=None, pdk=None) -> lis
                 miss |= n - have
         if miss:
             out.append(missing_text(name, miss, have))
+        refuses = getattr(fn, "refuses", None)  # settings the step can only fail with: it raises for them too
+        if refuses and design is not None and pdk is not None:
+            out += [f"step {name}: {x}" for x in dict.fromkeys(x for p in profiles for x in refuses(design, pdk, p))]
         have = _retained(have, fn)
         have |= set(getattr(fn, "provides", ()) or ())
         have = _layout_caps(have, fn, profiles)

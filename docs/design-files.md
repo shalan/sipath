@@ -39,13 +39,15 @@ netlist: rtl/chip_flat.v    # flattened gate-level Verilog, or instead:
 # rtl_keep_hierarchy: true           # slang keeps hierarchy (inout ports); Yosys still flattens
 sdc: rtl/chip.sdc
 # mode: macro  ->  floorplan_def: fp.def (die, rows, pins), or die / core_utilization with pins placed
-#                  by the flow; is_core: false limits routing to the embedded top layer
+#                  by the flow. is_core (routing up to the PDK's top layer) is on for a die, off for a macro
 die: [0, 0, 1500, 1500]     # microns
 core_margin: 241
 pads:                       # ring order per edge; master from the PDK's IO set
 - {inst: pad_clk, edge: west, order: 0, master: sky130_ef_io__gpiov2_pad_wrapped}
+- {inst: pad_vccd_w, edge: west, order: 1, master: sky130_ef_io__vccd_hvc_pad}   # a core pair on two edges or more
+- {inst: pad_vssd_w, edge: west, order: 2, master: sky130_ef_io__vssd_hvc_pad}
 pad_kinds: {pad_clk: input}         # signal pads: input | output | analog
-pad_supplies: {"^VCCD$": VDD}       # IO-cell supply pin regex -> net
+pad_supplies: {"^VCCD$": VDD, "^VSSD$": VSS}   # IO-cell supply pin regex -> net; a die needs a pad on each
 macros:
 - inst: u_sram
   lef: ip/sram.lef                  # or sram: <PDK SRAM name>, or views: <hardened views dir>
@@ -66,7 +68,7 @@ macros:
 analog_nets: [ana_in]               # routed first with an NDR, then frozen and guarded
 analog_shield: [ana_in]             # grounded shield wires on both sides (analog_keepaway: adjacent layers too)
 analog_supplies: [VDDA, VSSA]
-pdn: {straps: [{layer: met4, width: 1.6, pitch: 54.28, offset: 27.14}], rings: false}
+pdn: {straps: [{layer: met4, width: 1.6, pitch: 54.28, offset: 27.14}]}   # a die gets a core ring joined to its supply pads
 datapaths: [{name: add, kind: slices, cells: [[u.ra_0, u.fa_0], [u.ra_1, u.fa_1]], origin: [30, 30]}]
 groups: [{name: io, prefix: u_out., kind: fence, box: [10, 10, 60, 40]}]
 power_domains: []                   # more than one supply for cells, macros and pads (docs/power-domains.md)
