@@ -65,14 +65,31 @@ class PowerDomainCase(unittest.TestCase):
     def setUpClass(cls):
         cls.pdk = description()
 
-    def refused(self, d, *words):
+    def refused(self, d, *words, pdk=None):
         with self.assertRaises(pd.PowerIntentError) as e:
-            pd.resolve(d, self.pdk)
+            pd.resolve(d, pdk or self.pdk)
         for w in words:
             self.assertIn(w, str(e.exception))
 
 
 class Intent(PowerDomainCase):
+    def test_the_core_runs_at_the_library_s_voltage(self):
+        """#778: with or without a region, the design's own cells are the PDK's, made for one voltage."""
+        d = mixed()
+        self.assertEqual(pd.resolve(d, self.pdk).core, "core")
+        for volts in (3.3, 1.2, 1.801):
+            d.power_domains[0]["voltage"] = volts
+            self.refused(d, f"core: the design's own standard cells would run at {volts:g} V", "library is for 1.8 V")
+        d.power_domains[0]["voltage"] = 1.2  # the same description is right where the library is a 1.2 V one
+        other = types.SimpleNamespace(voltages={"core": 1.2}, macro_ground="")
+        self.assertEqual(pd.resolve(d, other).voltage("VDD"), 1.2)
+        d.power_domains[0]["voltage"] = 1.8
+        self.refused(d, "core: ", "1.8 V", "1.2 V", pdk=other)
+        two = two_rail(self.pdk)
+        for x in two.power_domains:
+            x["voltage"] = 3.3
+        self.refused(two, "main: the design's own standard cells would run at 3.3 V", "aon: its standard cells")
+
     def test_example(self):
         d = two_rail(self.pdk)
         it = pd.resolve(d, self.pdk)
@@ -307,9 +324,11 @@ class Grid(PowerDomainCase):
     def test_extraction_needs_every_rail_connected(self):
         from sipath.params import resolve
         d = two_rail(self.pdk)
-        self.assertTrue(resolve("extract", {"require_grid_connected": False}, self.pdk, d)["require_grid_connected"])
+        off = {"require_grid_connected": False}
+        self.assertTrue(resolve("extract", off, self.pdk, d)["require_grid_connected"])
         d.power_domains = []
-        self.assertFalse(resolve("extract", {}, self.pdk, d)["require_grid_connected"])
+        self.assertFalse(resolve("extract", off, self.pdk, d)["require_grid_connected"])
+        self.assertTrue(resolve("extract", {}, self.pdk, d)["require_grid_connected"])  # what every design gets (#779)
 
 
 # a database of dicts for the connection Tcl: objects are commands, "o method args"

@@ -28,9 +28,11 @@ uses its own full-device LVS deck and three timing corners.
   (`drc_split`; aes 209 s to 156 s); every marker counts, also by owner (`top`
   or the macro or library whose cell it is in).
 - **Density.** Metal density with the PDK's deck: gating for top-level
-  layouts, reported for embedded macros. A top-level layout whose PDK gives
-  no `density_deck` fails the check (it names the missing deck); for an
-  embedded macro it is skipped. For each layer the deck logs,
+  layouts, reported for embedded macros. A top-level layout fails the
+  check when its PDK gives no `density_deck` (the message names it) or the
+  deck logs no layer's density. Without a deck, an embedded macro skips it. A
+  layout without area (empty, or no die boundary) is an error at any level.
+  For each layer the deck logs,
   `density.layers` in `signoff.json` gives the density over the whole die,
   the limits, and the area below the minimum (`missing_um2`) or above the
   maximum (`excess_um2`). The run report lists each layer's headroom, also

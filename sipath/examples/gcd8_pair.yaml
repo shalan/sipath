@@ -5,6 +5,8 @@
 # GDS and LVS subcircuit, all from its views directory) plus glue logic. The
 # parent's met5 straps (40 um pitch) cross each 76 um macro and join its met4
 # supply pins; signoff checks the macros' insides too (their GDS and CDL).
+# The macros sit on a row (y = 18 x 2.72 um) that leaves the straps below them a whole ground rail to end on: one
+# row lower, VSS came in two pieces, which LVS cannot tell (the substrate joins them) and extract refuses.
 name: gcd8_pair
 top: gcd8_pair
 mode: macro
@@ -15,8 +17,8 @@ die: [0, 0, 260, 180]
 core_margin: 10.0
 is_core: true
 macros:
-- {inst: u_gcd0, views: hardened/gcd8, location: [24.84, 46.24], halo: 8.0}
-- {inst: u_gcd1, views: hardened/gcd8, location: [148.12, 46.24], halo: 8.0}
+- {inst: u_gcd0, views: hardened/gcd8, location: [24.84, 48.96], halo: 8.0}
+- {inst: u_gcd1, views: hardened/gcd8, location: [148.12, 48.96], halo: 8.0}
 pdn:
   straps: [{layer: met4, width: 1.6, pitch: 40.0, offset: 10.0},
            {layer: met5, width: 1.6, pitch: 40.0, offset: 10.0}]

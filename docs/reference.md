@@ -600,7 +600,7 @@ Set per attempt in `variants` (design file `flow:` or MCP `run_step`), or as def
 
 | parameter | type | default | allowed | description |
 |---|---|---|---|---|
-| `require_grid_connected` | bool | false |  | fail when check_power_grid finds a supply net not connected to its terminals. Always enabled for disabled rails, PDN obstructions or skip_trim |
+| `require_grid_connected` | bool | true |  | fail when check_power_grid finds a supply net not connected to its terminals; false only records it (grid_connected). Always enabled for disabled rails, PDN obstructions, skip_trim or a power domain with a region |
 | `max_analog_coupling_ff` | float | – | 0.. | fail when an analog net's coupling to digital nets (sum, worst corner) exceeds this [fF] |
 | `max_analog_aggressor_ff` | float | – | 0.. | fail when one digital net couples more than this onto an analog net (worst corner) [fF] |
 | `fail_on_violation` | bool | false |  | fail the attempt when setup or hold is not met after the step |

@@ -542,6 +542,19 @@ def ppa(ctx):
         finish_ops.timing_prep(ctx.session)
         ppa_summary(ctx, "placement-estimate")
 
+def _require_grid(ctx, grid: dict) -> None:
+    """Fail on a supply net check_power_grid finds unconnected (``power_checks``), unless the design turned
+    that off (``require_grid_connected: false``) and its grid needs no such check."""
+    open_ = {net: v for net, v in grid.items() if not v["connected"]}
+    if not open_ or not (ctx.params.get("require_grid_connected", True) or ctx.design.pdn.requires_connectivity()):
+        return
+    what = "; ".join(f"{net}: {v['unconnected_shapes']} shape(s), {len(v['unconnected_instances'])} instance(s)"
+                     + (f", e.g. {', '.join(v['unconnected_instances'][:3])}" if v["unconnected_instances"] else "")
+                     for net, v in open_.items())
+    raise RuntimeError(f"power grid not connected: {what} (outputs.power_grid lists them; "
+                       "extract.require_grid_connected: false only records it)")
+
+
 def extract(ctx):
     s = ctx.session
     heatmaps.schedule(ctx, ctx.params.get("heatmaps"))  # collected after the checkpoint is saved
@@ -559,9 +572,7 @@ def extract(ctx):
     _timing_gate(ctx)
     ctx.outputs.update(spef=spef, def_=deff, spef_corners=corner_spefs)
     reports(ctx, "signoff")
-    power_checks(ctx)
-    if (ctx.params.get("require_grid_connected") or ctx.design.pdn.requires_connectivity()) and not ctx.metrics["grid_connected"]:
-        raise RuntimeError(f"power grid not connected: {ctx.outputs['power_grid']}")
+    _require_grid(ctx, power_checks(ctx))
     with open(spef) as f:
         text = f.read()
     ctx.metrics["spef_nets"] = text.count("\n*D_NET")

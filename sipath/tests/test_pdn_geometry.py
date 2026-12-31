@@ -69,12 +69,31 @@ proc add_pdn_ring {args} { puts [lindex $args [expr {[lsearch -exact $args -core
             self.assertEqual(result.stderr, "")
             self.assertEqual(result.stdout.strip(), expected)
 
+    def test_extraction_refuses_an_unconnected_supply(self):
+        """#779: by default; ``false`` only records it, unless the grid's description needs the check."""
+        from types import SimpleNamespace
+        from sipath.steps.finish import _require_grid
+        good = {"connected": True, "unconnected_instances": [], "unconnected_shapes": 0}
+        bad = {"connected": False, "unconnected_instances": ["_1_", "_2_", "_3_", "_4_"], "unconnected_shapes": 7}
+        ctx = SimpleNamespace(params={}, design=self.d)
+        _require_grid(ctx, {"VDD": good, "VSS": good})
+        for given in ({}, {"require_grid_connected": True}):
+            ctx.params = given
+            with self.assertRaisesRegex(RuntimeError, r"VDD: 7 shape\(s\), 4 instance\(s\), e.g. _1_, _2_, _3_ \("):
+                _require_grid(ctx, {"VDD": bad, "VSS": good})
+        ctx.params = {"require_grid_connected": False}
+        _require_grid(ctx, {"VDD": bad, "VSS": good})
+        self.d.pdn.skip_trim = True
+        with self.assertRaisesRegex(RuntimeError, "power grid not connected"):
+            _require_grid(ctx, {"VDD": bad, "VSS": good})
+
     def test_cell_path_and_required_extraction(self):
         from sipath.params import resolve
         p = self.d.pdn
         def required():
             return resolve("extract", {"require_grid_connected": False}, self.pdk, self.d)["require_grid_connected"]
         self.assertFalse(required())
+        self.assertTrue(resolve("extract", {}, self.pdk, self.d)["require_grid_connected"])
         p.skip_trim = True
         self.assertTrue(required())
         p.skip_trim = False

@@ -350,6 +350,18 @@ class LiveRtl(unittest.TestCase):
                          {k: ex[k] for k in ("parasitics", "wns", "tns", "whs")})
         clock = res["timing"]["clocks"][0]
         self.assertGreater(clock["suggested_period_ns"], clock["period_ns"] - ex["wns"])
+        # the same layout without the vias of VDD: extraction refuses it, and only records it when told so (#779)
+
+        def cut_vias(ctx):
+            ctx.metrics["cut"] = int(ctx.session.value(
+                "set n 0\nforeach sw [[[ord::get_db_block] findNet VDD] getSWires] {\n"
+                "  foreach b [$sw getWires] { if {[$b isVia]} { odb::dbSBox_destroy $b; incr n } }\n}\nset n"))
+        cut = f.step("cut_vias", cut_vias, parent=f.steps["fill"].selected).selected
+        self.assertGreater(cut.metrics["cut"], 0)
+        with self.assertRaisesRegex(StepFailed, r"power grid not connected: VDD: \d+ shape\(s\), \d+ instance"):
+            f.step("extract_cut", steps.extract, parent=cut)
+        told = f.step("extract_told", steps.extract, parent=cut, variants=[{"require_grid_connected": False}]).selected
+        self.assertFalse(told.metrics["grid_connected"])
 
     BASE_RTL = """module check_base(input clk, rst_n, data, en, output reg echo, output reg hold, output alarm);
   always @(posedge clk or negedge rst_n)
@@ -641,6 +653,74 @@ endmodule
         with self.assertRaises(StepFailed) as cm:
             designfile.run(d, os.path.join(wd, "run"), RUNNER, flow_steps=[{"step": "synth"}])
         self.assertIn("bb", str(cm.exception))  # the implicit net is named in the error
+
+    LINT = {  # module text, what the refusal says (None: accepted)
+        "undeclared": ("module undeclared(input a, input b, output y);\n  assign y = a & misspelt;\nendmodule\n", "misspelt"),
+        "implicit_port": ("module leaf(input a, output y);\n  assign y = ~a;\nendmodule\n"
+                          "module implicit_port(input a, input b, output y);\n  leaf u(.a(a), .y(misspelt));\n"
+                          "  assign y = misspelt & b;\nendmodule\n", "misspelt"),
+        "two_drivers": ("module two_drivers(input a, input b, output y);\n  assign y = a;\n  assign y = b;\nendmodule\n", "y"),
+        "loop": ("module loop(input a, input b, output y);\n  wire n;\n  assign n = ~(y & a);\n"
+                 "  assign y = ~(n & b);\nendmodule\n", "loop"),
+        "module_loop": ("module inv(input a, output y);\n  assign y = ~a;\nendmodule\n"
+                        "module module_loop(input a, input b, output y);\n  wire n;\n  inv u1(.a(y & a), .y(n));\n"
+                        "  (* keep_hierarchy *) inv u2(.a(n & b), .y(y));\nendmodule\n", "loop"),
+        "ring": ("module inv(input a, output y);\n  assign y = ~a;\nendmodule\nmodule ring(output y);\n  wire n;\n"
+                 "  inv u1(.a(y), .y(n));\n  inv u2(.a(n), .y(y));\nendmodule\n", "loop"),
+        # legal: a ripple through instances, an adder's upper bits fed by its lower ones, an input left open
+        "no_loop": ("module add(input [3:0] a, input [3:0] b, output [3:0] y);\n  assign y = a + b;\nendmodule\n"
+                    "module inv(input a, output y, input open);\n  assign y = ~a;\nendmodule\n"
+                    "module no_loop(input [3:0] a, input b, output [3:0] y, output z);\n  wire [4:0] r;\n  wire h;\n"
+                    "  add u(.a(a), .b({2'b00, h, b}), .y(y));\n  inv v(.a(y[0]), .y(h), .open());\n  assign r[0] = b;\n"
+                    "  genvar i;\n  generate for (i = 0; i < 4; i = i + 1) begin : g\n"
+                    "    inv s(.a(r[i]), .y(r[i+1]), .open(b));\n  end endgenerate\n  assign z = r[4];\nendmodule\n", None),
+        # legal: a product's bit 0 needs only bit 0 of its inputs
+        "product": ("module mul(input [3:0] a, input [3:0] b, output [7:0] y);\n  assign y = a * b;\nendmodule\n"
+                    "module inv(input a, output y);\n  assign y = ~a;\nendmodule\n"
+                    "module product(input [3:0] a, input b, output [7:0] y);\n  wire h;\n"
+                    "  mul u(.a(a), .b({2'b00, h, b}), .y(y));\n  inv v(.a(y[0]), .y(h));\nendmodule\n", None),
+    }
+
+    def test_lint_finds_the_same_faults_with_either_reader(self):
+        """#777: undeclared names, two drivers, loops in one module and through several, each through Yosys's
+        reader and slang; legal RTL that resembles them passes both."""
+        from concurrent.futures import ThreadPoolExecutor
+        from sipath import designfile
+        wd = _workdir("rtl_lint_readers")
+        if not KEEP:
+            self.addCleanup(_rmtree, wd)
+        os.makedirs(wd, exist_ok=True)
+        sdc = os.path.join(wd, "comb.sdc")
+        with open(sdc, "w") as fh:
+            fh.write("set_max_delay 5 -from [all_inputs] -to [all_outputs]\n")
+
+        def lint(case):
+            top, frontend = case
+            rtl = os.path.join(wd, f"{top}.sv")
+            d = designfile.design_from_dict({"name": top, "top": top, "mode": "macro", "pdk": "sky130A", "rtl": [rtl],
+                                             "sdc": sdc, "core_utilization": 0.3}, wd)
+            try:
+                f = designfile.run(d, os.path.join(wd, f"{top}_{frontend}"), RUNNER, flow_steps=[
+                    {"step": "synth", "variants": [{"frontend": frontend, "verilator": "off", "abc_sweep": "off",
+                                                    "equiv": "off", "timing": False}]}])
+            except StepFailed as exc:
+                return str(exc)
+            return f.steps["synth"].selected
+        for top, (text, _) in self.LINT.items():
+            with open(os.path.join(wd, f"{top}.sv"), "w") as fh:
+                fh.write(text)
+        # not product through slang: it reads the design as one module, where Yosys's check sees a loop in it
+        cases = [(top, fe) for top in self.LINT for fe in ("yosys", "slang") if (top, fe) != ("product", "slang")]
+        with ThreadPoolExecutor(4) as pool:
+            for case, got in zip(cases, pool.map(lint, cases)):
+                with self.subTest(case):
+                    want = self.LINT[case[0]][1]
+                    if want is None:
+                        self.assertNotIsInstance(got, str, got)
+                        self.assertEqual(got.metrics["frontend"], case[1])
+                    else:
+                        self.assertIsInstance(got, str, f"{case} was accepted")
+                        self.assertIn(want, got)
 
     def test_latches_and_instantiated_cells(self):
         """#194: inferred latches (either enable polarity, one with a reset) are mapped to the PDK's latches.

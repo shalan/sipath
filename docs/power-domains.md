@@ -123,7 +123,8 @@ All problems in the design file are listed together, before anything runs:
 - a macro or pad with no pin on the supply and ground of its own domain;
 - a macro on a supply nothing builds: no grid, and not in `analog_supplies`;
 - a pattern that matches nothing, or a domain with nothing on its supply;
-- standard cells at another voltage than the PDK's library;
+- standard cells at another voltage than the PDK's library, the core domain's
+  included;
 - regions that overlap each other or a fence, or leave the die.
 
 Later stages stop on what only the netlist or the layout can show:

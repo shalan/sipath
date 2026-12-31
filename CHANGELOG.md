@@ -25,6 +25,17 @@ includes them.
   approves an interface with a reason. Buffers added in layout now stay on the
   supply that keeps the signal alive. Before, the always-on timer of
   `two_rail.yaml` got its clock through buffers on the core's supply.
+- **Checks that let a fault through**, found by planting faults in finished
+  runs. They can stop a design that ran before.
+  [Lint](docs/synthesis.md) refuses names used without a declaration in
+  SystemVerilog read by slang, as it did with Yosys's reader, and
+  combinational loops through several modules.
+  [Extraction](docs/pdn-geometry.md) fails on a supply net that is not
+  connected, unless `extract.require_grid_connected` is false. The
+  [density check](docs/signoff.md) fails on a layout without area and, for a
+  top-level layout, when the deck measured no layer. A core
+  [power domain](docs/power-domains.md) at another voltage than the PDK's
+  library is refused, also without a region.
 - **[SiPath Power](plugins/power/README.md)** — The optional `sipath-power`
   plugin estimates average and per-cycle power on extracted SKY130A layouts
   from a gate-level simulation. It maps activity through buffers and inverters

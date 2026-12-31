@@ -89,6 +89,7 @@ design again in a new one.
 | Exit 0, no GDS | Look for `--explore`, a flow ending before signoff or a platform without decks. Check the selected ancestry in `graph.json` and the [PDK limits](limits.md). |
 | Exit 1 and one line such as `OpenROAD not available` or `missing input files` | The run did not start. Fix what the line names, then repeat `doctor` and the plan. |
 | Exit 1 after steps ran | A step or required check failed. Start with the failing attempt’s error or the exact rule, net or corner in its report. |
+| `power grid not connected` at `extract` | A supply is in several pieces. LVS can match all the same: on SKY130 the substrate joins the pieces of a ground net. Look for `PDN-0110` in the `physical` step's `openroad.log`, often where a strap ends at a macro's halo, and move the macro by a row or change its `halo` or the strap `offset`. See [Power-grid geometry](pdn-geometry.md). |
 | Exit 2 with usage text | Check the name of the design and the command’s arguments with `python3 -m sipath run --help`. A previous run in the directory can also trigger this guard. |
 | Exit 3 | Check execution first for cancellation or an exhausted budget. Otherwise inspect the inconclusive check, such as a timeout or unreadable signoff evidence. |
 | A GDS exists but verification is incomplete | Look for omitted or stale checks and any later design change. Rerun the required checks on the selected design before relying on the layout. |

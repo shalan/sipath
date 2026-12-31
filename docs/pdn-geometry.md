@@ -31,8 +31,13 @@ the final DEF for actual metal and vias. Obstructions here last only during PDN
 generation. `skip_trim` and `allow_out_of_die` are opt-in. Every grid layer
 must reach the cell supply layer. With `enable_rails: false`, provide alternate
 metal there and explicit connections. A met4–met5 pair alone cannot feed met1
-cells. Extraction requires a connected grid whenever rails are disabled,
-obstructions are present or `skip_trim` is true, even with a false step override.
+cells.
+
+Extraction fails when a supply net is not connected, and its message names the
+net. `extract.require_grid_connected: false` only records the result
+(`grid_connected`, `outputs.power_grid`), for example to study an unfinished
+grid. It has no effect when rails are disabled, obstructions are present,
+`skip_trim` is true or a power domain has a region: these always need the check.
 
 SiPath adds a connection between the two ring layers if the grid does
 not already specify that pair. Inspect `pdn_grid.connects` for the full list

@@ -220,7 +220,8 @@ again for their sections.
   tab to the macro tabs on met3–met5 with a 2 µm rule, frozen as special nets
   and strapped to the pad.
 - `extract` runs `check_power_grid` (against the pad terminals when they
-  exist) and `analyze_power_grid` for every supply.
+  exist) and `analyze_power_grid` for every supply, and fails on a supply that
+  is not connected ([Power-grid geometry](pdn-geometry.md)).
 
 ## Frozen cells (`dont_touch`)
 - `dont_touch` lists `instances`, `nets_driven_by` (the nets those

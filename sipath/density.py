@@ -32,6 +32,13 @@ def density_layers(text: str, limits: dict | None = None) -> tuple[float | None,
     return total, out
 
 
+def no_area(text: str) -> tuple[str, str] | None:
+    """(layer, value) of the first layer whose density the deck could not measure: a share of a die with no
+    area is NaN or an infinity in its log."""
+    m = re.search(r"(\w+?)(?:_ca_density is|[ \t]+Density % =)[ \t]*(-?(?:NaN|Inf(?:inity)?))\b", text, re.I)
+    return (m.group(1), m.group(2)) if m else None
+
+
 def density_headroom(v: dict, total: float | None = None) -> tuple[bool, str] | None:
     """(inside its limits, how far from the nearer one) for a layer of density_layers; None without a limit."""
     known = bool(total) and "area_um2" in v  # then not from the rounded density: on a large die that hides some um2
