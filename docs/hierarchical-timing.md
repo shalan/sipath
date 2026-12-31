@@ -155,9 +155,22 @@ produce a passing release profile.
 5. For a nominal comparison, extract the wrapper DEF again unchanged.
    Then extend its routed wires to the pad contacts in a copy, extract
    the connected geometry in one pass and time it at TT. Separate the
-   wrapper reimport difference from the extra capacitance. This comparison
+   wrapper reimport difference from the extra capacitance. Time the
+   wrapper extracted again with the same frame SPEF too (`reimport_nom`).
+   Its difference from the joined timing leaves out the reimport. This comparison
    checks the projected active routes. A full-chip flat extraction is
    still required to quantify coupling to the rest of the frame.
+
+Read the differences against the size of the effect. On the sealed GCD8 at TT,
+the RC of the frame routes moves the slacks by at most 0.4 ps at the input
+ports and 4.6 ps at the outputs. The reimport moves every port by 0.75 ps.
+Without it, the two methods agree within 0.7 ps at 12 of the 14 ports. GPIO 8
+differs by 3.7 ps and GPIO 12 by 7.4 ps. In the joined DEF, OpenRCX reports
+2.9 fF more between the route of GPIO 8 and `net7`, which feeds GPIO 12. The
+wires of both nets there are the same in the two DEFs, and `net7` is 57 um from
+the added wire. The extra capacitance is gone when the same jog is drawn at the
+default width, or mirrored. Treat it as extractor noise. This comparison
+therefore cannot confirm the frame contribution port by port.
 
 ### Corners and constraints
 
@@ -193,4 +206,4 @@ fails visibly. Omit `--reuse-frame` to extract again.
 | `rcx/extraction.json` | Input hashes, RC values, reuse flag and per-net nominal differences |
 | `rcx/frame_*.spef` | Frame parasitics for hierarchical annotation |
 | `<corner>/timing.json` and `sta.log` | Models, file hashes, black boxes, annotation counts and per-port slack |
-| `summary.json` | Per-corner status, diagnostic slacks and hierarchical minus joined slack in ps |
+| `summary.json` | Per-corner status, diagnostic slacks, and hierarchical and reimported minus joined slack in ps |

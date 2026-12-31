@@ -116,7 +116,10 @@ def paths(log, hold_only):
     return results
 
 
-def analyze(data, root, sta, corner, extraction, *, joined=False):
+def analyze(data, root, sta, corner, extraction, control=None):
+    """Time one corner. ``control`` replaces the wrapper SPEF of the nominal corner: "reimport" by the wrapper extracted
+    again from its DEF, "joined" by the extraction that continues its wires to the pads."""
+    joined = control == "joined"
     files = data["files"]
     proc, rc = corner.split("_")
     hold_only = proc == "ff"
@@ -124,14 +127,16 @@ def analyze(data, root, sta, corner, extraction, *, joined=False):
     wrapper = Path(views["spef"]["path"])
     frame = root / "rcx" / f"frame_{rc}.spef"
     require(sha(frame) == extraction["corners"][rc]["spef_sha256"], f"{rc}: stale frame SPEF")
-    work = root / ("joined_nom" if joined else corner)
+    work = root / (f"{control}_nom" if control else corner)
     work.mkdir()
     active = drivers(wrapper)
-    if joined:
+    if control:
         require(corner == "tt_nom", "nominal comparison only")
-        combined = root / "rcx" / "joined.spef"
-        require(sha(combined) == extraction["comparison_sha256"]["joined.spef"], "stale joined SPEF")
-        rcx.split_joined(combined, work)
+        name = "joined.spef" if joined else "baseline.spef"
+        wrapper = root / "rcx" / name
+        require(sha(wrapper) == extraction["comparison_sha256"][name], f"stale {name}")
+    if joined:
+        rcx.split_joined(wrapper, work)
         frame, wrapper = work / "top.spef", work / "child.spef"
     model = Path(files["model:sky130_fd_io/sky130_ef_io"]["path"])
     io = model.parents[1] / "lib" / f"{BASE}_{IO[proc]}.lib"
@@ -198,13 +203,13 @@ def run(manifest, root, sta, reuse=None, ff_hold_proxy=False):
         routes = read(boundary / "clusters.json")["intact"]["routes"]
         extraction = rcx.extract(data, graph, routes, root / "rcx", reuse)
         summary["extraction_sha256"] = sha(root / "rcx" / "extraction.json")
-        for name in (*CORNERS, "joined_nom"):
+        for name in (*CORNERS, "reimport_nom", "joined_nom"):
             if name.startswith("ff_") and not ff_hold_proxy:
                 summary["corners"][name] = {"status": "uncharacterized"}
                 continue
             try:
-                joined = name == "joined_nom"
-                row = analyze(data, root, binary, "tt_nom" if joined else name, extraction, joined=joined)
+                control = name[:-4] if name in ("reimport_nom", "joined_nom") else None
+                row = analyze(data, root, binary, "tt_nom" if control else name, extraction, control)
                 write(root / name / "timing.json", row)
                 summary["corners"][name] = {k: row[k] for k in ("io_model", "status", "slack_ns", "violations")}
                 summary["corners"][name]["report_sha256"] = sha(root / name / "timing.json")
@@ -215,11 +220,12 @@ def run(manifest, root, sta, reuse=None, ff_hold_proxy=False):
                 summary["errors"].append(f"{name}: {exc}")
             write(root / "summary.json", summary)
         corners = summary["corners"]
-        if all("slack_ns" in corners.get(k, {}) for k in ("tt_nom", "joined_nom")):
-            other = corners["joined_nom"]["slack_ns"]
-            summary["hier_minus_joined_ps"] = {
-                port: {key: round((v - other[port][key]) * 1000, 5) for key, v in slack.items()}
-                for port, slack in corners["tt_nom"]["slack_ns"].items()}
+        for label, name in (("hier", "tt_nom"), ("reimport", "reimport_nom")):
+            if all("slack_ns" in corners.get(k, {}) for k in (name, "joined_nom")):
+                other = corners["joined_nom"]["slack_ns"]
+                summary[f"{label}_minus_joined_ps"] = {
+                    port: {key: round((v - other[port][key]) * 1000, 5) for key, v in slack.items()}
+                    for port, slack in corners[name]["slack_ns"].items()}
         require(checked(manifest) == data, "changed assembly during timing")
         require(sha(binary) == summary["sta"]["sha256"], "changed STA executable")
         require(sha(root / "rcx" / "extraction.json") == summary["extraction_sha256"], "changed extraction")
