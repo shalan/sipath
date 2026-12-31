@@ -2,6 +2,8 @@
 under a minute)."""
 from __future__ import annotations
 
+import contextlib
+
 from .common import *  # noqa: F401,F403  (helpers, fixtures and the modules the tests use)
 from .common import _big_def, _check_limits, _check_outputs, _lib, _pins, _read_json, _rmtree, _workdir, _write_json  # noqa: F401
 
@@ -3823,8 +3825,11 @@ class Plugins(unittest.TestCase):
             steps.check_params("cell_census", [{"prefix": 3}])
         self.assertIn("fewest_cells", scores.SCORES)
         self.assertIn("cell_budget", params.DECLARED["signoff"]["checks"].choices)  # signoff accepts it
-        self.assertIn("cell_census", next(t for t in tools() if t["name"] == "run_step")["inputSchema"]
+        self.assertIn("cell_census", next(t for t in tools() if t["name"] == "describe_step")["inputSchema"]
                       ["properties"]["step"]["enum"])
+        step = next(t for t in tools() if t["name"] == "run_step")["inputSchema"]["properties"]["step"]
+        self.assertIn("cell_census", step["description"])
+        self.assertNotIn("enum", step)  # a design file may name a step itself (#781)
         self.assertIn("prefix", Server().call("describe_step", {"step": "cell_census"})["cell_census"]["properties"])
         self.assertEqual(registry.loaded()["plugins"], ["sipath.examples.plugin_example"])
         with self.assertRaises(registry.RegistryError):  # no silent override
@@ -8207,6 +8212,65 @@ class BoundedSearch(unittest.TestCase):
             self.assertEqual(g["decisions"][-1]["winner"], "route@place.0.0")
             self.assertEqual(g["steps"]["place"]["kept"], ["place.3", "place.2", "place.0"])
 
+    def test_resuming_again_after_an_edit_keeps_the_baseline_and_the_decision(self):
+        """#780: a graph that holds stale attempts lists two baselines, and only one of them ran on these inputs."""
+        import copy
+        from sipath import designfile
+        with tempfile.TemporaryDirectory() as td:
+            sdc = os.path.join(td, "x.sdc")
+            design = Design("fake", "fake", os.path.join(td, "x.v"), sdc, "macro", floorplan_def=os.path.join(td, "x.def"))
+            for p in (design.netlist, design.floorplan_def):
+                open(p, "w").close()
+
+            def clock(period):
+                with open(sdc, "w") as out:
+                    out.write(f"create_clock -period {period} [get_ports clk]\n")
+
+            def run(resume=True):
+                f = Flow(copy.deepcopy(design), sky130hd("/p"), os.path.join(td, "run"), demo.fake_factory(),
+                         validate_inputs=False, resume=resume)
+                try:
+                    before = {a.id for a in f.attempts}
+                    items = self.items(keep=2, decide_at="route", decide_score="setup_wns")
+                    designfile.run_items(f, items)
+                    place, d = f.steps["place"], f.decisions[-1]
+                    self.assertEqual({a.status for a in place.attempts}, {"selected", "kept", "rejected"})
+                    return ({"kept": place.kept, "decision": d, "head": f.head.id, "wns": f.head.metrics["wns"]},
+                            {a.id for a in f.attempts} - before)
+                finally:
+                    f.close()
+            clock(10)
+            first, _ = run(resume=False)
+            self.assertEqual((first["kept"], first["decision"]["winner"]),
+                             (["place.3", "place.2", "place.0"], "route@place.0.0"))
+            for period in (9, 8):  # a second edit leaves two stale baselines
+                clock(period)
+                edited, new = run()
+                base = {9: 4, 8: 8}[period]
+                self.assertIn(f"place.{base}", new)
+                self.assertEqual(edited["kept"], [f"place.{base + 3}", f"place.{base + 2}", f"place.{base}"])
+                self.assertEqual(edited["decision"]["winner"], f"route@place.{base}.0")
+                for _ in range(3):
+                    self.assertEqual(run(), (edited, set()))  # nothing ran, and nothing was decided again
+
+    def test_the_baseline_is_found_again_when_its_parameters_hold_a_tuple(self):
+        """graph.json gives a tuple back as a list: the resumed search has to know its baseline all the same."""
+        from sipath import designfile
+        with tempfile.TemporaryDirectory() as td:
+            got = []
+            for resume in (False, True):
+                f = Flow(Design("fake", "fake", "x.v", "x.sdc", "macro", floorplan_def="x.def"), sky130hd("/p"), td,
+                         demo.fake_factory(), validate_inputs=False, resume=resume)
+                try:
+                    items = self.items(keep=2, decide_at="route")
+                    items[0][3]["variants"] = [{"d": 0, "box": (1, 2)}, {"d": 1}, {"d": 2}, {"d": 3}]
+                    designfile.run_items(f, items)
+                    got.append((f.steps["place"].kept, f.decisions[-1]["winner"], len(f.attempts)))
+                finally:
+                    f.close()
+            self.assertEqual(got[0][:2], (["place.3", "place.2", "place.0"], "route@place.0.0"))
+            self.assertEqual(got[1], got[0])
+
     signoff_sleep = 0.0
 
     def verified_items(self, failing=(0,), raise_on_fail=True, **opts):
@@ -10406,7 +10470,8 @@ class McpSafety(unittest.TestCase):
                 unittest.mock.patch.object(mcp_server.tcl, "load_checkpoint", return_value="load"), \
                 unittest.mock.patch.object(viz, "draw") as draw, unittest.mock.patch.object(viz, "render") as render:
             for name in ("one", "two"):
-                a = types.SimpleNamespace(id="place.0", checkpoint=os.path.join(td, name + ".odb"))
+                a = types.SimpleNamespace(id="place.0", checkpoint=os.path.join(td, name + ".odb"), status="selected",
+                                          dir=os.path.join(td, name))
                 flow = types.SimpleNamespace(workdir=td, runner=object(), pdk=None, design=None, attempts=[a])
                 s.runs[name] = {"flow": flow}
             for name in ("one", "two", "one"):
@@ -10417,6 +10482,98 @@ class McpSafety(unittest.TestCase):
                 self.assertIs(session.call_args.args[1], runner)
                 self.assertIs(draw.call_args.args[2], runner)
                 self.assertIs(render.call_args.args[2], runner)
+
+    def test_a_query_that_changes_a_finished_attempt_is_an_error_where_nothing_isolates_it(self):
+        """#781: the native runtime has no read-only mounts, so the files are compared."""
+        from sipath import mcp_server
+        with tempfile.TemporaryDirectory() as td:
+            done, busy = os.path.join(td, "place", "0"), os.path.join(td, "cts", "0")
+            for d in (done, busy):
+                os.makedirs(d)
+                for n in ("a.odb", "a.def"):
+                    with open(os.path.join(d, n), "w") as f:
+                        f.write("before")
+            odb = os.path.join(done, "a.odb")
+            flow = types.SimpleNamespace(workdir=td, pdk=None, design=None, runner=types.SimpleNamespace(isolates=False),
+                                         attempts=[types.SimpleNamespace(id="place.0", checkpoint=odb, status="selected",
+                                                                         dir=done),
+                                                   types.SimpleNamespace(id="cts.0", checkpoint=None, status="running",
+                                                                         dir=busy)])
+            s, seen = mcp_server.Server(), []
+            s.runs["r"] = {"flow": flow}
+
+            def write(path, text="after"):
+                with open(path, "w") as f:
+                    f.write(text)
+
+            class Session:
+                def __init__(self, workdir, runner, timeout, read_only=False):
+                    seen.append(read_only)
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *exc):
+                    return False
+
+                def run(self, script):
+                    if callable(script):
+                        script()
+                    return types.SimpleNamespace(value="1", output="")
+
+            def refuse():
+                write(odb, "changed, then an error")
+                raise mcp_server.TclError("x", "boom", "", "")
+
+            with unittest.mock.patch.object(mcp_server, "OpenRoadSession", Session), \
+                    unittest.mock.patch.object(mcp_server.tcl, "load_checkpoint", return_value="load"):
+                self.assertEqual(s.query_checkpoint("r", "place.0", "expr 1")["result"], "1")
+                # another attempt that is still running writes its own files meanwhile
+                s.query_checkpoint("r", "place.0", lambda: write(os.path.join(busy, "a.def")))
+                for change in (lambda: write(odb), lambda: os.remove(os.path.join(done, "a.def")), refuse):
+                    with self.assertRaisesRegex(mcp_server.ToolError, "changed files of the run: .*place/0/a.*resume: true"):
+                        s.query_checkpoint("r", "place.0", change)
+                flow.runner.isolates = True  # nothing to compare: the mounts are read-only
+                s.query_checkpoint("r", "place.0", lambda: write(odb, "x"))
+            self.assertTrue(all(seen))
+
+    def test_a_read_only_session_mounts_only_its_own_directory_writable(self):
+        from sipath.tools.openroad.session import DockerRunner, NativeRunner, OpenRoadSession
+        with tempfile.TemporaryDirectory() as td:
+            run, pdk = os.path.join(td, "run"), os.path.join(td, "pdk")
+            q = os.path.join(run, "_queries", "1")
+            for d in (q, pdk):
+                os.makedirs(d)
+            r = DockerRunner("img", mounts=[run, pdk, os.path.join(td, "gone")], platform="linux/amd64")
+
+            def mounts(**options):
+                c = r.command(q, "n", **options)
+                return {c[i + 1] for i, x in enumerate(c) if x == "-v"}
+            self.assertEqual(mounts(), {f"{m}:{m}" for m in (run, pdk, q)})
+            self.assertEqual(mounts(read_only=True), {f"{run}:{run}:ro", f"{pdk}:{pdk}:ro", f"{q}:{q}"})
+            self.assertTrue(r.isolates)
+            asked = []
+            stand_in = types.SimpleNamespace(command=lambda w, name, **options: asked.append(options) or ["true"],
+                                             kill=lambda name: None)
+            for options in ({}, {"read_only": True}):
+                OpenRoadSession(q, stand_in, **options).close()
+            self.assertEqual(asked, [{}, {"read_only": True}])
+            n = NativeRunner("openroad")
+            self.assertEqual(n.command(q, "n", read_only=True), n.command(q, "n"))
+            self.assertFalse(n.isolates)
+
+    def test_a_query_loses_every_command_named_like_a_writer(self):
+        import re
+        from sipath import mcp_server
+        writer = re.compile(mcp_server.QUERY_WRITERS)
+        for c in ("write_db", "write_db_cmd", "write_verilog_cmd", "dbBlock_writeDb", "dbDatabase_write", "write_def",
+                  "save_image", "save_image_cmd", "web_save_report", "dump_heatmap", "blif_dump", "tee",
+                  "teeFileBegin", "redirect_file_begin", "redirect_file_append_begin", "redirectFileBegin", "log_begin",
+                  "open_metrics", "bench_verilog", "gen_rcx_model", "create_wl_report_file"):
+            self.assertRegex(c, writer)
+        for c in ("report_checks", "report_design_area_metrics", "redirect_string_begin", "with_output_to_variable",
+                  "getInsts", "get_cells", "puts", "report_wire_length", "estimate_parasitics", "log_end", "read_db"):
+            self.assertNotRegex(c, writer)
 
     def test_query_checkpoint_is_not_advertised_as_read_only(self):
         from sipath import mcp_server
@@ -13694,6 +13851,196 @@ class PlatformCopy(unittest.TestCase):
             def platform_root(self):
                 return "/native/platforms"
         self.assertTrue(load_pdk("ihp-sg13g2-orfs", Native()).liberty.startswith("/native/platforms/"))
+
+
+class McpDesignFlow(unittest.TestCase):
+    """#781: a run opened over MCP uses the flow: settings of its design file, on stand-in steps."""
+
+    FLOW = """name: fake
+top: fake
+mode: macro
+pdk: sky130A
+netlist: x.v
+sdc: x.sdc
+die: [0, 0, 100, 100]
+flow:
+- step: floorplan
+- {step: physical, variants: [{threads: 3}]}
+- {step: place, variants: [{density: 0.5}, {density: 0.75, timing_driven: false}], score: setup_wns, parallel: 2,
+   adapt: {rounds: 1, max_blockages: 3}}
+- {step: cts_tight, fn: cts, variants: [{distance_between_buffers: 50.0}]}
+- {step: route_repair, variants: [{drv_passes: 2}]}
+"""
+
+    @contextlib.contextmanager
+    def design_file(self, text=None):
+        """A design file whose steps are stand-ins that measure their own parameters, runnable by both front ends."""
+        from unittest import mock
+        from sipath import designfile, mcp_server, registry, steps
+
+        def step(name, needs):
+            def fn(ctx):
+                ctx.session.responses["::flow_metrics"] = demo.fake_metrics(ctx.params)
+                ctx.metrics.update(wns=float(ctx.params.get("density") or 0), drv_slew=0,
+                                   heatmap_placement_hot_share=0.5, grt_overflow=0)
+                if name == "route_repair" and ctx.parent.step != "route_repair":
+                    ctx.metrics.update(drv_slew=4)  # the first pass leaves violations, so another one follows
+                    ctx.outputs["post_route_repair"] = {"rounds": [{"resized_or_added": 1}]}
+            fn.requires, fn.provides, fn.declared_as = needs, {name}, name
+            return fn
+
+        def propose(flow, selected, options):
+            denser = round((selected.params.get("density") or 0.5) + 0.05, 2)
+            return [({"density": denser, "timing_driven": False}, f"at most {options.get('max_blockages')}")]
+        propose.options = {"max_blockages": 9}
+        names = ["floorplan", "physical", "place", "cts", "route_repair"]
+        fakes = {n: step(n, set(names[:i][-1:])) for i, n in enumerate(names)}
+        runner = types.SimpleNamespace(kind="fake", version=lambda: "0", isolates=True)
+
+        def build(d, workdir, runner, config=None, resume=False, explore=False):
+            return Flow(d, sky130hd("/p"), workdir, demo.fake_factory(), validate_inputs=False, resume=resume,
+                        config=config, runner=None)
+        with tempfile.TemporaryDirectory() as td, mock.patch.dict(steps.STEPS, fakes), \
+                mock.patch.dict(registry.ADAPTERS, place=propose), mock.patch.object(designfile, "build", build), \
+                mock.patch.object(mcp_server, "find_openroad", return_value=runner):
+            for n, body in (("x.v", ""), ("x.sdc", ""), ("fake.yaml", text or self.FLOW)):
+                with open(os.path.join(td, n), "w") as f:
+                    f.write(body)
+            self.notes = []
+            s = mcp_server.Server(emit=self.notes.append)
+            try:
+                yield s, os.path.join(td, "fake.yaml"), td, runner
+            finally:
+                for r in s.runs.values():
+                    r["flow"].close()
+
+    @staticmethod
+    def walk(s, run, **given):
+        """The steps the server listed, each from the one before with nothing but its name (and ``given``)."""
+        parent, replies = None, {}
+        for item in run["flow"]:
+            n = item["step"]
+            replies[n] = s.run_step(run["run_id"], n, parent=parent, **given.get(n, {}))
+            parent = replies[n]["selected"]
+        return replies
+
+    @staticmethod
+    def attempts(flow):
+        return [(a.id, a.params, a.parent.id if a.parent else None, a.status, a.score, a.adapt_reason) for a in flow.attempts]
+
+    def test_a_design_file_runs_the_same_from_the_command_line_and_over_mcp(self):
+        """#781: open_run dropped the file's flow: every step ran with its defaults."""
+        from sipath import designfile
+        with self.design_file() as (s, path, td, runner):
+            cli = designfile.run(path, os.path.join(td, "cli"), runner)
+            self.addCleanup(cli.close)
+            run = s.open_run(path, workdir=os.path.join(td, "mcp"))
+            self.assertEqual([x["step"] for x in run["flow"]], ["floorplan", "physical", "place", "cts_tight", "route_repair"])
+            self.assertEqual(run["flow"][2], {"step": "place", "score": "setup_wns", "parallel": 2,
+                                              "variants": [{"density": 0.5}, {"density": 0.75, "timing_driven": False}],
+                                              "adapt": {"rounds": 1, "max_blockages": 3}})
+            self.assertEqual((run["flow"][3]["fn"], "not_applied" in run), ("cts", False))
+            s._req.id, s._req.progress_token = 1, "t"
+            replies = self.walk(s, run)
+            sent = [n["params"] for n in self.notes if n["method"] == "notifications/progress"]
+            self.assertTrue(sent and all(p["progress"] <= p["total"] for p in sent), sent)  # also in a further pass
+            mcp = s.runs[run["run_id"]]["flow"]
+            self.assertEqual(self.attempts(mcp), self.attempts(cli))
+            self.assertEqual({k: (v.score_name, v.variants, v.selected.id) for k, v in mcp.steps.items()},
+                             {k: (v.score_name, v.variants, v.selected.id) for k, v in cli.steps.items()})
+            self.assertEqual(mcp.head.id, cli.head.id)
+            # the file's settings are really in there, not the same defaults twice
+            self.assertEqual([a.params for a in mcp.attempts if a.step == "place"],
+                             [{"density": 0.5}, {"density": 0.75, "timing_driven": False}, {"density": 0.8, "timing_driven": False}])
+            self.assertEqual(replies["place"]["attempts"][-1]["adapt_reason"], "at most 3")
+            self.assertEqual((replies["route_repair"]["selected"], replies["route_repair"]["passes"]),
+                             ("route_repair_2.0", ["route_repair", "route_repair_2"]))
+            self.assertEqual([a["id"] for a in replies["route_repair"]["attempts"]], ["route_repair.0", "route_repair_2.0"])
+
+    def test_what_the_caller_gives_replaces_that_setting_alone(self):
+        with self.design_file() as (s, path, td, _):
+            def place(n, **given):
+                run = s.open_run(path, workdir=os.path.join(td, n))
+                self.walk(s, {**run, "flow": run["flow"][:3]}, place=given)
+                step = s.runs[run["run_id"]]["flow"].steps["place"]
+                return step.score_name, [a.params for a in step.attempts][:-1]  # the last is the adaptive round's
+            both = [{"density": 0.5}, {"density": 0.75, "timing_driven": False}]
+            self.assertEqual(place("a", score="auto"), ("auto", both))
+            self.assertEqual(place("b", variants=[{"density": 0.6}]), ("setup_wns", [{"density": 0.6}]))
+            self.assertEqual(place("c", variants=[{}]), ("setup_wns", [{}]))  # the step's defaults
+
+    def test_a_step_the_file_names_itself_is_found_and_its_function_warns(self):
+        from sipath.mcp_server import ToolError
+        with self.design_file() as (s, path, td, _):
+            run = s.open_run(path, workdir=os.path.join(td, "r"))
+            self.walk(s, {**run, "flow": run["flow"][:3]})
+            reply = s.run_step(run["run_id"], "cts", parent=s.runs[run["run_id"]]["flow"].head.id)
+            self.assertIn("runs cts as cts_tight", reply["warnings"][0])
+            self.assertEqual(reply["attempts"][0]["params"], {})
+            with self.assertRaisesRegex(ToolError, "unknown step 'nope'; known: .*'cts_tight'"):
+                s.run_step(run["run_id"], "nope")
+
+    def test_a_resume_keeps_the_rounds_an_agent_asked_for(self):
+        """Beyond the file's own round, and where the file has none."""
+        scored, plain = self.FLOW.replace("score: setup_wns, ", ""), self.FLOW.replace(
+            "\n   adapt: {rounds: 1, max_blockages: 3}}", "}")
+        for text, own, score, most in ((scored, 1, "hotspots_then_wns", 3), (plain, 0, "setup_wns", 9)):
+            with self.subTest(own=own), self.design_file(text) as (s, path, td, _):
+                run = s.open_run(path, workdir=os.path.join(td, "r"))
+                rid, first = run["run_id"], {**run, "flow": run["flow"][:3]}
+                self.walk(s, first)
+                place = s.runs[rid]["flow"].steps["place"]
+                self.assertEqual((place.score_name, len(place.rounds)), (score, own))
+                s.adapt_step(rid, "place", rounds=1, **({} if own else {"options": {"max_blockages": 9}}))
+                flow = s.runs[rid]["flow"]
+                self.assertEqual([len(r.get("attempts", [])) for r in flow.steps["place"].rounds], [1] * (own + 1))
+                self.assertEqual(flow.attempts[-1].adapt_reason, f"at most {most}")  # the file's options, or the call's
+                before, rounds = self.attempts(flow), flow.steps["place"].rounds
+                s.close_run(rid)
+                again = s.open_run(path, workdir=os.path.join(td, "r"), resume=True)
+                replies = self.walk(s, {**again, "flow": again["flow"][:3]})
+                flow = s.runs[again["run_id"]]["flow"]
+                self.assertTrue(replies["place"]["recorded"])
+                self.assertEqual((self.attempts(flow), flow.steps["place"].rounds), (before, rounds))
+
+    def test_a_fork_keeps_the_files_settings(self):
+        with self.design_file() as (s, path, td, _):
+            run = s.open_run(path, workdir=os.path.join(td, "r"))
+            self.walk(s, {**run, "flow": run["flow"][:3]})
+            rid = run["run_id"]
+            fork = s.fork_run(rid, "place.0", workdir=os.path.join(td, "fork"))
+            reply = s.run_step(fork["run_id"], "cts_tight", parent="place.0")
+            self.assertEqual(reply["attempts"][0]["params"], {"distance_between_buffers": 50.0})
+
+    def test_open_run_names_the_search_it_leaves_to_the_caller_and_refuses_a_wrong_flow(self):
+        from sipath.mcp_server import ToolError
+        search = self.FLOW.replace("adapt: {rounds: 1, max_blockages: 3}}",
+                                   "keep: 2, decide_at: route_repair, decide_score: setup_wns}")
+        with self.design_file(search) as (s, path, td, _):
+            run = s.open_run(path, workdir=os.path.join(td, "r"))
+            left, = run["not_applied"]
+            self.assertEqual((left["step"], left["settings"]),
+                             ("place", {"keep": 2, "decide_at": "route_repair", "decide_score": "setup_wns"}))
+            self.assertNotIn("keep", run["flow"][2])
+            self.assertEqual(run["flow"][2]["score"], "setup_wns")
+        for wrong, said in (("{density: 0.5}", "{densty: 0.5}"), ("fn: cts", "fn: ctss")):
+            with self.design_file(self.FLOW.replace(wrong, said)) as (s, path, td, _):
+                with self.assertRaisesRegex(ToolError, "unknown parameter.*densty|unknown step 'cts_tight'"):
+                    s.open_run(path, workdir=os.path.join(td, "r"))
+                self.assertFalse(os.path.exists(os.path.join(td, "r")))  # refused before a workdir is made
+                self.assertEqual(s.runs, {})
+
+    def test_an_exploring_run_takes_the_first_cut_of_the_file(self):
+        text = self.FLOW.replace("- {step: route_repair",
+                                 "- {step: route_digital, variants: [{antenna_repair: true}]}\n- {step: route_repair")
+        with self.design_file(text) as (s, path, td, _):
+            run = s.open_run(path, workdir=os.path.join(td, "r"), explore=True)
+            names = [x["step"] for x in run["flow"]]
+            self.assertNotIn("route_repair", names)
+            route = next(x for x in run["flow"] if x["step"] == "route_digital")
+            self.assertEqual(route["variants"], [{"antenna_repair": True, "detailed": False}])
+            items = s.runs[run["run_id"]]["items"]
+            self.assertEqual(items["route_repair"][2]["variants"], [{"drv_passes": 2}])  # still the file's, if asked for
 
 
 class McpJobs(unittest.TestCase):

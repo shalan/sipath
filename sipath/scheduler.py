@@ -500,7 +500,7 @@ class Attempt:
 @dataclass
 class StepRun:
     name: str
-    attempts: list[Attempt]
+    attempts: list[Attempt]  # those its selection was made over: never a stale one
     score_name: str
     selected: Attempt | None
     parent: str | None = None  # parent attempt id
@@ -786,7 +786,8 @@ class Flow:
             self.stale.append({"step": a.step, "reason": a.stale_reason})
         self.head = self._loaded_head = self._valid_tip(by_id.get(g.get("head")) if g.get("head") else None)
         for name, s in (g.get("steps") or {}).items():
-            atts = [a for a in self.attempts if a.step == name]
+            # as in the session that ran it: a stale attempt is a record (in self.attempts), not one of the step's
+            atts = [a for a in self.attempts if a.step == name and a.status != "stale"]
             sel = by_id.get(s.get("selected")) if s.get("selected") else None
             if sel is not None and sel.status != "selected":
                 sel = None  # its checkpoint is gone: the step runs again

@@ -86,6 +86,15 @@ it.
 `cancel_job`, `list_jobs`, `list_attempts`, `get_outputs`, `describe_step`,
 `query_checkpoint`, `query_heatmap`, `adapt_step`, `draw_checkpoint` and `render_checkpoint` (plus
 `list_designs`, `list_scores`). The [tuning tools](#running-a-tuning-campaign) are described below.
+- `run_step` uses what the design file's `flow:` sets for that step:
+  `variants`, `score`, `parallel`, `adapt`, and a step name with its `fn`.
+  An argument you pass replaces that setting alone. `variants: [{}]` runs the
+  step with its defaults. `open_run` lists the steps with their settings
+  under `flow`. The further driver-repair passes of `route_repair` run as they
+  do from the command line; continue from the attempt named in `selected`.
+- A bounded search (`keep` to `verify_at`) spans several steps, so `run_step`
+  cannot apply it. `open_run` reports it under `not_applied`. Branch with
+  `fork_run` and compare, or run the file with `sipath run`.
 - `run_step` / `run_eco` are jobs: in the foreground they send
   `notifications/progress` as attempts start and end (with a
   `progressToken`); with `background: true` they return a job id at once.
@@ -102,11 +111,15 @@ it.
 - Resources: each run's `graph.json` and every attempt's DEF, SPEF (per
   corner), reports, debug checkpoint and pictures, as
   `flow://<run>/<attempt>/<name>`.
-- `query_checkpoint` runs Tcl in a fresh process with `write_*`, `exec`,
-  `file`, `source`, `socket`, `interp` removed and `open` limited to the
-  session's own result files (no pipes): a guard against accidents, not a
-  sandbox. The checkpoint is never changed, but the Tcl is arbitrary code, so
-  the tool is not marked read-only.
+- `query_checkpoint` runs Tcl in a fresh process. In a container, every host
+  directory except the query's own is mounted read-only, so a query cannot
+  change a file of the run. The native runtime has no such mounts: there the
+  files of finished attempts are compared, and a query that changed one ends
+  in an error that names it. On both, commands that write files or reach the
+  host are removed first, against accidents: `write_*` and `save_*` in every
+  namespace, redirection to a file, `exec`, `file`, `source`, `socket` and
+  `interp`. `open` works only for the session's own result files. The Tcl is
+  still arbitrary code, so the tool is not marked read-only.
 - `query_heatmap {"run_id": R, "attempt": "route_digital.0", "map": "routing", "box": [x0, y0, x1, y1]}`:
   a heatmap the attempt collected (placement, rudy, routing, pin, power,
   irdrop; see [heatmaps](flow.md#heatmaps)): unit, peak, p95, hot share and

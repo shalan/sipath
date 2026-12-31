@@ -25,7 +25,7 @@ from . import steps as steps_mod
 from .design import Datapath, Design, Group, Macro, Pad, PdnSpec, Strap, check_data_directory
 from .padplan import PadRules
 from .pdk import load as load_pdk, read_file
-from .scheduler import BudgetExceeded, StepCancelled, StepFailed, chain_problems
+from .scheduler import BudgetExceeded, StepCancelled, StepFailed, _same, chain_problems
 
 log = logging.getLogger("sipath")
 
@@ -606,8 +606,9 @@ def drv_passes(flow, name, fn, r, attempted_steps=None):
     return r
 
 
-def _flow_step(flow, name, ref, fn, item, parent, score):
-    """A declarative step has a proposal policy independent of its baseline sweep."""
+def _flow_step(flow, name, ref, fn, item, parent, score, keep_rounds=False):
+    """A declarative step has a proposal policy independent of its baseline sweep. ``keep_rounds``: recorded rounds
+    beyond the item's were asked for (MCP's adapt_step), so a resume keeps them."""
     from . import fingerprint, registry
     options = dict(item.get("adapt") or {})
     limit = options.pop("rounds", 1)
@@ -620,8 +621,12 @@ def _flow_step(flow, name, ref, fn, item, parent, score):
     previous = flow.steps.get(name)
     if previous and previous.resumed and not previous.reused and previous.rounds:
         done = sum("attempts" in r for r in previous.rounds)
-        if (policy is None or policy != previous.rounds[0].get("policy")
-                or (isinstance(limit, int) and done > limit)):
+        if policy is None:
+            changed = not keep_rounds
+        else:
+            changed = (policy != previous.rounds[0].get("policy")
+                       or (isinstance(limit, int) and done > limit and not keep_rounds))
+        if changed:
             flow.reset_adaptation(name)
     parallel = item.get("parallel", 1)
     run = flow.step(name, fn, parent=parent, variants=item.get("variants"), score=score, parallel=parallel)
@@ -631,6 +636,14 @@ def _flow_step(flow, name, ref, fn, item, parent, score):
             run.rounds[0]["policy"] = policy
             flow.save_graph()
     return run
+
+
+def run_item(flow, name, ref, fn, item, parent, keep_rounds=False):
+    """One resolved flow item from ``parent``, with all its settings but a bounded search's (SEARCH_KEYS): its
+    variants, score and parallel, its adaptive rounds, and a route_repair's further driver-repair passes. Returns
+    the StepRun the flow continues from: the last pass's."""
+    r = _flow_step(flow, name, ref, fn, item, parent, item.get("score"), keep_rounds)
+    return drv_passes(flow, name, fn, r) if ref == "route_repair" else r
 
 
 def _branch_step(flow, name, ref, fn, item, suffix, parent, score, failed):
@@ -787,9 +800,7 @@ def run_items(flow, items, cfg=None, done=None):
             continue
         score = item.get("score") or ("hotspots_then_wns" if item.get("adapt") else None)
         if branches is None:
-            r = _flow_step(flow, name, ref, fn, item, parent, score)
-            if ref == "route_repair":
-                r = drv_passes(flow, name, fn, r)
+            r = run_item(flow, name, ref, fn, item, parent)
             if snapshots != "off":
                 snapshot(flow, r, snapshots)
             parent = r.selected
@@ -799,7 +810,7 @@ def run_items(flow, items, cfg=None, done=None):
                 variants = item.get("variants") or [{}]
                 base = variants.index({}) if {} in variants else 0
                 # the baseline by its parameters, not its index (a resume after stale attempts renumbers)
-                baseline = next((a for a in r.attempts if a.params == variants[base]), None)
+                baseline = next((a for a in r.attempts if _same(a.params, variants[base])), None)
                 kept = flow.keep(name, int(item["keep"]), baseline)
                 branches, failed = [("" if a is r.selected else a.id, a) for a in kept], []
                 decide = (item["decide_at"], item.get("decide_score"), item.get("verify_at"), item.get("finalists"))
@@ -884,6 +895,29 @@ def resolve_steps(spec, overrides: dict | None = None) -> list[tuple]:
         steps_mod.check_params(ref, item.get("variants"))
         out.append((name, ref, fn, item))
     return out
+
+
+# a bounded search spans steps: whoever runs them one at a time makes the comparison
+SEARCH_KEYS = ("keep", "decide_at", "decide_score", "verify_at", "finalists")
+
+
+def single_steps(d, spec, flow, explore: bool = False) -> tuple[dict, list[str], list[dict], list[str]]:
+    """The flow ``spec`` (None: the default one) for a caller that runs its steps one at a time, as MCP's
+    ``run_step`` does: ({step: (ref, fn, item)}, the steps in order, the settings left to the caller, notes). With
+    ``explore`` the items are ``explore_flow``'s; a step it leaves out keeps the file's settings, not in the order."""
+    spec = spec or default_flow(d, flow.pdk)
+    listed = resolve_steps(spec)
+    check_search(listed)
+    left = [{"step": name, "settings": {k: item[k] for k in SEARCH_KEYS if k in item}}
+            for name, _, _, item in listed if any(k in item for k in SEARCH_KEYS)]
+    alone = [{k: v for k, v in item.items() if k not in SEARCH_KEYS} for item in spec]
+    items = {name: (ref, fn, item) for name, ref, fn, item in resolve_steps(alone)}
+    order, notes = list(items), []
+    if explore:
+        first_cut = resolve_steps(explore_flow(alone, root=flow.root_capabilities, notes=notes))
+        items.update({name: (ref, fn, item) for name, ref, fn, item in first_cut})
+        order = [name for name, *_ in first_cut]
+    return items, order, left, notes
 
 
 def plan(path_or_design, workdir: str | None = None, config=None, flow_steps=None, explore: bool = False) -> dict:
@@ -1102,7 +1136,6 @@ def adapt(flow, name: str, ref: str, fn, cfg: dict, parallel: int = 1, start: in
     hot) or nothing new, or when no proposal beat the selection; the reason is recorded (resume replays it).
     ``start``: the step's rounds before this call (an agent's further rounds count, and stop, from there)."""
     from . import registry
-    from .scheduler import _same
     cfg = dict(cfg or {})
     rounds = cfg.pop("rounds", 1)
     if not isinstance(rounds, int) or isinstance(rounds, bool) or rounds < 1:

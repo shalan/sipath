@@ -66,11 +66,12 @@ class NativeRunner:
     ORFS platform tree)."""
 
     kind = "native"
+    isolates = False  # command(read_only=True) gives no protection: the process has this user's access
 
     def __init__(self, binary: str, threads: int = 2, bindir: str | None = None, platforms: str | None = None):
         self.binary, self.threads, self.bindir, self.platforms = binary, threads, bindir, platforms
 
-    def command(self, workdir: str, name: str) -> list[str]:
+    def command(self, workdir: str, name: str, read_only: bool = False) -> list[str]:
         return [self.binary, "-no_splash", "-no_init", "-threads", str(self.threads)]
 
     def provenance(self) -> dict:
@@ -125,6 +126,7 @@ class DockerRunner:
     so file names in Tcl are identical inside and outside."""
 
     kind = "docker"
+    isolates = True  # command(read_only=True): the process can write in its own directory only
 
     def __init__(self, image: str | None = None, binary: str = ORFS_OPENROAD, mounts: list[str] | None = None,
                  platform: str | None = None, threads: int = 2, cpus: float | None = None,
@@ -195,13 +197,14 @@ class DockerRunner:
             out["native_tools"] = {t: {"binary": b, "version": tool_version(b)} for t, b in self.native_tools.items()}
         return out
 
-    def command(self, workdir: str, name: str) -> list[str]:
+    def command(self, workdir: str, name: str, read_only: bool = False) -> list[str]:
+        """``read_only``: every host directory but ``workdir`` is mounted read-only."""
         cmd = ["docker", "run", "-i", "--rm", "--init", "--name", name, "--platform", self.platform, *self.limits(),
                *self.identity(), *self.labels(workdir)]
         # a mount whose source was deleted (an old run dir) would make docker refuse to start
         for m in sorted({os.path.abspath(workdir), *map(os.path.abspath, self.mounts)}):
             if os.path.isdir(m):
-                cmd += ["-v", f"{m}:{m}"]
+                cmd += ["-v", f"{m}:{m}" + (":ro" if read_only and m != os.path.abspath(workdir) else "")]
         cmd += ["-w", os.path.abspath(workdir), self.image, self.binary, "-no_splash", "-no_init", "-threads",
                 str(self.threads)]
         return cmd
@@ -438,9 +441,11 @@ _WERR = "@@FLOW-WERR@@"
 
 
 class OpenRoadSession(Session):
-    """One OpenROAD process. Used for exactly one attempt, then closed."""
+    """One OpenROAD process. Used for exactly one attempt, then closed. ``read_only``: it may write in ``workdir``
+    only, where the runner can enforce that (``isolates``)."""
 
-    def __init__(self, workdir: str, runner=None, log_path: str | None = None, timeout: float = 3600.0):
+    def __init__(self, workdir: str, runner=None, log_path: str | None = None, timeout: float = 3600.0,
+                 read_only: bool = False):
         self.runner = runner or find_openroad()
         if self.runner is None:
             raise FileNotFoundError("no OpenROAD available (openroad not on PATH, no ORFS docker image)")
@@ -450,7 +455,8 @@ class OpenRoadSession(Session):
         self.name = f"sipath-{uuid.uuid4().hex[:12]}"
         self.log = open(log_path or os.path.join(self.workdir, "openroad.log"), "a", buffering=1)
         self.log.write(f"# session {self.name} start {time.ctime()}\n")
-        self.proc = subprocess.Popen(self.runner.command(self.workdir, self.name), stdin=subprocess.PIPE,
+        options = {"read_only": True} if read_only else {}
+        self.proc = subprocess.Popen(self.runner.command(self.workdir, self.name, **options), stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
                                      cwd=self.workdir)
         self.lines: queue.Queue = queue.Queue()

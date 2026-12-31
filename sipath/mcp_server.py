@@ -40,7 +40,7 @@ import time
 import traceback
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 
 from . import heatmap, scores, steps
 from .tools.openroad import tcl
@@ -90,7 +90,9 @@ TOOLS = [
      "YAML/JSON). Writes generated inputs, checks every input file exists, and returns a run id. No OpenROAD "
      "process is started yet. resume: pick up the attempt graph already in workdir (recorded steps are not run "
      "again); a workdir that holds a run needs resume or fresh (start over). The design file's config: applies "
-     "as in `sipath run`. explore: optimize at the typical corner only, for a fast first cut at PPA (then run route_digital "
+     "as in `sipath run`, and so do its flow: settings: the reply lists the steps in order under flow, with the "
+     "variants, score, parallel and adapt that run_step uses unless you pass others. not_applied names what is "
+     "left to you (a bounded search: keep, decide_at, ...). explore: optimize at the typical corner only, for a fast first cut at PPA (then run route_digital "
      "with detailed: false, or the ppa step after place/cts; its outputs.ppa has area, timing, power and a "
      "suggested clock period).",
      "inputSchema": _obj({"design": {"type": "string", "description": f"one of {sorted(EXAMPLES)} or a file path"},
@@ -105,12 +107,14 @@ TOOLS = [
      "inputSchema": _obj({"run_id": {"type": "string"}, "attempt": {"type": "string", "description": "e.g. place.1"},
                           "workdir": {"type": "string", "description": "directory for the new run (a relative path is taken from the server's working directory; default: runs/mcp/<new run id>)"}},
                          ["run_id", "attempt"])},
-    {"name": "run_step", "description": "Run one step as one or more attempts. Each variant is a params dict "
+    {"name": "run_step", "description": "Run one step as one or more attempts, as the design file's flow: sets it up "
+     "(see open_run): variants, score and parallel each replace the file's when given, and `variants: [{}]` runs the "
+     "step's defaults. The file's adaptive rounds and route_repair's further passes run too. Each variant is a params dict "
      "(describe_step lists each step's parameters with types and defaults; values are checked before anything "
      "runs). Attempts run concurrently up to "
      "`parallel`. Omit `parent` when the design inputs supply every prerequisite, for example synthesis "
      "from RTL, floorplanning from a netlist or extraction from a routed layout. The best by `score` is selected.",
-     "inputSchema": _obj({"run_id": {"type": "string"}, "step": {"type": "string", "enum": sorted(STEPS)},
+     "inputSchema": _obj({"run_id": {"type": "string"}, "step": {"type": "string", "description": ""},  # tools()
                           "parent": {"type": "string", "description": "selected attempt id, e.g. 'place.1'"},
                           "variants": {"type": "array", "items": {"type": "object"}},
                           "score": {"type": "string", "enum": sorted(scores.SCORES)},
@@ -124,7 +128,8 @@ TOOLS = [
      "the same parent and selects again over all (by the step's score; hotspots_then_wns ranks by hot bins). Stops "
      "after `rounds`, when nothing is hot, when nothing new is proposed, or when no proposal scores better; the "
      "rounds and the reason are recorded in the step (list_attempts shows adapted_from and adapt_reason). "
-     "options: the adapter's (place: maps, max_density, density_step, min_density, max_blockages).",
+     "options: the adapter's (place: maps, max_density, density_step, min_density, max_blockages); default: those "
+     "of the design file's adapt.",
      "inputSchema": _obj({"run_id": {"type": "string"}, "step": {"type": "string"},
                           "rounds": {"type": "integer", "minimum": 1}, "options": {"type": "object"},
                           "parallel": {"type": "integer", "minimum": 1, "maximum": 16},
@@ -218,26 +223,59 @@ TOOLS = [
                           "resolution": {"type": "number"}}, ["run_id", "attempt"]),
      "annotations": {"readOnlyHint": True}},
     {"name": "query_checkpoint", "description": "Open an attempt's checkpoint in a fresh OpenROAD process, run Tcl, "
-     "and return its result and transcript. The checkpoint itself is not changed, but the Tcl is arbitrary code "
-     "with the tool's access (the run directory, and the host on the native runtime): approve it like a shell "
-     "command. A guard against accidents removes write_*, exec, file, source, socket, interp and pipe opens "
-     "before the query runs; it is not a sandbox. Times out after 300 s.",
+     "and return its result and transcript. In a container every host directory is mounted read-only but the query's "
+     "own, so no file of the run can change. On the native runtime the Tcl has your access to the host, and a query "
+     "that changed a finished attempt's file ends in an error that names it. It is arbitrary code: approve it like a "
+     "shell command. Commands that write files or reach the host (write_*, save_*, redirection to a file, exec, file, "
+     "source, socket, interp, pipe opens) are removed first, against accidents. Times out after 300 s.",
      "inputSchema": _obj({"run_id": {"type": "string"}, "attempt": {"type": "string"}, "tcl": {"type": "string"}},
                          ["run_id", "attempt", "tcl"]),
      "annotations": {"readOnlyHint": False, "destructiveHint": True, "openWorldHint": True}},
 ]
 
 
-QUERY_BLOCKED = ["write_db", "write_def", "write_verilog", "write_spef", "write_sdc", "write_lef", "write_abstract_lef",
-                 "write_cdl", "write_guides", "write_global_route_segments", "write_macro_placement", "save_image",
-                 "exec", "socket", "file", "source", "cd", "load", "interp"]
+# Removed before a query runs, by the last part of their name in any namespace: ord::write_db_cmd writes a checkpoint
+# as well as write_db does. Names cannot cover everything (`[ord::get_db] write f` is a method of an object), so the
+# protection is the read-only mounts, or the check afterwards where there are none (Server.query_checkpoint).
+QUERY_BLOCKED = ["exec", "socket", "file", "source", "cd", "load", "interp"]
+QUERY_WRITERS = (r"(?i)write|^save_|_save_|dump|^tee$|(redirect|tee)_?file|^log_begin|open_metrics|bench_verilog|"
+                 r"gen_rcx_model|gen_solver_patterns|report_file_name|_report_file|metric_output|web_save")
+QUERY_REMOVE = r"""
+apply {{names writers} {
+  set spaces [list ::]
+  while {[llength $spaces]} {
+    set spaces [lassign $spaces ns]
+    lappend spaces {*}[namespace children $ns]
+    foreach c [info commands [string trimright $ns :]::*] {
+      set tail [namespace tail $c]
+      if {$ns eq "::tcl::file" || [regexp $writers $tail] || ($ns eq "::" && $tail in $names)} {
+        catch {rename $c {}}
+      }
+    }
+  }
+}} {%s} {%s}
+""" % (" ".join(QUERY_BLOCKED), QUERY_WRITERS)
 # `open` stays usable only for the session's own result files (the session
 # protocol returns results through them); any other path is refused.
 QUERY_OPEN_GUARD = r"""
 # no command-name abbreviation or auto-exec: OpenSTA's namespace unknown
 # handler (sta_unknown) would expand a removed `exec` to `execute_dft_plan`,
-# so an unknown name must simply fail
-proc ::__flow_unknown {args} { error "invalid command name \"[lindex $args 0]\" (read-only query)" }
+# so an unknown name must simply fail, but for the two that are no command
+proc ::__flow_unknown {args} {
+  set name [lindex $args 0]
+  # a database object out of a list ([$block getInsts]): odb's own handler makes it callable (and comes back here
+  # for a name that is none)
+  if {[regexp {^_[0-9a-f]+_p_\w+$} $name] && [llength [info commands ::odb_unknown]] && ![info exists ::__flow_object]} {
+    set ::__flow_object $name
+    set code [catch {uplevel 1 [list ::odb_unknown {*}$args]} result options]
+    unset -nocomplain ::__flow_object
+    if {$code} { return -options $options $result }
+    return $result
+  }
+  # a bus subscript (get_ports req_msg[3]), as OpenSTA reads it
+  if {[llength $args] == 1 && [regexp {^(\d+(:\d+)?|\*)$} $name]} { return "\[$name\]" }
+  error "invalid command name \"$name\" (read-only query)"
+}
 namespace eval :: { namespace unknown ::__flow_unknown }
 proc ::unknown {args} { ::__flow_unknown {*}$args }
 rename open ::__flow_open
@@ -259,6 +297,9 @@ def tools() -> list:
         props = t["inputSchema"].get("properties", {})
         if "step" in props and "enum" in props["step"]:
             props["step"]["enum"] = sorted(STEPS)
+        if t["name"] == "run_step":  # not an enum: a design file may give a step a name of its own
+            props["step"]["description"] = ("a step of the design file's flow, by its name there (see open_run), or "
+                                            "one of " + ", ".join(sorted(STEPS)))
         if "score" in props and "enum" in props["score"]:
             props["score"]["enum"] = sorted(scores.SCORES)
     return out
@@ -291,6 +332,33 @@ class Server:
         if run_id not in self.runs:
             raise ToolError(f"unknown run_id {run_id!r}; call open_run first")
         return self.runs[run_id]
+
+    @staticmethod
+    def _step(run, step):
+        """(registered name, function, settings) of ``step``: as the run's design file has it, else a registered step
+        with no settings of its own."""
+        items = run.get("items") or {}
+        if step in items:
+            ref, fn, item = items[step]
+            return ref, STEPS.get(ref, fn), item
+        if step not in STEPS:
+            raise ToolError(f"unknown step {step!r}; known: {sorted({*STEPS, *items})}")
+        return step, STEPS[step], {}
+
+    @staticmethod
+    def _finished_files(flow) -> dict:
+        """Size, time and inode of every file of the attempts that ended (a running one still writes its own)."""
+        out = {}
+        for a in list(flow.attempts):
+            if a.status in ("pending", "running"):
+                continue
+            for root, _, names in os.walk(a.dir):  # a fork's attempts name the original run's directories
+                for n in names:
+                    path = os.path.join(root, n)
+                    with suppress(OSError):
+                        st = os.stat(path)
+                        out[path] = (st.st_size, st.st_mtime_ns, st.st_ino)
+        return out
 
     @staticmethod
     def _attempt(flow, attempt_id):
@@ -332,7 +400,11 @@ class Server:
         if not os.path.isfile(path):
             raise ToolError(f"unknown design {design!r}: not a file and not one of {sorted(EXAMPLES)}")
         try:
-            d, _ = designfile.load(path)
+            d, spec = designfile.load(path)
+            if not designfile.read_file(path).get("flow"):
+                spec = None  # the reference flow, once the run's PDK is known
+            else:  # a wrong step or parameter is refused as `sipath run` does, before a workdir is taken
+                designfile.check_search(designfile.resolve_steps(spec))
         except (ValueError, OSError) as e:
             raise ToolError(f"cannot load {path}: {e}") from e
         name = d.name
@@ -354,7 +426,12 @@ class Server:
             flow = designfile.build(d, workdir, runner, cfg, resume=resume, explore=explore)
         except ValueError as e:
             raise ToolError(str(e)) from e
-        self.runs[run_id] = {"flow": flow, "design": name, "job": None}
+        try:
+            items, order, left, notes = designfile.single_steps(d, spec, flow, explore)
+        except ValueError as e:
+            flow.close()
+            raise ToolError(f"{path}: flow: {e}") from e
+        self.runs[run_id] = {"flow": flow, "design": name, "job": None, "items": items}
         from .tools.openroad.session import VersionError
         try:
             version = f"{runner.kind} {runner.version()}"
@@ -362,6 +439,12 @@ class Server:
             raise ToolError(f"OpenROAD ({runner.kind}) does not start: {e}") from e
         return {"run_id": run_id, "workdir": workdir, "openroad": version,
                 "pdk": flow.pdk.name, "steps": [s for s in STEPS if d.macros or s != "macros"],
+                "flow": [{"step": s, **({"fn": items[s][0]} if items[s][0] != s else {}),
+                          **{k: items[s][2][k] for k in ("variants", "score", "parallel", "adapt")
+                             if k in items[s][2]}} for s in order],
+                **({"not_applied": [dict(x, why="a bounded search spans steps: run the branches yourself (fork_run) "
+                                                "and compare them, or use `sipath run`") for x in left]}
+                   if left else {}), **({"notes": notes} if notes else {}),
                 "recorded_steps": {k: v.selected.id for k, v in flow.steps.items() if v.selected}}
 
     def fork_run(self, run_id, attempt, workdir=None):
@@ -374,20 +457,26 @@ class Server:
             f = flow.fork(attempt, workdir)
         except ValueError as e:
             raise ToolError(str(e)) from e
-        self.runs[new_id] = {"flow": f, "design": r["design"], "job": None}
+        self.runs[new_id] = {"flow": f, "design": r["design"], "job": None, "items": r.get("items")}
         return {"run_id": new_id, "workdir": workdir, "forked_from": {"run_id": run_id, "attempt": attempt},
                 "head": attempt, "recorded_steps": {k: v.selected.id for k, v in f.steps.items() if v.selected}}
 
-    def run_step(self, run_id, step, parent=None, variants=None, score=None, parallel=1, background=False):
-        flow = self._run(run_id)["flow"]
-        if step not in STEPS:
-            raise ToolError(f"unknown step {step!r}; known: {sorted(STEPS)}")
+    def run_step(self, run_id, step, parent=None, variants=None, score=None, parallel=None, background=False):
+        """One step of the design file's flow with its settings there (designfile.single_steps); an argument given
+        replaces that setting alone, as ``sipath run``'s overrides do."""
+        run = self._run(run_id)
+        flow = run["flow"]
+        ref, fn, item = self._step(run, step)
+        if parallel is not None and (not isinstance(parallel, int) or isinstance(parallel, bool)
+                                     or not 1 <= parallel <= 16):
+            raise ToolError(f"parallel must be an integer 1..16, not {parallel!r}")
+        item = {**item, **{k: v for k, v in (("variants", variants), ("score", score), ("parallel", parallel))
+                           if v is not None}}
+        variants, score = item.get("variants"), item.get("score")
         if score is not None and score not in scores.SCORES:
             raise ToolError(f"unknown score {score!r}; known: {sorted(scores.SCORES)}")
-        if not isinstance(parallel, int) or isinstance(parallel, bool) or not 1 <= parallel <= 16:
-            raise ToolError(f"parallel must be an integer 1..16, not {parallel!r}")
         try:
-            steps.check_params(step, variants)
+            steps.check_params(ref, variants)
         except ValueError as e:
             raise ToolError(str(e)) from e
         p = self._attempt(flow, parent) if parent else None
@@ -395,17 +484,22 @@ class Server:
             raise ToolError(f"parent {p.id} is {p.status}; continue only from a selected attempt")
         from . import designfile
         try:  # before the job starts: nothing runs for a step its parent cannot feed
-            flow.check_prerequisites(step, STEPS[step], p, variants)
-            override = designfile.overrides_views(flow.pdk, flow._resolve, STEPS[step], step, variants)
+            flow.check_prerequisites(step, fn, p, variants)
+            override = designfile.overrides_views(flow.pdk, flow._resolve, fn, step, variants)
         except ValueError as e:
             raise ToolError(str(e)) from e
-        notice = {"warnings": [designfile.EXPLORE_VIEWS]} if override else {}
+        warnings = [designfile.EXPLORE_VIEWS] if override else []
+        items = run.get("items") or {}
+        named = [n for n, (r, _, _) in items.items() if r == step] if step not in items else []
+        if named:  # its settings are the file's other step's, and this call has none of them
+            warnings.append(f"the design file runs {step} as {', '.join(named)}: this call uses none of its settings")
+        notice = {"warnings": warnings} if warnings else {}
 
         def body():
             if override:
                 designfile.log.warning("explore: %s: %s", step, designfile.EXPLORE_VIEWS)
             try:
-                r = flow.step(step, STEPS[step], parent=p, variants=variants, score=score, parallel=parallel)
+                r = designfile.run_item(flow, step, ref, fn, item, p, keep_rounds=True)
             except StepCancelled:
                 raise
             except StepFailed as e:
@@ -413,35 +507,48 @@ class Server:
             except ValueError as e:
                 raise ToolError(str(e)) from e
             v = flow.verification()
+            passes, a = [], r.selected
+            while ref == "route_repair" and a.step != step:  # designfile.drv_passes went on: <step>_2, ...
+                passes.insert(0, a.step)
+                a = a.parent
+            attempts = [a for n in (step, *passes) for a in flow.steps[n].attempts] if passes else r.attempts
             return {**notice, "step": step, "selected": r.selected.id, "score": r.score_name,
                     "recorded": bool(getattr(r, "resumed", False)),
-                    "attempts": [self._summary(a) for a in r.attempts],
+                    **({"passes": [step, *passes]} if passes else {}),
+                    **({"rounds": r.rounds} if getattr(r, "rounds", None) else {}),
+                    "attempts": [self._summary(a) for a in attempts],
                     # the run so far: what its checks established (not just that the step finished)
                     "verification": {k: v[k] for k in ("execution", "verification", "omitted", "notes")}
                     | {"checks": {c: x["status"] for c, x in v["checks"].items()}}}
-        reply = self._job(run_id, f"run_step {step}", body, len(variants or [{}]), background)
+        rounds = item["adapt"].get("rounds", 1) if item.get("adapt") else 0  # its type is checked with the step
+        total = len(variants or [{}]) + (2 * rounds if isinstance(rounds, int) else 0)
+        reply = self._job(run_id, f"run_step {step}", body, total, background)
         return {**reply, **notice} if notice else reply  # also warn before a background caller polls
 
     def adapt_step(self, run_id, step, rounds=1, options=None, parallel=1, background=False):
         from . import designfile, registry
-        flow = self._run(run_id)["flow"]
+        run = self._run(run_id)
+        flow = run["flow"]
         if step not in flow.steps:
             raise ToolError(f"step {step!r} has not run in {run_id}; run it first (run_step)")
-        if registry.adapter(step) is None:
+        ref, fn, item = self._step(run, step)
+        if registry.adapter(ref) is None:
             raise ToolError(f"step {step!r} has no adapter; adaptive rounds exist for {sorted(registry.ADAPTERS)}")
         if not isinstance(rounds, int) or isinstance(rounds, bool) or not 1 <= rounds <= 10:
             raise ToolError(f"rounds must be an integer 1..10, not {rounds!r}")
         if not isinstance(parallel, int) or isinstance(parallel, bool) or not 1 <= parallel <= 16:
             raise ToolError(f"parallel must be an integer 1..16, not {parallel!r}")
-        opts = dict(options or {})
-        known = set(getattr(registry.adapter(step), "options", {}))
+        opts = dict(item.get("adapt") or {} if options is None else options)
+        if options is None:
+            opts.pop("rounds", None)
+        known = set(getattr(registry.adapter(ref), "options", {}))
         if set(opts) - known:
             raise ToolError(f"unknown option(s) {sorted(set(opts) - known)}; known: {sorted(known)}")
 
         def body():
             done = len(flow.steps[step].rounds)
             try:
-                r = designfile.adapt(flow, step, step, STEPS[step], {"rounds": done + rounds, **opts}, parallel,
+                r = designfile.adapt(flow, step, ref, fn, {"rounds": done + rounds, **opts}, parallel,
                                      start=done)
             except StepCancelled:
                 raise
@@ -583,7 +690,7 @@ class Server:
             if token is not None:
                 done = sum(e["event"] == "end" for e in job["events"])
                 self.emit({"jsonrpc": "2.0", "method": "notifications/progress",
-                           "params": {"progressToken": token, "progress": done, "total": total,
+                           "params": {"progressToken": token, "progress": done, "total": max(total, done),
                                       "message": f"{a.id} {event}: {a.status}"}})
 
         def snapshot(rows):
@@ -816,19 +923,28 @@ class Server:
     def query_checkpoint(self, run_id, attempt, tcl_text):
         with self._ckpt(run_id, attempt) as (flow, a):
             qdir = os.path.join(flow.workdir, "_queries", uuid.uuid4().hex[:8])
-            with OpenRoadSession(qdir, flow.runner, timeout=300) as s:
-                s.run(tcl.HELPERS)
-                s.run(tcl.load_checkpoint(flow.pdk, flow.design, a.checkpoint))
-                # read-only: after loading, remove every command that writes files or
-                # reaches the host, so the query cannot alter checkpoints or run programs
-                s.run("foreach c {" + " ".join(QUERY_BLOCKED) + "} { if {[llength [info commands $c]]} { rename $c {} } }")
-                s.run(QUERY_OPEN_GUARD)
-                try:
-                    r = s.run(tcl_text)
-                except TclError as e:
-                    raise ToolError(f"Tcl error: {e.result}\n{e.transcript[-2000:]}") from e
-                except SessionDied as e:
-                    raise ToolError(f"OpenROAD process ended: {e}") from e
+            before = None if getattr(flow.runner, "isolates", False) else self._finished_files(flow)
+            try:
+                with OpenRoadSession(qdir, flow.runner, timeout=300, read_only=True) as s:
+                    s.run(tcl.HELPERS)
+                    s.run(tcl.load_checkpoint(flow.pdk, flow.design, a.checkpoint))
+                    s.run(QUERY_REMOVE)
+                    s.run(QUERY_OPEN_GUARD)
+                    try:
+                        r = s.run(tcl_text)
+                    except TclError as e:
+                        raise ToolError(f"Tcl error: {e.result}\n{e.transcript[-2000:]}") from e
+                    except SessionDied as e:
+                        raise ToolError(f"OpenROAD process ended: {e}") from e
+            finally:  # also after an error: the Tcl before it ran
+                if before is not None:
+                    now = self._finished_files(flow)
+                    changed = sorted(p for p, stamp in before.items() if now.get(p) != stamp)
+                    if changed:
+                        raise ToolError("the query changed files of the run: " + ", ".join(changed[:10])
+                                        + (f" and {len(changed) - 10} more" if len(changed) > 10 else "")
+                                        + ". Do not continue from them: close_run, then open_run with resume: true "
+                                          "checks every file and runs the steps with changed ones again")
             return {"result": r.value[:20000], "transcript_tail": r.output[-4000:]}
 
     # ------------------------------------------------------------ dispatch
