@@ -167,11 +167,12 @@ traces metal and cuts on the assembled stream, using pin text only as
 probe locations. It checks both sides of each GPIO pad (IN, OUT and OE_N
 for all 44 pads) and each of the four user digital supply clamps. It
 checks all three wrapper boundary contacts per user rail. Pad and core
-terminals remain separate across each black box.
+terminals remain separate across each black box. None of these nets may
+touch another wrapper pin, such as a pad control or another supply.
 
-The command requires a match and five fault detections. It cuts a signal
-and a rail, bridges power to ground and two domains together, and exchanges
-two pad labels in memory. The geometry controls use this frame revision's
+The command requires a match and six fault detections. It cuts a signal
+and a rail, bridges power to ground, two domains together and a signal to a
+pad control, and exchanges two pad labels in memory. The geometry controls use this frame revision's
 coordinates. Inspect `boundary.json` for identities, exclusions and differences,
 `clusters.json` for raw probe results and `extract.log` for tool errors.
 

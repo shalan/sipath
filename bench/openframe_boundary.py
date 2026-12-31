@@ -73,7 +73,8 @@ def compare(expected, raw):
     controls = {"open": raw["open"].get("error", "").startswith("open gpio_in[0] on 70 "),
                 "rail_open": raw["rail_open"].get("error", "").startswith("open vccd1 on 70 "),
                 "domain_tie": raw["domain_tie"].get("error") == "short between vccd1_core and vccd2_core",
-                "rail_short": raw["rail_short"].get("error") == "short between vccd1_core and vssd1_core"}
+                "rail_short": raw["rail_short"].get("error") == "short between vccd1_core and vssd1_core",
+                "control_short": raw["control_short"].get("error") == "short between gpio_in[5] and gpio_slow_sel[5]"}
     swapped = raw["pad_swap"].get("connections")
     want = dict(expected["pads"])
     for role in ROLES:

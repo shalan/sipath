@@ -66,7 +66,8 @@ endmodule"""
                "open": {"error": "open gpio_in[0] on 70 at contact"},
                "rail_open": {"error": "open vccd1 on 70 at contact"},
                "domain_tie": {"error": "short between vccd1_core and vccd2_core"},
-               "rail_short": {"error": "short between vccd1_core and vssd1_core"}}
+               "rail_short": {"error": "short between vccd1_core and vssd1_core"},
+               "control_short": {"error": "short between gpio_in[5] and gpio_slow_sel[5]"}}
         controls, errors = compare(expected, raw)
         self.assertFalse(errors)
         for fault in controls:

@@ -78,6 +78,8 @@ def extract(layout, case):
         layers[70, 20].insert(db.Path(points, 220).polygon())
     elif case == "rail_short":
         layers[70, 20].insert(db.Box(3378050, 4550200, 3378270, 4575450))
+    elif case == "control_short":  # to a pad control, which the comparison itself does not cover
+        layers[70, 20].insert(db.Box(3378095, 1631780, 3378235, 1640980))
 
     netlist = db.LayoutToNetlist(top.name, layout.dbu)
     for key, layer in layers.items():
@@ -118,6 +120,14 @@ def extract(layout, case):
     for rail in RAILS:
         unique(cluster(outside, rail), rail)
         unique(cluster(inside, rail, 3, boundary=True), rail + "_core")
+    # A checked net must not touch any other wrapper pin either: pad controls, loopbacks and the other supplies.
+    for name, points in inside.items():
+        if name in RAILS or name.partition("[")[0] in SIGNALS.values():
+            continue
+        for m, pt in points:
+            net = netlist.probe_net(layers[m, 20], pt)
+            other = owners.get(net.cluster_id) if net is not None else None
+            require(other is None, f"short between {other} and {name}")
 
     observed = {"pads": {}, "supplies": {}}
     for master, pins in pads:
@@ -145,7 +155,7 @@ cfg = json.loads(Path(cfg_file).read_text())  # noqa: F821  supplied by KLayout
 chip = db.Layout()
 chip.read(cfg["gds"])
 results = {"version": db.Application.instance().version() if hasattr(db, "Application") else f"KLayout {db.__version__}"}
-for case in ("intact", "open", "rail_open", "rail_short", "domain_tie", "pad_swap"):
+for case in ("intact", "open", "rail_open", "rail_short", "control_short", "domain_tie", "pad_swap"):
     try:
         results[case] = extract(chip, case)
     except ValueError as exc:
