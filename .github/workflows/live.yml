@@ -40,7 +40,7 @@ jobs:
               LiveRtl LiveEquivalence LiveMacroEquivalence LiveSoftMacro LiveHs LiveResume LiveMcp LiveIhp LiveIhpDigital LiveIhpDeviceSpice LiveIhpSignoff LiveIhpRing LiveScale OpenRoad
               LiveMacroPlacers LiveAdaptive LiveCancel LiveBudget LiveFork LiveDocs LiveBoundedSearch LiveHardenedParent
               LiveRouteSearchMacro LiveUart LiveClkmix LiveDanglingNets MacroPdnNames LiveCrashBundle LiveFanoutHeadroom LiveAntennaRecovery
-              LiveTwoRail
+              LiveTwoRail LiveSkyDies
     env:
       SIPATH_LIMITS_IGNORE: max_runtime_s
       PDK_ROOT: /home/runner/pdk

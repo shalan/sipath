@@ -33,6 +33,9 @@ opt.lefdef_config.map_file = map_file
 opt.lefdef_config.lef_files = cfg["lefs"]
 opt.lefdef_config.read_lef_with_def = False
 opt.lefdef_config.net_property_name = "NET"
+if cfg.get("abstract"):  # every shape of a LEF pin carries its name (the labels: one per pin and layer)
+    opt.lefdef_config.produce_pin_names = True
+    opt.lefdef_config.pin_property_name = "PIN"
 # LEF geometry for every macro, FOREIGN or not: the cells are named after the
 # LEF macros (the GDS replaces them; black boxes keep the LEF view)
 opt.lefdef_config.macro_resolution_mode = 1
@@ -93,19 +96,17 @@ for c in ly.each_cell():
     cb = c.bbox()
     pieces = {}
     for i, lname in enumerate(metals):
-        dl, dd, tl, td = cfg["label_layers"][lname]
-        dli, tli = ly.find_layer(dl, dd), ly.find_layer(tl, td)
-        if dli is None or tli is None:
+        dl, dd, _, _ = cfg["label_layers"][lname]
+        dli = ly.find_layer(dl, dd)
+        if dli is None:
             continue
-        texts = [(t.text_string, t.text.trans.disp) for t in c.shapes(tli).each() if t.is_text()]
+        pins = {}
         for sh in c.shapes(dli).each():
-            if sh.is_text():
-                continue
-            poly = sh.polygon
-            for name, pt in texts:
-                if poly.inside(pya.Point(pt.x, pt.y)) or poly.bbox().contains(pya.Point(pt.x, pt.y)):
-                    pieces.setdefault(name, []).append((i, poly))
-                    break
+            name = sh.property("PIN")
+            if name and not sh.is_text():
+                pins.setdefault(str(name), pya.Region()).insert(sh.polygon)
+        for name, region in pins.items():
+            pieces.setdefault(name, []).extend((i, poly) for poly in region.merged().each())
     for name, shapes in sorted(pieces.items()):
         if len(shapes) < 2:
             continue
@@ -114,7 +115,8 @@ for c in ly.each_cell():
         for i, poly in shapes:
             c.shapes(ly.layer(JOIN_BASE + i, joins)).insert(poly)
             hull += poly.bbox()
-        c.shapes(ly.layer(JOIN_HULL, joins)).insert(hull & cb)
+        # one unit inside the cell: the hulls of abutted instances of one master stay apart
+        c.shapes(ly.layer(JOIN_HULL, joins)).insert(hull & cb.enlarged(-1, -1))
 
 # library GDS: the first definition of a cell wins (IO libraries repeat cells)
 lopt = pya.LoadLayoutOptions()

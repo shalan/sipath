@@ -395,7 +395,7 @@ def build(d: Design, workdir: str, runner, config=None, resume: bool = False, ex
     runner.mount(workdir, *d.rtl_data_dirs, *d.input_files(), *d.rtl_includes, *pdk.trees(), *pdk.files())
     prov = runner.provenance() if hasattr(runner, "provenance") else {}
     prov = dict(prov, sipath=sipath_identity())  # recorded; not part of the input fingerprint
-    if notes := d.floorplan_notes():
+    if notes := d.floorplan_notes() + d.pad_notes(pdk):
         prov["floorplan_notes"] = notes
         for note in notes:
             log.warning("%s", note)
@@ -894,6 +894,12 @@ def resolve_steps(spec, overrides: dict | None = None) -> list[tuple]:
             raise ValueError(f"unknown step {name!r}; known: {sorted(steps_mod.STEPS)}")
         steps_mod.check_params(ref, item.get("variants"))
         out.append((name, ref, fn, item))
+    from .scores import SCORES
+    for name, _, fn, item in out:  # once every step's module is imported: it may register the score another one names
+        for key, score in (*((k, item.get(k)) for k in ("score", "decide_score")),
+                           ("default score", getattr(fn, "default_score", None))):
+            if score is not None and score not in SCORES:
+                raise ValueError(f"step {name}: unknown {key} {score!r}; known: {sorted(SCORES)}")
     return out
 
 
@@ -942,7 +948,7 @@ def plan(path_or_design, workdir: str | None = None, config=None, flow_steps=Non
         pass
     if not spec:
         spec = default_flow(d, pdk)
-    notes = d.floorplan_notes()
+    notes = d.floorplan_notes() + d.pad_notes(pdk)
     if explore:
         if pdk is not None and pdk.corners:
             pdk = pdk.for_exploration()

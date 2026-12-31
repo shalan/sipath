@@ -1999,7 +1999,7 @@ class Layers(unittest.TestCase):
     CORE = {"corner_policy", "scheduler", "params", "scores", "registry", "config", "report", "recipes", "toolchain", "fingerprint",
             "verdict", "convergence", "precheck_inventory"}
     MODEL = {"design", "fields", "pdk", "netlist", "lef", "heatmap", "sdc", "decks", "density", "power_domains",
-             "libpower", "crossings"}
+             "libpower", "crossings", "padplan"}
     FLOWS = {"designfile", "tune", "tune_space", "tune_goals", "tune_stages", "tune_trial", "tune_workers", "mcp_server", "__main__", "",
              "experiments", "tradeoffs", "refine"}  # "": the package's __init__ (its public API)
     ALIASES = {"session", "tcl", "tclquote", "nativetools"}  # = sipath.tools.openroad.*, sipath.tools.native
@@ -3687,6 +3687,31 @@ endmodule
         for pat in synth.dont_use(pdk, d):  # the flow's dont-use list applies to the ICG choice too
             self.assertIn(f"-dont_use {pat}", gate)
         self.assertIn("-min_net_size 5", synth.clock_gating_lines("/l.lib", 5)[3])
+
+    def test_a_library_without_a_usable_gate_is_refused(self):
+        """#784: IHP's place-and-route exclusions hold both of its clock-gating cells, so clock_gating gated nothing
+        and said nothing."""
+        from sipath import synth
+        from sipath.scheduler import chain_problems
+        _, lib, _ = self._files()  # one clock-gating cell, icg
+        d, _ = SynthUnits().gcd8()
+        on, none = {"clock_gating": True}, os.path.join(tempfile.mkdtemp(), "none.lib")
+        self.addCleanup(_rmtree, os.path.dirname(none))
+        with open(none, "w") as f:
+            f.write("library (l) {\n  cell (inv) {\n  }\n}\n")
+        cases = [(lib, [], [], [], None), (lib, ["icg"], [], [], r"\(icg\): the PDK excludes icg .*allow_excluded"),
+                 (lib, ["icg"], [], ["icg"], None), (lib, [], ["ic?"], [], r"\(icg\): dont_use names them"),
+                 (none, [], [], [], "none.lib has no integrated clock-gating cell"), ("/runner/only.lib", [], [], [], None)]
+        for path, exclude, dont_use, allowed, expected in cases:
+            pdk = sky130hd("/p")
+            pdk.corners, pdk.liberty, pdk.exclude = [], path, exclude
+            d.dont_use, d.allow_excluded = dont_use, allowed
+            with self.subTest(lib=os.path.basename(path), exclude=exclude, dont_use=dont_use, allowed=allowed):
+                problems = chain_problems(set(), [("synth", synth.synth, [on])], design=d, pdk=pdk)
+                self.assertEqual(len(problems), 1 if expected else 0, problems)
+                if expected:
+                    self.assertRegex(problems[0], "^step synth: clock_gating: .*" + expected)
+                self.assertEqual(chain_problems(set(), [("synth", synth.synth, [{}])], design=d, pdk=pdk), [])
 
     def test_yosys_version_gate(self):
         from types import SimpleNamespace
@@ -12037,6 +12062,167 @@ class BenchmarkIntegrity(unittest.TestCase):
             self.assertIn(b"sipath/x.py", source_diff(td))
 
 
+class SettingsRefusedBeforeTheRun(unittest.TestCase):
+    """Settings a run could only fail on, or pass over, are refused by the plan and by the run before any tool
+    starts, each by name (#782, #783, #784)."""
+
+    FLOW = [{"step": "floorplan"}, {"step": "macros", "score": "macro_quick"}, {"step": "physical"}]
+
+    def die(self, td, **kw):
+        """A die with one signal pad and a pair of each supply on two edges."""
+        from sipath.design import Pad
+        for name in ("n.v", "s.sdc"):
+            with open(os.path.join(td, name), "w") as f:
+                f.write("module t; endmodule\n" if name == "n.v" else "")
+        supplies = [(r, f"sky130_ef_io__{r}_hvc_pad") for r in ("vccd", "vssd", "vddio", "vssio")]
+        pads = [Pad(f"{n}_{edge}", edge, k, m) for edge in ("south", "north")
+                for k, (n, m) in enumerate([*supplies, ("sig", "sky130_ef_io__gpiov2_pad_wrapped")])]
+        return Design(**{**dict(name="t", top="t", netlist=os.path.join(td, "n.v"), sdc=os.path.join(td, "s.sdc"),
+                                mode="die", die=(0, 0, 1500, 1500), core_margin=241.0, pads=pads,
+                                pad_kinds={"sig_south": "input", "sig_north": "output"},
+                                pad_supplies={"^VCCD$": "VDD", "^VSSD$": "VSS"}), **kw})
+
+    def outcome(self, d, flow, td):
+        """(the plan's problems, its notes, what the run raised) with no tool to start."""
+        from unittest import mock
+        from sipath import designfile
+        runner = types.SimpleNamespace(kind="fake", mount=lambda *a: None, runner_prefixes=lambda: ("/p",))
+        raised = None
+        with mock.patch.object(designfile, "load_pdk", lambda *a, **k: sky130hd("/p")), \
+                mock.patch("sipath.toolchain.require_pdk", return_value=None), \
+                mock.patch.object(designfile, "OpenRoadSession", side_effect=AssertionError("a tool started"), create=True):
+            try:
+                plan = designfile.plan(d, flow_steps=flow)
+            except ValueError as e:  # the plan stops there, as the command line reports it
+                plan = {"problems": [str(e)], "notes": []}
+            try:
+                designfile.prepare(d, os.path.join(td, "w"), runner, flow_steps=flow)
+            except (ValueError, RuntimeError, MissingInput) as e:
+                raised = str(e)
+        there = [p for p in plan["problems"] if not p.startswith("input file missing: /p/")]  # the PDK is a name here
+        return there, plan["notes"], raised
+
+    def test_each_is_named(self):
+        from sipath.design import PdnSpec
+        from sipath.padplan import PadRules
+        flow = self.FLOW
+        cases = {
+            "a score nobody declares": ({}, [flow[0], {"step": "macros", "score": "macro_qiuck"}],
+                                        r"step macros: unknown score 'macro_qiuck'; known: \['auto', "),
+            "a decide_score nobody declares": ({}, [*flow, {"step": "place", "keep": 2, "decide_at": "cts",
+                                                            "decide_score": "wsn", "variants": [{}, {"seed": 2}]},
+                                                    {"step": "cts"}], "step place: unknown decide_score 'wsn'"),
+            "route layers the wrong way round": (dict(min_route_layer="met4", max_route_layer="met2"), flow,
+                                                 "min_route_layer met4 is above max_route_layer met2"),
+            "a kind no rule knows": (dict(pad_kinds={"sig_south": "inptu"}), flow,
+                                     "pad_kinds: sig_south is 'inptu'; a signal pad is one of input, output, analog"),
+            "a kind for no pad": (dict(pad_kinds={"sig_soth": "input"}), flow,
+                                  r"pad_kinds names no pad of the design: \['sig_soth'\]"),
+            "a die that is no core": (dict(is_core=False), flow, "is_core: false does not go with mode: die"),
+            "a die without its ring": (dict(pdn=PdnSpec(rings=False)), flow,
+                                       "step physical: pdn: rings: false leaves the supply pads off the power grid"),
+            "a ring that passes the pads by": (dict(pdn=PdnSpec(rings=True, ring_connect_to_pads=False)), flow,
+                                               "ring_connect_to_pads: false leaves the supply pads off"),
+            "no pad for a supply": (dict(pad_supplies={"^VCCD$": "VDD"}), flow, "step physical: no pad feeds VSS: pad_supplies"),
+            "no pad for either": (dict(pad_supplies={}), flow, "no pad feeds VDD or VSS"),
+        }
+        for name, (change, steps, expected) in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as td:
+                problems, _, raised = self.outcome(self.die(td, **change), steps, td)
+                self.assertRegex("\n".join(problems), expected)
+                self.assertRegex(raised or "the run started", expected)
+        accepted = {
+            "the die as it is": {}, "its settings spelled out": dict(is_core=True, pdn=PdnSpec(rings=True, ring_connect_to_pads=True)),
+            "one routing layer": dict(min_route_layer="met2", max_route_layer="met2"),
+            "a grid fed in another way": dict(pad_supplies={}, pdn=PdnSpec(rings=False),
+                                              pad_rules=PadRules(require_core_supply_connected=False))}
+        for name, change in accepted.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as td:
+                self.assertEqual(self.outcome(self.die(td, **change), flow, td), ([], [], None))
+        with tempfile.TemporaryDirectory() as td:  # without the physical step there is no grid to feed
+            self.assertEqual(self.outcome(self.die(td, pad_supplies={}), flow[:1], td), ([], [], None))
+
+    def test_a_signal_pad_without_a_kind_is_reported(self):
+        with tempfile.TemporaryDirectory() as td:
+            problems, notes, raised = self.outcome(self.die(td, pad_kinds={"sig_south": "input"}), self.FLOW, td)
+        self.assertEqual((problems, raised), ([], None))
+        self.assertEqual(len(notes), 1)
+        self.assertRegex(notes[0], r"^1 signal pad\(s\) without a kind .*: sig_north$")
+
+    def test_a_die_is_a_core_with_a_ring_and_a_macro_is_not(self):
+        from sipath.design import PdnSpec
+        pdk = sky130hd("/p")
+        with tempfile.TemporaryDirectory() as td:
+            die = self.die(td).resolve(pdk)
+            bare = self.die(td, pads=[], pad_kinds={}).resolve(pdk)
+            macro = self.die(td, mode="macro", pads=[], pad_kinds={}).resolve(pdk)
+            asked = self.die(td, mode="macro", pads=[], pad_kinds={}, pdn=PdnSpec(rings=False)).resolve(pdk)
+        self.assertEqual((die.is_core, die.max_route_layer, die.pdn.rings, die.pdn.ring_connect_to_pads),
+                         (True, "met5", True, True))
+        self.assertEqual((bare.is_core, bare.pdn.rings, bare.pdn.ring_connect_to_pads), (True, False, False))
+        self.assertEqual((macro.is_core, macro.max_route_layer, macro.pdn.rings, macro.pdn.ring_connect_to_pads),
+                         (False, "met4", False, False))
+        self.assertEqual(asked, macro)
+
+    def test_the_documented_dies_are_connected(self):
+        """The annotated design file and recipe 7 of the examples, as printed, put VDD and VSS on supply pads."""
+        import yaml
+        from sipath import designfile, padplan
+        docs = os.path.join(os.path.dirname(__file__), "..", "..", "docs")
+        found = 0
+        for name in ("design-files.md", "examples.md"):
+            with open(os.path.join(docs, name)) as f:
+                blocks = [yaml.safe_load(b) for b in re.findall(r"^```yaml\n(.*?)^```", f.read(), re.S | re.M) if "\nmode: die" in b]
+            for data in blocks:
+                found += 1
+                with self.subTest(name):
+                    d = designfile.design_from_dict({k: data[k] for k in (
+                        "name", "top", "mode", "netlist", "sdc", "die", "core_margin", "pads", "pad_kinds", "pad_supplies",
+                        "is_core", "pdn", "pdk") if k in data}, docs)
+                    pdk = sky130hd("/p")
+                    self.assertEqual(padplan.supply_problems(d.resolve(pdk), pdk), [])
+                    self.assertTrue(d.is_core and d.pdn.rings and d.pdn.ring_connect_to_pads)
+        self.assertEqual(found, 2)
+
+    def test_a_grid_no_pad_joined_fails_physical(self):
+        """The step judges what it drew: also with pads that reach only one supply."""
+        from unittest import mock
+        from sipath import padplan
+        from sipath.steps import common
+        with tempfile.TemporaryDirectory() as td:
+            d = self.die(td).resolve(sky130hd("/p"))
+        ctx = types.SimpleNamespace(design=d, session=None, outputs={}, metrics={}, pdk=sky130hd("/p"))
+
+        def run(pins, waived=False):
+            d.pad_rules = padplan.PadRules(require_core_supply_connected=not waived)
+            rec = lambda s, inst, pin, *a, **k: [{"pin": pin.strip("^$"), "net": pins[pin.strip("^$")], "ok": True}]  # noqa: E731
+            with mock.patch.object(common.db, "die_box", return_value=(0, 0, 1, 1)), \
+                    mock.patch.object(common, "_via_array", return_value={}), mock.patch.object(common, "_no_supply_shorts"), \
+                    mock.patch("sipath.chip.supply_pads", return_value=[("p", k, v) for k, v in pins.items()]), \
+                    mock.patch("sipath.powerconnect.connect", rec):
+                common.connect_supplies(ctx)
+            return ctx.metrics["power_straps"]
+        self.assertEqual(run({"VCCD": "VDD", "VSSD": "VSS"}), 2)
+        with self.assertRaisesRegex(RuntimeError, "power grid of VSS is joined to no supply pad"):
+            run({"VCCD": "VDD"})
+        with self.assertRaisesRegex(RuntimeError, "power grid of VDD and VSS is joined to no supply pad"):
+            run({})
+        self.assertEqual(run({}, waived=True), 0)
+
+    def test_supply_pins_have_the_pdks_names(self):
+        """IHP's supply pads name their pins vdd and vss: the role names of sky130's pads matched none of them."""
+        from sipath import padplan
+        pdk = sky130hd("/p")
+        with tempfile.TemporaryDirectory() as td:
+            d = self.die(td)
+        self.assertEqual(padplan.supply_pins(d, pdk)[:2], [("vccd_south", "VCCD", "VDD"), ("vssd_south", "VSSD", "VSS")])
+        pdk.io_supply_pins = {"vccd": "vdd", "vssd": "vss", "vddio": "iovdd"}
+        self.assertTrue(padplan.supply_problems(d, pdk))
+        d.pad_supplies = {"^vdd$": "VDD", "^vss$": "VSS"}
+        self.assertEqual(padplan.supply_pins(d, pdk)[:2], [("vccd_south", "vdd", "VDD"), ("vssd_south", "vss", "VSS")])
+        self.assertEqual(padplan.supply_problems(d, pdk), [])
+
+
 class PlanParity(unittest.TestCase):
     """The plan resolves parameters as execution does: inherited threads and step aliases."""
 
@@ -14338,6 +14524,49 @@ class FullDeviceLvs(unittest.TestCase):
             self.assertEqual(info["unresolved"][0]["problem"], why)
         _, info = lf.prepare([buffer, adc], top="buffer")
         self.assertFalse(info["unresolved"])
+
+    def test_a_cell_the_extraction_split_is_expanded_and_compared(self):
+        """#784: in deep mode the deck leaves ten transistors of sky130's hs dfrtp_1 in the circuit above it. The
+        second pass compares that cell inside its parent; a layout that lost a device gets no second pass."""
+        from unittest import mock
+        from sipath import lvs_full as lf
+        nfet = "X{} {} {} {} VNB sky130_fd_pr__nfet_01v8 W=1u L=0.15u\n"
+        ff = ".subckt FF_1 A Y VNB\n" + nfet.format(0, "Y", "n", "VNB") + "{}.ends\n"
+        inner, top = nfet.format(1, "n", "A", "VNB"), ".subckt top a y FF_1\nXff_1 a\n+ y FF_1 / FF_1\nXu a z FF_1 ff_1\n{}.ends\n"
+        inv = ".subckt inv a y VNB\n" + nfet.format(0, "y", "a", "VNB") + ".ends\n"  # whole on both sides: stays a cell
+        schematic = inv + ff.format(inner) + top.format("Xi a y FF_1 inv\n")
+        moved = "Xi a y FF_1 inv\n" + inner.replace("X1", "X8") + inner.replace("X1", "X9")
+        split = inv + ff.format("") + top.format(moved)
+        lost = inv + ff.format("") + top.format("Xi a y FF_1 inv\n")
+        with tempfile.TemporaryDirectory() as td:
+            def run(layout, verdicts):
+                sch, seen = os.path.join(td, "top.full.spice"), []
+                with open(sch, "w") as f:
+                    f.write(schematic)
+
+                def deck(runner, gds, cell, given, workdir, *a):
+                    out = os.path.join(workdir, "top.full.extracted.cir")
+                    with open(out, "w") as f:
+                        f.write(layout)
+                    with open(given) as f:
+                        seen.append(f.read())
+                    status = verdicts[len(seen) - 1]
+                    return {"match": status == "match", "status": status, "extracted": out, "errors": 0, "seconds": 1.0}
+                with mock.patch.object(lf, "_run", deck):
+                    return lf.run(None, "x.gds", "top", sch, td, "deck.lvs"), seen
+            res, seen = run(split, ["mismatch", "match"])
+            self.assertEqual((res["match"], res["expanded_cells"], res["seconds"]), (True, ["ff_1"], 2.0))
+            text = seen[1]
+            self.assertIn(".subckt expanded__FF_1 A Y VNB\n", text)
+            self.assertIn(".subckt top a y FF_1\nXff_1 a y FF_1 / expanded__FF_1\nXu a z FF_1 expanded__ff_1\nXi a y FF_1 inv\n", text)
+            self.assertIn(inv, text)
+            self.assertEqual(text.count("sky130_fd_pr__nfet_01v8"), schematic.count("sky130_fd_pr__nfet_01v8"))
+            res, seen = run(split, ["mismatch", "mismatch"])
+            self.assertFalse(res["match"])
+            self.assertIn("differ, also with ff_1 expanded", res["reason"])
+            for layout, verdict in ((lost, "mismatch"), (split, "match"), (split, "tool_error"), (split, "timeout")):
+                res, seen = run(layout, [verdict])
+                self.assertEqual((len(seen), res["status"], "expanded_cells" in res), (1, verdict, False))
 
     def test_devices_of_the_deck_are_not_missing_subcircuits(self):
         from sipath import lvs_full as lf

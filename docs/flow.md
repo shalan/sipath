@@ -115,10 +115,14 @@ again for their sections.
   placement. PDK straps too wide for a small core are scaled to it.
 - `Design(is_core=False)` (an embedded macro) routes up to the PDK's
   `max_layer_macro` (Sky130 met4, IHP Metal4); straps above it are refused.
+  A die is always a core: `is_core: false` with `mode: die` is refused.
 - Pad plan rules (`sipath.padplan`) are checked before any pad is placed:
   supply pads abut their return pad; a VDDIO/VSSIO pair on every edge with
   signal pads; at most 8 outputs per IO pair; core supply on at least 2
   edges; analog pads on an edge with VDDA/VSSA and never next to an output.
+  A `pad_kinds` entry with an unknown kind or pad name is refused before the
+  run. A signal pad without a kind is reported, as the output and analog rules
+  pass over it.
 - Every gpiov2 control pin is tied: core-domain pins from tie cells, `*_H`
   pins from the pad's own TIE_HI_ESD/TIE_LO_ESD; any floating pad input fails
   the floorplan. Pad timing comes from the PDK's pad Liberty per process: on
@@ -180,7 +184,13 @@ again for their sections.
   [Benchmarks](benchmarks.md#macro-placement).
 
 ## Power (`physical`)
-- Followpin rails plus straps; rings when asked (`PdnSpec(rings=True)`).
+- Followpin rails plus straps. A die with pads gets a core ring joined to its
+  supply pads; a macro gets one when asked (`PdnSpec(rings=True)`).
+  Nothing else feeds a die's grid, so the plan and the run refuse a die whose
+  `pad_supplies` put no supply pad on VDD or VSS, or whose `pdn` turns the
+  ring or `ring_connect_to_pads` off. `physical` fails when a supply ends up
+  joined to no pad. If a step of your own feeds the grid, set
+  `pad_rules: {require_core_supply_connected: false}`.
   Endcaps and taps (`place_endcaps`, `place_tapcells`); the step fails unless
   the endcap count is twice the row-segment count, and on any row without a
   tap (row pieces too short for a tap are cut).

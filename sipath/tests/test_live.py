@@ -1001,6 +1001,34 @@ class LiveHs(unittest.TestCase):
         self.assertGreater(min(v for k, v in ex.metrics.items() if k.startswith("wns_")), 5.0)  # hs: fast
         _check_limits(self, wd, "dp8_hs")
 
+    def test_gcd8_full_device_lvs(self):
+        """#784: the hs filler and tap cells hold no device, and the deck puts ten transistors of each dfrtp_1 into
+        the circuit above it. The check passes, and a transistor gate moved to another net in the reference does not."""
+        from sipath import designfile, lvs_full
+        wd = _workdir("gcd8_hs")
+        if not KEEP:
+            self.addCleanup(_rmtree, wd)
+        d, flow = designfile.load(os.path.join(os.path.dirname(__file__), "..", "examples", "gcd8.yaml"))
+        d.pdk = "sky130A_hs"
+        flow = [dict(x, variants=[{"abc": "area_map"}]) if x["step"] == "synth" else x for x in flow
+                if x["step"] not in ("extract", "signoff")] + [{"step": "lvs_full"}]
+        f = designfile.run(d, wd, RUNNER, flow_steps=flow)
+        full = _read_json(f.steps["lvs_full"].selected.outputs["signoff"])["lvs_full"]
+        self.assertTrue(full["match"], full)
+        self.assertIn("sky130_fd_sc_hs__dfrtp_1", full["expanded_cells"])
+        with open(full["schematic"]) as fh:
+            text = fh.read()
+        gate = " RESET_B a_1656_81# VNB "
+        self.assertEqual(text.count(gate), 1)
+        bad = os.path.join(wd, "bad.spice")
+        with open(bad, "w") as fh:
+            fh.write(text.replace(gate, " CLK a_1656_81# VNB "))
+        so = f.pdk.signoff
+        res = lvs_full.run(RUNNER, f.steps["lvs_full"].selected.outputs["gds"], d.top, bad, os.path.join(wd, "bad"),
+                           so["lvs_full_deck"], 4, so["lvs_full_options"])
+        self.assertEqual((res["match"], res["status"]), (False, "mismatch"))
+        self.assertIn("expanded into the parent circuits", res["reason"])
+
 
 # ----------------------------------------------------------------------------- live
 BUS_DEF = r"""VERSION 5.8 ;
@@ -2303,6 +2331,98 @@ class LiveIhpRing(unittest.TestCase):
         self.assertEqual(ring["pads"], 16)
         self.assertEqual(ring["ring_supplies"], 4)
         self.assertEqual((ring["io_geometry"]["rotation_ns"], ring["io_geometry"]["rotation_ew"]), ("R0", "R270"))
+
+    def test_core_ring_joins_the_pads_rails(self):
+        """#783: IHP's core supplies run through every pad on the top metals; the core ring joins them there. The same
+        die with its supplies mapped to pins no pad has is refused before the run."""
+        from sipath import designfile
+        from sipath.examples import ihp_ring
+        wd = _workdir("ihp_die")
+        if not KEEP:
+            self.addCleanup(_rmtree, wd)
+        d = ihp_ring.make_design(ihp_ring.ihp_pdk(RUNNER.platform_root()), os.path.join(wd, "in"))
+        d.pdk, flow = "ihp-sg13g2", [{"step": "floorplan"}, {"step": "physical"}]
+        d.pad_supplies = {"^VCCD$": "VDD", "^VSSD$": "VSS"}
+        with self.assertRaisesRegex(ValueError, "no pad feeds VDD or VSS"):
+            designfile.run(d, os.path.join(wd, "refused"), RUNNER, flow_steps=flow)
+        d.pad_supplies = {"^vdd$": "VDD", "^vss$": "VSS"}
+        f = designfile.run(d, os.path.join(wd, "run"), RUNNER, flow_steps=flow)
+        records = f.steps["physical"].selected.outputs["power_connections"]
+        self.assertEqual([(r["net"], r["ok"]) for r in records], [("VDD", True), ("VSS", True)])
+        self.assertTrue(all(len(r["rail_joined_at"]) >= 4 for r in records), records)
+
+
+@LIVE
+class LiveSkyDies(unittest.TestCase):
+    """What the docs say of a sky130 die and of the PDK's SRAM macros (#783, #784)."""
+
+    def test_a_die_without_a_pdn_section_is_connected(self):
+        """Recipe 7 of docs/examples.md: neither is_core nor pdn, and every core supply pad is strapped to the ring."""
+        from sipath import designfile
+        wd = _workdir("die_defaults")
+        if not KEEP:
+            self.addCleanup(_rmtree, wd)
+        cells = [(f"{r}_{e}", e, k, f"sky130_ef_io__{r}_hvc_pad") for e in ("west", "south")
+                 for k, r in enumerate(("vccd", "vssd", "vddio", "vssio"))]
+        with open(os.path.join(wd, "chip.v"), "w") as fh:
+            fh.write("module chip;\nwire a, b;\n" + "".join(f"{m} {i} ();\n" for i, _, _, m in cells) +
+                     "sky130_fd_sc_hd__inv_2 u0 (.A(a), .Y(b));\nsky130_fd_sc_hd__inv_2 u1 (.A(b), .Y(a));\nendmodule\n")
+        with open(os.path.join(wd, "chip.sdc"), "w"):
+            pass
+        d = designfile.design_from_dict(dict(
+            name="chip", top="chip", mode="die", pdk="sky130A", netlist="chip.v", sdc="chip.sdc", die=[0, 0, 1200, 1200],
+            core_margin=241, pads=[dict(inst=i, edge=e, order=k, master=m) for i, e, k, m in cells],
+            pad_supplies={"^VCCD$": "VDD", "^VSSD$": "VSS"}), wd)
+        f = designfile.run(d, os.path.join(wd, "run"), RUNNER, flow_steps=[{"step": "floorplan"}, {"step": "physical"}])
+        self.assertEqual((d.is_core, d.max_route_layer), (True, "met5"))
+        self.assertEqual({(r["inst"], r["net"], r["ok"]) for r in f.steps["physical"].selected.outputs["power_connections"]},
+                         {("vccd_west", "VDD", True), ("vssd_west", "VSS", True),
+                          ("vccd_south", "VDD", True), ("vssd_south", "VSS", True)})
+
+    def test_pdk_sram(self):
+        """A block with one of the PDK's SRAMs passes signoff with the slew limit of its Liberty raised in a copy
+        (docs/pdks-and-runtimes.md); as shipped, no buffer meets it. Its supply rings are two rectangles on each of
+        two layers: LVS on the abstract must see each as one pin."""
+        from sipath import designfile
+        wd = _workdir("pdk_sram")
+        if not KEEP:
+            self.addCleanup(_rmtree, wd)
+        name, pdk = "sky130_sram_1kbyte_1rw1r_32x256_8", load_pdk("sky130A")
+        shipped = pdk.sram[name]["lib"]
+        with open(shipped) as fh:
+            text, n = re.subn(r"max_transition *: 0\.04;", "max_transition : 0.75;", fh.read())
+        self.assertEqual(n, 3)
+        with open(os.path.join(wd, "sram.lib"), "w") as fh:
+            fh.write(text)
+        with open(os.path.join(wd, "t.v"), "w") as fh:
+            fh.write(f"""module t (input wire clk, input wire rst_n, input wire we, input wire [7:0] addr,
+                    input wire [31:0] d, output reg [31:0] q);
+  wire [31:0] o, o1;
+  {name} u_ram (.clk0(clk), .csb0(1'b0), .web0(~we), .wmask0(4'hf), .addr0(addr), .din0(d), .dout0(o),
+    .clk1(clk), .csb1(1'b1), .addr1(addr), .dout1(o1));
+  always @(posedge clk or negedge rst_n) if (!rst_n) q <= 0; else q <= o + 32'd1;
+endmodule
+""")
+        with open(os.path.join(wd, "t.sdc"), "w") as fh:
+            fh.write("create_clock -name clk -period 20 [get_ports clk]\n"
+                     "set_input_delay 4 -clock clk [get_ports {rst_n we addr[*] d[*]}]\n"
+                     "set_output_delay 4 -clock clk [get_ports {q[*]}]\n")
+        base = dict(name="t", top="t", mode="macro", pdk="sky130A", rtl=["t.v"], sdc="t.sdc", die=[0, 0, 750, 700],
+                    core_margin=20.0, is_core=True, macro_channel=30.0,
+                    pdn=dict(straps=[dict(layer="met4", width=1.6, pitch=54.28, offset=27.14),
+                                     dict(layer="met5", width=1.6, pitch=54.4, offset=27.2)],
+                             connects=[["met1", "met4"], ["met4", "met5"]]),
+                    macros=[dict(inst="u_ram", sram=name, lib="sram.lib", gds=shipped.replace("/lib/", "/gds/").replace(
+                        "_TT_1p8V_25C.lib", ".gds"), lvs="blackbox", abstract=True, halo=15.0,
+                        grid_connects=[["met4", "met5"]], supplies={"^vccd1$": "VDD", "^vssd1$": "VSS"})])
+        flow = [{"step": "synth", "variants": [{"abc": "area_map"}]}, {"step": "floorplan"},
+                {"step": "macros", "variants": [{"method": "random", "seed": 1}]},
+                *({"step": x} for x in ("physical", "place", "cts", "route_analog", "route_digital", "route_repair",
+                                        "fill", "extract", "signoff"))]
+        f = designfile.run(designfile.design_from_dict(base, wd), os.path.join(wd, "run"), RUNNER, flow_steps=flow)
+        s = _read_json(f.steps["signoff"].selected.outputs["signoff"])
+        self.assertTrue(s["pass"], s["failures"])
+        self.assertEqual((s["drc"]["count"], s["lvs"]["match"], s["lvs"]["blackboxed"]), (0, True, {"u_ram": name}))
 
 
 @LIVE

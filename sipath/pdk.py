@@ -66,6 +66,8 @@ class Pdk:
     corners: list[Corner] = field(default_factory=list)  # empty: one corner from liberty/rcx_rules
     corner_source: str = "single typical corner"
     io_roles: dict = field(default_factory=dict)  # pad master pattern -> role (padplan)
+    io_supply_pins: dict = field(default_factory=dict)  # role -> pin of a supply pad (default: the role, upper case)
+    io_supply_rails: bool = False  # rails of the core supplies run through every pad and pdngen joins the ring to them
     io_libs: dict = field(default_factory=dict)  # pad master -> {process (tt/ss/ff): Liberty}: real pad timing
     layer_adjustments: dict = field(default_factory=dict)  # routing layer -> GRT capacity reduction (0..1)
     local_layers: list = field(default_factory=list)  # below the routing stack (cell-local layers)
@@ -544,6 +546,7 @@ def from_dict(data: dict, env: dict, source: str = "") -> Pdk:  # noqa: C901
         io_lefs=io_lefs, sram={k: need("sram", v) for k, v in (data.get("sram") or {}).items()},
         dont_use=list(cells.get("dont_use", [])), diode_cell=cells.get("diode", ""), corners=corners,
         corner_source=corner_source, io_roles=dict(io.get("roles", {})), io_libs=io_libs,
+        io_supply_pins=dict(io.get("supply_pins") or {}), io_supply_rails=bool(io.get("supply_rails")),
         layer_adjustments=dict(route.get("layer_adjustments") or {}),
         local_layers=list(data.get("local_layers") or []),
         min_layer=route.get("min_layer", data["layers"][0]),

@@ -198,19 +198,8 @@ def place_macros(ctx) -> dict:
 
 def supply_pads(ctx):
     """(pad inst, pin, net) for every supply pad whose role pin maps to a net."""
-    import re as _re
     from . import padplan
-    out = []
-    for p in ctx.design.pads:
-        role = padplan.role_of(p.master, ctx.pdk.io_roles) if ctx.pdk.io_roles else "signal"
-        if role == "signal":
-            continue
-        pin = role.upper()
-        for pat, net in ctx.design.pad_supplies.items():
-            if _re.fullmatch(pat.strip("^$"), pin) or _re.search(pat, pin):
-                out.append((p.inst, pin, ctx.design.net(net)))
-                break
-    return out
+    return padplan.supply_pins(ctx.design, ctx.pdk)
 
 
 def supply_terminals(ctx) -> dict:

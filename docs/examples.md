@@ -255,10 +255,23 @@ die: [0, 0, 1500, 1500]
 core_margin: 241
 pads:
 - {inst: pad_clk, edge: west, order: 0, master: sky130_ef_io__gpiov2_pad_wrapped}
+- {inst: vccd_w, edge: west, order: 1, master: sky130_ef_io__vccd_hvc_pad}
+- {inst: vssd_w, edge: west, order: 2, master: sky130_ef_io__vssd_hvc_pad}
+- {inst: vddio_w, edge: west, order: 3, master: sky130_ef_io__vddio_hvc_pad}
+- {inst: vssio_w, edge: west, order: 4, master: sky130_ef_io__vssio_hvc_pad}
+- {inst: vdda_w, edge: west, order: 5, master: sky130_ef_io__vdda_hvc_pad}
+- {inst: vssa_w, edge: west, order: 6, master: sky130_ef_io__vssa_hvc_pad}
+- {inst: vccd_s, edge: south, order: 0, master: sky130_ef_io__vccd_hvc_pad}
+- {inst: vssd_s, edge: south, order: 1, master: sky130_ef_io__vssd_hvc_pad}
+# ... the other pads: a VDDIO/VSSIO pair on every edge with signal pads
 pad_kinds: {pad_clk: input}
-pad_supplies: {"^VCCD$": VDD}
+pad_supplies: {"^VCCD$": VDD, "^VSSD$": VSS, "^VDDA$": VDDA, "^VSSA$": VSSA}
 analog_supplies: [VDDA, VSSA]
 ```
+
+A die is a chip core, and it gets a core ring joined to the supply pads
+without a `pdn` section. The run is refused when `pad_supplies` leaves VDD or
+VSS without a pad, or when `pdn` turns the ring off.
 
 `sipath/examples/mcu8.yaml` is a complete die: 39 pads, an SRAM, an ADC and a
 DAC, analog nets shielded; `python3 -m sipath run mcu8`.

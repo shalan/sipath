@@ -72,16 +72,20 @@ def _via_array(ctx) -> dict:
 def connect_supplies(ctx):
     """Strap supply tabs pdngen cannot reach to the grid: the supply pads'
     core-side tabs (to the core ring) and macro supply pins left unconnected."""
-    from .. import chip, powerconnect
+    from .. import chip, padplan, powerconnect
     d, s = ctx.design, ctx.session
     die = db.die_box(s)
     layers = list(ctx.pdk.layers)
     vias = _via_array(ctx)
     done = []
     if d.mode == "die" and d.pdn.rings and d.pdn.ring_connect_to_pads:
-        for inst, pin, net in chip.supply_pads(ctx):
-            if net in grid_nets(d):
-                done += [dict(r, inst=inst) for r in powerconnect.connect(s, inst, f"^{re.escape(pin)}$", layers, die, **vias)]
+        pads = [x for x in chip.supply_pads(ctx) if x[2] in grid_nets(d)]
+        if ctx.pdk.io_supply_rails:
+            done += supply_rails(ctx, pads)
+            pads = []
+        for inst, pin, net in pads:
+            done += [dict(r, inst=inst) for r in powerconnect.connect(s, inst, f"^{re.escape(pin)}$", layers, die, **vias)]
+    pads_fed = {r["net"] for r in done if r["ok"]}
     for m in d.macros:
         rep = macro_supply_pins(s, m.inst)
         for item in rep["unconnected"]:
@@ -93,7 +97,7 @@ def connect_supplies(ctx):
             else:
                 done += [dict(r, inst=m.inst) for r in powerconnect.connect(s, m.inst, f"^{re.escape(pin)}$", layers, die, **vias)]
     ctx.outputs["power_connections"] = done
-    ctx.metrics["power_straps"] = sum(1 for r in done if r["ok"])
+    ctx.metrics["power_straps"] = sum(1 for r in done if r["ok"] and "rail_joined_at" not in r)
     if any(r.get("adapter") for r in done):
         ctx.metrics["power_straps_adapted"] = sum(1 for r in done if r["ok"] and r.get("adapter"))
     failed = [f"{r['inst']}/{r['pin']}" for r in done if not r["ok"]]
@@ -104,6 +108,20 @@ def connect_supplies(ctx):
         raise RuntimeError(f"{len(failed)} supply pin(s) reach no grid shape of their net: "
                            + "; ".join(f"{r['inst']}/{r['pin']} ({r['net']}): {r.get('why', [])[:3]}"
                                        for r in done if not r["ok"])[:2000])
+    if padplan.feeds_core(d, ctx.pdk) and (missing := sorted({d.net("VDD"), d.net("VSS")} - pads_fed)):
+        why = "; ".join(padplan.supply_problems(d, ctx.pdk)) or "no supply pad was strapped to it"
+        raise RuntimeError(f"the power grid of {' and '.join(missing)} is joined to no supply pad: {why}")
+
+def supply_rails(ctx, pads) -> list[dict]:
+    """One record per core supply on a pad ring whose rails run through every pad: the pads where pdngen joined the
+    core ring to the rail (a shape of the net on the pad's own pin). The supply pads feed the rail by abutment."""
+    out = []
+    for pin, net in dict.fromkeys((pin, net) for _, pin, net in pads):
+        at = [p.inst for p in ctx.design.pads
+              if f"{pin}->{net}" in macro_supply_pins(ctx.session, p.inst)["connected"]]
+        out.append({"inst": at[0] if at else pads[0][0], "pin": pin, "net": net, "ok": bool(at), "rail_joined_at": at,
+                    **({} if at else {"why": ["the core ring touches this rail at no pad"]})})
+    return out
 
 def adapt_supply(ctx, m, pin, net, layers, die, vias) -> dict:
     """One supply pin of macro ``m`` connected by its supply adapter, and judged: what the adapter added must stay

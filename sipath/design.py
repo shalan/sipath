@@ -112,8 +112,8 @@ class PdnSpec:
     rail_width: float | None = None
     straps: list[Strap] | None = None
     connects: list[tuple[str, str]] | None = None
-    rings: bool = False  # off unless asked
-    ring_connect_to_pads: bool = False  # join the core ring to pad supply pins of the same net
+    rings: bool | None = None  # unset: on for a die with pads, off otherwise
+    ring_connect_to_pads: bool | None = None  # join the core ring to the supply pads; unset: on for a die's ring
     ring_pad_layers: tuple = ()  # pad pin layers the ring may connect to
     ring_layers: tuple[str, str] | None = None
     ring_width: float | None = None
@@ -372,7 +372,7 @@ class Design:
     analog_row_blocked_layers: tuple | None = None
     extra_lefs: list[str] = field(default_factory=list)
     extra_libs: list[str] = field(default_factory=list)
-    is_core: bool = False  # DESIGN_IS_CORE
+    is_core: bool | None = None  # DESIGN_IS_CORE; unset: a die is one, a macro is not
     clock_min_layer: str | None = field(default=None, kw_only=True)
     clock_max_layer: str | None = field(default=None, kw_only=True)
     routing_obstructions: list = field(default_factory=list, kw_only=True)
@@ -444,6 +444,8 @@ class Design:
 
     def __post_init__(self):
         self.pin_placement = pin_settings(self.pin_placement)
+        if self.is_core is None:
+            self.is_core = self.mode == "die"
 
     def core_geometry(self, site=None):
         """Check the source of the core and return B/T/L/R insets and optional box in microns."""
@@ -514,9 +516,21 @@ class Design:
         return [f"{', '.join(keys)} ignored because the design has no macros. "
                 "Remove unused halos or specify macro instances to cut rows around them."]
 
+    def pad_notes(self, pdk) -> list[str]:
+        """Signal pads the pad plan's output and analog rules pass over."""
+        from .padplan import signals_without_kind
+        pads = signals_without_kind(self.pads, pdk.io_roles, self.pad_kinds) if pdk is not None else []
+        if not pads:
+            return []
+        return [f"{len(pads)} signal pad(s) without a kind (pad_kinds: input, output or analog): the rules for output "
+                f"and analog pads do not see them: {', '.join(pads[:6])}{', ...' if len(pads) > 6 else ''}"]
+
     def resolve(self, pdk) -> "Design":
         """Fill every field left unset from the PDK's defaults (idempotent)."""
         import copy
+        if self.mode == "die" and not self.is_core:
+            raise ValueError("is_core: false does not go with mode: die, the chip's top level. Leave is_core out; "
+                             "max_route_layer limits its routing")
         self.pin_placement = pin_settings(self.pin_placement)
         if self.pin_placement:
             check_pin_placement(self.pin_placement, self.floorplan_def, self.harness, self.mode, self.die, pdk)
@@ -542,6 +556,10 @@ class Design:
         if self.clock_min_layer is not None or self.clock_max_layer is not None or self.routing_obstructions or self.digital_ndrs or self.global_routing:
             self.route_limits(pdk)
         p = self.pdn
+        if p.rings is None:
+            p.rings = self.mode == "die" and bool(self.pads)
+        if p.ring_connect_to_pads is None:
+            p.ring_connect_to_pads = self.mode == "die" and p.rings
         # Some PDKs need a wider mesh and extra vias to reach their core ring.
         # Apply these defaults only to that pair. Explicit grid choices still win.
         if (self.is_core and p.rings and pd.get("ring_grid") and
@@ -765,6 +783,8 @@ class Design:
                 problems.append(f"rtl include directory {inc} not found")
         if self.mode == "die" and not self.die:
             problems.append("die mode needs die box")
+        from .padplan import kind_problems
+        problems += kind_problems(self.pads, self.pad_kinds)
         stray = [n for n in self.analog_shield if n not in self.analog_nets]
         if stray:
             problems.append(f"analog_shield names nets that are not analog_nets: {stray}")
@@ -782,6 +802,9 @@ class Design:
             for ly in (self.min_route_layer, self.max_route_layer, *(s.layer for s in self.pdn.straps)):
                 if ly not in pdk.layers:
                     problems.append(f"{ly} is not a routing layer of {pdk.name}")
+            lo, hi = self.min_route_layer, self.max_route_layer
+            if lo in pdk.layers and hi in pdk.layers and pdk.layer_index(lo) > pdk.layer_index(hi):
+                problems.append(f"min_route_layer {lo} is above max_route_layer {hi}")
         if pdk is not None and self.netlist and os.path.isfile(self.netlist):
             bad = self.excluded_in(self.netlist, pdk)
             if bad:

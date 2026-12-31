@@ -48,8 +48,8 @@ PDN = {
     "rail_width": F("number", "rail width (um); default: the PDK's"),
     "straps": F("list[object]", "core straps, bottom to top; default: the PDK's", fields=STRAP),
     "connects": F("list[pair]", "layer pairs joined by vias; default: the PDK's"),
-    "rings": F("bool", "core ring (off unless asked)"),
-    "ring_connect_to_pads": F("bool", "join the core ring to pad supply pins of the same net"),
+    "rings": F("bool", "core ring (default: on for a die with pads, off otherwise)"),
+    "ring_connect_to_pads": F("bool", "join the core ring to the supply pads of the same net (default: on for a die with a ring)"),
     "ring_pad_layers": F("list[str]", "pad pin layers the ring may connect to"),
     "ring_layers": F("list[str]", "one horizontal and one vertical layer, in either order"),
     "ring_width": F("number", "ring width (um)"),
@@ -102,6 +102,8 @@ PAD_RULES = {
     "require_supply_pairs_adjacent": F("bool", "supply pads next to their ground pad"),
     "analog_needs_analog_supply": F("bool", "analog pads need a VDDA/VSSA pair on their edge"),
     "analog_not_next_to_outputs": F("bool", "no analog pad next to an output pad"),
+    "require_core_supply_connected": F("bool", "the core ring joins the supply pads, and pad_supplies puts one on VDD "
+                                       "and one on VSS; false: something else feeds the power grid"),
 }
 GROUP = {
     "name": F("str", "group name", required=True),
@@ -280,7 +282,8 @@ DESIGN = {
     "analog_keepaway": F("bool", "no digital wiring on the layers just above and below the shielded nets"),
     "extra_lefs": F("list[path]", "more LEFs (black boxes, pads)"),
     "extra_libs": F("list[path]", "more Liberty files"),
-    "is_core": F("bool", "the design is a chip core (routing to the PDK's top layer); false: embedded macro"),
+    "is_core": F("bool", "the design is a chip core (routing to the PDK's top layer); false: embedded macro (default: "
+                      "true for mode: die, which refuses false, else false)"),
     "min_route_layer": F("str", "lowest routing layer; default: the PDK's"),
     "max_route_layer": F("str", "highest routing layer; default: the PDK's core or macro top"),
     "pdn": F("object", "power grid; unset fields take the PDK's", fields=PDN),
