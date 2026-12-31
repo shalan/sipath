@@ -148,3 +148,34 @@ the assembly ID, digests, raw and outstanding counts and the marker-to-waiver
 trace. The attempt graph retains the manifest and input files as evidence.
 Missing or inconsistent evidence results in an inconclusive or failed run.
 The wrapper, assembly and release checks remain individually visible.
+
+## Check the OpenFrame GCD8 digital boundary
+
+The [sealed GCD8 recipe](../sipath/examples/openframe_gcd8_sealed.yaml)
+requests assembly views, a seal ring and chip DRC. From a source checkout,
+run it with the pinned SKY130A release and select a new evidence directory.
+
+```sh
+python3 -m sipath run sipath/examples/openframe_gcd8_sealed.yaml runs/sealed
+python3 -m bench.openframe_boundary runs/sealed/integrate/0/chip_assembly.json runs/boundary
+```
+
+The benchmark reads the checked assembly before and after extraction.
+It checks the named connections in the pinned structural frame Verilog,
+the powered wrapper ports and the manifest pad map. Separately, KLayout
+traces metal and cuts on the assembled stream, using pin text only as
+probe locations. It checks both sides of each GPIO pad (IN, OUT and OE_N
+for all 44 pads) and each of the four user digital supply clamps. It
+checks all three wrapper boundary contacts per user rail. Pad and core
+terminals remain separate across each black box. None of these nets may
+touch another wrapper pin, such as a pad control or another supply.
+
+The command requires a match and six fault detections. It cuts a signal
+and a rail, bridges power to ground, two domains together and a signal to a
+pad control, and exchanges two pad labels in memory. The geometry controls use this frame revision's
+coordinates. Inspect `boundary.json` for identities, exclusions and differences,
+`clusters.json` for raw probe results and `extract.log` for tool errors.
+
+This is a boundary diagnostic specific to the pinned design. Cell interiors,
+pad configuration, reset, analog paths and other supplies remain outside
+its scope. It cannot supply a release LVS verdict to `chip_signoff`.

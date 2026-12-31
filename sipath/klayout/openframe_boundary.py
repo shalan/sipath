@@ -1,0 +1,163 @@
+"""KLayout batch job for the sealed SKY130 OpenFrame boundary. See bench.openframe_boundary."""
+import json
+from collections import defaultdict
+from pathlib import Path
+
+import pya as db
+
+GPIO = "sky130_ef_io__gpiov2_pad"
+CLAMPS = {f"sky130_ef_io__{rail}_lvc_clamped3_pad": rail.upper() for rail in ("vccd", "vssd")}
+ROUTES = {"chip_io_gpio_connects_horiz", "chip_io_gpio_connects_vert"}
+SIGNALS = {"IN": "gpio_in", "OUT": "gpio_out", "OE_N": "gpio_oeb"}
+RAILS = ("vccd1", "vssd1", "vccd2", "vssd2")
+
+
+def require(ok, reason):
+    if not ok:
+        raise ValueError(reason)
+
+
+def contacts(layout, cell, tr):
+    pins = defaultdict(list)
+    for m in range(68, 73):
+        for shape in cell.shapes(layout.layer(m, 5)).each():
+            if shape.is_text():
+                pins[shape.text.string].append((m, tr * db.Point(shape.text.trans.disp)))
+    return pins
+
+
+def metal(layout, cell, tr, m, purpose):
+    return db.Region(cell.shapes(layout.layer(m, purpose))).transformed(tr)
+
+
+def extract(layout, case):
+    top = layout.top_cell()
+    require(layout.dbu == 0.001 and top.name == "caravel_openframe", "unexpected top or database unit")
+    if case == "pad_swap":
+        # Interchange physical pad labels on an in-memory copy of the stream.
+        layout = layout.dup()
+        top = layout.top_cell()
+        swaps = {"gpio[0]": "gpio[1]", "gpio[1]": "gpio[0]"}
+        for shape in list(top.shapes(layout.layer(72, 5)).each()):
+            if shape.is_text() and shape.text.string in swaps:
+                shape.text_string = swaps[shape.text.string]
+    frame, = [i for i in top.each_inst() if i.cell.name == "chip_io_openframe"]
+    wrapper, = [i for i in top.each_inst() if i.cell.name == "openframe_project_wrapper"]
+    outside = contacts(layout, top, db.Trans())
+    inside = contacts(layout, wrapper.cell, wrapper.trans)
+    # Metal and cuts at the chip and frame levels, including hierarchical GPIO wiring.
+    layers = {(m, dt): metal(layout, top, db.Trans(), m, dt) + metal(layout, frame.cell, frame.trans, m, dt)
+              for m in range(68, 73) for dt in (20, 44)}
+    pads = []
+    interfaces = [(wrapper.cell, wrapper.trans)]
+    for inst in frame.cell.each_inst():
+        master = inst.cell.name
+        tr = frame.trans * inst.trans
+        if master in ROUTES:
+            require(not any(inst.cell.each_inst()), "unsupported nested GPIO wiring")
+            for m, dt in layers:
+                layers[m, dt] += metal(layout, inst.cell, tr, m, dt)
+        elif master == GPIO or master in CLAMPS:
+            interfaces.append((inst.cell, tr))
+            pads.append((master, contacts(layout, inst.cell, tr)))
+    require(len(pads) == 48, "expected 44 GPIOs and four user digital supply pads")
+
+    # Use actual conducting metal inside the port shapes. Pin labels never join nets.
+    for cell, tr in interfaces:
+        for m in range(68, 73):
+            layers[m, 20] += metal(layout, cell, tr, m, 16) & metal(layout, cell, tr, m, 20)
+
+    # Rebuild physical connectivity for every control. The input stream stays untouched.
+    if case == "open":
+        layers[70, 20] -= db.Region(db.Box(3376900, 504500, 3379450, 505050))
+    elif case == "rail_open":
+        layers[70, 20] -= db.Region(db.Box(3376900, 4549900, 3379450, 4550600))
+    elif case == "domain_tie":
+        points = [db.Point(x, y) for x, y in ((3378165, 4550270), (1800000, 4550270),
+                                               (1800000, 4572505), (209835, 4572505))]
+        layers[70, 20].insert(db.Path(points, 220).polygon())
+    elif case == "rail_short":
+        layers[70, 20].insert(db.Box(3378050, 4550200, 3378270, 4575450))
+    elif case == "control_short":  # to a pad control, which the comparison itself does not cover
+        layers[70, 20].insert(db.Box(3378095, 1631780, 3378235, 1640980))
+
+    netlist = db.LayoutToNetlist(top.name, layout.dbu)
+    for key, layer in layers.items():
+        netlist.register(layer, str(key))
+        netlist.connect(layer)
+    for m in range(68, 72):
+        netlist.connect(layers[m, 20], layers[m, 44])
+        netlist.connect(layers[m, 44], layers[m + 1, 20])
+    netlist.extract_netlist()
+
+    def cluster(pins, name, count=1, boundary=False):
+        points = pins.get(name, [])
+        if boundary:
+            # Wrapper supply straps can carry additional internal M5 labels.
+            points = [(m, pt) for m, pt in points if m in (69, 70)]
+        require(len(points) == count, f"expected {count} contacts for {name}")
+        ids = set()
+        for m, pt in points:
+            net = netlist.probe_net(layers[m, 20], pt)
+            require(net is not None, f"open {name} on {m} at {pt}")
+            ids.add(net.cluster_id)
+        require(len(ids) == 1, f"open between contacts of {name}")
+        return ids.pop()
+
+    # Keep the two sides of a pad separate. Never assume a conductor through a black box.
+    owners, terminals, seen = {}, {}, set()
+
+    def unique(key, name):
+        require(key not in owners, f"short between {owners.get(key)} and {name}")
+        owners[key] = name
+
+    for i in range(44):
+        pin = f"gpio[{i}]"
+        unique(cluster(outside, pin), pin)
+        for name in SIGNALS.values():
+            port = f"{name}[{i}]"
+            unique(cluster(inside, port), port)
+    for rail in RAILS:
+        unique(cluster(outside, rail), rail)
+        unique(cluster(inside, rail, 3, boundary=True), rail + "_core")
+    # A checked net must not touch any other wrapper pin either: pad controls, loopbacks and the other supplies.
+    for name, points in inside.items():
+        if name in RAILS or name.partition("[")[0] in SIGNALS.values():
+            continue
+        for m, pt in points:
+            net = netlist.probe_net(layers[m, 20], pt)
+            other = owners.get(net.cluster_id) if net is not None else None
+            require(other is None, f"short between {other} and {name}")
+
+    observed = {"pads": {}, "supplies": {}}
+    for master, pins in pads:
+        prefix = CLAMPS.get(master)
+        external = cluster(pins, prefix + "_PAD" if prefix else "PAD")
+        name = owners.get(external)
+        require(name and name not in seen, f"unconnected or duplicate pad {name}")
+        seen.add(name)
+        if prefix:
+            require(name in RAILS and name.startswith(prefix.lower()), f"miswired supply pad {name}")
+            node = cluster(pins, prefix + "1", 2)
+            observed["supplies"][name] = owners.get(node, "open")
+            terminals[name] = [external, node]
+        else:
+            require(name.startswith("gpio["), f"miswired GPIO pad {name}")
+            for role in SIGNALS:
+                node = cluster(pins, role)
+                key = f"{name}.{role}"
+                observed["pads"][key] = owners.get(node, "open")
+                terminals[key] = [external, node]
+    return {"connections": observed, "clusters": terminals}
+
+
+cfg = json.loads(Path(cfg_file).read_text())  # noqa: F821  supplied by KLayout
+chip = db.Layout()
+chip.read(cfg["gds"])
+results = {"version": db.Application.instance().version() if hasattr(db, "Application") else f"KLayout {db.__version__}"}
+for case in ("intact", "open", "rail_open", "rail_short", "control_short", "domain_tie", "pad_swap"):
+    try:
+        results[case] = extract(chip, case)
+    except ValueError as exc:
+        results[case] = {"error": str(exc)}
+Path(cfg["output"]).write_text(json.dumps(results, indent=2, sort_keys=True) + "\n")
