@@ -30,7 +30,49 @@ def metal(layout, cell, tr, m, purpose):
     return db.Region(cell.shapes(layout.layer(m, purpose))).transformed(tr)
 
 
-def extract(layout, case):
+def route(netlist, layers, inside, pin, role, port):
+    """Recover the centerline of one supported, two-terminal east-edge route in nm."""
+    m, pad = pin
+    (level, wrap), = inside[port]
+    require(level == 70 and m == (70 if role == "IN" else 69), f"unexpected interface layer at {port}")
+    net = netlist.probe_net(layers[m, 20], pad)
+    shapes = {k: netlist.shapes_of_net(net, layer, True).merged() for k, layer in layers.items()}
+    expected = {(70, 20)} if role == "IN" else {(70, 20), (69, 20), (69, 44)}
+    require({k for k, r in shapes.items() if not r.is_empty()} == expected, f"unsupported layers at {port}")
+    m3 = shapes[70, 20]
+    box = m3.bbox()
+    left, y, x, end = box.left, wrap.y, pad.x, pad.y
+    # The frame overlaps a 300 nm DEF port extended by 2 um in the stream.
+    require(wrap.x == left + 1150 and end < y, f"unexpected wrapper contact at {port}")
+    if role == "IN":
+        xs = sorted({p.x for poly in m3.each() for p in poly.each_point_hull()})
+        require(len(xs) == 4 and xs[2] - xs[1] == 330, f"unexpected M3 jog at {port}")
+        bend = xs[1] + 165
+        shape = db.Region(db.Box(left, y - 175, bend + 165, y + 175))
+        shape.insert(db.Box(bend - 165, end - 165, bend + 165, y + 175))
+        shape.insert(db.Box(bend - 165, end - 165, box.right, end + 165))
+        require(box.right - x == 407, f"unexpected input contact at {port}")
+        via = None
+    else:
+        cuts = shapes[69, 44]
+        bend = cuts.bbox().center().x
+        via = cuts.bbox().center().y
+        array = db.Region()
+        for dy in (-400, 0, 400):
+            array.insert(db.Box(bend - 100, via + dy - 100, bend + 100, via + dy + 100))
+        require((cuts ^ array).is_empty() and via == end + 380, f"unexpected via2 array at {port}")
+        shape = db.Region(db.Box(left, y - 175, bend + 175, y + 175))
+        shape.insert(db.Box(bend - 175, via - 575, bend + 175, y + 175))
+        m2 = db.Region(db.Box(bend - 195, end - 130, x + 167, end + 130))
+        m2.insert(db.Box(bend - 175, via - 575, bend + 175, via + 575))
+        m2.insert(db.Box(bend - 195, via - 550, bend + 195, via + 550))
+        m2.insert(db.Box(bend - 195, end + 130, bend + 200, via + 550))
+        require((shapes[69, 20] ^ m2).is_empty(), f"unexpected M2 routing at {port}")
+    require((m3 ^ shape).is_empty(), f"unexpected M3 routing at {port}")
+    return {"wrapper": [left + 150, y], "bend": bend, "via": via, "pad": [x, end]}
+
+
+def extract(layout, case, trace=False):
     top = layout.top_cell()
     require(layout.dbu == 0.001 and top.name == "caravel_openframe", "unexpected top or database unit")
     if case == "pad_swap":
@@ -129,6 +171,7 @@ def extract(layout, case):
             other = owners.get(net.cluster_id) if net is not None else None
             require(other is None, f"short between {other} and {name}")
 
+    routes = {}
     observed = {"pads": {}, "supplies": {}}
     for master, pins in pads:
         prefix = CLAMPS.get(master)
@@ -148,7 +191,16 @@ def extract(layout, case):
                 key = f"{name}.{role}"
                 observed["pads"][key] = owners.get(node, "open")
                 terminals[key] = [external, node]
-    return {"connections": observed, "clusters": terminals}
+                if trace:
+                    i = int(name[5:-1])
+                    if i < 15 and role == ("IN" if i < 10 else "OUT"):
+                        port = f"{SIGNALS[role]}[{i}]"
+                        require(owners.get(node) == port, f"wrong route for {port}")
+                        routes[port] = route(netlist, layers, inside, pins[role][0], role, port)
+    result = {"connections": observed, "clusters": terminals}
+    if trace:
+        result["routes"] = routes
+    return result
 
 
 cfg = json.loads(Path(cfg_file).read_text())  # noqa: F821  supplied by KLayout
@@ -157,7 +209,7 @@ chip.read(cfg["gds"])
 results = {"version": db.Application.instance().version() if hasattr(db, "Application") else f"KLayout {db.__version__}"}
 for case in ("intact", "open", "rail_open", "rail_short", "control_short", "domain_tie", "pad_swap"):
     try:
-        results[case] = extract(chip, case)
+        results[case] = extract(chip, case, trace=case == "intact" and cfg.get("trace"))
     except ValueError as exc:
         results[case] = {"error": str(exc)}
 Path(cfg["output"]).write_text(json.dumps(results, indent=2, sort_keys=True) + "\n")
