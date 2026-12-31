@@ -339,6 +339,10 @@ opt_clean
   dont-use list allows (sky130 HD: `dlclkp_1`). It gates sets of at least
   `clock_gating_min_flops` flops (3 by default). The Liberty is read as a
   black box first, as every synthesis run does.
+- **No usable cell:** `clock_gating` is refused before the run when the
+  dont-use list leaves no ICG. This is the case for `ihp-sg13g2`, whose PDK
+  excludes both of its ICGs (`sg13g2_lgcp_1`, `sg13g2_slgcp_1`) from place and
+  route.
 - **After synthesis:**
   - `synth_clock_gates` counts the ICGs in the netlist.
   - The equivalence check reads each one as an enable.

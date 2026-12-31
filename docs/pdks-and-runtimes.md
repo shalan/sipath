@@ -32,7 +32,8 @@ mounted into the container.
   rules. The RCX rules follow the PDK's own `libs.tech/openlane/config.tcl`
   (as OpenLane and LibreLane read it): the Calibre-derived set on sky130A, the
   `spef_extractor` set on sky130B, which the release ships no Calibre rules
-  for (variable `${rcx_source}`). Estimation RC is the calibrated nominal table scaled per layer and
+  for (variable `${rcx_source}`; see [the limits](#sky130b-interconnect-corners)).
+  Estimation RC is the calibrated nominal table scaled per layer and
   via by each corner's tech LEF. Extraction runs once per RCX rule file (3
   SPEFs), each read into the 3 corners that share it. Placement, CTS and
   routing repair on `optimize_corners` (tt_nom, ss_max, ff_min): on aes, nine
@@ -170,6 +171,60 @@ density without failing.
 `pdk: ihp-sg13g2-orfs` is the earlier description from the ORFS platform files
 in the image: place and route, without signoff
 decks.
+
+### SKY130B interconnect corners
+
+The pinned release has no Calibre-derived RCX rules for sky130B, so
+`pdk: sky130B` uses the PDK's `spef_extractor` rules. Two limits follow:
+
+- **The min and max corners change resistance only.** Their capacitance tables
+  equal the nominal ones. On a routed GCD8, the total capacitance is 0.285 pF
+  in all three rule files, and the resistance changes by ±4%.
+- **The capacitance is probably too low.** SKY130A ships both rule sets. On one
+  routed GCD8 there, the `spef_extractor` rules give 0.304 pF and the Calibre
+  rules 0.547 pF.
+
+Treat SKY130B delays, hold slack and coupling as estimates. The release's third
+set, `magic`, is no way out: its nominal capacitance (1.28 pF) is below both its
+min (2.42 pF) and its max (2.53 pF).
+
+### The PDK's SRAM macros
+
+The Liberty files of `sky130_sram_macros` limit the slew of the `addr` and
+`wmask` inputs to 0.04 ns, the end of their characterized range. No buffer of
+the hd library reaches that at the slow corner, so placement stops:
+
+```
+RSZ-0090 Max transition time for pin u_ram/addr0[0] at corner ss_max is 0.040ns. Best achievable transition time is 0.051ns
+```
+
+To use such a macro, raise the limit in a copy of its Liberty file:
+
+```bash
+sed 's/max_transition *: 0.04;/max_transition : 0.75;/' "$PDK_ROOT/sky130A/libs.ref/sky130_sram_macros/lib/sky130_sram_1kbyte_1rw1r_32x256_8_TT_1p8V_25C.lib" > sram_1k.lib
+```
+
+```yaml
+macros:
+- inst: u_ram
+  sram: sky130_sram_1kbyte_1rw1r_32x256_8
+  lib: sram_1k.lib
+  gds: <PDK_ROOT>/sky130A/libs.ref/sky130_sram_macros/gds/sky130_sram_1kbyte_1rw1r_32x256_8.gds
+  lvs: blackbox
+  abstract: true
+  halo: 15.0
+  grid_connects: [[met4, met5]]
+  supplies: {"^vccd1$": VDD, "^vssd1$": VSS}
+```
+
+A small block with this macro passes signoff (`test_pdk_sram`). Two limits remain:
+
+- **Timing of the macro.** Its setup and hold values are the same over the whole
+  characterized range, so the raised limit changes none of them. Slower inputs
+  are outside that range all the same. The library also has one corner only
+  (tt, 1.8 V, 25 °C), which every signoff corner then uses.
+- **The inside of the macro.** DRC and LVS see its LEF abstract: they check the
+  connections to it, not its layout.
 
 ## Setup
 

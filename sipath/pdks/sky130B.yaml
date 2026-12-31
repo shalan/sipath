@@ -3,7 +3,8 @@
 # RCX: the release ships no Calibre-derived rules for sky130B, only
 # rules.openrcx.sky130B.<rc>.{spef_extractor,magic}; the PDK's
 # libs.tech/openlane/config.tcl (read by OpenLane and LibreLane) then falls
-# back to the spef_extractor set, and so does this description.
+# back to the spef_extractor set, and so does this description. Its min and max
+# files differ from nom in resistance only (docs/pdks-and-runtimes.md).
 extends: sky130A
 name: sky130B
 vars:

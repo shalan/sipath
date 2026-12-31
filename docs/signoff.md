@@ -144,7 +144,12 @@ uses its own full-device LVS deck and three timing corners.
   caps, resistors, diodes), also as `sipath lvs <gds> <top> <schematic...> --pdk <name>`
   for a macro. Schematics are prepared for the deck (device aliases, the
   device prefix on CDL models, cell SPICE for black boxes, parallel MOS merged
-  as the deck merges the layout's). The driver reports missing or empty
+  as the deck merges the layout's). KLayout's deep mode can leave some of a
+  cell's devices in the circuit above it (ten of the 32 in the hs library's
+  `dfrtp_1`), and the cell then fails on its own. After such a mismatch the
+  deck runs once more with these cells expanded into their parent circuits,
+  so every device and net is still compared; the result lists them as
+  `expanded_cells`. The driver reports missing or empty
   reachable subcircuits before comparison. Supply authentic missing views
   with `--lib`. See [full-device qualification](device-lvs.md) for the
   remaining DP8 tie and diode discrepancies and the ADC dependency.

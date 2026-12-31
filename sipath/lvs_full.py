@@ -16,6 +16,12 @@ mapped (PDK ``signoff.lvs_full_aliases``, e.g. a schematic editor's MIM-cap
 name -> the deck's), bare CDL device models get the PDK's ``device_prefix``,
 and empty (black-box) subcircuits are replaced by the definition a ``--lib``
 file gives.
+
+In deep mode KLayout can put devices of a cell into the circuit above it (ten of
+the 32 of one flip-flop, for example), and the cell then fails on its own although
+the netlists hold the same devices. After such a mismatch the deck runs once more
+with these cells renamed in the schematic: a cell only one side has is expanded
+into its parent, so every device and net is still compared (``expanded_cells``).
 """
 from __future__ import annotations
 
@@ -255,8 +261,62 @@ def prepare(texts: list[str], aliases: dict | None = None, device_prefix: str = 
     return text, info
 
 
+def _device_counts(path: str) -> dict[str, int]:
+    """{subcircuit (lower case): its own devices} of a SPICE netlist."""
+    with open(path, errors="replace") as f:
+        found = {m[1].casefold(): m[2] for m in SUBCKT.finditer(_joined(f.read()))}
+    out = {}
+    for name, body in found.items():
+        lines = [ln for ln in body.splitlines() if ln.strip() and ln.lstrip()[0].isalpha()]
+        calls = sum(master.casefold() in found for _, _, master, _ in _calls(lines))
+        out[name] = len(lines) - calls
+    return out
+
+
+def split_cells(extracted: str, schematic: str) -> list[str]:
+    """Cells the extraction gave fewer devices than the schematic has, when it gave another circuit more: devices
+    moved to a parent. Without the second half a device is missing, and nothing is to be said for the layout."""
+    got, want = _device_counts(extracted), _device_counts(schematic)
+    both = got.keys() & want.keys()
+    if not any(got[c] > want[c] for c in both):
+        return []
+    return sorted(c for c in both if got[c] < want[c])
+
+
+def expand_cells(text: str, cells) -> str:
+    """``text`` with ``cells`` under names the layout does not have (definitions and calls)."""
+    names = {c.casefold() for c in cells}
+    lines = _joined(text).splitlines()
+    for index, _, master, _ in list(_calls(lines)):
+        if master.casefold() in names:
+            head, _, tail = lines[index].rpartition(master)
+            lines[index] = f"{head}expanded__{master}{tail}"
+    out = "\n".join(lines) + "\n"
+    return re.sub(r"(?im)^([ \t]*\.(?:subckt|ends)[ \t]+)(\S+)",
+                  lambda m: m[1] + ("expanded__" if m[2].casefold() in names else "") + m[2], out)
+
+
 def run(runner, gds: str, top: str, schematic: str, workdir: str, deck: str, threads: int = 8,
         options: dict | None = None, timeout: float | None = None, tracker=None) -> dict:
+    """``_run``, and once more with the cells expanded whose devices the extraction left in a parent circuit."""
+    res = _run(runner, gds, top, schematic, workdir, deck, threads, options, timeout, tracker)
+    if res["status"] != "mismatch" or not os.path.isfile(res["extracted"]):
+        return res
+    cells = [c for c in split_cells(res["extracted"], schematic) if c != top.casefold()]
+    if not cells:
+        return res
+    expanded = os.path.join(workdir, f"{top}.full.expanded.spice")
+    with open(schematic, errors="replace") as f, open(expanded, "w") as g:
+        g.write(expand_cells(f.read(), cells))
+    again = _run(runner, gds, top, expanded, workdir, deck, threads, options, timeout, tracker)
+    if again["status"] == "mismatch" and not again["errors"]:  # one flat circuit: the deck lists no cell to look at
+        again["reason"] = f"the netlists differ, also with {', '.join(cells[:4])} expanded into the parent circuits"
+    return dict(again, expanded_cells=cells, expanded_schematic=expanded,
+                seconds=round(res["seconds"] + again["seconds"], 1))
+
+
+def _run(runner, gds: str, top: str, schematic: str, workdir: str, deck: str, threads: int = 8,
+         options: dict | None = None, timeout: float | None = None, tracker=None) -> dict:
     """The PDK deck on ``gds`` (cell ``top``) against ``schematic``. A run that
     does not end with the deck's verdict is reported as not matching. ``tracker``: the
     attempt's processes (a cancel stops the deck; sipath.tools.process)."""

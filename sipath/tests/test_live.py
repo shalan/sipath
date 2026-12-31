@@ -1001,6 +1001,34 @@ class LiveHs(unittest.TestCase):
         self.assertGreater(min(v for k, v in ex.metrics.items() if k.startswith("wns_")), 5.0)  # hs: fast
         _check_limits(self, wd, "dp8_hs")
 
+    def test_gcd8_full_device_lvs(self):
+        """#784: the hs filler and tap cells hold no device, and the deck puts ten transistors of each dfrtp_1 into
+        the circuit above it. The check passes, and a transistor gate moved to another net in the reference does not."""
+        from sipath import designfile, lvs_full
+        wd = _workdir("gcd8_hs")
+        if not KEEP:
+            self.addCleanup(_rmtree, wd)
+        d, flow = designfile.load(os.path.join(os.path.dirname(__file__), "..", "examples", "gcd8.yaml"))
+        d.pdk = "sky130A_hs"
+        flow = [dict(x, variants=[{"abc": "area_map"}]) if x["step"] == "synth" else x for x in flow
+                if x["step"] not in ("extract", "signoff")] + [{"step": "lvs_full"}]
+        f = designfile.run(d, wd, RUNNER, flow_steps=flow)
+        full = _read_json(f.steps["lvs_full"].selected.outputs["signoff"])["lvs_full"]
+        self.assertTrue(full["match"], full)
+        self.assertIn("sky130_fd_sc_hs__dfrtp_1", full["expanded_cells"])
+        with open(full["schematic"]) as fh:
+            text = fh.read()
+        gate = " RESET_B a_1656_81# VNB "
+        self.assertEqual(text.count(gate), 1)
+        bad = os.path.join(wd, "bad.spice")
+        with open(bad, "w") as fh:
+            fh.write(text.replace(gate, " CLK a_1656_81# VNB "))
+        so = f.pdk.signoff
+        res = lvs_full.run(RUNNER, f.steps["lvs_full"].selected.outputs["gds"], d.top, bad, os.path.join(wd, "bad"),
+                           so["lvs_full_deck"], 4, so["lvs_full_options"])
+        self.assertEqual((res["match"], res["status"]), (False, "mismatch"))
+        self.assertIn("expanded into the parent circuits", res["reason"])
+
 
 # ----------------------------------------------------------------------------- live
 BUS_DEF = r"""VERSION 5.8 ;
@@ -2326,7 +2354,7 @@ class LiveIhpRing(unittest.TestCase):
 
 @LIVE
 class LiveSkyDies(unittest.TestCase):
-    """What the docs say of a sky130 die (#783)."""
+    """What the docs say of a sky130 die and of the PDK's SRAM macros (#783, #784)."""
 
     def test_a_die_without_a_pdn_section_is_connected(self):
         """Recipe 7 of docs/examples.md: neither is_core nor pdn, and every core supply pad is strapped to the ring."""
@@ -2350,6 +2378,51 @@ class LiveSkyDies(unittest.TestCase):
         self.assertEqual({(r["inst"], r["net"], r["ok"]) for r in f.steps["physical"].selected.outputs["power_connections"]},
                          {("vccd_west", "VDD", True), ("vssd_west", "VSS", True),
                           ("vccd_south", "VDD", True), ("vssd_south", "VSS", True)})
+
+    def test_pdk_sram(self):
+        """A block with one of the PDK's SRAMs passes signoff with the slew limit of its Liberty raised in a copy
+        (docs/pdks-and-runtimes.md); as shipped, no buffer meets it. Its supply rings are two rectangles on each of
+        two layers: LVS on the abstract must see each as one pin."""
+        from sipath import designfile
+        wd = _workdir("pdk_sram")
+        if not KEEP:
+            self.addCleanup(_rmtree, wd)
+        name, pdk = "sky130_sram_1kbyte_1rw1r_32x256_8", load_pdk("sky130A")
+        shipped = pdk.sram[name]["lib"]
+        with open(shipped) as fh:
+            text, n = re.subn(r"max_transition *: 0\.04;", "max_transition : 0.75;", fh.read())
+        self.assertEqual(n, 3)
+        with open(os.path.join(wd, "sram.lib"), "w") as fh:
+            fh.write(text)
+        with open(os.path.join(wd, "t.v"), "w") as fh:
+            fh.write(f"""module t (input wire clk, input wire rst_n, input wire we, input wire [7:0] addr,
+                    input wire [31:0] d, output reg [31:0] q);
+  wire [31:0] o, o1;
+  {name} u_ram (.clk0(clk), .csb0(1'b0), .web0(~we), .wmask0(4'hf), .addr0(addr), .din0(d), .dout0(o),
+    .clk1(clk), .csb1(1'b1), .addr1(addr), .dout1(o1));
+  always @(posedge clk or negedge rst_n) if (!rst_n) q <= 0; else q <= o + 32'd1;
+endmodule
+""")
+        with open(os.path.join(wd, "t.sdc"), "w") as fh:
+            fh.write("create_clock -name clk -period 20 [get_ports clk]\n"
+                     "set_input_delay 4 -clock clk [get_ports {rst_n we addr[*] d[*]}]\n"
+                     "set_output_delay 4 -clock clk [get_ports {q[*]}]\n")
+        base = dict(name="t", top="t", mode="macro", pdk="sky130A", rtl=["t.v"], sdc="t.sdc", die=[0, 0, 750, 700],
+                    core_margin=20.0, is_core=True, macro_channel=30.0,
+                    pdn=dict(straps=[dict(layer="met4", width=1.6, pitch=54.28, offset=27.14),
+                                     dict(layer="met5", width=1.6, pitch=54.4, offset=27.2)],
+                             connects=[["met1", "met4"], ["met4", "met5"]]),
+                    macros=[dict(inst="u_ram", sram=name, lib="sram.lib", gds=shipped.replace("/lib/", "/gds/").replace(
+                        "_TT_1p8V_25C.lib", ".gds"), lvs="blackbox", abstract=True, halo=15.0,
+                        grid_connects=[["met4", "met5"]], supplies={"^vccd1$": "VDD", "^vssd1$": "VSS"})])
+        flow = [{"step": "synth", "variants": [{"abc": "area_map"}]}, {"step": "floorplan"},
+                {"step": "macros", "variants": [{"method": "random", "seed": 1}]},
+                *({"step": x} for x in ("physical", "place", "cts", "route_analog", "route_digital", "route_repair",
+                                        "fill", "extract", "signoff"))]
+        f = designfile.run(designfile.design_from_dict(base, wd), os.path.join(wd, "run"), RUNNER, flow_steps=flow)
+        s = _read_json(f.steps["signoff"].selected.outputs["signoff"])
+        self.assertTrue(s["pass"], s["failures"])
+        self.assertEqual((s["drc"]["count"], s["lvs"]["match"], s["lvs"]["blackboxed"]), (0, True, {"u_ram": name}))
 
 
 @LIVE

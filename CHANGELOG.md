@@ -43,8 +43,17 @@ includes them.
   settings leave VDD or VSS without a pad, or that sets `is_core: false`, is
   refused before the run. This can stop a die that ran before.
 - **Settings refused before the run** — An unknown `score` or `decide_score`,
-  `min_route_layer` above `max_route_layer`, and a `pad_kinds` entry with an
-  unknown kind or pad name. A signal pad without a kind is reported.
+  `min_route_layer` above `max_route_layer`, a `pad_kinds` entry with an unknown
+  kind or pad name, and `clock_gating` where no clock-gating cell may be used
+  (the case on IHP). A signal pad without a kind is reported.
+- **LVS of macros with a ring-shaped supply pin** — LVS on a macro's abstract
+  joined only one rectangle of a pin per layer, so such a macro failed LVS. The
+  [PDK's SRAM macros](docs/pdks-and-runtimes.md#the-pdks-sram-macros) are an
+  example, and the docs now say how to use one.
+- **`lvs_full` with the sky130 hs cells** — The check failed on filler and tap
+  cells, of which it knew only the hd names, and on the flip-flop `dfrtp_1`, whose
+  transistors KLayout partly moves into the circuit above. SiPath now
+  [compares such a cell inside its parent](docs/signoff.md).
 - **[Design files over MCP](docs/agents.md#the-tools)** — `run_step` now uses
   the settings that the file's `flow:` gives the step. Before, `open_run`
   dropped them without a word and every step ran with its defaults. Resuming

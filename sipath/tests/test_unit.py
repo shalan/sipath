@@ -3688,6 +3688,31 @@ endmodule
             self.assertIn(f"-dont_use {pat}", gate)
         self.assertIn("-min_net_size 5", synth.clock_gating_lines("/l.lib", 5)[3])
 
+    def test_a_library_without_a_usable_gate_is_refused(self):
+        """#784: IHP's place-and-route exclusions hold both of its clock-gating cells, so clock_gating gated nothing
+        and said nothing."""
+        from sipath import synth
+        from sipath.scheduler import chain_problems
+        _, lib, _ = self._files()  # one clock-gating cell, icg
+        d, _ = SynthUnits().gcd8()
+        on, none = {"clock_gating": True}, os.path.join(tempfile.mkdtemp(), "none.lib")
+        self.addCleanup(_rmtree, os.path.dirname(none))
+        with open(none, "w") as f:
+            f.write("library (l) {\n  cell (inv) {\n  }\n}\n")
+        cases = [(lib, [], [], [], None), (lib, ["icg"], [], [], r"\(icg\): the PDK excludes icg .*allow_excluded"),
+                 (lib, ["icg"], [], ["icg"], None), (lib, [], ["ic?"], [], r"\(icg\): dont_use names them"),
+                 (none, [], [], [], "none.lib has no integrated clock-gating cell"), ("/runner/only.lib", [], [], [], None)]
+        for path, exclude, dont_use, allowed, expected in cases:
+            pdk = sky130hd("/p")
+            pdk.corners, pdk.liberty, pdk.exclude = [], path, exclude
+            d.dont_use, d.allow_excluded = dont_use, allowed
+            with self.subTest(lib=os.path.basename(path), exclude=exclude, dont_use=dont_use, allowed=allowed):
+                problems = chain_problems(set(), [("synth", synth.synth, [on])], design=d, pdk=pdk)
+                self.assertEqual(len(problems), 1 if expected else 0, problems)
+                if expected:
+                    self.assertRegex(problems[0], "^step synth: clock_gating: .*" + expected)
+                self.assertEqual(chain_problems(set(), [("synth", synth.synth, [{}])], design=d, pdk=pdk), [])
+
     def test_yosys_version_gate(self):
         from types import SimpleNamespace
         from unittest import mock
@@ -14499,6 +14524,49 @@ class FullDeviceLvs(unittest.TestCase):
             self.assertEqual(info["unresolved"][0]["problem"], why)
         _, info = lf.prepare([buffer, adc], top="buffer")
         self.assertFalse(info["unresolved"])
+
+    def test_a_cell_the_extraction_split_is_expanded_and_compared(self):
+        """#784: in deep mode the deck leaves ten transistors of sky130's hs dfrtp_1 in the circuit above it. The
+        second pass compares that cell inside its parent; a layout that lost a device gets no second pass."""
+        from unittest import mock
+        from sipath import lvs_full as lf
+        nfet = "X{} {} {} {} VNB sky130_fd_pr__nfet_01v8 W=1u L=0.15u\n"
+        ff = ".subckt FF_1 A Y VNB\n" + nfet.format(0, "Y", "n", "VNB") + "{}.ends\n"
+        inner, top = nfet.format(1, "n", "A", "VNB"), ".subckt top a y FF_1\nXff_1 a\n+ y FF_1 / FF_1\nXu a z FF_1 ff_1\n{}.ends\n"
+        inv = ".subckt inv a y VNB\n" + nfet.format(0, "y", "a", "VNB") + ".ends\n"  # whole on both sides: stays a cell
+        schematic = inv + ff.format(inner) + top.format("Xi a y FF_1 inv\n")
+        moved = "Xi a y FF_1 inv\n" + inner.replace("X1", "X8") + inner.replace("X1", "X9")
+        split = inv + ff.format("") + top.format(moved)
+        lost = inv + ff.format("") + top.format("Xi a y FF_1 inv\n")
+        with tempfile.TemporaryDirectory() as td:
+            def run(layout, verdicts):
+                sch, seen = os.path.join(td, "top.full.spice"), []
+                with open(sch, "w") as f:
+                    f.write(schematic)
+
+                def deck(runner, gds, cell, given, workdir, *a):
+                    out = os.path.join(workdir, "top.full.extracted.cir")
+                    with open(out, "w") as f:
+                        f.write(layout)
+                    with open(given) as f:
+                        seen.append(f.read())
+                    status = verdicts[len(seen) - 1]
+                    return {"match": status == "match", "status": status, "extracted": out, "errors": 0, "seconds": 1.0}
+                with mock.patch.object(lf, "_run", deck):
+                    return lf.run(None, "x.gds", "top", sch, td, "deck.lvs"), seen
+            res, seen = run(split, ["mismatch", "match"])
+            self.assertEqual((res["match"], res["expanded_cells"], res["seconds"]), (True, ["ff_1"], 2.0))
+            text = seen[1]
+            self.assertIn(".subckt expanded__FF_1 A Y VNB\n", text)
+            self.assertIn(".subckt top a y FF_1\nXff_1 a y FF_1 / expanded__FF_1\nXu a z FF_1 expanded__ff_1\nXi a y FF_1 inv\n", text)
+            self.assertIn(inv, text)
+            self.assertEqual(text.count("sky130_fd_pr__nfet_01v8"), schematic.count("sky130_fd_pr__nfet_01v8"))
+            res, seen = run(split, ["mismatch", "mismatch"])
+            self.assertFalse(res["match"])
+            self.assertIn("differ, also with ff_1 expanded", res["reason"])
+            for layout, verdict in ((lost, "mismatch"), (split, "match"), (split, "tool_error"), (split, "timeout")):
+                res, seen = run(layout, [verdict])
+                self.assertEqual((len(seen), res["status"], "expanded_cells" in res), (1, verdict, False))
 
     def test_devices_of_the_deck_are_not_missing_subcircuits(self):
         from sipath import lvs_full as lf

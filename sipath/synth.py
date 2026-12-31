@@ -31,6 +31,7 @@ Metrics: synth_area_um2, synth_cells, synth_flops, lint_warnings, verilator_warn
 """
 from __future__ import annotations
 
+import fnmatch
 import logging
 import os
 import re
@@ -1574,6 +1575,25 @@ def clock_gate_cells(paths) -> dict[str, str]:
     return cells
 
 
+def clock_gate_problems(d, pdk, p) -> list[str]:
+    """Why clock_gating could insert nothing: the mapping Liberty has no clock-gating cell synthesis may use.
+    Yosys would only warn, and the netlist would have no clock gate."""
+    if not p.get("clock_gating"):
+        return []
+    lib, _ = _corner_libs(pdk, d, map_corner(pdk, p.get("map_corner")))
+    if not lib or not os.path.isfile(lib):
+        return []  # a PDK only the runner sees: synthesis checks the netlist
+    found, banned = sorted(clock_gate_cells([lib])), dont_use(pdk, d)
+    if any(not any(fnmatch.fnmatchcase(c, pat) for pat in banned) for c in found):
+        return []
+    if not found:
+        return [f"clock_gating: {os.path.basename(lib)} has no integrated clock-gating cell"]
+    listed = [c for c in found if c in pdk.exclude and c not in d.allow_excluded]
+    how = (f"the PDK excludes {', '.join(listed)} from place and route (allow_excluded in the design file lifts that)"
+           if listed else "dont_use names them")
+    return [f"clock_gating: none of the library's clock-gating cells may be used ({', '.join(found)}): {how}"]
+
+
 def _cell_bodies(paths, names) -> dict[str, str]:
     """The first Liberty definition of each requested cell."""
     out = {}
@@ -1814,6 +1834,8 @@ def synth(ctx):
     ctx.outputs["frontend"] = fe
     ctx.metrics["frontend"] = fe.split("-")[0]
     if p.get("clock_gating"):
+        if problems := clock_gate_problems(d, pdk, p):
+            raise ValueError(f"synth: {problems[0]}")
         _require_clockgate(ctx)
     if p.get("lint", True):
         script, lint_d = ctx.path("lint.ys"), _strict_nets(ctx, d, fe)
@@ -1936,6 +1958,7 @@ def synth(ctx):
 
 
 synth.tool = True  # the scheduler runs it without an OpenROAD process
+synth.refuses = clock_gate_problems
 synth.design_requires = lambda design: {"generated_rtl"} if getattr(design, "rtl_generator", None) else set()
 
 
