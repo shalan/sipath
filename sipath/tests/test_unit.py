@@ -2218,6 +2218,28 @@ class SignoffPdkDecks(unittest.TestCase):
                 res = signoff.density(self.ctx({"density_deck": "dens.drc"}, d), "g.gds")
             self.assertEqual(res["metal_density"], want)
 
+    def test_a_layout_without_area_has_no_density(self):
+        """#779: both decks' logs of an empty layout, and sky130's of one with metal and no die boundary: no
+        marker, and no density either."""
+        from unittest import mock
+        from sipath import signoff
+        from sipath.density import no_area
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        for log, layer, value in (
+                ("li1_ca_density is NaN\nm1_ca_density is NaN\n", "li1", "NaN"),
+                ("li1_ca_density is 1.0\nm1_ca_density is -Infinity\n", "m1", "-Infinity"),
+                ("x : Total Area     = 0.00 um^2\nx : Activ      Density % =   NaN%  [Min = 35.00%,  Max = 55.00%]\n",
+                 "Activ", "NaN")):
+            self.assertEqual(no_area(log), (layer, value))
+            with open(os.path.join(d, "density.lyrdb"), "w") as f:
+                f.write("<report-database><items/></report-database>")
+            with mock.patch.object(signoff, "run_tool", return_value=log), \
+                    self.assertRaisesRegex(signoff.SignoffError, f"no area to measure.*{value} for {layer}.*g.gds is empty"):
+                signoff.density(self.ctx({"density_deck": "dens.drc"}, d), "g.gds")
+        for log in (self.IHP_DENSITY, self.SKY_DENSITY, "m1_ca_density is 1.0\n", ""):
+            self.assertIsNone(no_area(log))
+
     # the density report of a gcd8 die on ihp-sg13g2, as the PDK's deck logged it (four of its ten layers)
     IHP_DENSITY = "".join(f"2026-12-22 08:54:26 +0000: Memory Usage (133064K) : {x}\n" for x in (
         "Total area of the design is 9805.952 um^2.", "Total Area     = 9805.95 um^2", "",
@@ -2755,6 +2777,7 @@ class SynthUnits(unittest.TestCase):
         lint = synth.lint_script(pdk, d)
         self.assertIn("read_verilog -sv -noautowire", lint)
         self.assertIn("check -assert", lint)
+        self.assertLess(lint.index("check -assert"), lint.index("flatten"))  # loops through modules: after it (#777)
         sc = synth.synth_script(pdk, d, "/o/gcd8.synth.v", "/o/r.abc", constr="/o/abc.constr")
         self.assertIn("synth -top gcd8 -flatten -noabc", sc)
         self.assertIn("-constr /o/abc.constr -script /o/r.abc", sc)  # recipe file, boundary model
@@ -10671,6 +10694,24 @@ class LayoutSource(unittest.TestCase):
 
 
 class DensityWithoutDeck(unittest.TestCase):
+    def test_a_top_level_density_that_logs_no_layer_fails(self):
+        """#779: no marker and no measured layer is not a pass; an embedded macro's is informational."""
+        from sipath.signoff import density_failures
+        nothing = {"count": 0, "by_rule": {}, "metal_density": {}, "layers": {}, "report": "/r/density.lyrdb"}
+        got, = density_failures(nothing, True)
+        self.assertIn("logged no layer's density", got)
+        self.assertEqual(nothing["scope"], "top level")
+        self.assertEqual(density_failures(nothing, False), [])
+        self.assertEqual(nothing["scope"], "embedded macro: informational")
+        self.assertEqual(density_failures(dict(nothing, metal_density={"m1": 0.0}), True), [])
+        # markers fail a top-level layout only, with the layer that is off and what to try
+        short = dict(nothing, count=1, by_rule={"M1.j": 1}, metal_density={"Metal1": 0.3}, total_area_um2=1000.0,
+                     layers={"Metal1": {"density": 0.3, "min": 0.35, "area_um2": 300.0, "missing_um2": 50.0}})
+        got, = density_failures(short, True)
+        self.assertRegex(got, r"density: 1 violations \{'M1.j': 1\}: Metal1 30.00%, minimum 35%, 50.0 um2 .*Sweep core_margin")
+        self.assertIn("core_margin", short["recommendation"])
+        self.assertEqual(density_failures(short, False), [])
+
     def test_a_required_top_level_density_without_a_deck_fails_the_verdict(self):
         """#96: no density deck fails a top-level layout's density (and so a run requiring it); an embedded
         macro's, informational anyway, is skipped."""
@@ -14057,6 +14098,60 @@ class FrontEnd(unittest.TestCase):
         self.assertEqual(synth._read_rtl(d, True, "slang"),
                          ["read_slang --top top --empty-blackboxes -DW=8 -I/inc /a/pkg.sv /a/top.sv"])
         self.assertEqual(synth._read_rtl(d, True, "slang-plugin")[0], "plugin -i slang")
+
+    def test_lint_reads_slang_sources_without_implicit_nets(self):
+        """#777: read_slang has no -noautowire, so lint gives it each source behind `default_nettype none. The
+        sources synthesis reads stay as they are."""
+        from sipath import synth
+        with tempfile.TemporaryDirectory() as td:
+            ctx = types.SimpleNamespace(path=lambda n: os.path.join(td, n))
+            d = self.design(("/a/my pkg.sv", "/a/top.sv"))
+            self.assertIs(synth._strict_nets(ctx, d, "yosys"), d)
+            for fe in ("slang", "slang-plugin"):
+                got = synth._strict_nets(ctx, d, fe)
+                self.assertEqual((got.rtl, d.rtl), (["lint_source_0.sv", "lint_source_1.sv"], ["/a/my pkg.sv", "/a/top.sv"]))
+                with open(os.path.join(td, "lint_source_0.sv")) as f:
+                    self.assertEqual(f.read(), '`default_nettype none\n`include "/a/my pkg.sv"\n')
+                self.assertIn("lint_source_0.sv lint_source_1.sv", synth._read_rtl(got, False, fe)[-1])
+
+    def test_slang_errors_are_found_in_the_output(self):
+        from sipath import synth
+        with tempfile.TemporaryDirectory() as td:
+            path = os.path.join(td, "lint.log")
+            self.assertEqual(synth._slang_errors(path), [])
+            with open(path, "w") as f:
+                f.write("../bad one.sv:2:10: error: use of undeclared identifier 'sum'\n  assign sum = a;\n         ^~~\n"
+                        "../bad.sv:3:1: warning: something\nBuild failed: 1 error, 1 warning\nERROR: Design elaboration failed\n")
+            self.assertEqual(synth._slang_errors(path), ["../bad one.sv:2:10: error: use of undeclared identifier 'sum'"])
+
+    def test_a_loop_is_confirmed_on_gates(self):
+        """#777: only loops count after flattening (an open input is an undriven wire there), and one through a
+        product that is gone on gates (it went through other bits) is no loop. One of gates needs no second look."""
+        from unittest import mock
+        from sipath import synth
+        loop = ("Warning: found logic loop in module top:\n    cell $and$t.v:4$2 ($and) source: t.v:4\n"
+                "      A[0] --> Y[0]\n    wire \\n2 source: t.v:3\n")
+        other = "Warning: Wire top.\\u.x is used but has no driver.\nFound and reported 1 problems.\n"
+        product = loop.replace("$and", "$mul")
+        for first, second, runs, found in ((other, None, 0, []), (other + loop, None, 0, [loop]), (product + loop, None, 0, [loop]),
+                                           (product + other, other, 1, []), (product, loop, 1, [loop])):
+            with tempfile.TemporaryDirectory() as td:
+                ctx, seen = types.SimpleNamespace(path=lambda n: os.path.join(td, n)), []
+
+                def script(ctx, path, log, out):
+                    with open(path) as f:
+                        seen.append(f.read())
+                    with open(os.path.join(td, synth.LINT_LOOPS), "w") as f:
+                        f.write(second)
+                with open(os.path.join(td, synth.LINT_LOOPS), "w") as f:
+                    f.write(first)
+                pdk = types.SimpleNamespace()
+                with mock.patch.object(synth.yosys, "script", script), \
+                        mock.patch.object(synth, "_libs", return_value=("/l/std.lib", [])):
+                    self.assertEqual(synth._module_loops(ctx, pdk, self.design(), "yosys"), found)
+                    self.assertNotIn("techmap", synth.lint_script(pdk, self.design()))
+                self.assertEqual(len(seen), runs)
+                self.assertTrue(all("techmap" in s for s in seen))
 
     def test_yosys_filenames_with_spaces(self):
         from pathlib import Path

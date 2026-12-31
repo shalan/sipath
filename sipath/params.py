@@ -408,8 +408,9 @@ STEP_PARAMS: dict[str, list[Param]] = {
               "leave out of the corner-order check"),
     ],
     "extract": [
-        Param("require_grid_connected", "bool", False, "fail when check_power_grid finds a supply net not "
-              "connected to its terminals. Always enabled for disabled rails, PDN obstructions or skip_trim"),
+        Param("require_grid_connected", "bool", True, "fail when check_power_grid finds a supply net not "
+              "connected to its terminals; false only records it (grid_connected). Always enabled for disabled "
+              "rails, PDN obstructions, skip_trim or a power domain with a region"),
         Param("max_analog_coupling_ff", "float", None, "fail when an analog net's coupling to digital nets "
               "(sum, worst corner) exceeds this", unit="fF", min=0),
         Param("max_analog_aggressor_ff", "float", None, "fail when one digital net couples more than this onto "

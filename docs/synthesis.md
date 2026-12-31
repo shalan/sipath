@@ -13,7 +13,11 @@ at the slow corner with the Liberty wire-load model).
    and the equivalence check read the RTL the same way
    (`examples/gcd8_sv.yaml`: package, enum, packed struct, function).
 2. **Lint.** Yosys: implicit nets, hierarchy errors, undriven or multiply
-   driven nets and combinational loops are errors. Verilator
+   driven nets and combinational loops are errors, through either reader. A
+   name used without a declaration is an implicit net, unless its source sets
+   `` `default_nettype wire`` itself. Loops through several modules count too
+   (`lint_loops.log` lists their cells and wires); one through arithmetic is
+   confirmed on gates first. Verilator
    `--lint-only -Wall` when found (`verilator: auto|on|off`; host, native tool
    or image); library cells and macros the RTL instantiates get stub modules.
    Delays such as `q <= #1 d` are ignored (`--no-timing`), as synthesis

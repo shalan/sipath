@@ -33,7 +33,7 @@ import re
 import time
 import xml.etree.ElementTree as ET
 
-from .density import density_layers, density_outside
+from .density import density_layers, density_outside, no_area
 from .lef import lef_macro, lef_macros, lef_pin_shorts  # noqa: F401 (re-exported)
 from .tools import klayout, magic
 from .tools.openroad import tcl
@@ -521,6 +521,9 @@ def density(ctx, gds: str, *, top: str | None = None) -> dict:
     if not os.path.isfile(rpt):
         raise SignoffError(f"density check wrote no report at {rpt}")
     text = log or ""
+    if bad := no_area(text):  # no share of nothing: no marker either, so this would pass
+        raise SignoffError(f"density: {top} has no area to measure (the deck logs {bad[1]} for {bad[0]}): the layout "
+                           f"{gds} is empty or has no die boundary")
     # "<layer>_ca_density is <clear area fraction>": metal density = 1 - clear area
     dens = {m.group(1): round(1 - float(m.group(2)), 4)
             for m in re.finditer(r"(\w+?)_ca_density is (-?[\d.eE+-]+)", text)}
@@ -1305,6 +1308,27 @@ def density_without_deck(top_level: bool) -> tuple[dict, str | None]:
             "skipped": "the PDK gives no signoff.density_deck"}, None
 
 
+def density_failures(result: dict, top_level: bool) -> list[str]:
+    """The failures of a density result (``density``), which gates a top-level layout only: a deck that logged no
+    layer, since no marker then shows nothing, or its markers. Adds the scope and any advice to ``result``."""
+    result["scope"] = "top level" if top_level else "embedded macro: informational"
+    if not top_level:
+        return []
+    out = []
+    if not result.get("metal_density"):
+        out.append("density: the PDK's deck logged no layer's density, so nothing shows that it measured the layout "
+                   f"(report {result.get('report')})")
+    if result["count"]:
+        off = "; ".join(density_outside(result))  # empty: a rule on windows of the die, not all of it
+        if any(v.get("missing_um2", 0) > 0 for v in result.get("layers", {}).values()):
+            hint = "Sweep core_margin and recheck density after routing and fill. Fill area can change in steps."
+            result["recommendation"] = hint
+            off = f"{off}. {hint}" if off else hint
+        out.append(f"density: {result['count']} violations {result['by_rule']}" + (f": {off}" if off else "")
+                   + f" (metal density {result.get('metal_density')})")
+    return out
+
+
 def _route_widths(ctx) -> dict:
     """Default width of each routing layer of the loaded technology (um)."""
     from .tools.openroad.ops import db as db_ops, minarea as ops
@@ -1507,15 +1531,7 @@ def run(ctx) -> dict:
             failures.append(f"xor: Magic and KLayout stream-outs differ on {sorted(summary['xor']['differences'])}")
     if "density" in results:
         summary["density"] = results["density"]
-        summary["density"]["scope"] = "top level" if top_level else "embedded macro: informational"
-        if summary["density"]["count"] and top_level:
-            off = "; ".join(density_outside(summary["density"]))  # empty: a rule on windows of the die, not all of it
-            if any(v.get("missing_um2", 0) > 0 for v in summary["density"].get("layers", {}).values()):
-                hint = "Sweep core_margin and recheck density after routing and fill. Fill area can change in steps."
-                summary["density"]["recommendation"] = hint
-                off = f"{off}. {hint}" if off else hint
-            failures.append(f"density: {summary['density']['count']} violations {summary['density']['by_rule']}"
-                            + (f": {off}" if off else "") + f" (metal density {summary['density']['metal_density']})")
+        failures += density_failures(summary["density"], top_level)
     if "lvs" in results:
         summary["lvs"] = results["lvs"]
     if "lvs" in summary and not summary["lvs"].get("match"):

@@ -250,6 +250,10 @@ def _block_problems(d, pdk, domains: dict, core: str | None, errors: list) -> No
             continue
         if bool(x.instances) != bool(x.region):
             errors.append(f"{x.name}: instances and region go together (the box, in um, for the block's own rows)")
+    volts = (getattr(pdk, "voltages", None) or {}).get("core") if pdk is not None else None
+    if volts and core and domains[core].millivolts != round(volts * 1000):
+        errors.append(f"{core}: the design's own standard cells would run at {domains[core].millivolts / 1000:g} V, "
+                      f"the PDK's library is for {volts:g} V")
     regions = [x for x in domains.values() if x.region and x.name != core]
     if not regions:
         return
@@ -259,7 +263,6 @@ def _block_problems(d, pdk, domains: dict, core: str | None, errors: list) -> No
         return
     if not d.pdn.enable_rails or d.pdn.rings:
         errors.append(f"region {regions[0].name}: needs standard-cell rails and no core ring (pdn)")
-    volts = (getattr(pdk, "voltages", None) or {}).get("core") if pdk is not None else None
     for k, x in enumerate(regions):
         r = x.region
         if len(r) != 4 or not (d.die[0] <= r[0] < r[2] <= d.die[2] and d.die[1] <= r[1] < r[3] <= d.die[3]):

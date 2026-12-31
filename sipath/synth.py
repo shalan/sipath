@@ -224,11 +224,67 @@ def clock_period_ps(sdc: str, port: str | None = None) -> float | None:
     return period
 
 
-def lint_script(pdk, d, fe: str = "yosys") -> str:
+LINT_LOOPS = "lint_loops.log"
+
+
+def _slang_errors(path: str) -> list[str]:
+    """slang's error lines ("file:line:column: error: ...") in a Yosys log."""
+    if not os.path.isfile(path):
+        return []
+    with open(path, errors="replace") as f:
+        return [ln.strip() for ln in f if re.match(r"\S.*:\d+:\d+: error: ", ln)]
+
+
+def _strict_nets(ctx, d, fe: str):
+    """The design as lint reads it. slang has no option for an undeclared name (it becomes a 1-bit net, as the
+    language says), so each source goes in through a file of its own that sets `default_nettype none first: what
+    -noautowire does for Yosys's reader. A source's own `default_nettype still counts, in both."""
+    if not fe.startswith("slang"):
+        return d
+    from dataclasses import replace
+    names = []
+    for k, src in enumerate(d.rtl):
+        names.append(f"lint_source_{k}.sv")
+        with open(ctx.path(names[-1]), "w") as f:
+            f.write(f'`default_nettype none\n`include "{os.path.abspath(src)}"\n')
+    return replace(d, rtl=names)
+
+
+def _loops(path: str) -> list[str]:
+    """The combinational loops ``check`` found in the flattened design, each with its cells and wires."""
+    with open(path, errors="replace") as f:
+        return re.findall(r"^Warning: found logic loop in module [^\n]*\n(?:[ \t]+[^\n]*\n)*", f.read(), re.M)
+
+
+# cells whose every input-to-output path in ``check`` is a real one (a bit of a sum or product is not: check may
+# count one from each input bit to each output bit)
+_EXACT = re.compile(r"\$(?:not|and|or|xor|xnor|mux|pmux|eqx?|nex?|lt|le|gt|ge|logic_\w+|reduce_\w+|_\w+_)")
+
+
+def _module_loops(ctx, pdk, d, fe: str) -> list[str]:
+    """The combinational loops through several modules, from the lint run. One through arithmetic may only look
+    like a loop (_EXACT), so those are looked for again on gates, constants folded (a product's adders have some)."""
+    path = ctx.path(LINT_LOOPS)
+    loops = _loops(path)
+    if sure := [x for x in loops if all(map(_EXACT.fullmatch, re.findall(r"^\s+cell .*?\((\S+)\)(?: source:.*)?$", x, re.M)))]:
+        return sure
+    if loops:
+        script = ctx.path("lint_loops.ys")
+        with open(script, "w") as f:
+            f.write(lint_script(pdk, d, fe, gates=True))
+        yosys.script(ctx, script, ctx.path("lint_gates.log"), ctx.path("lint_loops.out"))
+    return _loops(path)
+
+
+def lint_script(pdk, d, fe: str = "yosys", gates: bool = False) -> str:
     std, others = _libs(pdk, d)
     lines = [f"read_liberty -lib -overwrite {ys_path(f)}" for f in [std, *others]]
     lines += _read_rtl(d, autowire=False, frontend=fe)
     lines += [f"hierarchy -check -top {d.top}", "proc", "opt_clean", "check -assert"]
+    # A loop through several modules shows only once they are one. Loops alone count there: an input an instance
+    # leaves open is a port in the check above and an undriven wire in this one.
+    lines += ["setattr -mod -unset keep_hierarchy *", "setattr -unset keep_hierarchy */*", "flatten", "opt_clean",
+              *(["opt_expr -full", "techmap", "opt_expr -full", "opt_clean"] if gates else []), f"tee -q -o {LINT_LOOPS} check"]
     return "\n".join(lines) + "\n"
 
 
@@ -1760,9 +1816,9 @@ def synth(ctx):
     if p.get("clock_gating"):
         _require_clockgate(ctx)
     if p.get("lint", True):
-        script = ctx.path("lint.ys")
+        script, lint_d = ctx.path("lint.ys"), _strict_nets(ctx, d, fe)
         with open(script, "w") as f:
-            f.write(lint_script(pdk, d, fe))
+            f.write(lint_script(pdk, lint_d, fe))
         log = ctx.path("lint.log")
         try:
             yosys.script(ctx, script, log, ctx.path("lint.out"))
@@ -1772,7 +1828,12 @@ def synth(ctx):
                 raise RuntimeError(f"{e}\nmacros without a Liberty model: {nolib}; give each a lib, define it in "
                                    "the RTL, or set auto_blackbox: true (design or macro) for a black-box model "
                                    "written from its LEF") from e
+            if named := _slang_errors(log):  # with -q Yosys's output only says that slang failed
+                raise RuntimeError(f"{e}\n" + "\n".join(named[:5])) from e
             raise
+        if loops := _module_loops(ctx, pdk, lint_d, fe):
+            raise RuntimeError(f"lint: {len(loops)} combinational loop(s) through several modules "
+                               f"({ctx.path(LINT_LOOPS)}):\n{loops[0].rstrip()}")
         with open(log, errors="replace") as f:
             warnings = [ln.strip() for ln in f if ln.startswith("Warning:")]
         ctx.metrics["lint_warnings"] = len(warnings)
