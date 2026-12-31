@@ -96,7 +96,7 @@ def checked(path):
     return data
 
 
-def run(path, out, *, trace=False):
+def run(path, out, *, trace=False, margins=()):
     data = checked(path)
     files = data["files"]
     keys = ("frame_top", "frame_io", "powered_wrapper")
@@ -107,7 +107,7 @@ def run(path, out, *, trace=False):
     gds = files["chip_gds"]["path"]
     out.mkdir(parents=True)
     inputs, result = out / "inputs.json", out / "clusters.json"
-    inputs.write_text(json.dumps({"gds": gds, "output": str(result), "trace": trace}))
+    inputs.write_text(json.dumps({"gds": gds, "output": str(result), "trace": trace, "margins": margins}))
     run_tool(ctx, ["klayout", "-b", "-rd", f"cfg_file={inputs}", "-r", str(script)],
              str(out / "extract.log"), mounts=(gds, str(script)))
     require(checked(path) == data, "assembly changed during extraction")

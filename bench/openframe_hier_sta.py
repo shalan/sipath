@@ -175,7 +175,7 @@ def analyze(data, root, sta, corner, extraction, control=None):
             "violations": [f"{port}/{key}" for port, row in timing.items() for key, v in row.items() if v < 0]}
 
 
-def run(manifest, root, sta, reuse=None, ff_hold_proxy=False):
+def run(manifest, root, sta, reuse=None, ff_hold_proxy=False, *, margins=()):
     data = checked(manifest)
     graph = read(manifest.parents[2] / "graph.json")
     files = data["files"]
@@ -196,7 +196,9 @@ def run(manifest, root, sta, reuse=None, ff_hold_proxy=False):
         (root / "pad.v").write_text(pad + "\n")
         (root / "diagnostic.sdc").write_text(constraints())
         boundary = root / "boundary"
-        require(openframe_boundary.run(manifest, boundary, trace=True) == 0, "boundary or control failure")
+        options = {"margins": margins} if margins else {}
+        require(openframe_boundary.run(manifest, boundary, trace=True, **options) == 0,
+                "boundary or control failure")
         result = read(boundary / "boundary.json")
         require(result["assembly_identity"] == data["identity"]
                 and result["raw_sha256"] == sha(boundary / "clusters.json"), "wrong or stale boundary evidence")

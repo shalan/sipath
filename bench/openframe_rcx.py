@@ -225,9 +225,7 @@ def cached_frame(source, root, identity):
         require(sha(raw) == cached["corners"][c]["raw_sha256"], f"{c}: stale frame SPEF")
 
 
-def extract(data, graph, routes, root, reuse=None):
-    """Run each physical RC deck once. An explicit cache hit still requires identical geometry and setup."""
-    root.mkdir()
+def engine(root):
     cfg = Config.load()
     runner = find_openroad(cfg)
     require(runner is not None, "OpenROAD runner required for OpenRCX")
@@ -238,6 +236,13 @@ def extract(data, graph, routes, root, reuse=None):
     else:
         require(tools.get("id") and "openroad" not in tools.get("native_tools", {}),
                 "frame extraction needs a resolved tools image")
+    return ctx, tools
+
+
+def extract(data, graph, routes, root, reuse=None):
+    """Run each physical RC deck once. An explicit cache hit still requires identical geometry and setup."""
+    root.mkdir()
+    ctx, tools = engine(root)
     wrapper, lefs, decks = source_files(data, graph)
     stream = root / "frame.def"
     stream.write_text(frame_def(routes))
