@@ -139,6 +139,37 @@ class VoltageIsland(unittest.TestCase):
             native.assert_called_once_with(ref, root)
             self.assertEqual(tool.call_count, 2)
 
+    def test_published_island_preserves_all_fault_diagnostics(self):
+        import json
+        from pathlib import Path
+        from unittest.mock import Mock, patch
+        from sipath.islands import __main__ as island, geometry
+
+        controls = {"placement": "illegal placement", "short": "short between VDD33 and VDD18",
+                    "open": "open or miswired VDD18", "supply": "open or miswired VSS",
+                    "unavailable": "no qualified non-inverting interface"}
+        result = {"klayout_db": "test", "controls": controls, "connectivity": {"instances": 7}}
+        pdk = types.SimpleNamespace(trees=lambda: [], files=lambda: [])
+        for kind in ("docker", "native"):
+            runner = Mock(kind=kind)
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp, \
+                    patch.multiple(island, find_openroad=lambda cfg: runner, load=lambda *a: pdk,
+                                   pdk_status=lambda p: {"version": "v1", "locked": "v1", "tree": tmp},
+                                   check_lefs=Mock(), implement=Mock(return_value=(self.cells, {})),
+                                   placement=Mock(), simulate=Mock(), analyze=Mock(return_value={}),
+                                   run_tool=Mock()), \
+                    patch.object(geometry, "generate", return_value=dict(result, controls=controls.copy())), \
+                    patch.object(island.signoff, "drc", return_value={"count": 0}):
+                root = Path(tmp) / "out"
+                if kind == "docker":
+                    island.run_tool.side_effect = lambda *a, **kw: (root / "geometry.json").write_text(
+                        json.dumps(result))
+                island.run(root)
+                saved = json.loads((root / "island.json").read_text())
+                self.assertTrue(saved["pass"])
+                self.assertEqual(saved["geometry_runtime"], kind)
+                self.assertEqual(saved.get("controls"), controls)
+
     def test_materialized_rows_and_voltage_contract(self):
         from sipath.islands import sky130, timing
         from pathlib import Path
