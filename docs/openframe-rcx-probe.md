@@ -28,6 +28,9 @@ sections, reconciles both copies of each mutual term and counts it once.
 OpenSTA then times both joined controls with the same budget and libraries.
 The slack table in the report is explicit minus implicit, in ps.
 
+The reduced circuit has a third run, `closer`. It uses no rule and moves
+net7 80 nm nearer to GPIO 8. This tests the cause given below.
+
 ### Results on the sealed example
 
 On OpenROAD `26Q4-2853-g93e80ffb10`, SKY130A nominal RC, TT, the two GCD8
@@ -49,17 +52,52 @@ See the `PATH_12_min` sections in `gcd8/*/joined_nom/sta.log`.
 The named rule changes the extracted loading seen by that path even
 though the output route stays fixed.
 
+### The cause, and which value is right
+
+With the rule in use, OpenRCX gives the Metal2 wire of GPIO 8 the width of
+Metal3, the layer on the other side of its via. The wire is 140 nm wide.
+Extracted as 300 nm wide, its edge is 80 nm nearer to net7. The `closer`
+run gives the explicit value without any rule: 17.9551 fF,
+`explicit_minus_closer_ff` 0.
+
+**The implicit value is the one the rule deck gives for the drawn wires.**
+The deck has 0.07322 fF/µm for two Metal2 wires at this spacing. The two
+wires run side by side for 206.21 µm, which gives 15.0981 fF. The same two
+wires without the via and the Metal3 extension give the same value.
+
+The same substitution explains every other layer pair tried. Two parallel
+wires of 200 µm, one of them with a rule and a via:
+
+| Wire | Layer across the via | Without the rule | With the rule |
+| --- | --- | ---: | ---: |
+| Metal2 | Metal3 | 14.6434 fF | 17.4143 fF (+18.9%) |
+| Metal3 | Metal2 | 17.9037 fF | 16.2451 fF (−9.3%) |
+| Metal4 | Metal5 | 8.2579 fF | 11.9907 fF (+45.2%) |
+| Metal5 | Metal4 | 11.3217 fF | 8.4904 fF (−25.0%) |
+
+Layers of equal default width show no change (Metal1 with Metal2, Metal3
+with Metal4). A wire on one layer only is not affected. When the whole net
+has the rule, the wrong width is the one the rule gives the other layer.
+
+Clock nets have a rule in normal SiPath runs (`CTS_NDR_0`). With the rule
+removed and the same wires, their total capacitance changes by at most 1.3%
+on the routed GCD8 and MCU8. A long ruled wire next to a Metal4 to Metal5
+via would see more.
+
+### Effect on the hierarchical comparison
+
 The original reimported wrapper minus joined residuals were +3.7423 ps
 for GPIO 8 setup and −7.4396 ps for GPIO 12 hold. Against the implicit
 control these become −0.0133 ps and +0.1569 ps. This localizes the main
-discrepancy to a rule representation effect in the DEF to SPEF flow.
-The experiment cannot establish which capacitance is physically correct
-or which internal OpenROAD routine causes the discrepancy. Do not
-change design widths or subtract these differences for signoff.
+discrepancy to the joined DEF, whose extension uses a rule. The
+hierarchical method is not affected at these two ports. The experiment does
+not show which internal OpenROAD routine picks the width, and it does not
+measure the accuracy of the deck. Do not change design widths or subtract
+these differences for signoff.
 
 ### Replaying the small case
 
-Each `reduced/{implicit,explicit}/rcx/` directory contains a two-net
+Each `reduced/{implicit,explicit,closer}/rcx/` directory contains a two-net
 `joined.def` and a `probe.tcl` with the original technology LEF and rule
 deck paths. Run `openroad -no_init -no_splash -exit probe.tcl` inside
 each directory with those paths mounted. Compare the `BOX` lines and

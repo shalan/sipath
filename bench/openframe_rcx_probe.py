@@ -21,6 +21,8 @@ RULE = (" - M3DEFAULT + LAYER li1 WIDTH 170 + LAYER met1 WIDTH 140 + LAYER met2 
         " + LAYER met3 WIDTH 300 + LAYER met4 WIDTH 300 + LAYER met5 WIDTH 1600 ;\n")
 TAG = " TAPERRULE M3DEFAULT"
 PAIR = ("gpio_in[8]", "net7")
+# Half the difference of the Metal3 and Metal2 default widths, in nm.
+CLOSER = (300 - 140) // 2
 
 
 def controls(joined):
@@ -63,6 +65,13 @@ END NETS
 END DESIGN
 """
     return {"implicit": body.replace(TAG, ""), "explicit": body}
+
+
+def closer():
+    """No rule in use, and net7 nearer by CLOSER: the gap OpenRCX sees if it takes GPIO 8's Metal2 for 300 nm wide."""
+    body = reduced()["implicit"]
+    require(body.count(" 3105230 ") == 3, "unexpected net7 track")
+    return body.replace(" 3105230 ", f" {3105230-CLOSER} ")
 
 
 # Check the metal and via boxes decoded by OpenDB on the very run that produces each SPEF.
@@ -190,6 +199,10 @@ def run(manifest, root, sta_binary):
                 report["violations"].extend(f"{name}: {v}" for v in timing["violations"])
             results[name] = row
         results.update(compare(results["implicit"], results["explicit"]))
+        if label == "reduced":
+            work = root / label / "closer/rcx"
+            results["closer"] = extract(runner, cfg, work, closer(), lefs[:1], decks["nom"], True)
+            results["explicit_minus_closer_ff"] = results["explicit"]["mutual_ff"] - results["closer"]["mutual_ff"]
         report[label] = results
     require(checked(manifest) == data and sha(summary["sta"]["binary"]) == summary["sta"]["sha256"],
             "changed assembly or OpenSTA")
