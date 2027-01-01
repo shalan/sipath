@@ -1665,7 +1665,16 @@ class LiveSoftMacro(unittest.TestCase):
         # routing kept through extraction: the router's patches are in the final DEF
         with open(so.outputs["def_"]) as fh:
             self.assertGreater(fh.read().count(") RECT ("), 0)
-        self.assertGreater(self.flow.steps["extract"].selected.metrics["rcx_restored_nets"], 0)
+        # every one of them, whether extraction drops them or leaves the wires alone; none right after a via, which
+        # Magic misreads
+        paths = {}
+        for when in ("before", "after"):
+            with open(os.path.join(self.flow.steps["extract"].selected.dir, f"extract_rcx_{when}.def")) as fh:
+                paths[when] = [p for i in wires.parse_def_paths(fh.read()).values() for p in i["paths"]]
+        before, after = (sum(it[0] == "rect" for p in paths[w] for it in p["items"]) for w in ("before", "after"))
+        self.assertGreater(before, 0)
+        self.assertEqual(before, after)
+        self.assertFalse(wires.patch_after_via(paths["after"]))
 
     def test_timing_breakdown_and_provenance(self):
         f = self.flow
