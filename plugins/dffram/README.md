@@ -208,10 +208,17 @@ The older banked architecture is still available separately.
 With the pinned compiler, the DEF after power-grid generation matched all
 19,157 component placements and 119 pins for 128 words, and all 38,363
 placements and 121 pins for 256 words. Signal connectivity matched in
-both cases. The compiler generates a new route. The published children include
-[repairs specific to their final DEFs](https://github.com/AUCOHL/DFFRAM/tree/a1ba2f245e7adefc3e78ac12f1553e585e5a658a/benchmarks/orram/local-read#replay-the-final-wire-repairs).
-A fresh build needs its own verification and signoff. For the exact tested
-views, use [the prebuilt examples](#sky130a-1rw1r-parents).
+both cases.
+
+**Use [the prebuilt examples](#sky130a-1rw1r-parents) for waiver-free
+integration.** The compiler generates a new route. The published children
+include [repairs specific to their final DEFs](https://github.com/AUCOHL/DFFRAM/tree/a1ba2f245e7adefc3e78ac12f1553e585e5a658a/benchmarks/orram/local-read#replay-the-final-wire-repairs).
+A fresh 128 × 32 build with LibreLane 2.4.2 and OpenROAD `edf00dff99`
+passed routing DRC, Magic DRC, stream-out XOR and Netgen LVS. Running
+`check_antennas` on its final ODB found 19 nets and 23 pins above the
+nominal limit, peaking at 2.9724× on met3. The two nets in that build's
+`final/metrics.json` came from global routing. Check the final database
+and require signoff before reusing a new build.
 
 Both local and banked embedded builds reserve met5 for the parent by
 setting the signal routing ceiling to met4. The importer checks any supplied routed DEF even
