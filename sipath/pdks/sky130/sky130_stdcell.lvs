@@ -247,6 +247,17 @@ BLACKBOX.each do |name|
   blank_circuit(name.upcase) if name != name.upcase  # the SPICE reader upcases names
 end
 
+# A repeated RAM array can have many equivalent pin permutations in
+# isolation. Compare its complete contents in the context of the parent.
+($flatten_macros || "").split(",").each do |name|
+  layout_cell = netlist.circuit_by_name(name)
+  reference_cell = schematic.circuit_by_name(name.upcase)
+  raise "Missing LVS circuit for #{name}" unless layout_cell && reference_cell
+  netlist.flatten_circuit(layout_cell)
+  schematic.flatten_circuit(reference_cell)
+  puts "SIPATH_LVS_FLATTENED #{name}"
+end
+
 # Flatten cells which are present in one netlist only
 schematic.simplify
 align

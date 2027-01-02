@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Build or import a routed SKY130 HD or IHP SG13G2 DFFRAM child."""
+"""Use verified SKY130A DFFRAM views or build/import a SKY130 HD or IHP SG13G2 child."""
 
 import argparse
 import json
@@ -13,6 +13,7 @@ from pathlib import Path
 import yaml
 
 from . import RAM_TOP
+from .example import SHA256, prepare_parent
 from .layers import embedded_routing_limit
 
 CELL_LIBRARIES = {
@@ -113,6 +114,20 @@ def child_design(run, routed_dir=None):
 def build_child(args):
     if not re.fullmatch(r"[1-9]\d*x[1-9]\d*", args.size):
         raise ValueError("expected a size in words x bits, such as 32x32")
+    if args.local_dual_read:
+        if (args.pdk not in ("sky130A", "sky130B") or args.variant != "1RW1R"
+                or args.storage != "latch" or args.size not in ("128x32", "256x32")):
+            raise ValueError(
+                "--local-dual-read requires a SKY130 HD 128x32 or 256x32 "
+                "latch RAM with --variant 1RW1R"
+            )
+        if (args.banked_dual_read or args.word_rows or args.compact_read_drivers
+                or args.pack_control_columns or args.balance_mux_rows):
+            raise ValueError(
+                "--local-dual-read selects its own circuit and placement. "
+                "Omit --banked-dual-read, --word-rows, --compact-read-drivers, "
+                "--pack-control-columns and --balance-mux-rows."
+            )
     if args.word_rows and (args.pack_control_columns or args.balance_mux_rows):
         raise ValueError("--word-rows selects the placement strategy for this build")
     if args.banked_dual_read and args.variant != "1RW1R":
@@ -183,9 +198,10 @@ def build_child(args):
         command.append("--propose-jumpers")
     if args.variant == "1RW1R":
         command.extend(["-v", "1RW1R"])
-    if args.banked_dual_read:
-        command.extend(["--banked-dual-read", "-c", "GRT_ADJUSTMENT=0"])
-    if args.banked_dual_read or args.propose_jumpers:
+    if args.banked_dual_read or args.local_dual_read:
+        mode = "--local-dual-read" if args.local_dual_read else "--banked-dual-read"
+        command.extend([mode, "-c", "GRT_ADJUSTMENT=0"])
+    if args.banked_dual_read or args.local_dual_read or args.propose_jumpers:
         command.extend(["-c", "RT_MAX_LAYER=met4"])
     if args.pdk == "ihp-sg13g2":
         command.extend(["-c", "DRT_THREADS=4", "-c", "DRT_ANTENNA_REPAIR_ITERS=1"])
@@ -205,6 +221,10 @@ def build_child(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_subparsers(dest="action", required=True)
+    example = actions.add_parser("example", help="prepare a SKY130A parent with verified 1RW1R views")
+    example.add_argument("size", choices=SHA256)
+    example.add_argument("workdir", type=Path, help="new directory for the parent and child views")
+    example.add_argument("--archive", type=Path, help="use the pinned archive from disk instead of GitHub")
     existing = actions.add_parser("import", help="use a routed DFFRAM run")
     existing.add_argument(
         "run", type=Path, help="DFFRAM's build/.../runs/<tag> directory"
@@ -235,6 +255,11 @@ def main():
     build.add_argument("--storage", choices=("latch", "dff"), default="latch")
     build.add_argument("--variant", choices=("1RW", "1RW1R"), default="1RW")
     build.add_argument("--banked-dual-read", action="store_true")
+    build.add_argument(
+        "--local-dual-read", action="store_true",
+        help="use local read trees and receiver diodes for a SKY130 HD "
+             "128x32 or 256x32 1RW1R latch RAM",
+    )
     build.add_argument("--pack-control-columns", action="store_true")
     build.add_argument("--compact-read-drivers", action="store_true")
     build.add_argument("--balance-mux-rows", action="store_true")
@@ -263,6 +288,9 @@ def main():
     )
     args = parser.parse_args()
     try:
+        if args.action == "example":
+            print(prepare_parent(args.size, args.workdir, args.archive))
+            return
         run = build_child(args) if args.action == "build" else args.run
         design = child_design(run, args.routed_dir if args.action == "import" else None)
     except (OSError, KeyError, ValueError, RuntimeError, subprocess.CalledProcessError) as e:

@@ -1,0 +1,45 @@
+name: ram_parent
+top: ram_parent
+mode: macro
+pdk: sky130A
+plugins: [sipath_dffram]
+rtl: [parent.v]
+sdc: parent.sdc
+die: [0, 0, 490, {height}]
+core_margin: 10
+is_core: true
+macros:
+  - inst: u_ram
+    views: {master}
+    lvs: flatten
+    verilog_pwr: {master}/pnl/{master}.pnl.v
+    location: [55.2, 48.96]
+    halo: 8
+pdn:
+  straps:
+    - layer: met4
+      width: 1.6
+      pitch: 40
+      offset: 10
+    - layer: met5
+      width: 1.6
+      pitch: 40
+      offset: 10
+  connects: [[met1, met4], [met4, met5]]
+  macro_connects: [[met4, met5]]
+flow:
+  - step: synth
+  - step: floorplan
+  - step: macros
+  - step: physical
+  - step: place
+  - step: cts
+  - step: route_analog
+  - step: route_digital
+  - step: route_repair
+  - step: fill
+  - step: extract
+  - step: signoff
+    variants:
+      - checks: &checks [drc, density, lvs, lvs_netgen, antenna, setup, hold, drv, annotation, unconstrained, harness]
+        require: *checks

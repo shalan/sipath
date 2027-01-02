@@ -1,9 +1,11 @@
 """Exercise the installed plugin without an EDA toolchain or PDK."""
 
+import hashlib
 import json
 import os
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from decimal import Decimal
@@ -14,8 +16,8 @@ from unittest.mock import Mock, patch
 from sipath import designfile
 from sipath.pdk import load as load_pdk
 from sipath.toolchain import lock, pdk_status
-from sipath_dffram import dffram_density
-from sipath_dffram.import_run import build_child, child_design, embedded_routing_limit
+from sipath_dffram import dffram_density, example
+from sipath_dffram.import_run import build_child, child_design, embedded_routing_limit, main
 
 
 class DfframPluginTest(unittest.TestCase):
@@ -178,6 +180,7 @@ class DfframPluginTest(unittest.TestCase):
             storage="dff",
             variant="1RW",
             banked_dual_read=False,
+            local_dual_read=False,
             pack_control_columns=False,
             compact_read_drivers=True,
             balance_mux_rows=False,
@@ -195,7 +198,8 @@ class DfframPluginTest(unittest.TestCase):
             self.assertEqual(invoke.call_args.args[0][-3:-1], ["--word-rows", "byte"])
             self.assertEqual(invoke.call_args.args[0][-1], "256x32")
             for flag in (
-                "--pin-placement", "--antenna-feedback", "--receiver-diode-map", "--propose-jumpers"
+                "--pin-placement", "--antenna-feedback", "--receiver-diode-map",
+                "--propose-jumpers", "--local-dual-read"
             ):
                 self.assertNotIn(flag, invoke.call_args.args[0])
             self.assertEqual(
@@ -266,6 +270,92 @@ class DfframPluginTest(unittest.TestCase):
             self.assertIn("DRT_ANTENNA_REPAIR_ITERS=1", cmd)
             self.assertNotIn("RT_MAX_LAYER=met4", cmd)
             self.assertEqual(produced, args.workdir / "build/ihp-sg13g2-sg13g2_stdcell-dff/RAM256_1RW1R/runs/child")
+
+    def test_local_dual_read_compiler_command(self):
+        for name in ("models", "platforms", "librelane_plugin_dffram", "sky130A"):
+            (self.run_dir / name).mkdir()
+        (self.run_dir / "dffram.py").touch()
+        for words in (128, 256):
+            size = f"{words}x32"
+            args = ["sipath-dffram", "build", size, str(self.run_dir / size),
+                    "--variant", "1RW1R", "--local-dual-read",
+                    "--dffram-root", str(self.run_dir), "--pdk-root", str(self.run_dir)]
+            with self.subTest(size=size), patch.object(sys, "argv", args), \
+                    patch("sipath_dffram.import_run.subprocess.run") as invoke, \
+                    patch("sipath_dffram.import_run.child_design", return_value={}) as child, \
+                    patch("sys.stdout"):
+                main()
+                cmd = invoke.call_args.args[0]
+                self.assertEqual(cmd[-1], size)
+                self.assertEqual(cmd[cmd.index("-v") + 1], "1RW1R")
+                self.assertEqual(cmd.count("--local-dual-read"), 1)
+                self.assertNotIn("--banked-dual-read", cmd)
+                self.assertIn("--latch", cmd)
+                self.assertIn("GRT_ADJUSTMENT=0", cmd)
+                self.assertIn("RT_MAX_LAYER=met4", cmd)
+                self.assertEqual(child.call_args.args[0].parents[1].name, f"RAM{words}_1RW1R")
+
+    def test_invalid_local_dual_read_does_not_launch_a_build(self):
+        work = self.run_dir / "invalid-job"
+        for size, flags in (
+            ("128x32", []), ("64x32", ["--variant", "1RW1R"]), ("128x64", ["--variant", "1RW1R"]),
+            *(("256x32", ["--variant", "1RW1R", *extra]) for extra in (
+                ["--storage", "dff"], ["--pdk", "ihp-sg13g2"], ["--banked-dual-read"],
+                ["--word-rows", "byte"], ["--compact-read-drivers"], ["--pack-control-columns"],
+                ["--balance-mux-rows"],
+            )),
+        ):
+            args = ["sipath-dffram", "build", size, str(work), "--local-dual-read", *flags,
+                    "--dffram-root", str(self.run_dir), "--pdk-root", str(self.run_dir)]
+            with self.subTest(size=size, flags=flags):
+                result = subprocess.run(args, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("--local-dual-read", result.stderr)
+                self.assertFalse(work.exists())
+
+    def test_example_binds_pinned_child_with_no_waivers(self):
+        archive = self.run_dir / "test.tar.xz"
+        view = self.run_dir / "macro.yaml"
+        for size, msb in (("128x32", 6), ("256x32", 7)):
+            master = f"RAM{size.split('x')[0]}_1RW1R"
+            work = self.run_dir / size
+            for passed in (False, True):
+                status = {"pass": passed, "failures": [] if passed else ["hold"]}
+                view.write_text(json.dumps({"macros": [{"lef": "ram.lef", "signoff": status}]}))
+                with tarfile.open(archive, "w:xz") as bundle:
+                    bundle.add(view, arcname=f"{master}/macro.yaml")
+                digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+                with self.subTest(size=size, passed=passed), patch.dict(example.SHA256, {size: digest}):
+                    if not passed:
+                        with self.assertRaisesRegex(ValueError, "passing child signoff"):
+                            example.prepare_parent(size, work, archive)
+                        self.assertFalse(work.exists())
+                        continue
+                    path = example.prepare_parent(size, work, archive)
+                    design, flow = designfile.load(str(path))
+                    macro, = design.macros
+                    self.assertEqual(macro.lef, str(work / master / "ram.lef"))
+                    self.assertEqual(macro.verilog_pwr, str(work / master / "pnl" / f"{master}.pnl.v"))
+                    self.assertFalse(macro.abstract)
+                    self.assertEqual(macro.lvs, "flatten")
+                    self.assertNotIn("allow_failed_signoff", path.read_text())
+                    self.assertIn(f"[{msb}:0] a0, a1", (work / "parent.v").read_text())
+                    self.assertIn(f"{master} u_ram", (work / "parent.v").read_text())
+                    self.assertIn("-period 16.5", (work / "parent.sdc").read_text())
+                    self.assertEqual(flow[-1]["step"], "signoff")
+                    config, = flow[-1]["variants"]
+                    self.assertEqual(config["require"], config["checks"])
+                    self.assertTrue({"lvs", "lvs_netgen", "drv", "unconstrained"} <= set(config["require"]))
+                    with self.assertRaises(FileExistsError):
+                        example.prepare_parent(size, work, archive)
+
+    def test_example_rejects_wrong_archive_before_extracting(self):
+        work = self.run_dir / "example"
+        cmd = ["sipath-dffram", "example", "128x32", str(work), "--archive", str(self.state)]
+        result = subprocess.run(cmd, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("SHA-256 mismatch", result.stderr)
+        self.assertFalse(work.exists())
 
     def test_invalid_feedback_options_fail_before_creating_a_job(self):
         work = self.run_dir / "invalid-job"

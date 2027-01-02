@@ -88,7 +88,7 @@ def _published_views(vdir, entry, overrides):
     if not isinstance(hashes, dict):
         raise ValueError(f"{manifest}: missing export digests")
     files = {"macro.yaml"}
-    for key in ("lef", "gds", "cdl", "lib"):
+    for key in ("lef", "gds", "cdl", "verilog_pwr", "lib"):
         value = entry.get(key)
         if overrides.get(key) is None and value is not None:
             files.update(value.values() if isinstance(value, dict) else [value])
@@ -176,7 +176,7 @@ def design_from_dict(data: dict, base: str) -> Design:
     macros = []
     for m in data.get("macros", []):
         m = dict(m)
-        roots = {k: base for k in ("lef", "gds", "cdl", "lib")}
+        roots = {k: base for k in ("lef", "gds", "cdl", "verilog_pwr", "lib")}
         allow_failed = m.pop("allow_failed_signoff", False)
         if m.get("views"):  # a hardened macro: what the entry leaves out comes from its macro.yaml
             vdir = _path(base, m.pop("views"))
@@ -190,12 +190,12 @@ def design_from_dict(data: dict, base: str) -> Design:
                     raise ValueError(f"{what}; set allow_failed_signoff: true on the macro to use them anyway")
                 import logging
                 logging.getLogger("sipath").warning("%s: used (allow_failed_signoff)", what)
-            for k in ("lef", "gds", "cdl", "lib", "lvs", "supplies"):
+            for k in ("lef", "gds", "cdl", "verilog_pwr", "lib", "lvs", "supplies"):
                 if m.get(k) is None and got.get(k) is not None:
                     m[k] = got[k]
                     roots[k] = vdir
         m["lef"] = _path(roots["lef"], m["lef"]) if m.get("lef") else ""  # sram: from the PDK (build)
-        for k in ("gds", "cdl"):
+        for k in ("gds", "cdl", "verilog_pwr"):
             if m.get(k):
                 m[k] = _path(roots[k], m[k])
         lib, lb = m.get("lib"), roots["lib"]

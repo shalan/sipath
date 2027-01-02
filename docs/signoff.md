@@ -166,6 +166,23 @@ uses its own full-device LVS deck and three timing corners.
   KLayout deck failed on `a21oi_2` and Netgen matched uniquely, and Netgen
   reported a mismatch when one input of one cell was rewired in the netlist.
 
+  For hierarchical Netgen LVS, set `verilog_pwr` on each hard macro or in
+  its `macro.yaml`. Netgen reads each distinct powered child netlist once
+  before the powered parent so vector ports retain their declared ordering.
+  Paths in the design are relative to the design file. Inherited paths are
+  relative to the views directory. KLayout LVS uses the macro's `cdl`.
+  If a Magic SPICE file repeats a PDK cell as an empty subcircuit, siPath
+  uses the PDK devices after checking that the pin order agrees.
+
+  The SKY130 standard-cell deck supports `lvs: flatten` on macros with
+  GDS and CDL. KLayout expands each requested master into its parent in
+  both the extracted and reference circuits. The internal devices and
+  connections remain in the comparison. This can speed up highly regular
+  arrays. The check fails if either circuit is absent or the deck does
+  not confirm every requested master. Signoff records these masters in
+  `lvs.flattened`. Netgen keeps the hierarchy.
+  [DFFRAM example](../plugins/dffram/README.md#sky130a-1rw1r-parents)
+
 Extracted timing requires a readable SPEF mapping for every signoff corner. Corners may
 share a file. Before launching STA, SiPath verifies each distinct SPEF against the
 extraction attempt. A changed or unrecorded file requires fresh extraction.

@@ -20,3 +20,6 @@ sipath-dffram = "sipath_dffram.import_run:main"
 
 [tool.setuptools]
 packages = ["sipath_dffram"]
+
+[tool.setuptools.package-data]
+sipath_dffram = ["parent.yaml.in", "parent.v.in", "parent.sdc"]

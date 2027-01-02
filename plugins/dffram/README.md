@@ -11,6 +11,53 @@ A parent always sees a hard macro. If a views directory already exists for
 the required shape and port configuration, bind the parent instance directly
 to that directory as shown below.
 
+## SKY130A 1RW1R parents
+
+Use the byte-write, latch-based 512 B or 1 KiB hard macro without a local
+DFFRAM checkout. From the siPath repository root, install the plugin and
+use the [locked toolchain](../../docs/testing.md) with Docker and SKY130A.
+`PDK_ROOT` must contain `sky130A` from open_pdks
+`8afc8346a57fe1ab7934ba5a6056ea8b43078e71`.
+
+```sh
+python -m pip install . ./plugins/dffram
+sipath-dffram example 128x32 runs/ram128
+sipath run runs/ram128/parent.yaml runs/parent128
+sipath-dffram example 256x32 runs/ram256
+sipath run runs/ram256/parent.yaml runs/parent256
+```
+
+Each `example` needs a new directory. It downloads the corresponding
+[AUCOHL/DFFRAM archive at `a1ba2f2`](https://github.com/AUCOHL/DFFRAM/tree/a1ba2f245e7adefc3e78ac12f1553e585e5a658a/benchmarks/orram/local-read), verifies its pinned SHA-256
+before extraction and checks the child's signoff verdict. For offline use
+append `--archive /path/to/RAM128_1RW1R-views.tar.xz` or its 256-word
+counterpart. The directory contains the unmodified child views alongside
+`parent.v`, `parent.sdc` and `parent.yaml`.
+
+To reuse the 1 KiB macro, copy the entire `RAM256_1RW1R` directory beside
+your design file. Use the [RTL port mapping](#use-a-child-in-a-parent)
+and bind the instance as follows.
+
+```yaml
+macros:
+  - inst: u_ram
+    views: RAM256_1RW1R
+    lvs: flatten
+    verilog_pwr: RAM256_1RW1R/pnl/RAM256_1RW1R.pnl.v
+    location: [55.2, 48.96]
+    halo: 8
+```
+
+For 512 B, use `RAM128_1RW1R` throughout the binding and RTL, with 7-bit
+word addresses instead of 8. Both ports sample on the rising edge of
+`CLK`. The child manifest binds LEF, GDS, SPICE, nine Liberty files and
+the `VPWR`/`VGND` supply mapping. With `lvs: flatten`, KLayout expands the RAM
+on both the GDS and SPICE sides before comparing all cells and connections.
+This avoids a long search among equivalent RAM pins. Netgen independently
+checks the hierarchy using the powered gate netlist to retain bus ordering.
+Connect the macro's met4 supply pins to the parent's met5 grid as in
+[the parent template](sipath_dffram/parent.yaml.in).
+
 ## IHP SG13G2
 
 Four pregenerated latch macros provide byte writes at 128 × 32 (512 B)
@@ -110,17 +157,30 @@ hierarchical placer. The release archive also provides pregenerated views
 for seven 1RW configurations, including 128 × 32 and 256 × 32, and a
 32 × 32 2R1W register file. [DFFRAM 2026.12.13 release and macro inventory](https://github.com/AUCOHL/DFFRAM/releases/tag/2026.12.13)
 
-For a 1 KiB memory with a read/write port and an independent read port,
-build the banked 1RW1R variant with the same compiler.
+### Compile a local-read 1RW1R child
+
+Use [DFFRAM at `a1ba2f2`](https://github.com/AUCOHL/DFFRAM/tree/a1ba2f245e7adefc3e78ac12f1553e585e5a658a)
+or a checkout supporting `--local-dual-read`. The `2026.12.13` release
+predates this option. The SKY130A examples use LibreLane 2.4.2.
 
 ```sh
-sipath-dffram build 256x32 runs/dual-compiler --variant 1RW1R --banked-dual-read \
+sipath-dffram build 256x32 runs/dual-compiler --variant 1RW1R --local-dual-read \
     --dffram-root "$DFFRAM_ROOT" --pdk-root "$PDK_ROOT" > dual.yaml
 sipath run dual.yaml runs/dual-child
 ```
 
-The top is `RAM256_1RW1R`. Both outputs are registered. For 512 bytes
-use `128x32`. Banked embedded builds reserve met5 for the parent by
+For 512 B, use `128x32`. This mode requires SKY130 HD, latch storage and
+`--variant 1RW1R`. It selects the local read trees, receiver diodes and
+placement strategy. Leave out `--word-rows`, `--compact-read-drivers`,
+`--pack-control-columns`, `--balance-mux-rows` and `--banked-dual-read`.
+The older banked architecture is still available separately.
+
+The compiler generates a new route. The published children include
+[repairs specific to their final DEFs](https://github.com/AUCOHL/DFFRAM/tree/a1ba2f245e7adefc3e78ac12f1553e585e5a658a/benchmarks/orram/local-read#replay-the-final-wire-repairs).
+A fresh build needs its own verification and signoff. For the exact tested
+views, use [the prebuilt examples](#sky130a-1rw1r-parents).
+
+Both local and banked embedded builds reserve met5 for the parent by
 setting the signal routing ceiling to met4. The importer checks any supplied routed DEF even
 when the producer declares met4. A met5 build needs a complete DEF. The
 density step also checks a fresh DEF from the loaded SKY130 database before
@@ -149,7 +209,7 @@ The generated YAML selects the second build's detailed route. The feedback step 
 
 With `--propose-jumpers`, the feedback step also writes a separate `jumpers/ram.def` and `jumpers/jumps.csv`. The plugin caps these proposals at met4 to reserve met5 for the parent. To use a jumper candidate, reopen and verify it, then import its matching views using `--routed-dir`. Use the new macro's LEF when the pin placement changes. [Measured 128 × 32 and 1024 × 32 results](https://github.com/shalan/DFFRAM/blob/cc090928479d9bc93576f9ba171fd26d1431e1c9/benchmarks/1024x32/README.md#compiler-feedback-results)
 
-The `--routed-dir` import of the 128 × 32 candidate from DFFRAM #211 counted 4,096 storage bits and measured 27,377.67 bits/mm². The siPath Netgen signoff recipe below returned a unique LVS match and zero DRC or density markers. The peak antenna ratio was 1.77475×. siPath reported 13 nets above the nominal antenna limit, 9,637 slew violations, 8,421 capacitance violations and 385 fanout violations. [Netgen signoff recipe](#dual-port-signoff) · [Routed layout and timing measurements](https://github.com/shalan/DFFRAM/blob/cc090928479d9bc93576f9ba171fd26d1431e1c9/benchmarks/orram/compiler-feedback.csv)
+The `--routed-dir` import of the 128 × 32 candidate from DFFRAM #211 counted 4,096 storage bits and measured 27,377.67 bits/mm². The earlier siPath Netgen run returned a unique LVS match and zero DRC or density markers. The peak antenna ratio was 1.77475×. siPath reported 13 nets above the nominal antenna limit, 9,637 slew violations, 8,421 capacitance violations and 385 fanout violations. [Current child results](#dual-port-signoff) · [Routed layout and timing measurements](https://github.com/shalan/DFFRAM/blob/cc090928479d9bc93576f9ba171fd26d1431e1c9/benchmarks/orram/compiler-feedback.csv)
 
 ### Import a routed child
 
@@ -205,7 +265,8 @@ RAM256_1RW1R u_ram (
 ```
 
 In the parent design YAML, point that instance to the exported directory.
-Use the same entry when reusing pregenerated views.
+For hierarchical Netgen LVS also supply the powered gate netlist as in
+[the published examples](#sky130a-1rw1r-parents).
 
 ```yaml
 macros:
@@ -219,43 +280,6 @@ each. The largest compiler configuration is 2048 × 64 (16 KiB), or
 2048 × 32 (8 KiB) for a 32-bit datapath. The banked dual-port RTL was
 elaborated at both sizes. The routed 1RW1R benchmarks cover 512 B and
 1 KiB. [Downloadable macro timing models and size limits](https://github.com/AUCOHL/DFFRAM/blob/main/benchmarks/orram/1rw1r.md#macro-timing-views)
-
-### Use a pregenerated 1RW1R macro
-
-DFFRAM #207 supplies separate experimental 128 × 32 and 256 × 32 bundles
-with receiver diodes and short metal jumps. Each has a matching siPath
-`macro.yaml`, LEF, GDS, extracted SPICE, routed gate netlists and nine
-Liberty and SDF corners. From the directory containing the parent YAML,
-download the 1 KiB bundle and its manifest. For 512 B, set
-`master=RAM128_1RW1R` and use seven address bits in the parent RTL.
-[View inventory, checksums and verification](https://github.com/shalan/DFFRAM/blob/ef8e15abcc44b5109de6b35334cb7865f8322989/benchmarks/orram/receiver-diodes.md#downloading-the-verified-macro-views)
-
-```sh
-master=RAM256_1RW1R
-rev=ef8e15abcc44b5109de6b35334cb7865f8322989
-base="https://raw.githubusercontent.com/shalan/DFFRAM/$rev/benchmarks/orram/receiver-layouts"
-mkdir -p "views/$master"
-curl -fL "$base/$master/macro.yaml" -o "views/$master/macro.yaml"
-curl -fL "$base/$master-views.tar.xz" -o "$master-views.tar.xz"
-tar -xf "$master-views.tar.xz" -C views
-(cd "views/$master" && sha256sum -c SHA256SUMS)
-```
-
-Instantiate the master as in the Verilog example above. Both manifests
-record failed electrical signoff. For a parent placement experiment, opt
-in on that instance in the parent YAML.
-
-```yaml
-macros:
-  - inst: u_ram
-    views: views/RAM256_1RW1R
-    allow_failed_signoff: true
-```
-
-siPath loaded both bundles in separate test parents, synthesized the RTL
-and placed the correct master as a locked block. Each parent resolved all
-nine Liberty corners. The parent runs ended at macro placement.
-[Parent binding and electrical check results](https://github.com/shalan/DFFRAM/blob/ef8e15abcc44b5109de6b35334cb7865f8322989/benchmarks/orram/receiver-diodes.md#importing-the-repaired-macro-in-sipath)
 
 siPath resolves child views when loading the parent design. This makes macro
 generation and qualification a separate child job. Its RTL-generator interface
@@ -289,37 +313,24 @@ with 24 and 55 antenna violations and electrical violations.
 
 ### Dual-port signoff
 
-The 2026.12.12 banked compiler and the receiver-diode follow-up produced
-different layouts. The plugin imported both sets of met4 routes, counted
-4,096 and 8,192 storage bits and checked both 32-bit read buses. Density
-uses stored bits divided by the full routed die area. The worst antenna
-multiple is the measured ratio divided by the applicable foundry limit.
+The [SKY130A local-read children](https://github.com/AUCOHL/DFFRAM/tree/a1ba2f245e7adefc3e78ac12f1553e585e5a658a/benchmarks/orram/local-read) passed both-port simulations
+at RTL, after power-grid generation and on routed gates with all 16 byte
+masks at every address. They passed connectivity, routing DRC, nominal
+antenna, KLayout and Magic DRC, density, stream-out XOR, KLayout LVS and
+Netgen LVS. There were zero slew, capacitance or fanout violations.
 
-| Routed dual-port child | Layout | Bits/mm² | Antenna nets / pins | Worst antenna multiple |
-| --- | --- | ---: | ---: | ---: |
-| 128 × 32 | Original (#206) | 27,377.67 | 31 / 51 | 4.8198× |
-| 128 × 32 | Receiver repair (#207) | 27,080.08 | 0 / 0 | 0.993325× |
-| 256 × 32 | Original (#206) | 26,749.94 | 87 / 121 | 7.01595× |
-| 256 × 32 | Receiver repair (#207) | 26,282.83 | 0 / 0 | 0.963× |
+| Child | Layout (µm) | Bits/mm² | Peak antenna / limit | Worst setup / hold (ns) |
+| --- | ---: | ---: | ---: | ---: |
+| 128 × 32 | 378.12 × 440.64 | 24,584 | 0.983825× | +1.768 / +0.571 |
+| 256 × 32 | 378.58 × 875.84 | 24,706 | 0.970375× | +1.607 / +1.309 |
 
-Both repaired children passed RTL, routed-gate simulation (896 checked
-reads and 128 masked writes per size), KLayout and Magic DRC, stream-out
-XOR and Netgen LVS. Extracted setup and hold passed at 16.5 ns in all nine
-corners. siPath electrical signoff remains open on slew, capacitance and
-fanout. The 1 KiB child reported 19,609, 16,903 and 787 flags respectively.
-[Original benchmarks](https://github.com/AUCOHL/DFFRAM/blob/main/benchmarks/orram/1rw1r.md) ·
-[Repaired layouts and comparison with registered ORRAM](https://github.com/shalan/DFFRAM/blob/ef8e15abcc44b5109de6b35334cb7865f8322989/benchmarks/orram/receiver-diodes.md)
+Density includes the full routed child die. Slacks are the worst across
+nine PVT/RC corners with a 16.5 ns clock. The published measurements show
+lower area, shorter setup-limited period and lower estimated workload power
+than registered ORRAM for both sizes across all nine matched corners.
+[Per-corner results](https://github.com/AUCOHL/DFFRAM/blob/a1ba2f245e7adefc3e78ac12f1553e585e5a658a/benchmarks/orram/local-read/corners.csv) ·
+[Verification and route hashes](https://github.com/AUCOHL/DFFRAM/blob/a1ba2f245e7adefc3e78ac12f1553e585e5a658a/benchmarks/orram/local-read/signoff.csv)
 
-The 32 × 32 embedded child also passed KLayout DRC and Netgen LVS. We
-stopped a separate exploratory KLayout LVS run on a 32 × 32 child after
-31 minutes without a result.
-
-To reproduce the Netgen results, use this signoff entry in the generated
-child YAML and run `sipath run` on that child.
-
-```yaml
-- step: signoff
-  variants:
-    - checks: [drc, density, lvs_netgen, antenna, setup, hold, drv, annotation, unconstrained, harness]
-      require: [drc, density, lvs_netgen, antenna, setup, hold, drv, annotation, harness]
-```
+These figures apply only to the published children. Earlier [banked and
+receiver-diode layouts](https://github.com/AUCOHL/DFFRAM/blob/main/benchmarks/orram/receiver-diodes.md)
+have different electrical results.

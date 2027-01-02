@@ -288,7 +288,8 @@ class Macro:
     cdl: str | None = None  # transistor/subcircuit netlist for LVS
     # "blackbox": LVS checks only the chip's connections to the macro's pins
     # (the macro is its LEF abstract on the LVS side; no cdl needed). Without
-    # it, a macro with no cdl makes LVS fail.
+    # it, a macro with no cdl makes LVS fail. "flatten" expands the macro
+    # on both sides of standard-cell LVS, retaining its contents.
     lvs: str | None = None
     # True: physical signoff uses the LEF abstract (pins, blockages) instead of
     # the GDS: DRC checks the chip around the macro, not its insides, and LVS
@@ -304,6 +305,7 @@ class Macro:
     supply_adapter: str | None = None
     supply_adapter_options: dict = field(default_factory=dict)
     view_digests: dict = field(default_factory=dict, repr=False)  # inherited, including the manifest
+    verilog_pwr: str | None = None  # powered macro netlist for hierarchical Netgen LVS
 
     def verify_views(self):
         from .fingerprint import file_hash
@@ -656,7 +658,7 @@ class Design:
                 files += list(m.lib.values())
             elif m.lib:
                 files.append(m.lib)
-            files += [f for f in (m.gds, m.cdl) if f]
+            files += [f for f in (m.gds, m.cdl, m.verilog_pwr) if f]
         return files
 
     def route_limits(self, pdk):
@@ -764,8 +766,10 @@ class Design:
         problems = []
         for m in self.macros:
             m.verify_views()
-            if m.lvs not in (None, "blackbox"):
-                problems.append(f"macro {m.inst}: lvs must be 'blackbox' or absent, not {m.lvs!r}")
+            if m.lvs not in (None, "blackbox", "flatten"):
+                problems.append(f"macro {m.inst}: lvs must be 'blackbox', 'flatten' or absent, got {m.lvs!r}")
+            if m.lvs == "flatten" and (m.abstract or not m.gds or not m.cdl):
+                problems.append(f"macro {m.inst}: lvs flatten requires full GDS and CDL views")
         if self.pin_placement:
             check_pin_placement(self.pin_placement, self.floorplan_def, self.harness, self.mode)
         if self.mode not in ("macro", "die"):
