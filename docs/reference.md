@@ -174,7 +174,7 @@ YAML or JSON; relative paths are relative to the file. Keys not listed are error
 | `inst` | str | yes | instance name in the netlist |
 | `lef` | path |  | abstract LEF (required unless views gives it) |
 | `sram` | str |  | one of the PDK's SRAM macros (the PDK description's sram table): lef and lib come from the PDK |
-| `views` | path |  | a hardened macro's views directory (python3 -m sipath harden, or the views step): lef, gds, lib, cdl and supplies come from its macro.yaml unless given here |
+| `views` | path |  | a hardened macro's views directory (python3 -m sipath harden, or the views step): lef, gds, lib, cdl, verilog_pwr and supplies come from its macro.yaml unless given here |
 | `allow_failed_signoff` | bool |  | use views whose own signoff failed (their macro.yaml records it): exploration only; refused otherwise |
 | `lib` | lib |  | Liberty: one file, or {corner or process: file}; null for none |
 | `location` | point |  | lower-left (um); null: autoplaced by the macros step |
@@ -190,7 +190,8 @@ YAML or JSON; relative paths are relative to the file. Keys not listed are error
 | `supply_adapter_options` | dict |  | options the supply adapter reads (req.options) |
 | `gds` | path |  | layout for signoff and the written GDS |
 | `cdl` | path |  | transistor/subcircuit netlist for LVS |
-| `lvs` | str |  | blackbox: LVS checks only the connections to its pins (one of: blackbox) |
+| `verilog_pwr` | path |  | powered gate netlist for hierarchical Magic + Netgen LVS |
+| `lvs` | str |  | blackbox checks pin connections only. flatten expands the macro on both sides of standard-cell LVS with a supporting deck (one of: blackbox, flatten) |
 | `abstract` | bool |  | signoff on the LEF abstract (DRC around it, LVS black box); the written GDS still carries its GDS |
 | `analog` | bool |  | analog macro; null: decided from its nets and supplies |
 | `auto_blackbox` | bool |  | no lib: write a black-box Liberty model from the LEF (pins, directions, no timing arcs); null: the design's auto_blackbox |

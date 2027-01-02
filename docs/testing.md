@@ -135,16 +135,21 @@ Netgen LVS, for the same source commit and child digest on each platform.
   So is SASIC, the structured-ASIC plugin
   ([shalan/SASIC](https://github.com/shalan/SASIC)), on its pull requests and
   every night.
-- **`plugin-live`** runs nightly and on manual dispatch. Separate jobs install
-  Bambu, FABulous and [SiPath Power](../plugins/power/README.md) from
+- **`plugin-live`** runs nightly and on manual dispatch. Use
+  `gh workflow run plugin-live.yml -f plugin=dffram` to qualify just the RAMs.
+  Separate jobs install
+  Bambu, [DFFRAM](../plugins/dffram/README.md), FABulous and [SiPath Power](../plugins/power/README.md) from
   distributions and run their physical suites outside the checkout with
-  SKY130A and the locked AMD64 tools. The power job also builds the image
+  SKY130A and the locked AMD64 tools. The DFFRAM job downloads the two
+  pinned 1RW1R archives, routes their 128 × 32 and 256 × 32 example parents
+  and requires signoff with both LVS engines, nine timing corners and a
+  clean resume. The power job also builds the image
   with trace2power and checks clock gates, activity coverage, cycle alignment,
   hierarchy and resume on extracted designs. Skipped or empty suites fail
   qualification. A failed job retains its run logs for seven days.
   To repeat locally, install the plugin and its prerequisites, then run
   `SIPATH_PLUGIN_LIVE=1 python -I scripts/plugin_live.py bambu` (or replace
-  `bambu` with `fabulous` or `power`).
+  `bambu` with `dffram`, `fabulous` or `power`).
   Set `SIPATH_PLUGIN_KEEP` to an existing directory to preserve the work.
   Its `nightly-alert` job (scheduled runs only) keeps one open issue, "Nightly
   plugin run failing", in the same way as `live`'s below.

@@ -56,14 +56,15 @@ def record_scope(ctx, summary, final_def, powered, findings):
                format="gds", reference=lvs.get("cdl"), blackboxes=lvs.get("blackboxed", {}),
                reference_sources=list(so.get("cell_cdl", [])) + (list(so.get("io_cdl", [])) if ctx.design.pads else [])
                + [m.cdl for m in ctx.design.macros if m.cdl and m.inst not in views["lvs"]],
-               label_policy="deck", flatten_policy="deck",
+               label_policy="deck", flatten_policy="deck", flattened=lvs.get("flattened", []),
                mode="standard_cell" if so.get("lvs_deck") else "full_device")
     record("lvs_full", "KLayout", full, so.get("lvs_full_deck"), format="gds",
            label_policy="deck", flatten_policy="deck", mode="full_device", reference=summary.get("lvs_full", {}).get("schematic"))
     record("lvs_netgen", "Magic + Netgen", full, so.get("netgen_setup"), format="gds",
            reference=powered, extraction=so.get("magic_rc"), extraction_digest=file_hash(so["magic_rc"]) if so.get("magic_rc") else None,
            extract_unique=True, label_policy="extract unique", flatten_policy="ext2spice lvs",
-           cell_spice=so.get("lvs_full_cell_spice", []))
+           cell_spice=so.get("lvs_full_cell_spice", []),
+           reference_sources=summary.get("lvs_netgen", {}).get("reference_sources", []))
     record("xor", "KLayout + Magic", full, so.get("magic_rc"), reference=summary.get("xor", {}).get("magic_gds"),
            def_fill_excluded=True, ignored_layers=summary.get("xor", {}).get("ignored_layers", []))
     if "timing" in summary:

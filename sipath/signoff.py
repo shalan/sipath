@@ -666,9 +666,30 @@ def _joined(text: str) -> list[str]:
     return out
 
 
+_SUBCKT = re.compile(r"^\.SUBCKT\s+(\S+).*?^\.ENDS.*?$", re.S | re.M | re.I)
+
+
 def _subckts(text: str) -> dict[str, str]:
-    return {m.group(1): m.group(0) for m in
-            re.finditer(r"^\.SUBCKT\s+(\S+).*?^\.ENDS.*?$", text, re.S | re.M | re.I)}
+    return {m.group(1): m.group(0) for m in _SUBCKT.finditer(text)}
+
+
+def _macro_spice(text: str, cells: dict[str, str]) -> str:
+    """Keep Magic's pin-only stubs from replacing real PDK cells in the reference.
+
+    Calls are positional. Only reuse the PDK definition for the same ordered
+    terminals, never silently reinterpret a different pin order.
+    """
+    def resolve(match):
+        name, block = match.group(1), match.group(0)
+        if name in cells:
+            lines = _joined(block)
+            if len(lines) == 2:
+                if lines[0].split()[2:] != _joined(cells[name])[0].split()[2:]:
+                    raise SignoffError(f"macro SPICE and PDK disagree on pin order for {name}")
+                return ""
+        return block
+
+    return _SUBCKT.sub(resolve, text)
 
 
 def _calls(body: str) -> set[str]:
@@ -783,13 +804,17 @@ def lvs_prepare(ctx, gds: str) -> dict:
     if no_netlist:
         return {"match": False, "reason": f"macros without cdl {no_netlist} (give cdl, or lvs: blackbox to check "
                                           f"only their connections)", "blackboxed": bb}
-    for m in d.macros:
-        if m.cdl and m.inst not in bb and m.cdl not in cdl_files:
-            cdl_files.append(m.cdl)
     texts = []
     for f in cdl_files:
         with open(f, errors="replace") as fh:
             texts.append(fh.read())
+    if d.macros:
+        cells = {n: body for t in texts for n, body in _subckts(t).items()}
+        for m in d.macros:
+            if m.cdl and m.inst not in bb and m.cdl not in cdl_files:
+                with open(m.cdl, errors="replace") as fh:
+                    texts.append(_macro_spice(fh.read(), cells))
+                cdl_files.append(m.cdl)
     joins, abstract_shorts = (0, ""), {}
     if bb:
         lef_pins = _lef_pins(ctx)
@@ -835,6 +860,11 @@ def lvs_prepare(ctx, gds: str) -> dict:
         fh.write(text)
     if info["missing"]:
         return {"match": False, "reason": f"no subcircuit for {info['missing']}", "cdl": cdl, "blackboxed": bb, **info}
+    flatten = sorted({lef_macro(m.lef)[0] for m in d.macros if m.lvs == "flatten"})
+    if flatten:
+        if not so.get("lvs_deck") or any("," in name or name in bb.values() for name in flatten):
+            raise SignoffError(f"cannot flatten {flatten} for this LVS deck and macro configuration")
+        info["flattened"] = flatten
     return {"_compare": dict(gds=gds, cdl=cdl, bb=bb, joins=joins, abstract_shorts=abstract_shorts, info=info)}
 
 
@@ -862,12 +892,17 @@ def lvs_compare(ctx, prep: dict) -> dict:
                 "abstract_shorts": abstract_shorts, "deck": so["lvs_full_deck"],
                 **({"reason": res["reason"]} if "reason" in res else {}), **info}
     rpt = ctx.path("lvs.lvsdb")
+    flatten = info.get("flattened", [])
+    extra = ["-rd", f"flatten_macros={','.join(flatten)}"] if flatten else []
     out = run_tool(ctx, ["klayout", "-b", "-rd", f"in_gds={gds}", "-rd", f"cdl_file={cdl}", "-rd", f"report_file={rpt}",
                          "-rd", f"target_netlist={ctx.path(d.top + '.extracted.cir')}",
                          "-rd", f"threads={_share(ctx, so.get('lvs_threads', 4))}",
                          "-rd", f"blackbox={','.join(sorted(set(bb.values())))}",
-                         "-rd", f"bb_joins={joins[0]}", "-rd", f"bb_join_metals={joins[1]}", "-r", so["lvs_deck"]],
+                         "-rd", f"bb_joins={joins[0]}", "-rd", f"bb_join_metals={joins[1]}", *extra, "-r", so["lvs_deck"]],
                    ctx.path("lvs.log"))
+    for master in flatten:
+        if f"SIPATH_LVS_FLATTENED {master}" not in out.splitlines():
+            raise SignoffError(f"LVS deck did not confirm flattening {master}")
     match = "Netlists match" in out and "don't match" not in out
     errors = []
     if os.path.isfile(rpt):
@@ -913,8 +948,14 @@ def lvs_netgen(ctx, gds: str, verilog: str) -> dict:
     (``verilog``) over the PDK's full cell SPICE (sipath.tools.netgen)."""
     from .tools import netgen
     so = _cfg(ctx)
-    return netgen.lvs(ctx, gds, ctx.design.top, verilog, list(so["lvs_full_cell_spice"]), so["netgen_setup"],
-                      so["magic_rc"], error=SignoffError)
+    # Preserve vector port order. Netgen needs the powered module definitions
+    # before reading the parent's named bus connections.
+    macros = list(dict.fromkeys(m.verilog_pwr for m in ctx.design.macros if m.verilog_pwr))
+    cells = list(so["lvs_full_cell_spice"])
+    result = netgen.lvs(ctx, gds, ctx.design.top, verilog, cells, so["netgen_setup"],
+                        so["magic_rc"], error=SignoffError, macro_verilog=macros)
+    result["reference_sources"] = [*cells, *macros]
+    return result
 
 
 # -------------------------------------------------------------------- timing

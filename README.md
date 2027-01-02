@@ -558,7 +558,7 @@ and Bambu CRC8, or [try one of 17 recipes](docs/examples.md).
 | [FABulous](plugins/fabulous/README.md) | Hardened eFPGA tiles, fabric assembly and grid checks |
 | [Optuna](plugins/optuna/README.md) | Seeded parameter tuning with feedback from measured trials |
 | [SiPath Power](plugins/power/README.md) | Measure average and per-cycle power for a simulated workload on an extracted SKY130A layout and check a peak budget |
-| [DFFRAM](plugins/dffram/README.md) | Build or import 1RW and 1RW1R RAMs for SKY130 HD and IHP SG13G2 |
+| [DFFRAM](plugins/dffram/README.md) | Use [verified SKY130A 128 × 32 and 256 × 32 1RW1R macros](plugins/dffram/README.md#sky130a-1rw1r-parents) or build and import SKY130 HD and IHP SG13G2 RAMs |
 
 Install a plugin in SiPath's Python environment, for example with
 `python3 -m pip install -e plugins/bambu`. Plugins load automatically.

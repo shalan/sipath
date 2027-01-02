@@ -63,7 +63,7 @@ MACRO = {
     "sram": F("str", "one of the PDK's SRAM macros (the PDK description's sram table): lef and lib come "
                      "from the PDK"),
     "views": F("path", "a hardened macro's views directory (python3 -m sipath harden, or the views step): "
-                       "lef, gds, lib, cdl and supplies come from its macro.yaml unless given here"),
+                       "lef, gds, lib, cdl, verilog_pwr and supplies come from its macro.yaml unless given here"),
     "allow_failed_signoff": F("bool", "use views whose own signoff failed (their macro.yaml records it): "
                                       "exploration only; refused otherwise"),
     "lib": F("lib", "Liberty: one file, or {corner or process: file}; null for none"),
@@ -82,7 +82,9 @@ MACRO = {
     "supply_adapter_options": F("dict", "options the supply adapter reads (req.options)"),
     "gds": F("path", "layout for signoff and the written GDS"),
     "cdl": F("path", "transistor/subcircuit netlist for LVS"),
-    "lvs": F("str", "blackbox: LVS checks only the connections to its pins", choices=("blackbox",)),
+    "verilog_pwr": F("path", "powered gate netlist for hierarchical Magic + Netgen LVS"),
+    "lvs": F("str", "blackbox checks pin connections only. flatten expands the macro on both sides of "
+             "standard-cell LVS with a supporting deck", choices=("blackbox", "flatten")),
     "abstract": F("bool", "signoff on the LEF abstract (DRC around it, LVS black box); the written GDS "
                           "still carries its GDS"),
     "analog": F("bool", "analog macro; null: decided from its nets and supplies"),

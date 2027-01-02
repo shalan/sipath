@@ -6,7 +6,7 @@ from pathlib import Path
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("plugin", choices=("bambu", "fabulous", "power"))
+    parser.add_argument("plugin", choices=("bambu", "dffram", "fabulous", "power"))
     plugin = parser.parse_args().plugin
     root = Path(__file__).resolve().parents[1]
     tests = unittest.defaultTestLoader.discover(str(root / "plugins" / plugin / "tests"), pattern="test_live.py")

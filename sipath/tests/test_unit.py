@@ -2277,6 +2277,23 @@ class SignoffPdkDecks(unittest.TestCase):
         self.assertEqual(seen[:2], [{"run_mode": "deep", "thr": 6}, {"threads": 6}])  # thr: open_pdks' decks
         self.assertEqual(seen[2:], [{"threads": 3, "no_beol": True}, {"threads": 3, "no_feol": True}])
 
+    def test_flatten_requires_the_deck_to_confirm_every_master_and_match(self):
+        from unittest import mock
+        from sipath import signoff
+        prep = dict(gds="/w/t.gds", cdl="/w/t.cdl", bb={}, joins=(0, ""), abstract_shorts={},
+                    info={"flattened": ["ram", "rom"]})
+        ctx = self.ctx({"lvs_deck": "/pdk/deck.lvs"}, "/w")
+        with mock.patch.object(signoff, "run_tool") as run:
+            run.return_value = "SIPATH_LVS_FLATTENED ram\nNetlists match"
+            with self.assertRaisesRegex(signoff.SignoffError, "did not confirm flattening rom"):
+                signoff.lvs_compare(ctx, prep)
+            self.assertIn("flatten_macros=ram,rom", run.call_args.args[1])
+            receipt = "SIPATH_LVS_FLATTENED ram\nSIPATH_LVS_FLATTENED rom\n"
+            run.return_value = receipt + "Netlists don't match"
+            self.assertFalse(signoff.lvs_compare(ctx, prep)["match"])
+            run.return_value = receipt + "Netlists match"
+            self.assertTrue(signoff.lvs_compare(ctx, prep)["match"])
+
     def test_without_a_standard_cell_deck_lvs_runs_the_pdk_deck_on_the_same_netlists(self):
         from unittest import mock
         from sipath import lvs_full, signoff
@@ -5112,16 +5129,21 @@ class HardenedViewsAndFill(unittest.TestCase):
         with open(os.path.join(v, "macro.yaml"), "w") as f:
             f.write("# hardened\n" + json.dumps({"macros": [{"inst": "<instance name>", "lef": "blk.lef",
                     "gds": "blk.gds", "lib": {"tt_nom": "blk__tt_nom.lib"}, "location": None,
+                    "verilog_pwr": "blk.pwr.v",
                     "supplies": {"^VDD$": "VDD", "^VSS$": "VSS"}, "cdl": "blk.cdl"}]}))
         base = {"name": "t", "top": "t", "mode": "macro", "pdk": "sky130A", "netlist": "n.v", "sdc": "s.sdc",
                 "floorplan_def": "f.def"}
         d = designfile.design_from_dict(dict(base, macros=[{"inst": "u0", "views": "views/blk", "location": [1, 2]},
-                                                          {"inst": "u1", "views": "views/blk", "gds": "mine.gds"}]),
+                                                          {"inst": "u1", "views": "views/blk", "gds": "mine.gds",
+                                                           "verilog_pwr": "mine.v"}]),
                                         self.tmp)
         m0, m1 = d.macros
         self.assertEqual((m0.lef, m0.cdl, m0.lib), (os.path.join(v, "blk.lef"), os.path.join(v, "blk.cdl"),
                                                      {"tt_nom": os.path.join(v, "blk__tt_nom.lib")}))
         self.assertEqual((m0.location, m0.supplies), ((1, 2), {"^VDD$": "VDD", "^VSS$": "VSS"}))
+        self.assertEqual(m0.verilog_pwr, os.path.join(v, "blk.pwr.v"))
+        self.assertEqual(m1.verilog_pwr, os.path.join(self.tmp, "mine.v"))
+        self.assertTrue({m0.verilog_pwr, m1.verilog_pwr} <= set(d.input_files()))
         self.assertEqual(m1.gds, os.path.join(self.tmp, "mine.gds"))  # given in the entry: relative to the design file
         with self.assertRaisesRegex(ValueError, r"macros\[0\]: lef, views or sram is required"):
             designfile.design_from_dict(dict(base, macros=[{"inst": "u0"}]), self.tmp)
@@ -5388,6 +5410,21 @@ Xd VSS VSS VDD VDD X__decap_4
 .ENDS t
 """
 
+    def test_macro_spice_preserves_pdk_devices_and_checks_pin_order(self):
+        from sipath.signoff import SignoffError, _macro_spice, _subckts, reference_cdl
+        cells = _subckts(self.LIB)
+        stub = ".subckt X__inv_1 A VGND VNB\n+ VPB VPWR Y\n.ends\n"
+        body = ".subckt ram a y\nXu a VSS VSS VDD VDD y X__inv_1\n.ends\n"
+        macro = _macro_spice(stub + body, cells)
+        self.assertEqual(macro.strip(), body.strip())
+        top = ".SUBCKT t a y\nXr a y ram\n.ENDS t\n"
+        text, info = reference_cdl(top, [self.LIB, macro], {}, [])
+        self.assertFalse(info["missing"])
+        self.assertIn("MI1 Y A VGND VNB nfet_01v8", text)
+        with self.assertRaisesRegex(SignoffError, "pin order"):
+            _macro_spice(stub.replace("VGND VNB", "VNB VGND"), cells)
+        self.assertEqual(_macro_spice(self.LIB, cells), self.LIB)
+
     def test_reference_cdl(self):
         from sipath.signoff import reference_cdl
         text, info = reference_cdl(self.TOP, [self.LIB], {"*__conb_*": {"HI": "VPWR", "LO": "VGND"}}, ["VDD", "VSS"],
@@ -5513,7 +5550,10 @@ Xd VSS VSS VDD VDD X__decap_4
         self.assertEqual(blackboxes(Ctx(), masters=[]), {"u_x": "IP_X"})  # abstract implies an LVS black box
         bad = Design(name="t", top="t", netlist="n.v", sdc="s.sdc", mode="die", die=(0, 0, 10, 10),
                      macros=[Macro(inst="u_x", lef=lef, lvs="shallow")])
-        with self.assertRaisesRegex(MissingInput, "macro u_x: lvs must be 'blackbox' or absent"):
+        with self.assertRaisesRegex(MissingInput, "macro u_x: lvs must be 'blackbox', 'flatten' or absent"):
+            bad.validate(check_pdk_files=False)
+        bad.macros[0].lvs = "flatten"
+        with self.assertRaisesRegex(MissingInput, "flatten requires full GDS and CDL"):
             bad.validate(check_pdk_files=False)
 
     @unittest.skipUnless(SKY130A, "no open_pdks sky130A tree")
@@ -16357,7 +16397,10 @@ class ForeignLayouts(unittest.TestCase):
         self.assertEqual(netgen.result("Netgen 1.5 ...\n")["reason"], "Netgen gave no final result")
         # an earlier subcircuit's result is not the verdict: the last "Final result" is
         self.assertFalse(netgen.result("Final result: \nCircuits match uniquely.\n" + bad)["match"])
-        script = netgen.compare_script("/w/l.spice", ["/p/cells.spice"], "/w/t.pwr.v", "t", "/p/setup.tcl", "/w/r")
+        script = netgen.compare_script("/w/l.spice", ["/p/cells.spice"], "/w/t.pwr.v", "t", "/p/setup.tcl", "/w/r",
+                                       macro_verilog=["/w/ram.pnl.v"])
+        self.assertLess(script.index("cells.spice"), script.index("ram.pnl.v"))
+        self.assertLess(script.index("readnet verilog {/w/ram.pnl.v} $source"), script.index("t.pwr.v"))
         self.assertIn("readnet spice {/p/cells.spice} $source", script)
         self.assertIn('lvs "$layout t" "$source t" {/p/setup.tcl} {/w/r} -json', script)
         ext = netgen.extract_script("/w/t.gds", "t", "/w/x", "/w/x/t.spice")

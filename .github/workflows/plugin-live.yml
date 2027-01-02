@@ -4,6 +4,12 @@ on:
   schedule:
     - cron: "43 3 * * *"
   workflow_dispatch:
+    inputs:
+      plugin:
+        description: Plugin to qualify
+        type: choice
+        options: [all, bambu, dffram, fabulous, power]
+        default: all
 
 permissions:
   contents: read
@@ -13,7 +19,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        plugin: [bambu, fabulous, power]
+        plugin: >-
+          ${{ fromJSON(inputs.plugin && inputs.plugin != 'all'
+              && format('[{0}]', toJSON(inputs.plugin))
+              || '["bambu", "dffram", "fabulous", "power"]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
@@ -36,6 +45,9 @@ jobs:
           # FABulous uses ciel 3.x. Keep the pinned PDK installer isolated.
           python -m venv "$RUNNER_TEMP/pdk-installer"
           "$RUNNER_TEMP/pdk-installer/bin/python" -m pip install "ciel==2.6.1"
+      - name: Test the installed DFFRAM commands and parent templates
+        if: matrix.plugin == 'dffram'
+        run: python -I -m unittest discover -v -s plugins/dffram/tests -p test_unit.py
       - name: Install the locked SKY130A release and pull the qualified runtime
         working-directory: ${{ runner.temp }}
         run: |
@@ -96,7 +108,7 @@ jobs:
             fi
             exit 0
           fi
-          body="Bambu, FABulous and power jobs: $PHYSICAL, at $SHA: $RUN_URL"
+          body="Bambu, DFFRAM, FABulous and power jobs: $PHYSICAL, at $SHA: $RUN_URL"
           if [ -n "$number" ]; then
             gh issue comment "$number" --body "Still failing. $body"
           else

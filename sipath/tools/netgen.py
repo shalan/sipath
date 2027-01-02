@@ -51,9 +51,11 @@ quit -noprompt
 """
 
 
-def compare_script(layout: str, cell_spice: list[str], verilog: str, top: str, setup: str, report: str) -> str:
+def compare_script(layout: str, cell_spice: list[str], verilog: str, top: str, setup: str, report: str,
+                   macro_verilog=()) -> str:
     """Netgen: the extracted layout against the powered netlist over the cell SPICE."""
     reads = "".join(f"readnet spice {{{f}}} $source\n" for f in cell_spice)
+    reads += "".join(f"readnet verilog {{{f}}} $source\n" for f in macro_verilog)
     return f"""set layout [readnet spice {{{layout}}}]
 set source [readnet spice /dev/null]
 {reads}readnet verilog {{{verilog}}} $source
@@ -79,7 +81,7 @@ def result(output: str) -> dict:
 
 
 def lvs(ctx, gds: str, top: str, verilog: str, cell_spice: list[str], setup: str, magic_rc: str,
-        error: type = ToolFailed) -> dict:
+        error: type = ToolFailed, macro_verilog=()) -> dict:
     """Magic extraction then Netgen comparison of ``gds`` (cell ``top``) against ``verilog``."""
     from . import magic
     work = ctx.path("lvs_netgen")
@@ -94,7 +96,7 @@ def lvs(ctx, gds: str, top: str, verilog: str, cell_spice: list[str], setup: str
     report = os.path.join(work, "lvs.report")
     script = ctx.path("lvs_netgen.tcl")
     with open(script, "w") as f:
-        f.write(compare_script(spice, cell_spice, verilog, top, setup, report))
+        f.write(compare_script(spice, cell_spice, verilog, top, setup, report, macro_verilog))
     log = ctx.path("lvs_netgen.log")
     text = run_tool(ctx, ["netgen", "-batch", "source", script], log, image=image(ctx), error=error)
     return {**result(text), "report": report, "json": report.rsplit(".", 1)[0] + ".json", "log": log,
