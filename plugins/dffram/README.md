@@ -58,6 +58,36 @@ checks the hierarchy using the powered gate netlist to retain bus ordering.
 Connect the macro's met4 supply pins to the parent's met5 grid as in
 [the parent template](sipath_dffram/parent.yaml.in).
 
+### Routed parent results
+
+Both examples passed siPath signoff **without waivers**. Each design is a
+standalone parent with one hard macro, direct connections to its ports and
+a parent power grid. A design that adds logic, changes loads or moves the
+RAM needs its own parent signoff.
+
+| Child | Parent die (µm) | Unrouted nets | Routing DRC | KLayout DRC / density | Antenna | KLayout / Netgen LVS | Worst setup / hold (ns) |
+| --- | ---: | ---: | ---: | ---: | ---: | --- | ---: |
+| 128 × 32 | 490 × 540 | 0 | 0 | 0 / 0 | 0 | pass / pass | +2.679 / +0.615 |
+| 256 × 32 | 490 × 976 | 0 | 0 | 0 / 0 | 0 | pass / pass | +1.484 / +1.346 |
+
+The [nine-corner parent timing results](parent-timing.csv) use extracted
+parasitics, a 16.5 ns clock, 0.25 ns uncertainty, 3.3 ns input and output
+delays and a 33.4 fF output load. Both minima occurred at `ss_max`.
+There were zero slew, capacitance or fanout violations, no electrical
+exclusions, no unconstrained endpoints and no missing load annotations.
+The standalone parents have no chip harness. Parent equivalence checks
+the logic at the macro boundary. See [child verification](#dual-port-signoff)
+for RTL and gate simulations inside each RAM.
+
+The table comes from the locked Linux ARM64 tools with two threads.
+[Linux AMD64 CI](https://github.com/shalan/sipath/actions/runs/53254312138)
+passed both installed examples and resumed each without new attempts.
+Inspect `report.md` and `signoff/0/signoff.json` in each run directory.
+The [live tests](tests/test_live.py) require both LVS engines, full GDS
+and all nine timing corners. As a separate negative test, tying one
+128 × 32 latch data input to ground in a copy of the reference made
+KLayout reject the unchanged layout.
+
 ## IHP SG13G2
 
 Four pregenerated latch macros provide byte writes at 128 × 32 (512 B)
@@ -175,7 +205,10 @@ placement strategy. Leave out `--word-rows`, `--compact-read-drivers`,
 `--pack-control-columns`, `--balance-mux-rows` and `--banked-dual-read`.
 The older banked architecture is still available separately.
 
-The compiler generates a new route. The published children include
+With the pinned compiler, the DEF after power-grid generation matched all
+19,157 component placements and 119 pins for 128 words, and all 38,363
+placements and 121 pins for 256 words. Signal connectivity matched in
+both cases. The compiler generates a new route. The published children include
 [repairs specific to their final DEFs](https://github.com/AUCOHL/DFFRAM/tree/a1ba2f245e7adefc3e78ac12f1553e585e5a658a/benchmarks/orram/local-read#replay-the-final-wire-repairs).
 A fresh build needs its own verification and signoff. For the exact tested
 views, use [the prebuilt examples](#sky130a-1rw1r-parents).

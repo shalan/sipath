@@ -78,6 +78,11 @@ class LiveDffram(unittest.TestCase):
                     "timing_loops", "unannotated_loaded", "unannotated_dangling", "partially_annotated"):
             self.assertFalse(timing[key], key)
 
+        setup = min(c["wns"] for c in timing["corners"].values())
+        hold = min(c["whs"] for c in timing["corners"].values())
+        print(f"{master} parent at 16.5 ns across {len(CORNERS)} corners, "
+              f"worst setup {setup:+.3f} ns, hold {hold:+.3f} ns", flush=True)
+
         subprocess.run([*command, "--resume"], check=True, timeout=300)
         resumed = json.loads((work / "graph.json").read_text())
         self.assertEqual(resumed["verification"]["verification"], "passed")
